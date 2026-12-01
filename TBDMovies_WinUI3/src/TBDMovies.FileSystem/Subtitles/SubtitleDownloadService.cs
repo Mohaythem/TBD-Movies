@@ -77,29 +77,47 @@ public sealed partial class SubtitleDownloadService : ISubtitleDownloadService
 
         var (rawContentBytes, extension) = ExtractSubtitleEntry(archiveBytes);
         var normalizedBytes = NormalizeEncoding(rawContentBytes, languageCode);
-        var targetPath = GenerateSubtitlePath(canonicalMediaPath, languageCode, extension);
-        var canonicalTargetPath = Path.GetFullPath(targetPath);
 
         var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var resolvedTargetDir = Path.GetDirectoryName(canonicalTargetPath);
-        if (string.IsNullOrWhiteSpace(resolvedTargetDir) ||
-            !string.Equals(
-                Path.TrimEndingDirectorySeparator(resolvedTargetDir),
-                Path.TrimEndingDirectorySeparator(targetDir),
-                pathComparison))
-        {
-            throw new UnsafePathException("Subtitle destination escaped target media directory.");
-        }
-
-        PathPolicy.AssertNoReparseComponents(canonicalTargetPath);
-
-        var tempPath = Path.Combine(targetDir, $"{Path.GetFileName(canonicalTargetPath)}.{Guid.NewGuid():N}.tmp");
+        var tempPath = Path.Combine(targetDir, $"{Path.GetFileNameWithoutExtension(canonicalMediaPath)}.{Guid.NewGuid():N}.tmp");
         try
         {
             await File.WriteAllBytesAsync(tempPath, normalizedBytes, ct).ConfigureAwait(false);
-            PathPolicy.AssertNoReparseComponents(canonicalTargetPath);
-            File.Move(tempPath, canonicalTargetPath, overwrite: true);
-            return canonicalTargetPath;
+
+            for (var attempt = 1; attempt <= 1000; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var candidatePath = GenerateSubtitlePath(canonicalMediaPath, languageCode, extension, attempt == 1 ? null : attempt);
+                var canonicalTargetPath = Path.GetFullPath(candidatePath);
+
+                var resolvedTargetDir = Path.GetDirectoryName(canonicalTargetPath);
+                if (string.IsNullOrWhiteSpace(resolvedTargetDir) ||
+                    !string.Equals(
+                        Path.TrimEndingDirectorySeparator(resolvedTargetDir),
+                        Path.TrimEndingDirectorySeparator(targetDir),
+                        pathComparison))
+                {
+                    throw new UnsafePathException("Subtitle destination escaped target media directory.");
+                }
+
+                if (File.Exists(canonicalTargetPath))
+                {
+                    continue;
+                }
+
+                PathPolicy.AssertNoReparseComponents(canonicalTargetPath);
+                try
+                {
+                    File.Move(tempPath, canonicalTargetPath, overwrite: false);
+                    return canonicalTargetPath;
+                }
+                catch (IOException) when (File.Exists(canonicalTargetPath))
+                {
+                    // Another concurrent download claimed this slot; advance to the next unique index.
+                }
+            }
+
+            throw new IOException("Unable to allocate a unique subtitle filename after 1000 attempts.");
         }
         finally
         {
@@ -237,7 +255,10 @@ public sealed partial class SubtitleDownloadService : ISubtitleDownloadService
     /// <summary>
     /// Generates a standardized subtitle file path: {videoBaseName}.{lang}.{ext}
     /// </summary>
-    public static string GenerateSubtitlePath(string mediaFilePath, string languageCode, string extension = ".srt")
+    public static string GenerateSubtitlePath(string mediaFilePath, string languageCode, string extension = ".srt") =>
+        GenerateSubtitlePath(mediaFilePath, languageCode, extension, duplicateIndex: null);
+
+    private static string GenerateSubtitlePath(string mediaFilePath, string languageCode, string extension, int? duplicateIndex)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(mediaFilePath);
 
@@ -282,7 +303,9 @@ public sealed partial class SubtitleDownloadService : ISubtitleDownloadService
             throw new ArgumentException("Media file path must include a valid file name.", nameof(mediaFilePath));
         }
 
-        var subtitleFileName = $"{videoBaseName}.{langCode}{ext}";
+        var subtitleFileName = duplicateIndex is > 1
+            ? $"{videoBaseName}.{duplicateIndex.Value}.{langCode}{ext}"
+            : $"{videoBaseName}.{langCode}{ext}";
         if (lastSep == 0)
         {
             return $"{separator}{subtitleFileName}";

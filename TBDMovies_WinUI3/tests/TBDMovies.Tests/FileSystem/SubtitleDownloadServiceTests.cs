@@ -198,6 +198,33 @@ public sealed class SubtitleDownloadServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveSubtitleAsync_WhenSubtitleAlreadyExists_SavesSeparateFilesWithoutOverwriting()
+    {
+        var mediaFile = Path.Combine(_testRoot, "The Godfather Part III (1990).mp4");
+        await File.WriteAllTextAsync(mediaFile, "dummy media");
+
+        var firstBytes = Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nترجمة أولى");
+        var secondBytes = Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nترجمة ثانية");
+        var thirdBytes = Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nترجمة ثالثة");
+
+        var firstPath = await _service.SaveSubtitleAsync(firstBytes, mediaFile, "ar");
+        var secondPath = await _service.SaveSubtitleAsync(secondBytes, mediaFile, "ar");
+        var thirdPath = await _service.SaveSubtitleAsync(thirdBytes, mediaFile, "ar");
+
+        Assert.Equal(Path.Combine(_testRoot, "The Godfather Part III (1990).ar.srt"), firstPath);
+        Assert.Equal(Path.Combine(_testRoot, "The Godfather Part III (1990).2.ar.srt"), secondPath);
+        Assert.Equal(Path.Combine(_testRoot, "The Godfather Part III (1990).3.ar.srt"), thirdPath);
+
+        Assert.Equal("1\n00:00:01,000 --> 00:00:02,000\nترجمة أولى", await File.ReadAllTextAsync(firstPath));
+        Assert.Equal("1\n00:00:01,000 --> 00:00:02,000\nترجمة ثانية", await File.ReadAllTextAsync(secondPath));
+        Assert.Equal("1\n00:00:01,000 --> 00:00:02,000\nترجمة ثالثة", await File.ReadAllTextAsync(thirdPath));
+
+        var detected = new SubtitleDiscoveryService().DetectSubtitles(mediaFile);
+        Assert.Equal(3, detected.Count);
+        Assert.All(detected, sub => Assert.Equal("AR", sub.LanguageCode));
+    }
+
+    [Fact]
     public void ExtractSubtitleEntry_ZipContainingOnlyExecutableOrScript_ThrowsInsteadOfExtracting()
     {
         using var ms = new MemoryStream();
