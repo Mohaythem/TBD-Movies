@@ -798,7 +798,12 @@ internal static class AppServices
                     getTraktClientId: () => TraktConfig.ClientId,
                     personalLibraryRepository: personal,
                     watchHistoryRepository: personal,
-                    viewingActivityRepository: viewingActivityRepo);
+                    viewingActivityRepository: viewingActivityRepo,
+                    resolvePreferredSubtitlePath: (mediaPath, prefLang, season, ep) =>
+                    {
+                        var detected = new SubtitleDiscoveryService().DetectSubtitles(mediaPath, season, ep);
+                        return SubtitleDiscoveryService.SelectPreferredSubtitlePath(detected, prefLang);
+                    });
                 _import = import;
                 _reconciliation = reconciliation;
                 _tv = tv;

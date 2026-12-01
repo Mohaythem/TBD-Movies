@@ -29,7 +29,8 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         string? customArgsTemplate,
         Func<double, double?, Task> onPlaybackEnded,
         CancellationToken cancellationToken = default,
-        Func<double, double?, bool, Task>? onProgressTick = null)
+        Func<double, double?, bool, Task>? onProgressTick = null,
+        string? subtitleFilePath = null)
     {
         if (string.IsNullOrWhiteSpace(mediaPath) ||
             mediaPath.IndexOf('"') >= 0 || // '"' is illegal in NTFS names; reject explicitly so argv quoting can assume it (SEC-L2)
@@ -40,6 +41,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
             return false;
         }
 
+        var safeSubtitlePath = IsSafeSubtitleFile(subtitleFilePath) ? subtitleFilePath : null;
         if (startPositionSeconds < 0) startPositionSeconds = 0;
 
         ProcessStartInfo startInfo;
@@ -52,7 +54,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                 var vlcPath = ResolveVlcPath();
                 var vlcPort = GetEphemeralPort();
                 var vlcPassword = GenerateSessionPassword(16);
-                var vlcArgs = BuildVlcTrackingArguments(mediaPath, startPositionSeconds, vlcPort, vlcPassword);
+                var vlcArgs = BuildVlcTrackingArguments(mediaPath, startPositionSeconds, vlcPort, vlcPassword, safeSubtitlePath);
                 useShell = IsWindowsAppsPath(vlcPath);
                 startInfo = new ProcessStartInfo(vlcPath, vlcArgs) { UseShellExecute = useShell };
                 tracker = new VlcHttpTimelineTracker(vlcPort, vlcPassword);
@@ -61,7 +63,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
             case MediaPlayerType.Mpc:
                 var mpcPath = ResolveMpcPath();
                 var mpcPort = MpcWebTimelineTracker.ConfigureWebInterface(mpcPath);
-                var mpcArgs = BuildArguments(mediaPath, startPositionSeconds, playerType);
+                var mpcArgs = BuildArguments(mediaPath, startPositionSeconds, playerType, subtitleFilePath: safeSubtitlePath);
                 useShell = IsWindowsAppsPath(mpcPath);
                 startInfo = new ProcessStartInfo(mpcPath, mpcArgs) { UseShellExecute = useShell };
                 tracker = new MpcWebTimelineTracker(mpcPort);
@@ -70,7 +72,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
             case MediaPlayerType.Mpv:
                 var mpvPath = ResolveMpvPath();
                 var pipeName = $"tbd_mpv_{Guid.NewGuid():N}";
-                var mpvArgs = BuildMpvTrackingArguments(mediaPath, startPositionSeconds, pipeName);
+                var mpvArgs = BuildMpvTrackingArguments(mediaPath, startPositionSeconds, pipeName, safeSubtitlePath);
                 useShell = IsWindowsAppsPath(mpvPath);
                 startInfo = new ProcessStartInfo(mpvPath, mpvArgs) { UseShellExecute = useShell };
                 tracker = new MpvPipeTimelineTracker(pipeName);
@@ -508,21 +510,42 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         return sb.ToString();
     }
 
-    public static string BuildArguments(string mediaPath, double startPositionSeconds, MediaPlayerType playerType, string? customArgsTemplate = null)
+    private static bool IsSafeSubtitleFile(string? subtitleFilePath) =>
+        !string.IsNullOrWhiteSpace(subtitleFilePath) &&
+        subtitleFilePath.IndexOf('"') < 0 &&
+        File.Exists(subtitleFilePath) &&
+        !PathPolicy.HasAlternateDataStream(subtitleFilePath);
+
+    private static string? FormatQuotedSubtitlePath(string? subtitleFilePath) =>
+        !string.IsNullOrWhiteSpace(subtitleFilePath) && subtitleFilePath.IndexOf('"') < 0
+            ? QuoteCommandLineArgument(subtitleFilePath)
+            : null;
+
+    public static string BuildArguments(string mediaPath, double startPositionSeconds, MediaPlayerType playerType, string? customArgsTemplate = null, string? subtitleFilePath = null)
     {
         if (startPositionSeconds < 0) startPositionSeconds = 0;
         var quotedPath = QuoteCommandLineArgument(mediaPath);
+        var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
+        var subPrefix = quotedSub is null
+            ? string.Empty
+            : playerType switch
+            {
+                MediaPlayerType.Vlc or MediaPlayerType.Mpv => $"--sub-file={quotedSub} ",
+                MediaPlayerType.Mpc => $"/sub {quotedSub} ",
+                _ => string.Empty
+            };
+
         return playerType switch
         {
             MediaPlayerType.Vlc => startPositionSeconds > 0
-                ? $"--start-time={Math.Floor(startPositionSeconds)} {quotedPath}"
-                : quotedPath,
+                ? $"{subPrefix}--start-time={Math.Floor(startPositionSeconds)} {quotedPath}"
+                : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Mpc => startPositionSeconds > 0
-                ? $"/startpos {FormatHms(startPositionSeconds)} {quotedPath}"
-                : quotedPath,
+                ? $"{subPrefix}/startpos {FormatHms(startPositionSeconds)} {quotedPath}"
+                : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Mpv => startPositionSeconds > 0
-                ? $"--start={Math.Floor(startPositionSeconds)} {quotedPath}"
-                : quotedPath,
+                ? $"{subPrefix}--start={Math.Floor(startPositionSeconds)} {quotedPath}"
+                : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Custom when !string.IsNullOrWhiteSpace(customArgsTemplate) =>
                 BuildCustomArguments(customArgsTemplate, mediaPath, startPositionSeconds),
             _ => quotedPath
@@ -542,16 +565,20 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
             .Replace("{time}", formattedHms, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static string BuildVlcTrackingArguments(string mediaPath, double startPositionSeconds, int port, string password)
+    public static string BuildVlcTrackingArguments(string mediaPath, double startPositionSeconds, int port, string password, string? subtitleFilePath = null)
     {
         var startArg = startPositionSeconds > 0 ? $"--start-time={Math.Floor(startPositionSeconds)} " : "";
-        return $"--extraintf=http --http-host=127.0.0.1 --http-port={port} --http-password={password} --no-one-instance {startArg}-- {QuoteCommandLineArgument(mediaPath)}";
+        var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
+        var subArg = quotedSub is null ? "" : $"--sub-file={quotedSub} ";
+        return $"--extraintf=http --http-host=127.0.0.1 --http-port={port} --http-password={password} --no-one-instance {subArg}{startArg}-- {QuoteCommandLineArgument(mediaPath)}";
     }
 
-    public static string BuildMpvTrackingArguments(string mediaPath, double startPositionSeconds, string pipeName)
+    public static string BuildMpvTrackingArguments(string mediaPath, double startPositionSeconds, string pipeName, string? subtitleFilePath = null)
     {
         var startArg = startPositionSeconds > 0 ? $"--start={Math.Floor(startPositionSeconds)} " : "";
-        return $"--input-ipc-server=\\\\.\\pipe\\{pipeName} {startArg}-- {QuoteCommandLineArgument(mediaPath)}";
+        var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
+        var subArg = quotedSub is null ? "" : $"--sub-file={quotedSub} ";
+        return $"--input-ipc-server=\\\\.\\pipe\\{pipeName} {subArg}{startArg}-- {QuoteCommandLineArgument(mediaPath)}";
     }
 
     public static int GetEphemeralPort()

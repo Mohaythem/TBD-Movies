@@ -105,9 +105,14 @@ public sealed class SubtitleDialog : ContentDialog
             Spacing = 6
         };
 
-        _filterAllBtn = CreateFilterButton(LocalizationService.Text("FilterAll"), "all", isSelected: true);
-        _filterArBtn = CreateFilterButton(LocalizationService.Text("FilterArabic"), "ar", isSelected: false);
-        _filterEnBtn = CreateFilterButton(LocalizationService.Text("FilterEnglish"), "en", isSelected: false);
+        var initialPreference = AppServices.IsAvailable
+            ? AppServices.Settings.CurrentPreferredSubtitleLanguage()
+            : "ar,en";
+        _currentFilter = initialPreference is "ar" or "en" ? initialPreference : "all";
+
+        _filterAllBtn = CreateFilterButton(LocalizationService.Text("FilterAll"), "all", isSelected: _currentFilter == "all");
+        _filterArBtn = CreateFilterButton(LocalizationService.Text("FilterArabic"), "ar", isSelected: _currentFilter == "ar");
+        _filterEnBtn = CreateFilterButton(LocalizationService.Text("FilterEnglish"), "en", isSelected: _currentFilter == "en");
 
         filterBar.Children.Add(_filterAllBtn);
         filterBar.Children.Add(_filterArBtn);

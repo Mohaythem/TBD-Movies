@@ -10,6 +10,7 @@ public static class SettingsKeys
 {
     public const string UiTheme = "ui_theme";
     public const string UiLanguage = "ui_language";
+    public const string PreferredSubtitleLanguage = "preferred_subtitle_language";
 
     public const string PlaybackPlayerType = "playback_player_type";
     public const string PlaybackPlayerCustomPath = "playback_player_custom_path";

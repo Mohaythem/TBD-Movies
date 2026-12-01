@@ -1021,6 +1021,31 @@ public sealed class SettingsService : ISettingsUiActions
         return language;
     }
 
+    public static string NormalizePreferredSubtitleLanguage(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "ar,en";
+        }
+
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "ar" or "arabic" => "ar",
+            "en" or "english" => "en",
+            _ => "ar,en"
+        };
+    }
+
+    public string CurrentPreferredSubtitleLanguage() =>
+        NormalizePreferredSubtitleLanguage(_settings?.Get(Configuration.SettingsKeys.PreferredSubtitleLanguage));
+
+    public string SetPreferredSubtitleLanguage(string? preference)
+    {
+        var normalized = NormalizePreferredSubtitleLanguage(preference);
+        _settings?.Set(Configuration.SettingsKeys.PreferredSubtitleLanguage, normalized, _clock());
+        return normalized;
+    }
+
     public UiTheme CurrentUiTheme() => (_settings?.Get(Configuration.SettingsKeys.UiTheme))?.Trim().ToLowerInvariant() switch
     {
         "dark" or "charcoal" => UiTheme.Dark,

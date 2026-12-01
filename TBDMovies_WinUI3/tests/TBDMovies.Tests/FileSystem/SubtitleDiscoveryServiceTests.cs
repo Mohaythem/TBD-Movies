@@ -190,4 +190,20 @@ public sealed class SubtitleDiscoveryServiceTests : IDisposable
         var result = _service.DetectSubtitles(mediaFile);
         Assert.Empty(result);
     }
+
+    [Fact]
+    public void SelectPreferredSubtitlePath_RespectsLanguagePreferenceAndNonForcedPriority()
+    {
+        var subs = new[]
+        {
+            new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.forced.ar.srt", "Movie.forced.ar.srt", ".srt", "AR", "Arabic", IsForced: true, IsSdh: false),
+            new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.en.srt", "Movie.en.srt", ".srt", "EN", "English", IsForced: false, IsSdh: false),
+            new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.ar.srt", "Movie.ar.srt", ".srt", "AR", "Arabic", IsForced: false, IsSdh: false)
+        };
+
+        Assert.Equal(@"D:\M\Movie.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "ar"));
+        Assert.Equal(@"D:\M\Movie.en.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "en"));
+        Assert.Equal(@"D:\M\Movie.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "ar,en"));
+        Assert.Null(SubtitleDiscoveryService.SelectPreferredSubtitlePath([], "ar"));
+    }
 }

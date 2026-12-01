@@ -25,7 +25,8 @@ public sealed record PlaybackMediaTarget(
     int? ShowYear = null,
     int? SeasonNumber = null,
     int? EpisodeNumber = null,
-    string? EpisodeTitle = null);
+    string? EpisodeTitle = null,
+    string? SubtitleFilePath = null);
 
 public sealed class PlaybackTrackingService
 {
@@ -45,6 +46,7 @@ public sealed class PlaybackTrackingService
     private readonly IPersonalLibraryRepository? _personalLibraryRepository;
     private readonly IWatchHistoryRepository? _watchHistoryRepository;
     private readonly IViewingActivityRepository? _viewingActivityRepository;
+    private readonly Func<string, string, int?, int?, string?>? _resolvePreferredSubtitlePath;
     private readonly Func<DateTimeOffset> _clock;
 
     private ActivePlaybackSession? _activeSession;
@@ -82,7 +84,8 @@ public sealed class PlaybackTrackingService
         Func<ITraktDataClient?>? getTraktData = null,
         Func<ITraktAuthService?>? getTraktAuth = null,
         Func<string?>? getTraktClientId = null,
-        IViewingActivityRepository? viewingActivityRepository = null)
+        IViewingActivityRepository? viewingActivityRepository = null,
+        Func<string, string, int?, int?, string?>? resolvePreferredSubtitlePath = null)
     {
         _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
         _settingsRepository = settingsRepository;
@@ -93,6 +96,7 @@ public sealed class PlaybackTrackingService
         _watchHistoryRepository = watchHistoryRepository;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _viewingActivityRepository = viewingActivityRepository;
+        _resolvePreferredSubtitlePath = resolvePreferredSubtitlePath;
     }
 
     public async Task<bool> StartPlaybackAsync(
@@ -109,6 +113,26 @@ public sealed class PlaybackTrackingService
             var playerType = ResolvePlayerType();
             var customPath = _settingsRepository?.Get(SettingsKeys.PlaybackPlayerCustomPath);
             var customArgs = _settingsRepository?.Get(SettingsKeys.PlaybackPlayerCustomArgs);
+            var preferredSubLang = Services.SettingsService.NormalizePreferredSubtitleLanguage(
+                _settingsRepository?.Get(SettingsKeys.PreferredSubtitleLanguage));
+            var subtitlePath = target.SubtitleFilePath;
+            if (string.IsNullOrWhiteSpace(subtitlePath) && _resolvePreferredSubtitlePath is not null)
+            {
+                try
+                {
+                    subtitlePath = await Task.Run(
+                        () => _resolvePreferredSubtitlePath(target.FilePath, preferredSubLang, target.SeasonNumber, target.EpisodeNumber),
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    subtitlePath = null;
+                }
+            }
 
             ActivePlaybackSession? existingSession;
             lock (_sessionLock)
@@ -202,7 +226,8 @@ public sealed class PlaybackTrackingService
                     {
                         await TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Start).ConfigureAwait(false);
                     }
-                }).ConfigureAwait(false);
+                },
+                subtitleFilePath: subtitlePath).ConfigureAwait(false);
 
             if (!launched)
             {

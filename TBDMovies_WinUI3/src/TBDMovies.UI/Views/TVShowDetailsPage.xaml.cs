@@ -50,6 +50,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private readonly PostHandoffRequestLifetime _availabilityRequests = new();
     private readonly PostHandoffRequestLifetime _actionRequests = new();
     private readonly PostHandoffRequestLifetime _subtitleRequests = new();
+    private readonly PostHandoffRequestLifetime _batchSubtitleRequests = new();
+    private bool _isBatchDownloadingSubtitles;
     private string? _activePosterReference;
     private string? _inFlightPosterReference;
     private static readonly Dictionary<int, int> _selectedSeasonByShowId = new();
@@ -147,6 +149,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _availabilityRequests.Cancel();
         _actionRequests.Cancel();
         _subtitleRequests.Cancel();
+        _batchSubtitleRequests.Cancel();
+        _isBatchDownloadingSubtitles = false;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _pathCopiedTimer?.Stop();
@@ -431,6 +435,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _availabilityRequests.Cancel();
         _actionRequests.Cancel();
         _subtitleRequests.Cancel();
+        _batchSubtitleRequests.Cancel();
+        _isBatchDownloadingSubtitles = false;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _seasons = [];
@@ -491,6 +497,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         OpenOnTmdbItem.Text = LocalizationService.Text("OpenOnTmdb");
         UpdateExternalLinksVisibility();
         SeasonsTitleText.Text = LocalizationService.Text("Seasons");
+        if (!_isBatchDownloadingSubtitles)
+        {
+            DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
+        }
 
         UpdateShowSummary();
         UpdateSeasonsUI(BuildSeasons(_show));
@@ -1147,6 +1157,198 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
+    private async void DownloadSeasonSubtitlesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBatchDownloadingSubtitles)
+        {
+            _batchSubtitleRequests.Cancel();
+            _isBatchDownloadingSubtitles = false;
+            DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
+            return;
+        }
+
+        if (!AppSettingsStore.IsSubDlConfigured())
+        {
+            await ShowMessageAsync(LocalizationService.Text("DownloadSubtitles"), LocalizationService.Text("SubDlKeyRequired"));
+            return;
+        }
+
+        var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
+        if (activeSeason is null)
+        {
+            return;
+        }
+
+        var localEpisodes = activeSeason.Episodes
+            .Where(ep => ep.HasLocalFile && !ep.IsFileMissing && !string.IsNullOrWhiteSpace(ep.FilePath))
+            .ToArray();
+        if (localEpisodes.Length == 0)
+        {
+            return;
+        }
+
+        var preferredLang = AppServices.IsAvailable
+            ? AppServices.Settings.CurrentPreferredSubtitleLanguage()
+            : "ar,en";
+
+        var request = _batchSubtitleRequests.Begin();
+        _isBatchDownloadingSubtitles = true;
+        var showId = _show.Id;
+        var showExternalId = _show.ExternalId;
+        var showTitle = _show.CanonicalTitle ?? _show.Title;
+
+        try
+        {
+            var missing = await Task.Run(() =>
+            {
+                var list = new List<EpisodeDisplayRecord>();
+                foreach (var ep in localEpisodes)
+                {
+                    request.Token.ThrowIfCancellationRequested();
+                    var detected = AppServices.Subtitles.DetectSubtitles(ep.FilePath!, ep.SeasonNumber, ep.EpisodeNumber);
+                    var hasPreferred = preferredLang switch
+                    {
+                        "ar" => detected.Any(s => string.Equals(s.LanguageCode, "AR", StringComparison.OrdinalIgnoreCase)),
+                        "en" => detected.Any(s => string.Equals(s.LanguageCode, "EN", StringComparison.OrdinalIgnoreCase)),
+                        _ => detected.Any(s =>
+                            string.Equals(s.LanguageCode, "AR", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(s.LanguageCode, "EN", StringComparison.OrdinalIgnoreCase))
+                    };
+                    if (!hasPreferred)
+                    {
+                        list.Add(ep);
+                    }
+                }
+                return list;
+            }, request.Token);
+
+            if (!request.IsCurrent || _show.Id != showId)
+            {
+                return;
+            }
+
+            if (missing.Count == 0)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("DownloadSeasonSubtitles"),
+                    LocalizationService.Text("SeasonSubtitlesNoMissing"));
+                return;
+            }
+
+            string? queryId = null;
+            var rawExternalId = showExternalId?.Trim();
+            var isLocalPlaceholder = string.IsNullOrWhiteSpace(rawExternalId) ||
+                                     rawExternalId.StartsWith("local:", StringComparison.OrdinalIgnoreCase);
+
+            if (!isLocalPlaceholder && rawExternalId is not null)
+            {
+                if (rawExternalId.StartsWith("tt", StringComparison.OrdinalIgnoreCase))
+                {
+                    queryId = rawExternalId;
+                }
+                else if (AppServices.TmdbClient.IsConfigured)
+                {
+                    try
+                    {
+                        queryId = await AppServices.TmdbClient.GetImdbIdAsync(
+                            "tv", rawExternalId, season: null, episode: null, request.Token);
+                    }
+                    catch (OperationCanceledException) when (request.Token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        queryId = rawExternalId;
+                    }
+                }
+                else
+                {
+                    queryId = rawExternalId;
+                }
+            }
+
+            queryId ??= showTitle;
+
+            var downloaded = 0;
+            for (var i = 0; i < missing.Count; i++)
+            {
+                if (!request.IsCurrent || request.Token.IsCancellationRequested || _show.Id != showId)
+                {
+                    break;
+                }
+
+                var ep = missing[i];
+                DownloadSeasonSubtitlesText.Text = string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    LocalizationService.Text("CancelSeasonSubtitles"),
+                    i + 1,
+                    missing.Count);
+
+                try
+                {
+                    var candidates = await AppServices.SubtitleClient.SearchAsync(
+                        queryId, "tv", ep.SeasonNumber, ep.EpisodeNumber, preferredLang, request.Token);
+                    var best = candidates?.FirstOrDefault();
+                    if (best is null || string.IsNullOrWhiteSpace(best.DownloadUrl))
+                    {
+                        continue;
+                    }
+
+                    var archiveBytes = await AppServices.SubtitleClient.DownloadArchiveAsync(best.DownloadUrl, request.Token);
+                    await AppServices.SubtitleDownloader.SaveSubtitleAsync(archiveBytes, ep.FilePath!, best.LanguageCode, request.Token);
+                    downloaded++;
+
+                    var updatedSubs = await Task.Run(
+                        () => AppServices.Subtitles.DetectSubtitles(ep.FilePath!, ep.SeasonNumber, ep.EpisodeNumber),
+                        request.Token);
+                    if (request.IsCurrent && _show.Id == showId)
+                    {
+                        ep.Subtitles = updatedSubs;
+                    }
+                }
+                catch (OperationCanceledException) when (request.Token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                    // Continue with remaining episodes if a single episode search/download fails.
+                }
+            }
+
+            if (request.IsCurrent && !request.Token.IsCancellationRequested && _show.Id == showId)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("DownloadSeasonSubtitles"),
+                    string.Format(
+                        System.Globalization.CultureInfo.CurrentCulture,
+                        LocalizationService.Text("SeasonSubtitlesSummary"),
+                        downloaded,
+                        missing.Count));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by user or navigation away.
+        }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            }
+        }
+        finally
+        {
+            if (request.IsCurrent)
+            {
+                _isBatchDownloadingSubtitles = false;
+                DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
+            }
+        }
+    }
+
     private void SelectSeason(int seasonNumber, bool animate = true)
     {
         var target = _seasons.FirstOrDefault(s => s.Number == seasonNumber) ?? _seasons.FirstOrDefault();
@@ -1182,6 +1384,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         EpisodesRepeater.ItemsSource = target.Episodes;
         CurrentSeasonMetaText.Text = target.Meta;
+        DownloadSeasonSubtitlesButton.Visibility = target.Episodes.Any(e => e.HasLocalFile && !e.IsFileMissing && !string.IsNullOrWhiteSpace(e.FilePath))
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         UpdatePosterVisualsCore(target.PosterReference);
         PreloadSeasonEpisodeStills(target);
 

@@ -166,6 +166,29 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
             .ToList();
     }
 
+    public static string? SelectPreferredSubtitlePath(
+        IReadOnlyList<DetectedSubtitle> subtitles,
+        string? preferredLanguage)
+    {
+        if (subtitles is null || subtitles.Count == 0)
+        {
+            return null;
+        }
+
+        var preferEnglishFirst = string.Equals(preferredLanguage?.Trim(), "en", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(preferredLanguage?.Trim(), "english", StringComparison.OrdinalIgnoreCase);
+
+        var best = subtitles
+            .OrderBy(s => preferEnglishFirst
+                ? (s.LanguageCode switch { "EN" => 0, "AR" => 1, _ => 2 })
+                : (s.LanguageCode switch { "AR" => 0, "EN" => 1, _ => 2 }))
+            .ThenBy(s => s.IsForced ? 1 : 0)
+            .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+
+        return best?.FilePath;
+    }
+
     private static bool IsMatch(
         string subFileName,
         string subBaseName,

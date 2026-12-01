@@ -198,6 +198,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         SaveSubDlApiKeyButtonText.Text = LocalizationService.Text("Save");
         RemoveSubDlApiKeyButtonText.Text = LocalizationService.Text("Remove");
         GetSubDlKeyButtonText.Text = LocalizationService.Text("GetSubDlApiKey");
+        PreferredSubtitleLanguageLabelText.Text = LocalizationService.Text("PreferredSubtitleLanguage");
+        PreferredSubtitleLanguageHelpText.Text = LocalizationService.Text("PreferredSubtitleLanguageHelp");
+        SubtitleLangArabicEnglishItem.Content = LocalizationService.Text("SubtitleLangArabicEnglish");
+        SubtitleLangArabicItem.Content = LocalizationService.Text("SubtitleLangArabicOnly");
+        SubtitleLangEnglishItem.Content = LocalizationService.Text("SubtitleLangEnglishOnly");
 
         SyncSelectors();
         RefreshFolders();
@@ -250,6 +255,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             CustomPlayerPanel.Visibility = playerType == TBDMovies.Domain.Playback.MediaPlayerType.Custom ? Visibility.Visible : Visibility.Collapsed;
             CustomPlayerPathBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomPath) ?? string.Empty;
             CustomPlayerArgsBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomArgs) ?? string.Empty;
+            var preferredSubLang = AppServices.Settings.CurrentPreferredSubtitleLanguage();
+            PreferredSubtitleLanguageSelector.SelectedIndex = preferredSubLang switch
+            {
+                "ar" => 1,
+                "en" => 2,
+                _ => 0
+            };
         }
         _isSyncing = false;
     }
@@ -341,6 +353,18 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         };
         AppServices.PlaybackTracking.SetPlayerType(type);
         CustomPlayerPanel.Visibility = type == TBDMovies.Domain.Playback.MediaPlayerType.Custom ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void PreferredSubtitleLanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
+        var preference = PreferredSubtitleLanguageSelector.SelectedIndex switch
+        {
+            1 => "ar",
+            2 => "en",
+            _ => "ar,en"
+        };
+        AppServices.Settings.SetPreferredSubtitleLanguage(preference);
     }
 
     private void CustomPlayerPathBox_TextChanged(object sender, TextChangedEventArgs e)

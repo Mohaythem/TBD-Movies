@@ -554,6 +554,32 @@
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
+
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="PreferredSubtitleLanguageLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="PreferredSubtitleLanguageHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox
+                                    x:Name="PreferredSubtitleLanguageSelector"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    SelectionChanged="PreferredSubtitleLanguageSelector_SelectionChanged"
+                                    Style="{StaticResource NarrowSelectStyle}">
+                                    <ComboBoxItem x:Name="SubtitleLangArabicEnglishItem" Tag="ar,en" />
+                                    <ComboBoxItem x:Name="SubtitleLangArabicItem" Tag="ar" />
+                                    <ComboBoxItem x:Name="SubtitleLangEnglishItem" Tag="en" />
+                                </ComboBox>
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>

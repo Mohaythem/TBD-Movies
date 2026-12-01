@@ -16,5 +16,6 @@ public interface IPlayerProcessLauncher
         string? customArgsTemplate,
         Func<double, double?, Task> onPlaybackEnded,
         CancellationToken cancellationToken = default,
-        Func<double, double?, bool, Task>? onProgressTick = null);
+        Func<double, double?, bool, Task>? onProgressTick = null,
+        string? subtitleFilePath = null);
 }

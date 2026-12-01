@@ -210,6 +210,7 @@ public sealed class PlaybackTrackingTests
         public double? SimulatedDiscoveredDuration { get; set; }
         public int SimulatedExitDelayMs { get; set; }
         public List<(double Position, double? Duration, bool IsPaused)> SimulatedTicks { get; } = [];
+        public string? LastSubtitleFilePath { get; private set; }
 
         public async Task<bool> LaunchAndTrackAsync(
             string filePath,
@@ -220,8 +221,10 @@ public sealed class PlaybackTrackingTests
             string? customArgumentsTemplate,
             Func<double, double?, Task> onPlaybackExit,
             CancellationToken cancellationToken = default,
-            Func<double, double?, bool, Task>? onProgressTick = null)
+            Func<double, double?, bool, Task>? onProgressTick = null,
+            string? subtitleFilePath = null)
         {
+            LastSubtitleFilePath = subtitleFilePath;
             if (!LaunchResult)
             {
                 return false;

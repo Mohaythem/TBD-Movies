@@ -175,4 +175,25 @@ public sealed class PlayerLaunchArgumentTests
         Assert.EndsWith(@"-- ""C:\media\dir\\""", args);
         Assert.Contains("--http-password=pw", args, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void BuildArguments_WithSubtitlePath_IncludesPlayerSpecificFlag_AndRejectsQuotes()
+    {
+        var sub = @"C:\Movies\Film.ar.srt";
+        var media = @"C:\Movies\Film.mkv";
+
+        var vlc = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Vlc, subtitleFilePath: sub);
+        var mpc = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Mpc, subtitleFilePath: sub);
+        var mpv = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Mpv, subtitleFilePath: sub);
+        var vlcTrack = PlayerProcessLauncher.BuildVlcTrackingArguments(media, 10, 8080, "pw", sub);
+        var mpvTrack = PlayerProcessLauncher.BuildMpvTrackingArguments(media, 10, "pipe", sub);
+        var rejected = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Mpv, subtitleFilePath: @"C:\Movies\bad""sub.srt");
+
+        Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", vlc, StringComparison.Ordinal);
+        Assert.Contains(@"/sub ""C:\Movies\Film.ar.srt""", mpc, StringComparison.Ordinal);
+        Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", mpv, StringComparison.Ordinal);
+        Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", vlcTrack, StringComparison.Ordinal);
+        Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", mpvTrack, StringComparison.Ordinal);
+        Assert.DoesNotContain("--sub-file", rejected, StringComparison.Ordinal);
+    }
 }
