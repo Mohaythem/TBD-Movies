@@ -134,6 +134,10 @@
             <SolidColorBrush x:Key="ControlFillColorTertiaryBrush" Color="#FF324355" />
             <SolidColorBrush x:Key="ControlStrokeColorDefaultBrush" Color="#558392A6" />
             <SolidColorBrush x:Key="ControlStrongStrokeColorDefaultBrush" Color="#D08BA8C7" />
+            <SolidColorBrush x:Key="ContentDialogBackground" Color="#FF18222D" />
+            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#FF1B2632" />
+            <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#558392A6" />
+            <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="#338392A6" />
 
             <!-- Windows 11 Fluent Blue Unified Accent Palette: Dark -->
             <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF0078D4" />
@@ -274,6 +278,10 @@
             <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#1F000000" />
+            <SolidColorBrush x:Key="ContentDialogBackground" Color="#FFF8F9FA" />
+            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#FFD0D7DE" />
+            <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="#FFD0D7DE" />
 
             <!-- Figma Approved Theme Tokens: Windows 11 Fluent Blue & Light Unified Palette -->
             <SolidColorBrush x:Key="FigmaSurfaceAppBrush" Color="#FFF8F9FA" />
@@ -356,6 +364,10 @@
             <SolidColorBrush x:Key="AccentControlBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ContentDialogBackground" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="{ThemeResource SystemColorWindowColor}" />
+            <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
 
             <!-- Figma Approved Theme Tokens: HighContrast -->
             <SolidColorBrush x:Key="FigmaSurfaceAppBrush" Color="{ThemeResource SystemColorWindowColor}" />
