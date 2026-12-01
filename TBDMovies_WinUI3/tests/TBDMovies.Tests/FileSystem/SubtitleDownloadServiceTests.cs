@@ -322,6 +322,25 @@ public sealed class SubtitleDownloadServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveSubtitleAsync_ConcurrentSaves_ProduceDistinctFilesWithoutOverwriting()
+    {
+        var mediaFile = Path.Combine(_testRoot, "Concurrent.mkv");
+        await File.WriteAllTextAsync(mediaFile, "dummy media");
+
+        var tasks = System.Linq.Enumerable.Range(1, 5)
+            .Select(i => _service.SaveSubtitleAsync(Encoding.UTF8.GetBytes($"sub-{i}"), mediaFile, "ar"))
+            .ToArray();
+
+        var paths = await Task.WhenAll(tasks);
+
+        Assert.Equal(5, System.Linq.Enumerable.Distinct(paths, StringComparer.OrdinalIgnoreCase).Count());
+        foreach (var path in paths)
+        {
+            Assert.True(File.Exists(path));
+        }
+    }
+
+    [Fact]
     public async Task SaveSubtitleAsync_RelativeMediaFilePath_ThrowsUnsafePathException()
     {
         var rawSubtitle = Encoding.UTF8.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nTest");

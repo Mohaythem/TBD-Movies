@@ -224,7 +224,10 @@ public interface ISettingsUiActions
     
     UiLanguage CurrentUiLanguage();
     UiLanguage SetUiLanguage(UiLanguage language);
-    
+
+    string CurrentPreferredSubtitleLanguage() => "ar,en";
+    string SetPreferredSubtitleLanguage(string? preference) => "ar,en";
+
     UiTheme CurrentUiTheme();
     UiTheme SetUiTheme(UiTheme theme);
 }

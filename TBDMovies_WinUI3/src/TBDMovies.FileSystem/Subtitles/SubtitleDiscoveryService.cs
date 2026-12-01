@@ -13,7 +13,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
 {
     private static readonly HashSet<string> SubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".srt", ".ass", ".vtt"
+        ".srt", ".ass", ".ssa", ".vtt", ".sub"
     };
 
     // Deliberate superset of MediaFormatPolicy.SupportedVideoExtensions: subtitle
@@ -162,6 +162,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
                 "EN" => 1,
                 _ => 2
             })
+            .ThenBy(s => ExtractDuplicateOrdinal(s.FileName))
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -183,10 +184,25 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
                 ? (s.LanguageCode switch { "EN" => 0, "AR" => 1, _ => 2 })
                 : (s.LanguageCode switch { "AR" => 0, "EN" => 1, _ => 2 }))
             .ThenBy(s => s.IsForced ? 1 : 0)
+            .ThenBy(s => ExtractDuplicateOrdinal(s.FileName))
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
 
         return best?.FilePath;
+    }
+
+    private static int ExtractDuplicateOrdinal(string fileName)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(fileName);
+        var parts = baseName.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        for (var i = parts.Length - 1; i >= 1; i--)
+        {
+            if (int.TryParse(parts[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var ordinal) && ordinal > 1)
+            {
+                return ordinal;
+            }
+        }
+        return 0;
     }
 
     private static bool IsMatch(

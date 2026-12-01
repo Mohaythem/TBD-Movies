@@ -1173,6 +1173,70 @@ public sealed class PlaybackTrackingTests
         Assert.True(started);
         Assert.Empty(fakeViewingRepo.RecordedPlays);
     }
+
+    [Fact]
+    public async Task PlaybackTrackingService_StartPlaybackAsync_ResolvesPreferredSubtitleAndSurvivesResolverErrors()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_sub_pref_{Guid.NewGuid():N}.db");
+        try
+        {
+            var connStr = $"Data Source={dbPath}";
+            new DatabaseMigrator(connStr).Migrate();
+            var settings = new SettingsRepository(connStr);
+            settings.Set(TBDMovies.Application.Configuration.SettingsKeys.PreferredSubtitleLanguage, "en", DateTimeOffset.UtcNow);
+
+            var launcher = new FakePlayerLauncher();
+            string? capturedPref = null;
+            int? capturedSeason = null;
+            int? capturedEpisode = null;
+
+            var service = new PlaybackTrackingService(
+                launcher,
+                settingsRepository: settings,
+                resolvePreferredSubtitlePath: (_, pref, season, ep) =>
+                {
+                    capturedPref = pref;
+                    capturedSeason = season;
+                    capturedEpisode = ep;
+                    return @"C:\shows\S01E02.en.srt";
+                });
+
+            var epTarget = new PlaybackMediaTarget(
+                MediaFileId: 51,
+                FilePath: @"C:\shows\S01E02.mkv",
+                TotalDurationSeconds: 1800,
+                IsMovie: false,
+                EpisodeId: 2,
+                SeasonNumber: 1,
+                EpisodeNumber: 2);
+
+            Assert.True(await service.StartPlaybackAsync(epTarget));
+            Assert.Equal("en", capturedPref);
+            Assert.Equal(1, capturedSeason);
+            Assert.Equal(2, capturedEpisode);
+            Assert.Equal(@"C:\shows\S01E02.en.srt", launcher.LastSubtitleFilePath);
+
+            // Explicit target.SubtitleFilePath takes precedence over resolver
+            var explicitTarget = epTarget with { SubtitleFilePath = @"C:\shows\custom.ar.srt" };
+            Assert.True(await service.StartPlaybackAsync(explicitTarget));
+            Assert.Equal(@"C:\shows\custom.ar.srt", launcher.LastSubtitleFilePath);
+
+            // Resolver exceptions must not break playback
+            var failingService = new PlaybackTrackingService(
+                launcher,
+                settingsRepository: settings,
+                resolvePreferredSubtitlePath: (_, _, _, _) => throw new IOException("disk offline"));
+            Assert.True(await failingService.StartPlaybackAsync(epTarget));
+            Assert.Null(launcher.LastSubtitleFilePath);
+        }
+        finally
+        {
+            if (File.Exists(dbPath))
+            {
+                try { File.Delete(dbPath); } catch { }
+            }
+        }
+    }
 }
 
 file sealed class FakeViewingActivityRepository : IViewingActivityRepository

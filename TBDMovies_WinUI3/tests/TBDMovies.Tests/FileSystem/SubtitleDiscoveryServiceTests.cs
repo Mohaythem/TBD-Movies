@@ -197,13 +197,43 @@ public sealed class SubtitleDiscoveryServiceTests : IDisposable
         var subs = new[]
         {
             new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.forced.ar.srt", "Movie.forced.ar.srt", ".srt", "AR", "Arabic", IsForced: true, IsSdh: false),
+            new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.10.ar.srt", "Movie.10.ar.srt", ".srt", "AR", "Arabic", IsForced: false, IsSdh: false),
+            new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.2.ar.srt", "Movie.2.ar.srt", ".srt", "AR", "Arabic", IsForced: false, IsSdh: false),
             new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.en.srt", "Movie.en.srt", ".srt", "EN", "English", IsForced: false, IsSdh: false),
             new TBDMovies.Domain.Media.DetectedSubtitle(@"D:\M\Movie.ar.srt", "Movie.ar.srt", ".srt", "AR", "Arabic", IsForced: false, IsSdh: false)
         };
 
         Assert.Equal(@"D:\M\Movie.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "ar"));
+        Assert.Equal(@"D:\M\Movie.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, " arabic "));
         Assert.Equal(@"D:\M\Movie.en.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "en"));
+        Assert.Equal(@"D:\M\Movie.en.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "english"));
         Assert.Equal(@"D:\M\Movie.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath(subs, "ar,en"));
+        Assert.Equal(@"D:\M\Movie.2.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath([subs[1], subs[2]], "ar"));
+
+        // Falls back cleanly when preferred language is absent
+        Assert.Equal(@"D:\M\Movie.ar.srt", SubtitleDiscoveryService.SelectPreferredSubtitlePath([subs[4]], "en"));
+        Assert.Null(SubtitleDiscoveryService.SelectPreferredSubtitlePath(null!, "ar"));
         Assert.Null(SubtitleDiscoveryService.SelectPreferredSubtitlePath([], "ar"));
+    }
+
+    [Fact]
+    public void DetectSubtitles_OrdersPrimaryBeforeDuplicateOrdinalAndSupportsSsaAndSub()
+    {
+        var movieDir = Path.Combine(_testRoot, "OrdinalAndExt");
+        Directory.CreateDirectory(movieDir);
+        var mediaFile = Path.Combine(movieDir, "Film.mkv");
+        File.WriteAllText(mediaFile, "video");
+
+        File.WriteAllText(Path.Combine(movieDir, "Film.10.ar.srt"), "10");
+        File.WriteAllText(Path.Combine(movieDir, "Film.2.ar.srt"), "2");
+        File.WriteAllText(Path.Combine(movieDir, "Film.ar.srt"), "1");
+        File.WriteAllText(Path.Combine(movieDir, "Film.en.ssa"), "ssa");
+        File.WriteAllText(Path.Combine(movieDir, "Film.en.sub"), "sub");
+
+        var detected = _service.DetectSubtitles(mediaFile);
+        Assert.Equal(5, detected.Count);
+        Assert.Equal("Film.ar.srt", detected[0].FileName);
+        Assert.Equal("Film.2.ar.srt", detected[1].FileName);
+        Assert.Equal("Film.10.ar.srt", detected[2].FileName);
     }
 }

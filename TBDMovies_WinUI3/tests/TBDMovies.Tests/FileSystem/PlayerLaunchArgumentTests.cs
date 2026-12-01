@@ -188,6 +188,11 @@ public sealed class PlayerLaunchArgumentTests
         var vlcTrack = PlayerProcessLauncher.BuildVlcTrackingArguments(media, 10, 8080, "pw", sub);
         var mpvTrack = PlayerProcessLauncher.BuildMpvTrackingArguments(media, 10, "pipe", sub);
         var rejected = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Mpv, subtitleFilePath: @"C:\Movies\bad""sub.srt");
+        var rejectedMpc = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Mpc, subtitleFilePath: @"C:\Movies\bad""sub.srt");
+        var rejectedVlcTrack = PlayerProcessLauncher.BuildVlcTrackingArguments(media, 10, 8080, "pw", @"C:\Movies\bad""sub.srt");
+        var rejectedMpvTrack = PlayerProcessLauncher.BuildMpvTrackingArguments(media, 10, "pipe", @"C:\Movies\bad""sub.srt");
+        var customWithSub = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Custom, "--play {path}", sub);
+        var defaultWithSub = PlayerProcessLauncher.BuildArguments(media, 0, TBDMovies.Domain.Playback.MediaPlayerType.Default, subtitleFilePath: sub);
 
         Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", vlc, StringComparison.Ordinal);
         Assert.Contains(@"/sub ""C:\Movies\Film.ar.srt""", mpc, StringComparison.Ordinal);
@@ -195,5 +200,10 @@ public sealed class PlayerLaunchArgumentTests
         Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", vlcTrack, StringComparison.Ordinal);
         Assert.Contains(@"--sub-file=""C:\Movies\Film.ar.srt""", mpvTrack, StringComparison.Ordinal);
         Assert.DoesNotContain("--sub-file", rejected, StringComparison.Ordinal);
+        Assert.DoesNotContain("/sub", rejectedMpc, StringComparison.Ordinal);
+        Assert.DoesNotContain("--sub-file", rejectedVlcTrack, StringComparison.Ordinal);
+        Assert.DoesNotContain("--sub-file", rejectedMpvTrack, StringComparison.Ordinal);
+        Assert.DoesNotContain("--sub-file", customWithSub, StringComparison.Ordinal);
+        Assert.DoesNotContain("--sub-file", defaultWithSub, StringComparison.Ordinal);
     }
 }
