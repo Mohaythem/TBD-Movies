@@ -138,6 +138,7 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         var movie = Assert.Single(dataClient.LastAddPayload.Movies!);
         Assert.Equal(12345, movie.Ids.Tmdb);
         Assert.Equal(watchedAt, movie.WatchedAt);
+        Assert.Equal((12345L, TraktMediaKind.Movie, false), dataClient.LastWatchlistCall);
     }
 
     [Fact]

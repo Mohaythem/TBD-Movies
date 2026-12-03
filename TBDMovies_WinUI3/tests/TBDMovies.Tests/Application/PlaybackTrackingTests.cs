@@ -1237,6 +1237,74 @@ public sealed class PlaybackTrackingTests
             }
         }
     }
+
+    [Fact]
+    public async Task MovieWatch_AutoRemovesFromWatchlist_OnManualAndPlaybackCompletion()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_watchlist_autoremove_{Guid.NewGuid():N}.db");
+        try
+        {
+            var connStr = $"Data Source={dbPath}";
+            new DatabaseMigrator(connStr).Migrate();
+            var now = DateTimeOffset.UtcNow;
+
+            using (var conn = TestDb.OpenForeignKeysOn(connStr))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    INSERT INTO movies (id, title, year, created_at, updated_at, date_added)
+                    VALUES (1, 'Movie One', 2024, datetime('now'), datetime('now'), datetime('now')),
+                           (2, 'Movie Two', 2024, datetime('now'), datetime('now'), datetime('now'));
+                    INSERT INTO media_files (id, movie_id, current_path, path_key, file_size, status, discovered_at, last_seen_at)
+                    VALUES (101, 1, 'C:\one.mkv', 'c:\one.mkv', 1024, 'PRESENT', datetime('now'), datetime('now')),
+                           (102, 2, 'C:\two.mkv', 'c:\two.mkv', 1024, 'PRESENT', datetime('now'), datetime('now'));
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+
+            var personal = new PersonalLibraryRepository(connStr);
+            personal.SetPreference(1, PersonalPreference.Liked, now);
+            personal.AddToWatchlist(1, now);
+            personal.AddToWatchlist(2, now);
+
+            // 1. Manual watch event removes movie 1 from watchlist, preserves Liked, and leaves movie 2 watchlisted
+            personal.AddWatchEvent(1, now, now);
+            var state1 = personal.GetState(1);
+            var state2Before = personal.GetState(2);
+            Assert.Null(state1.WatchlistAddedAt);
+            Assert.Equal(PersonalPreference.Liked, state1.Preference);
+            Assert.NotNull(state2Before.WatchlistAddedAt);
+
+            // 2. Playback completion (>= 80%) removes movie 2 from watchlist as well
+            var launcher = new FakePlayerLauncher
+            {
+                SimulatedDiscoveredDuration = 1000,
+                SimulatedExitPosition = 900
+            };
+            var service = new PlaybackTrackingService(
+                launcher,
+                personalLibraryRepository: personal);
+
+            await service.StartPlaybackAsync(new PlaybackMediaTarget(
+                MediaFileId: 102,
+                FilePath: @"C:\two.mkv",
+                TotalDurationSeconds: 1000,
+                IsMovie: true,
+                MovieId: 2,
+                MovieTitle: "Movie Two"));
+
+            var state2After = personal.GetState(2);
+            Assert.Null(state2After.WatchlistAddedAt);
+            Assert.Equal(1, state2After.WatchCount);
+        }
+        finally
+        {
+            if (File.Exists(dbPath))
+            {
+                try { File.Delete(dbPath); } catch { }
+            }
+        }
+    }
 }
 
 file sealed class FakeViewingActivityRepository : IViewingActivityRepository

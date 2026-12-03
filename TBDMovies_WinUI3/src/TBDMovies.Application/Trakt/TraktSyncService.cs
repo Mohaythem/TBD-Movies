@@ -1209,7 +1209,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (!HasLinkedTraktAccount(auth)) return false;
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
-            _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            var now = _timeProvider.GetUtcNow();
+            _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, now);
+            if (isWatched)
+            {
+                _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", now);
+            }
             return false;
         }
 
@@ -1227,6 +1232,18 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             if (isWatched)
             {
                 await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
+                try
+                {
+                    await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, ct), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Best-effort watchlist removal after watch failed: {ex.Message}");
+                }
             }
             else
             {

@@ -144,8 +144,25 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             active.Parameters.AddWithValue("$movie", movieId);
             active.ExecuteNonQuery();
         }
+        int watchlistRemoved;
+        using (var clearWatchlist = Command(connection, transaction, """
+            DELETE FROM movie_personal_state
+             WHERE movie_id = $movie AND preference = 'NO_OPINION' AND watchlist_added_at IS NOT NULL;
+            UPDATE movie_personal_state
+               SET watchlist_added_at = NULL, updated_at = $created
+             WHERE movie_id = $movie AND watchlist_added_at IS NOT NULL;
+            """))
+        {
+            clearWatchlist.Parameters.AddWithValue("$movie", movieId);
+            clearWatchlist.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+            watchlistRemoved = clearWatchlist.ExecuteNonQuery();
+        }
         var events = ReadEvents(connection, movieId, transaction);
         transaction.Commit();
+        if (watchlistRemoved > 0)
+        {
+            _tracker?.IncrementPersonal();
+        }
         _tracker?.IncrementPlayback();
         return events.Single(item => item.Id == id);
     }
