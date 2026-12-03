@@ -24,7 +24,63 @@ public record TvShowListItem(
     int WatchedEpisodeCount = 0,
     string? ExternalId = null,
     double? Rating = null,
-    IReadOnlyList<string>? Genres = null);
+    IReadOnlyList<string>? Genres = null)
+{
+    public virtual bool Equals(TvShowListItem? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return Id == other.Id
+            && string.Equals(Title, other.Title, StringComparison.Ordinal)
+            && Year == other.Year
+            && string.Equals(PosterReference, other.PosterReference, StringComparison.Ordinal)
+            && SeasonCount == other.SeasonCount
+            && EpisodeCount == other.EpisodeCount
+            && EpisodesWithLocalFile == other.EpisodesWithLocalFile
+            && MissingEpisodeCount == other.MissingEpisodeCount
+            && DateAdded == other.DateAdded
+            && LastOpenedAt == other.LastOpenedAt
+            && MetadataStatus == other.MetadataStatus
+            && string.Equals(BackdropReference, other.BackdropReference, StringComparison.Ordinal)
+            && string.Equals(CustomDisplayTitle, other.CustomDisplayTitle, StringComparison.Ordinal)
+            && string.Equals(CanonicalTitle, other.CanonicalTitle, StringComparison.Ordinal)
+            && WatchedEpisodeCount == other.WatchedEpisodeCount
+            && string.Equals(ExternalId, other.ExternalId, StringComparison.Ordinal)
+            && Nullable.Equals(Rating, other.Rating)
+            && GenresSequenceEqual(Genres, other.Genres);
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id);
+        hash.Add(Title);
+        hash.Add(Year);
+        hash.Add(PosterReference);
+        hash.Add(SeasonCount);
+        hash.Add(EpisodeCount);
+        hash.Add(EpisodesWithLocalFile);
+        hash.Add(MissingEpisodeCount);
+        hash.Add(DateAdded);
+        hash.Add(LastOpenedAt);
+        hash.Add(MetadataStatus);
+        hash.Add(BackdropReference);
+        hash.Add(CustomDisplayTitle);
+        hash.Add(CanonicalTitle);
+        hash.Add(WatchedEpisodeCount);
+        hash.Add(ExternalId);
+        hash.Add(Rating);
+        if (Genres is not null)
+        {
+            foreach (var genre in Genres) hash.Add(genre);
+        }
+        return hash.ToHashCode();
+    }
+
+    private static bool GenresSequenceEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
+        ReferenceEquals(left, right) ||
+        (left is not null && right is not null && System.Linq.Enumerable.SequenceEqual(left, right, StringComparer.Ordinal));
+}
 
 /// <summary>The whole hierarchy of one show, read in one call.</summary>
 public record TvShowDetails(

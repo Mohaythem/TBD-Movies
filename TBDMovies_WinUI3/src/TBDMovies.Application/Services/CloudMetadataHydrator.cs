@@ -80,56 +80,67 @@ public sealed class CloudMetadataHydrator : IDisposable
         var hydratedAny = false;
         try
         {
-            var workers = new Task[_maxConcurrency];
-            for (var i = 0; i < workers.Length; i++)
+            while (true)
             {
-                workers[i] = Task.Run(async () =>
+                lock (_gate)
                 {
-                    while (!cancellationToken.IsCancellationRequested)
+                    if (_disposed || _queue.Count == 0 || cancellationToken.IsCancellationRequested)
                     {
-                        (bool IsShow, int Id) item;
-                        lock (_gate)
-                        {
-                            if (_disposed || _queue.Count == 0)
-                            {
-                                return;
-                            }
+                        break;
+                    }
+                }
 
-                            item = _queue.Dequeue();
-                            _queued.Remove(item);
-                            _active.Add(item);
-                        }
-
-                        try
+                var workers = new Task[_maxConcurrency];
+                for (var i = 0; i < workers.Length; i++)
+                {
+                    workers[i] = Task.Run(async () =>
+                    {
+                        while (!cancellationToken.IsCancellationRequested)
                         {
-                            var hydrated = item.IsShow
-                                ? await _hydrateShowAsync(item.Id, cancellationToken).ConfigureAwait(false)
-                                : await _hydrateMovieAsync(item.Id, cancellationToken).ConfigureAwait(false);
-                            if (hydrated)
-                            {
-                                hydratedAny = true;
-                            }
-                        }
-                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                        {
-                            throw;
-                        }
-                        catch
-                        {
-                            // Best-effort background hydration; continue with remaining items.
-                        }
-                        finally
-                        {
+                            (bool IsShow, int Id) item;
                             lock (_gate)
                             {
-                                _active.Remove(item);
+                                if (_disposed || _queue.Count == 0)
+                                {
+                                    return;
+                                }
+
+                                item = _queue.Dequeue();
+                                _queued.Remove(item);
+                                _active.Add(item);
+                            }
+
+                            try
+                            {
+                                var hydrated = item.IsShow
+                                    ? await _hydrateShowAsync(item.Id, cancellationToken).ConfigureAwait(false)
+                                    : await _hydrateMovieAsync(item.Id, cancellationToken).ConfigureAwait(false);
+                                if (hydrated)
+                                {
+                                    hydratedAny = true;
+                                }
+                            }
+                            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                            {
+                                throw;
+                            }
+                            catch
+                            {
+                                // Best-effort background hydration; continue with remaining items.
+                            }
+                            finally
+                            {
+                                lock (_gate)
+                                {
+                                    _active.Remove(item);
+                                }
                             }
                         }
-                    }
-                }, cancellationToken);
-            }
+                    }, cancellationToken);
+                }
 
-            await Task.WhenAll(workers).ConfigureAwait(false);
+                await Task.WhenAll(workers).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -137,12 +148,14 @@ public sealed class CloudMetadataHydrator : IDisposable
         }
         finally
         {
+            bool shouldNotify;
             lock (_gate)
             {
                 _isDraining = false;
+                shouldNotify = hydratedAny && !cancellationToken.IsCancellationRequested && !_disposed;
             }
 
-            if (hydratedAny && !cancellationToken.IsCancellationRequested && !_disposed)
+            if (shouldNotify)
             {
                 try
                 {

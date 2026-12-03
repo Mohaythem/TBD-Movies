@@ -11,7 +11,61 @@ using TBDMovies.Domain.Library.Personal;
 
 namespace TBDMovies.Application.Dto;
 
-public record MovieListItem(int Id, string Title, int? Year, string? PosterReference, bool IsMissing, bool HasPendingMetadata, int FileCount = 1, bool ReviewMatch = false, DateTimeOffset DateAdded = default, DateTimeOffset? LastOpenedAt = null, string? BackdropReference = null, string? CustomDisplayTitle = null, string? CanonicalTitle = null, bool Watched = false, string? ExternalId = null, double? Rating = null, IReadOnlyList<string>? Genres = null);
+public record MovieListItem(int Id, string Title, int? Year, string? PosterReference, bool IsMissing, bool HasPendingMetadata, int FileCount = 1, bool ReviewMatch = false, DateTimeOffset DateAdded = default, DateTimeOffset? LastOpenedAt = null, string? BackdropReference = null, string? CustomDisplayTitle = null, string? CanonicalTitle = null, bool Watched = false, string? ExternalId = null, double? Rating = null, IReadOnlyList<string>? Genres = null)
+{
+    public virtual bool Equals(MovieListItem? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return Id == other.Id
+            && string.Equals(Title, other.Title, StringComparison.Ordinal)
+            && Year == other.Year
+            && string.Equals(PosterReference, other.PosterReference, StringComparison.Ordinal)
+            && IsMissing == other.IsMissing
+            && HasPendingMetadata == other.HasPendingMetadata
+            && FileCount == other.FileCount
+            && ReviewMatch == other.ReviewMatch
+            && DateAdded == other.DateAdded
+            && LastOpenedAt == other.LastOpenedAt
+            && string.Equals(BackdropReference, other.BackdropReference, StringComparison.Ordinal)
+            && string.Equals(CustomDisplayTitle, other.CustomDisplayTitle, StringComparison.Ordinal)
+            && string.Equals(CanonicalTitle, other.CanonicalTitle, StringComparison.Ordinal)
+            && Watched == other.Watched
+            && string.Equals(ExternalId, other.ExternalId, StringComparison.Ordinal)
+            && Nullable.Equals(Rating, other.Rating)
+            && GenresSequenceEqual(Genres, other.Genres);
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id);
+        hash.Add(Title);
+        hash.Add(Year);
+        hash.Add(PosterReference);
+        hash.Add(IsMissing);
+        hash.Add(HasPendingMetadata);
+        hash.Add(FileCount);
+        hash.Add(ReviewMatch);
+        hash.Add(DateAdded);
+        hash.Add(LastOpenedAt);
+        hash.Add(BackdropReference);
+        hash.Add(CustomDisplayTitle);
+        hash.Add(CanonicalTitle);
+        hash.Add(Watched);
+        hash.Add(ExternalId);
+        hash.Add(Rating);
+        if (Genres is not null)
+        {
+            foreach (var genre in Genres) hash.Add(genre);
+        }
+        return hash.ToHashCode();
+    }
+
+    private static bool GenresSequenceEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
+        ReferenceEquals(left, right) ||
+        (left is not null && right is not null && left.SequenceEqual(right, StringComparer.Ordinal));
+}
 
 /// <summary>
 /// A user-created custom list for the UI. Identity is the stable <paramref name="Id" />; the UI shows the

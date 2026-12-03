@@ -371,7 +371,10 @@ public sealed class RepositoryParityTests : IDisposable
         using (var unit = factory.Begin())
         {
             unit.TvShows.Create(new TvShowCatalogData(null, null, "Empty Show"), Now);
-            var show = unit.TvShows.Create(new TvShowCatalogData("tmdb", "55", "Canonical Show", year: 2005), Now.AddDays(1));
+            var show = unit.TvShows.Create(new TvShowCatalogData(
+                "tmdb", "55", "Canonical Show", year: 2005,
+                genres: System.Collections.Immutable.ImmutableArray.Create("Drama", "Mystery"),
+                rating: 8.4), Now.AddDays(1));
             showId = show.Id;
             unit.TvShows.SetCustomDisplayTitle(showId, "My Show");
             unit.TvShows.RecordOpened(showId, Now.AddDays(2));

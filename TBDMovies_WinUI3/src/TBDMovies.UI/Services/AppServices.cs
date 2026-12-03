@@ -349,6 +349,7 @@ internal static class AppServices
 
             var created = uow.Movies.Create(data, DateTimeOffset.UtcNow);
             uow.Movies.SetCloudOnly(created.Id, true);
+            if (_closed) return null;
             uow.Commit();
             if (status == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
             {
@@ -426,6 +427,7 @@ internal static class AppServices
             var created = uow.TvShows.Create(data, DateTimeOffset.UtcNow);
             uow.TvShows.SetCloudOnly(created.Id, true);
             uow.TvShows.RegisterAlias(created.Id, data.SortTitle, DateTimeOffset.UtcNow);
+            if (_closed) return null;
             uow.Commit();
             if (status == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
             {
@@ -450,18 +452,20 @@ internal static class AppServices
 
     private static void TriggerCloudHydration()
     {
-        if (_closed || _cloudHydrator is null || _tmdbClient is not { IsConfigured: true })
+        CloudMetadataHydrator? hydrator;
+        CancellationToken token;
+        lock (Gate)
         {
-            return;
+            if (_closed || _cloudHydrator is null || _tmdbClient is not { IsConfigured: true } || _cloudHydrationCts is null || _cloudHydrationCts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            hydrator = _cloudHydrator;
+            token = _cloudHydrationCts.Token;
         }
 
-        var token = _cloudHydrationCts?.Token ?? CancellationToken.None;
-        if (token.IsCancellationRequested)
-        {
-            return;
-        }
-
-        _ = Task.Run(() => _cloudHydrator.DrainAsync(token), token);
+        _ = Task.Run(() => hydrator.DrainAsync(token), token);
     }
 
     public static ITraktLocalSnapshotBuilder? TraktLocalSnapshot => _traktLocalSnapshot;
@@ -970,6 +974,11 @@ internal static class AppServices
     /// <summary>Drops every published service. The caller holds <see cref="Gate" />.</summary>
     private static void Clear()
     {
+        try { _cloudHydrationCts?.Cancel(); } catch { }
+        _cloudHydrator?.Dispose();
+        _cloudHydrator = null;
+        _cloudHydrationCts?.Dispose();
+        _cloudHydrationCts = null;
         _traktSyncService?.Dispose();
         _traktSyncService = null;
         _trakt = null;

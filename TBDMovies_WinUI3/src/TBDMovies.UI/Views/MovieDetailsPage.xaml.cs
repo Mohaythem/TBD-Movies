@@ -226,7 +226,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 AppServices.Library.GetMovieDetails(movieId),
                 AppServices.Personal.GetPersonalSnapshot(movieId),
                 AppServices.Personal.ListWatchEvents(movieId)) with
-            { DateAdded = item.DateAdded, HasPendingMetadata = item.HasPendingMetadata };
+            { DateAdded = item.DateAdded, HasPendingMetadata = item.HasPendingMetadata, ExternalId = item.ExternalId };
             SetMovie(details);
             IsLoadedSuccessfully = true;
             if (details.HasPendingMetadata && !details.HasLocalFile && !string.IsNullOrWhiteSpace(details.ExternalId))
@@ -264,7 +264,23 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             {
                 if (existingMovieId > 0)
                 {
-                    var refreshed = await AppServices.Matching.RefreshMovieMetadataAsync(existingMovieId, request.Token).ConfigureAwait(false);
+                    TBDMovies.Domain.Library.Movies.Movie? refreshed = null;
+                    try
+                    {
+                        refreshed = await AppServices.Matching.RefreshMovieMetadataAsync(existingMovieId, request.Token).ConfigureAwait(false);
+                    }
+                    catch (TBDMovies.Application.Services.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.Services.MetadataFailureKind.StaleRequest)
+                    {
+                        // Background hydrator already committed updated metadata; reload from DB.
+                        DispatcherQueue?.TryEnqueue(() =>
+                        {
+                            if (request.IsCurrent && _movie.Id == existingMovieId)
+                            {
+                                LoadMovie(existingMovieId);
+                            }
+                        });
+                        return;
+                    }
                     if (refreshed is null || request.Token.IsCancellationRequested)
                     {
                         return;
@@ -355,31 +371,21 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                     updated.UpdatePosterReference(metadata.PosterReference);
                 }
 
-                var materializedId = existingMovieId > 0 ? existingMovieId : AppServices.EnsureCloudMovie(updated);
+                var materializedId = AppServices.EnsureCloudMovie(updated);
                 DispatcherQueue?.TryEnqueue(() =>
                 {
-                    if (!request.IsCurrent)
+                    if (!request.IsCurrent || _movie.Id > 0)
                     {
                         return;
                     }
 
-                    if (existingMovieId > 0)
+                    if (materializedId is > 0)
                     {
-                        if (_movie.Id == existingMovieId)
-                        {
-                            SetMovie(updated with { Id = existingMovieId, HasPendingMetadata = false });
-                        }
+                        LoadMovie(materializedId.Value);
                     }
-                    else if (_movie.Id <= 0)
+                    else
                     {
-                        if (materializedId is > 0)
-                        {
-                            LoadMovie(materializedId.Value);
-                        }
-                        else
-                        {
-                            SetMovie(updated);
-                        }
+                        SetMovie(updated);
                     }
                 });
             }

@@ -87,4 +87,70 @@ public sealed class CloudMetadataHydratorTests
         await hydrator.DrainAsync(cts.Token);
         Assert.Equal(1, count);
     }
+
+    [Fact]
+    public async Task DrainAsync_ReEnqueuedItemDuringDrain_AndConcurrentDrainCall_DrainsAllSafely()
+    {
+        var hydrated = new ConcurrentBag<int>();
+        var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CloudMetadataHydrator? hydrator = null;
+        var activeCount = 0;
+        var maxObserved = 0;
+
+        hydrator = new CloudMetadataHydrator(
+            hydrateMovieAsync: async (id, _) =>
+            {
+                var cur = Interlocked.Increment(ref activeCount);
+                maxObserved = Math.Max(maxObserved, cur);
+                try
+                {
+                    if (id == 1)
+                    {
+                        firstEntered.TrySetResult();
+                        await releaseFirst.Task;
+                        hydrator!.Enqueue(isShow: false, 2);
+                    }
+                    hydrated.Add(id);
+                    return true;
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeCount);
+                }
+            },
+            hydrateShowAsync: (_, _) => Task.FromResult(true),
+            maxConcurrency: 2);
+
+        hydrator.Enqueue(isShow: false, 1);
+        var drain1 = hydrator.DrainAsync();
+        await firstEntered.Task;
+
+        // Concurrent DrainAsync while already draining must be a safe no-op
+        await hydrator.DrainAsync();
+        releaseFirst.SetResult();
+        await drain1;
+
+        Assert.Contains(1, hydrated);
+        Assert.Contains(2, hydrated);
+        Assert.InRange(maxObserved, 1, 2);
+    }
+
+    [Fact]
+    public async Task Dispose_ClearsQueue_IgnoresNewEnqueues_AndSuppressesBatchCallback()
+    {
+        var callbacks = 0;
+        var hydrator = new CloudMetadataHydrator(
+            hydrateMovieAsync: (_, _) => Task.FromResult(true),
+            hydrateShowAsync: (_, _) => Task.FromResult(true),
+            onBatchCompleted: () => Interlocked.Increment(ref callbacks));
+
+        hydrator.Enqueue(isShow: false, 10);
+        hydrator.Dispose();
+        hydrator.Enqueue(isShow: false, 11);
+
+        Assert.Equal(0, hydrator.PendingCount);
+        await hydrator.DrainAsync();
+        Assert.Equal(0, callbacks);
+    }
 }
