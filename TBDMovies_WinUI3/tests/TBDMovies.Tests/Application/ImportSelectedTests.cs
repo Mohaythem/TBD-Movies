@@ -5,8 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TBDMovies.Application.Contracts;
 using TBDMovies.Application.Dto;
 using TBDMovies.Application.External;
+using TBDMovies.Application.Repositories;
 using TBDMovies.Application.Services;
 using TBDMovies.Domain.Media.Discovery;
 using TBDMovies.Domain.Media.Parser;
@@ -1593,5 +1595,67 @@ public sealed class ImportSelectedTests : IDisposable
             string reference,
             CancellationToken cancellationToken = default) =>
             new TaskCompletionSource<string?>().Task;
+    }
+
+    private sealed class RecordingFileValidator(Action<string> onValidate) : IImportFileValidator
+    {
+        public void Validate(DiscoveredMedia item, CancellationToken cancellationToken = default)
+            => onValidate(item.Path);
+    }
+
+    private sealed class TrackingUnitOfWorkFactory(ICatalogUnitOfWorkFactory inner) : ICatalogUnitOfWorkFactory
+    {
+        public int OpenTransactions;
+
+        public ICatalogUnitOfWork Begin()
+        {
+            Interlocked.Increment(ref OpenTransactions);
+            return new TrackingUnitOfWork(inner.Begin(), () => Interlocked.Decrement(ref OpenTransactions));
+        }
+
+        private sealed class TrackingUnitOfWork(ICatalogUnitOfWork innerUow, Action onDispose) : ICatalogUnitOfWork
+        {
+            public IMovieRepository Movies => innerUow.Movies;
+            public IMediaFileRepository MediaFiles => innerUow.MediaFiles;
+            public ITvShowRepository TvShows => innerUow.TvShows;
+            public ITvSeasonRepository TvSeasons => innerUow.TvSeasons;
+            public ITvEpisodeRepository TvEpisodes => innerUow.TvEpisodes;
+            public void Commit() => innerUow.Commit();
+            public void Savepoint(string name) => innerUow.Savepoint(name);
+            public void ReleaseSavepoint(string name) => innerUow.ReleaseSavepoint(name);
+            public void RollbackToSavepoint(string name) => innerUow.RollbackToSavepoint(name);
+            public void Dispose()
+            {
+                try { innerUow.Dispose(); }
+                finally { onDispose(); }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ImportSelected_FileValidatorRunsOutsideOpenWriteTransactions()
+    {
+        var trackingFactory = new TrackingUnitOfWorkFactory(_factory);
+        var openDuringValidate = -1;
+        var validator = new RecordingFileValidator(_ =>
+        {
+            openDuringValidate = Volatile.Read(ref trackingFactory.OpenTransactions);
+        });
+
+        var provider = new CountingProvider();
+        var service = new ImportService(
+            trackingFactory,
+            provider,
+            matching: new MetadataMatchingService(trackingFactory, provider),
+            fileValidator: validator);
+
+        var result = await service.ImportSelectedAsync([
+            new ImportSelection(MovieFile("MovieA.mkv", "Movie A", 2020), LocalOnly: true),
+            new ImportSelection(MovieFile("MovieB.mkv", "Movie B", 2021), LocalOnly: true)
+        ]);
+
+        Assert.Equal(2, result.RegisteredCount);
+        Assert.Equal(0, openDuringValidate);
+        Assert.Equal(0, trackingFactory.OpenTransactions);
     }
 }

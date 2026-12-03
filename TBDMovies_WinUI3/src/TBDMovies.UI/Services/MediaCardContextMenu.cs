@@ -404,13 +404,19 @@ public static class MediaCardContextMenu
         }
         catch (Exception error)
         {
-            if (owner.DispatcherQueue.HasThreadAccess)
+            var dq = owner.DispatcherQueue;
+            if (dq is null)
+            {
+                return;
+            }
+
+            if (dq.HasThreadAccess)
             {
                 _ = ShowErrorAsync(owner, error);
             }
             else
             {
-                owner.DispatcherQueue.TryEnqueue(() => _ = ShowErrorAsync(owner, error));
+                dq.TryEnqueue(() => _ = ShowErrorAsync(owner, error));
             }
         }
     }

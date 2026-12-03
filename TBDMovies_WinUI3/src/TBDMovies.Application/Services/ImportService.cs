@@ -199,10 +199,56 @@ public class ImportService : IImportUiActions
         {
             if (batchUow != null)
             {
-                batchUow.Commit();
-                batchUow.Dispose();
-                batchUow = null;
-                pendingInBatch = 0;
+                try
+                {
+                    batchUow.Commit();
+                }
+                finally
+                {
+                    batchUow.Dispose();
+                    batchUow = null;
+                    pendingInBatch = 0;
+                }
+            }
+        }
+
+        // Run file-header / stream validation before opening any SQLite write transaction so slow
+        // disk or SMB I/O never holds DatabaseWriteGate.
+        Dictionary<string, Exception>? validationFailures = null;
+        if (_fileValidator != null)
+        {
+            foreach (var selection in selections)
+            {
+                if (selection is null || selection.IsExcluded) continue;
+                if (cancellationToken.IsCancellationRequested) break;
+                var candidate = selection.Item;
+                if (conflictingTvNames.Contains(candidate.Path) ||
+                    candidate.FileSize is not long ||
+                    candidate.ParsedMedia is null ||
+                    (candidate.Classification != DiscoveryClassification.MovieCandidate &&
+                     candidate.Classification != DiscoveryClassification.TvEpisodeCandidate))
+                {
+                    continue;
+                }
+
+                if (IsMediaFileRegistered(candidate.Path, uow: null))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _fileValidator.Validate(candidate, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    validationFailures ??= new Dictionary<string, Exception>(StringComparer.OrdinalIgnoreCase);
+                    validationFailures[candidate.Path] = ex;
+                }
             }
         }
 
@@ -260,7 +306,10 @@ public class ImportService : IImportUiActions
 
                     if (item.Classification == DiscoveryClassification.MovieCandidate)
                     {
-                        _fileValidator?.Validate(item, cancellationToken);
+                        if (validationFailures != null && validationFailures.TryGetValue(item.Path, out var validationEx))
+                        {
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(validationEx).Throw();
+                        }
                         cancellationToken.ThrowIfCancellationRequested();
                         batchUow ??= _uowFactory.Begin();
                         var spName = $"sp_{results.Count}";
@@ -336,7 +385,10 @@ public class ImportService : IImportUiActions
                     }
                     else if (item.Classification == DiscoveryClassification.TvEpisodeCandidate)
                     {
-                        _fileValidator?.Validate(item, cancellationToken);
+                        if (validationFailures != null && validationFailures.TryGetValue(item.Path, out var validationEx))
+                        {
+                            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(validationEx).Throw();
+                        }
                         cancellationToken.ThrowIfCancellationRequested();
                         batchUow ??= _uowFactory.Begin();
                         var spName = $"sp_{results.Count}";

@@ -1149,11 +1149,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
+                var watchlisted = _inWatchlist;
                 _ = Task.Run(async () =>
                 {
                     try
                     {
-                        await trakt.PushMovieWatchlistAsync(tmdbId.Value, _inWatchlist).ConfigureAwait(false);
+                        await trakt.PushMovieWatchlistAsync(tmdbId.Value, watchlisted).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {

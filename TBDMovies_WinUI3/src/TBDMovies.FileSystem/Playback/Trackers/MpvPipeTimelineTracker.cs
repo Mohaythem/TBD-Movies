@@ -51,27 +51,28 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
 
         try
         {
-            if (!await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false))
+            using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            pollCts.CancelAfter(TimeSpan.FromSeconds(2));
+            var pollToken = pollCts.Token;
+
+            if (!await EnsureConnectedAsync(pollToken).ConfigureAwait(false))
             {
                 return null;
             }
 
             // Query time-pos
-            await _writer!.WriteLineAsync("{\"command\":[\"get_property\",\"time-pos\"]}".AsMemory(), cancellationToken).ConfigureAwait(false);
-            var timeLine = await _reader!.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            var timeLine = await QueryPropertyLineAsync("time-pos", pollToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(timeLine)) return null;
 
             var timePos = ExtractDoubleProperty(timeLine);
             if (!timePos.HasValue) return null;
 
             // Query pause
-            await _writer.WriteLineAsync("{\"command\":[\"get_property\",\"pause\"]}".AsMemory(), cancellationToken).ConfigureAwait(false);
-            var pauseLine = await _reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            var pauseLine = await QueryPropertyLineAsync("pause", pollToken).ConfigureAwait(false);
             var isPaused = ExtractBoolProperty(pauseLine) ?? false;
 
             // Query duration
-            await _writer.WriteLineAsync("{\"command\":[\"get_property\",\"duration\"]}".AsMemory(), cancellationToken).ConfigureAwait(false);
-            var durLine = await _reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            var durLine = await QueryPropertyLineAsync("duration", pollToken).ConfigureAwait(false);
             var duration = ExtractDoubleProperty(durLine);
 
             return new PlayerTimelineSnapshot(
@@ -82,6 +83,35 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
         catch
         {
             return null;
+        }
+    }
+
+    private async Task<string?> QueryPropertyLineAsync(string propertyName, CancellationToken cancellationToken)
+    {
+        await _writer!.WriteLineAsync($"{{\"command\":[\"get_property\",\"{propertyName}\"]}}".AsMemory(), cancellationToken).ConfigureAwait(false);
+
+        for (var i = 0; i < 32; i++)
+        {
+            var line = await _reader!.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(line)) return null;
+
+            if (IsEventLine(line)) continue;
+            return line;
+        }
+
+        return null;
+    }
+
+    private static bool IsEventLine(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("event", out _);
+        }
+        catch
+        {
+            return false;
         }
     }
 

@@ -444,40 +444,43 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private async void RandomPickerButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_mediaTypeFilter == "movies")
+        try
         {
-            var movies = GetMoviesForRandomPicker();
-            if (movies.Count == 0)
+            if (_mediaTypeFilter == "movies")
             {
-                await ShowRandomEmptyMessageAsync();
-                return;
+                var movies = GetMoviesForRandomPicker();
+                if (movies.Count == 0)
+                {
+                    await ShowRandomEmptyMessageAsync();
+                    return;
+                }
+                PickRandomMovie(movies);
             }
-            PickRandomMovie(movies);
-        }
-        else if (_mediaTypeFilter == "shows")
-        {
-            var shows = GetShowsForRandomPicker();
-            if (shows.Count == 0)
+            else if (_mediaTypeFilter == "shows")
             {
-                await ShowRandomEmptyMessageAsync();
-                return;
-            }
-            PickRandomShow(shows);
-        }
-        else
-        {
-            var movies = GetMoviesForRandomPicker();
-            var shows = GetShowsForRandomPicker();
-            if (movies.Count == 0 && shows.Count == 0)
-            {
-                await ShowRandomEmptyMessageAsync();
-                return;
-            }
-
-            if (movies.Count == 0)
-            {
+                var shows = GetShowsForRandomPicker();
+                if (shows.Count == 0)
+                {
+                    await ShowRandomEmptyMessageAsync();
+                    return;
+                }
                 PickRandomShow(shows);
-                return;
+            }
+            else
+            {
+                var movies = GetMoviesForRandomPicker();
+                var shows = GetShowsForRandomPicker();
+                if (movies.Count == 0 && shows.Count == 0)
+                {
+                    await ShowRandomEmptyMessageAsync();
+                    return;
+                }
+
+                if (movies.Count == 0)
+                {
+                    PickRandomShow(shows);
+                    return;
+                }
             }
 
             if (shows.Count == 0)
@@ -517,6 +520,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     ShowSelected?.Invoke(this, selected);
                 }
             }
+        }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RandomPickerButton_Click failed: {ex.Message}");
         }
     }
 

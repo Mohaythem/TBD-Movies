@@ -63,20 +63,27 @@ public partial class App : Microsoft.UI.Xaml.Application
             // Non-fatal if OS restricts named mutex creation
         }
 
-        StartupTelemetry.PreInitMs = launchSw.ElapsedMilliseconds;
+        try
+        {
+            StartupTelemetry.PreInitMs = launchSw.ElapsedMilliseconds;
 
-        // Start database migrations, service wiring and journal recovery asynchronously in background
-        var initServicesTask = Task.Run(AppServices.Initialize);
+            // Start database migrations, service wiring and journal recovery asynchronously in background
+            var initServicesTask = Task.Run(AppServices.Initialize);
 
-        // Construct and display the main window immediately with fast-path preferences and startup splash
-        var mainWindow = new MainWindow();
-        _window = mainWindow;
-        _window.Activate();
+            // Construct and display the main window immediately with fast-path preferences and startup splash
+            var mainWindow = new MainWindow();
+            _window = mainWindow;
+            _window.Activate();
 
-        StartupTelemetry.RecordWindowVisible();
+            StartupTelemetry.RecordWindowVisible();
 
-        // Await background initialization, hydrate home page, dismiss splash, and record telemetry
-        await mainWindow.CompleteStartupAsync(initServicesTask);
+            // Await background initialization, hydrate home page, dismiss splash, and record telemetry
+            await mainWindow.CompleteStartupAsync(initServicesTask);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("App.OnLaunched", ex.ToString());
+        }
     }
 
     private static bool TryActivateExistingInstance()

@@ -120,7 +120,20 @@ public sealed class NetworkReadGuard
                     return unavailable();
                 }
 
-                if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+                if (isCancelled?.Invoke() == true)
+                {
+                    shareState.HungTasks[task] = 0;
+
+                    _ = task.ContinueWith(t =>
+                    {
+                        _ = t.Exception;
+                        shareState.HungTasks.TryRemove(t, out _);
+                        shareState.Semaphore.Release();
+                    }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+
+                    slotReleased = true;
+                    throw new OperationCanceledException();
+                }
 
                 var remainingMs = Math.Max(1, Math.Min(50, (int)((timeoutTicks - elapsed) * 1000L / System.Diagnostics.Stopwatch.Frequency)));
                 try
@@ -133,7 +146,11 @@ public sealed class NetworkReadGuard
                 }
             }
 
-            if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+            if (isCancelled?.Invoke() == true)
+            {
+                if (task.IsFaulted) _ = task.Exception;
+                throw new OperationCanceledException();
+            }
 
             return task.GetAwaiter().GetResult();
         }

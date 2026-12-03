@@ -464,7 +464,11 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             {
                 foreach (var s in seasonsElem.EnumerateArray())
                 {
-                    int seasonNum = s.TryGetProperty("season_number", out var snProp) ? snProp.GetInt32() : 0;
+                    int seasonNum = s.TryGetProperty("season_number", out var snProp) &&
+                        snProp.ValueKind == JsonValueKind.Number &&
+                        snProp.TryGetInt32(out var snVal)
+                        ? snVal
+                        : 0;
                     var sName = s.TryGetProperty("name", out var snmProp) ? snmProp.GetString() : null;
                     var sOverview = s.TryGetProperty("overview", out var soProp) ? soProp.GetString() : null;
                     var sPoster = s.TryGetProperty("poster_path", out var spProp) ? spProp.GetString() : null;
@@ -528,7 +532,11 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
-            var seasonNum = root.TryGetProperty("season_number", out var snProp) ? snProp.GetInt32() : seasonNumber;
+            var seasonNum = root.TryGetProperty("season_number", out var snProp) &&
+                snProp.ValueKind == JsonValueKind.Number &&
+                snProp.TryGetInt32(out var snVal)
+                ? snVal
+                : seasonNumber;
             var sName = root.TryGetProperty("name", out var snmProp) ? snmProp.GetString() : null;
             var sOverview = root.TryGetProperty("overview", out var soProp) ? soProp.GetString() : null;
             var sPoster = root.TryGetProperty("poster_path", out var spProp) ? spProp.GetString() : null;
@@ -540,7 +548,11 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             {
                 foreach (var ep in episodesElem.EnumerateArray())
                 {
-                    int epNum = ep.TryGetProperty("episode_number", out var epnProp) ? epnProp.GetInt32() : 0;
+                    int epNum = ep.TryGetProperty("episode_number", out var epnProp) &&
+                        epnProp.ValueKind == JsonValueKind.Number &&
+                        epnProp.TryGetInt32(out var epnVal)
+                        ? epnVal
+                        : 0;
                     var epTitle = ep.TryGetProperty("name", out var eptProp) ? eptProp.GetString() : null;
                     var epOverview = ep.TryGetProperty("overview", out var epoProp) ? epoProp.GetString() : null;
                     int? runtime = null;

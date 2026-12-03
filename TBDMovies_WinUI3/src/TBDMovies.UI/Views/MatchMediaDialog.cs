@@ -91,7 +91,17 @@ public sealed class MatchMediaDialog : ContentDialog
             TabIndex = 2,
             IsTabStop = true,
         };
-        _searchButton.Click += async (_, _) => await PerformSearchAsync();
+        _searchButton.Click += async (_, _) =>
+        {
+            try
+            {
+                await PerformSearchAsync();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MatchMediaDialog] Search click failed: {ex.Message}");
+            }
+        };
         Grid.SetColumn(_searchButton, 2);
 
         searchGrid.Children.Add(_titleBox);
@@ -189,13 +199,20 @@ public sealed class MatchMediaDialog : ContentDialog
         };
         Opened += async (_, _) =>
         {
-            _titleBox.Focus(FocusState.Programmatic);
-            _titleBox.SelectAll();
-            // Generate the automatic candidates for the detected title on open; the user can then refine.
-            if (!_hasSearched && !string.IsNullOrWhiteSpace(_titleBox.Text))
+            try
             {
-                _hasSearched = true;
-                await PerformSearchAsync();
+                _titleBox.Focus(FocusState.Programmatic);
+                _titleBox.SelectAll();
+                // Generate the automatic candidates for the detected title on open; the user can then refine.
+                if (!_hasSearched && !string.IsNullOrWhiteSpace(_titleBox.Text))
+                {
+                    _hasSearched = true;
+                    await PerformSearchAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[MatchMediaDialog] Opened handler failed: {ex.Message}");
             }
         };
     }

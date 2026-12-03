@@ -189,6 +189,13 @@ public sealed partial class TraktDataClient
                     return new TraktSyncWriteResult(false, 0, ex.Message);
                 }
                 var delay = CalculateRetryDelay(null, attempt);
+                if (delay > _options.MaxRateLimitDelayOrDefault)
+                {
+                    return new TraktSyncWriteResult(
+                        false,
+                        0,
+                        $"Network retry delay {delay.TotalSeconds:F1}s exceeded maximum allowable {_options.MaxRateLimitDelayOrDefault.TotalSeconds:F1}s.");
+                }
                 await _delayAsync(delay, ct).ConfigureAwait(false);
                 attempt++;
                 continue;
@@ -206,6 +213,13 @@ public sealed partial class TraktDataClient
                         return new TraktSyncWriteResult(false, 0, $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
                     }
                     var delay = CalculateRetryDelay(response.Headers.RetryAfter, attempt);
+                    if (delay > _options.MaxRateLimitDelayOrDefault)
+                    {
+                        return new TraktSyncWriteResult(
+                            false,
+                            0,
+                            $"Retry delay {delay.TotalSeconds:F1}s for HTTP {(int)response.StatusCode} exceeded maximum allowable {_options.MaxRateLimitDelayOrDefault.TotalSeconds:F1}s.");
+                    }
                     await _delayAsync(delay, ct).ConfigureAwait(false);
                     attempt++;
                     continue;

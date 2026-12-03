@@ -381,13 +381,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void BrowseCustomPlayerButton_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        picker.FileTypeFilter.Add(".exe");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
-        var file = await picker.PickSingleFileAsync();
-        if (file is not null)
+        try
         {
-            CustomPlayerPathBox.Text = file.Path;
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".exe");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null)
+            {
+                CustomPlayerPathBox.Text = file.Path;
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 
@@ -456,16 +463,16 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
-        var confirmed = await ConfirmAsync(
-            LocalizationService.Text("RemoveFolder"),
-            LocalizationService.Format("RemoveFolderConfirm", path));
-        if (!confirmed)
-        {
-            return;
-        }
-
         try
         {
+            var confirmed = await ConfirmAsync(
+                LocalizationService.Text("RemoveFolder"),
+                LocalizationService.Format("RemoveFolderConfirm", path));
+            if (!confirmed)
+            {
+                return;
+            }
+
             AppSettingsStore.RemoveMediaFolder(path);
             RefreshFolders();
         }
@@ -660,13 +667,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void OpenExportedFolderButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_lastExportedFilePath))
+        try
         {
-            var dir = Path.GetDirectoryName(_lastExportedFilePath);
-            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            if (!string.IsNullOrWhiteSpace(_lastExportedFilePath))
             {
-                await Launcher.LaunchFolderPathAsync(dir);
+                var dir = Path.GetDirectoryName(_lastExportedFilePath);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    await Launcher.LaunchFolderPathAsync(dir);
+                }
             }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 

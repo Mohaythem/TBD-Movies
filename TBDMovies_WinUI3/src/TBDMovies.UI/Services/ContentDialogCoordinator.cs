@@ -14,6 +14,11 @@ internal static class ContentDialogCoordinator
 
     public static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
+        if (dialog.XamlRoot is null)
+        {
+            return ContentDialogResult.None;
+        }
+
         await Gate.WaitAsync();
         try
         {

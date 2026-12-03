@@ -392,6 +392,40 @@ public sealed class NetworkHardeningTests
         Assert.True(SpinWait.SpinUntil(() => guard.Execute(@"\\server\share\task4.mkv", () => 4, () => -4) == 4, TimeSpan.FromSeconds(1)));
     }
 
+    [Fact]
+    public async Task Guard_Cancelled_While_Read_In_Flight_Holds_Hung_Task_Until_Completion()
+    {
+        using var started = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var cancelled = false;
+        var guard = new NetworkReadGuard(TimeSpan.FromSeconds(5), maxConcurrencyPerShare: 1);
+
+        var runTask = Task.Run(() => guard.Execute(
+            @"\\server\share\cancel_hung.mkv",
+            () =>
+            {
+                started.Set();
+                release.Wait();
+                return 1;
+            },
+            () => -1,
+            isCancelled: () => Volatile.Read(ref cancelled)));
+
+        Assert.True(started.Wait(TimeSpan.FromSeconds(2)));
+        Volatile.Write(ref cancelled, true);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await runTask);
+
+        // Background read is still in flight; share must fail fast instead of oversubscribing semaphore.
+        var concurrentCall = guard.Execute(@"\\server\share\other.mkv", () => 2, () => -2);
+        Assert.Equal(-2, concurrentCall);
+
+        release.Set();
+        Assert.True(SpinWait.SpinUntil(
+            () => guard.Execute(@"\\server\share\after.mkv", () => 3, () => -3) == 3,
+            TimeSpan.FromSeconds(2)));
+    }
+
     [Theory]
     [InlineData(@"\\server\share\file.mkv", @"\\SERVER\SHARE")]
     [InlineData(@"\\?\UNC\server\share\sub\file.mkv", @"\\SERVER\SHARE")]

@@ -1654,14 +1654,14 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                             await listWriter.AddShowToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken);
                                         }
                                     }
-                                    catch (Exception ex)
+                                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
                                     {
                                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push existing member {member.TmdbId} to Trakt list {traktListId}: {ex.Message}");
                                     }
                                 }
                             }
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
                         {
                             System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to create Trakt list for local list {unlinked.Id} '{unlinked.Name}': {ex.Message}");
                         }
@@ -1755,7 +1755,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     {
                         throw;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
                     {
                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Pending action replay failed for action {action.Id}: {ex.Message}");
                     }
@@ -1786,7 +1786,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         // 404 Not Found means the list is already deleted on Trakt
                         remoteDeletedSuccessfully = true;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
                     {
                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to delete remote list {del.TraktListId}: {ex.Message}");
                     }
@@ -2674,7 +2674,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 remoteMoviesJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(movieSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 remoteShowsJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(showSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
             {
                 AppDiagnosticsLog.Record("TraktFavorites", $"Failed to fetch remote favorites: {ex.Message}");
                 return false;
@@ -3042,7 +3042,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
         {
             AppDiagnosticsLog.Record("TraktFavorites", $"ReconcileFavoritesAsync error: {ex.Message}");
             return false;
@@ -3090,7 +3090,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             {
                 remoteWatchlistJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(watchlistSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
             {
                 AppDiagnosticsLog.Record("TraktWatchlist", $"Failed to fetch remote watchlist: {ex.Message}");
                 return false;
@@ -3384,7 +3384,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
         {
             AppDiagnosticsLog.Record("TraktWatchlist", $"ReconcileWatchlistAsync error: {ex.Message}");
             return false;
@@ -3407,7 +3407,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 remoteMoviesJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(movieSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 remoteShowsJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(showSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
             {
                 AppDiagnosticsLog.Record("TraktCollection", $"Failed to fetch remote collection: {ex.Message}");
                 return false;
@@ -3444,7 +3444,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
         {
             AppDiagnosticsLog.Record("TraktCollection", $"ReconcileCollectionAsync error: {ex.Message}");
             return false;

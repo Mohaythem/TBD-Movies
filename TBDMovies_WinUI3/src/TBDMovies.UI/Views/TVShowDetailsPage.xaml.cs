@@ -672,17 +672,19 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
             if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
+                var isFavorite = _showFavorite;
+                var isWatchLater = _showWatchLater;
                 _ = Task.Run(async () =>
                 {
                     try
                     {
                         if (favorite)
                         {
-                            await trakt.PushShowFavoriteAsync(showTmdbId.Value, _showFavorite).ConfigureAwait(false);
+                            await trakt.PushShowFavoriteAsync(showTmdbId.Value, isFavorite).ConfigureAwait(false);
                         }
                         else
                         {
-                            await trakt.PushShowWatchlistAsync(showTmdbId.Value, _showWatchLater).ConfigureAwait(false);
+                            await trakt.PushShowWatchlistAsync(showTmdbId.Value, isWatchLater).ConfigureAwait(false);
                         }
                     }
                     catch (Exception ex)

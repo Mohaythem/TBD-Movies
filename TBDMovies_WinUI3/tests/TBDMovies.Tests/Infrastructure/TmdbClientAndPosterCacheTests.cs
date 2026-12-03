@@ -412,6 +412,37 @@ public class TmdbClientAndPosterCacheTests : IDisposable
         Assert.Null(season.Episodes[0].RuntimeMinutes);
     }
 
+    [Fact]
+    public async Task TmdbClient_GetTvDetailsAndSeason_NonNumericSeasonOrEpisodeNumbersDoNotThrow()
+    {
+        var handler = new MockHttpMessageHandler
+        {
+            Handler = req =>
+            {
+                var url = req.RequestUri?.ToString() ?? string.Empty;
+                var body = url.Contains("/season/", StringComparison.Ordinal)
+                    ? "{\"season_number\":null,\"name\":\"Season 1\",\"episodes\":[{\"episode_number\":null,\"name\":\"Pilot\"},{\"episode_number\":\"bad\",\"name\":\"Ep 2\"}]}"
+                    : "{\"id\":1396,\"name\":\"Breaking Bad\",\"seasons\":[{\"season_number\":null,\"name\":\"Specials\"},{\"season_number\":\"bad\",\"name\":\"Season X\"}]}";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(body, Encoding.UTF8, "application/json")
+                };
+            }
+        };
+        using var client = new TmdbClient(() => "token", new HttpClient(handler));
+
+        var show = await client.GetTvShowAsync("1396");
+        Assert.NotNull(show);
+        Assert.Equal(2, show!.Seasons.Length);
+        Assert.All(show.Seasons, s => Assert.Equal(0, s.SeasonNumber));
+
+        var season = await client.GetTvSeasonAsync("1396", 3);
+        Assert.NotNull(season);
+        Assert.Equal(3, season!.SeasonNumber);
+        Assert.Equal(2, season.Episodes.Length);
+        Assert.All(season.Episodes, ep => Assert.Equal(0, ep.EpisodeNumber));
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized, MetadataFailureKind.Authentication)]
     [InlineData(HttpStatusCode.TooManyRequests, MetadataFailureKind.RateLimited)]
