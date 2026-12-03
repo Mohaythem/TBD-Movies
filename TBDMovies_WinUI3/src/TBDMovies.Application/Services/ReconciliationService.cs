@@ -17,6 +17,7 @@ public sealed class ReconciliationService : IReconciliationUiActions
     private readonly IMovieRepository? _movies;
     private readonly Func<DateTimeOffset> _clock;
     private readonly ConcurrentDictionary<string, PreparedRelink> _relinks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, PreparedBatchRelink> _batchRelinks = new(StringComparer.Ordinal);
 
     private readonly ICatalogUnitOfWorkFactory? _uowFactory;
     private readonly ITvEpisodeRepository? _tvEpisodes;
@@ -285,6 +286,175 @@ public sealed class ReconciliationService : IReconciliationUiActions
 
     public void DiscardMediaRelinkPreview(string previewId) => _relinks.TryRemove(previewId, out _);
 
+    public BatchRelinkPreview PrepareBatchFolderRelink(string folderPath, Func<bool>? isCancelled = null)
+    {
+        if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+        if (string.IsNullOrWhiteSpace(folderPath) || !Path.IsPathFullyQualified(folderPath))
+        {
+            throw new ArgumentException("Folder path must be absolute.", nameof(folderPath));
+        }
+
+        var canonicalFolder = Path.GetFullPath(folderPath);
+        if (!Directory.Exists(canonicalFolder))
+        {
+            throw new DirectoryNotFoundException($"Selected folder does not exist: '{canonicalFolder}'.");
+        }
+
+        var missingFiles = _mediaFiles.ListMissing();
+        if (missingFiles.Count == 0)
+        {
+            return new BatchRelinkPreview(string.Empty, [], 0, 0);
+        }
+
+        var ownedPaths = new HashSet<string>(
+            _mediaFiles.ListAll().Select(f => Path.GetFullPath(f.CurrentPath)),
+            StringComparer.OrdinalIgnoreCase);
+
+        var candidatesBySize = new Dictionary<long, List<(string Path, string FileName)>>();
+        var enumOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+
+        foreach (var path in Directory.EnumerateFiles(canonicalFolder, "*", enumOptions))
+        {
+            if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+            if (!MediaFormatPolicy.IsSupportedVideoPath(path)) continue;
+
+            var canonical = Path.GetFullPath(path);
+            if (ownedPaths.Contains(canonical)) continue;
+
+            var inspection = _inspector.Inspect(canonical);
+            if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size is not long size || size <= 0) continue;
+
+            if (!candidatesBySize.TryGetValue(size, out var list))
+            {
+                list = new List<(string, string)>();
+                candidatesBySize[size] = list;
+            }
+            list.Add((canonical, Path.GetFileName(canonical)));
+        }
+
+        var matches = new List<BatchRelinkCandidate>();
+        var usedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unmatched = 0;
+        var ambiguous = 0;
+
+        foreach (var missing in missingFiles)
+        {
+            if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+            if (missing.FileSize <= 0 || !candidatesBySize.TryGetValue(missing.FileSize, out var bucket))
+            {
+                unmatched++;
+                continue;
+            }
+
+            var available = bucket.Where(c => !usedPaths.Contains(c.Path)).ToList();
+            if (available.Count == 0)
+            {
+                unmatched++;
+                continue;
+            }
+
+            string? matchedPath = null;
+            if (available.Count == 1)
+            {
+                matchedPath = available[0].Path;
+            }
+            else
+            {
+                var missingName = Path.GetFileName(missing.CurrentPath);
+                var nameMatches = available
+                    .Where(c => string.Equals(c.FileName, missingName, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (nameMatches.Count == 1)
+                {
+                    matchedPath = nameMatches[0].Path;
+                }
+                else
+                {
+                    ambiguous++;
+                    continue;
+                }
+            }
+
+            usedPaths.Add(matchedPath);
+            matches.Add(new BatchRelinkCandidate(missing.Id, missing.CurrentPath, matchedPath, missing.FileSize));
+        }
+
+        if (matches.Count == 0)
+        {
+            return new BatchRelinkPreview(string.Empty, [], unmatched, ambiguous);
+        }
+
+        var previewId = Guid.NewGuid().ToString("D");
+        _batchRelinks[previewId] = new PreparedBatchRelink(matches);
+        return new BatchRelinkPreview(previewId, matches, unmatched, ambiguous);
+    }
+
+    public BatchRelinkResult ConfirmBatchFolderRelink(string previewId, Func<bool>? isCancelled = null)
+    {
+        if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+        if (string.IsNullOrWhiteSpace(previewId) || !_batchRelinks.TryRemove(previewId, out var prepared))
+        {
+            throw new KeyNotFoundException("Batch relink preview is no longer available.");
+        }
+
+        var relinkedIds = new List<int>();
+        var failedCount = 0;
+
+        foreach (var item in prepared.Matches)
+        {
+            if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+            try
+            {
+                var current = _mediaFiles.GetById(item.MediaFileId);
+                if (current is null || current.Status != MediaFileStatus.Missing ||
+                    !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(current.CurrentPath), Path.GetFullPath(item.MissingPath)))
+                {
+                    failedCount++;
+                    continue;
+                }
+
+                var inspection = _inspector.Inspect(item.CandidatePath);
+                if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size != item.FileSize)
+                {
+                    failedCount++;
+                    continue;
+                }
+
+                _mediaFiles.Relink(
+                    current.Id,
+                    current.CurrentPath,
+                    new VerifiedMediaFileFacts(
+                        item.CandidatePath,
+                        item.FileSize,
+                        current.Extension ?? Path.GetExtension(item.CandidatePath),
+                        current.Resolution,
+                        current.Codec,
+                        current.Source,
+                        _clock()));
+                relinkedIds.Add(current.Id);
+            }
+            catch
+            {
+                failedCount++;
+            }
+        }
+
+        return new BatchRelinkResult(relinkedIds.Count, failedCount, relinkedIds);
+    }
+
+    public void DiscardBatchFolderRelinkPreview(string previewId)
+    {
+        if (!string.IsNullOrWhiteSpace(previewId))
+        {
+            _batchRelinks.TryRemove(previewId, out _);
+        }
+    }
+
     public LibraryHealthProgress CheckLibrary(
         Action<LibraryHealthProgress>? progress = null,
         Func<bool>? isCancelled = null)
@@ -322,4 +492,5 @@ public sealed class ReconciliationService : IReconciliationUiActions
     }
 
     private sealed record PreparedRelink(int MediaFileId, string ExpectedPath, string CandidatePath, long FileSize);
+    private sealed record PreparedBatchRelink(IReadOnlyList<BatchRelinkCandidate> Matches);
 }

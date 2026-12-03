@@ -500,6 +500,11 @@ public static class LocalizationService
         ["RelinkTitle"] = "Relink Missing Media",
         ["RelinkConfirmMessage"] = "Are you sure you want to relink this media to the selected file?\n\nOriginal: {0}\nNew: {1}\nSize: {2:N0} bytes",
         ["RelinkSuccess"] = "Media successfully relinked.",
+        ["RelinkFromFolder"] = "Relink from Folder...",
+        ["BatchRelinkTitle"] = "Relink Missing Files",
+        ["BatchRelinkNoMatches"] = "No missing files matched by exact byte size in the selected folder.",
+        ["BatchRelinkConfirmMessage"] = "Matched {0} missing file(s) by exact byte size inside:\n{1}\n\nUnmatched: {2} · Ambiguous: {3}\n\nProceed with relinking?",
+        ["BatchRelinkSuccess"] = "Successfully relinked {0} file(s).",
 
         // Operations Log
         ["EntryFormat"] = "{0} entry",
@@ -1331,6 +1336,11 @@ public static class LocalizationService
         ["RelinkTitle"] = "إعادة ربط الوسائط المفقودة",
         ["RelinkConfirmMessage"] = "هل أنت متأكد من رغبتك في إعادة ربط هذا الملف بالملف المحدد؟\n\nالأصلي: {0}\nالجديد: {1}\nالحجم: {2:N0} بايت",
         ["RelinkSuccess"] = "تمت إعادة ربط الوسائط بنجاح.",
+        ["RelinkFromFolder"] = "ربط من مجلد...",
+        ["BatchRelinkTitle"] = "إعادة ربط الملفات المفقودة",
+        ["BatchRelinkNoMatches"] = "لم يتم العثور على ملفات مطابقة بالحجم بالضبط داخل المجلد المحدد.",
+        ["BatchRelinkConfirmMessage"] = "تمت مطابقة {0} ملف مفقود بالحجم بالضبط داخل:\n{1}\n\nغير مطابق: {2} · متشابه الحجم: {3}\n\nهل تريد تأكيد إعادة الربط؟",
+        ["BatchRelinkSuccess"] = "تمت إعادة ربط {0} ملف بنجاح.",
 
         // Operations Log
         ["EntryFormat"] = "سجل واحد",

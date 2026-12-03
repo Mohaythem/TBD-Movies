@@ -31,6 +31,9 @@ public record RecoveryResult(FileOperationRecord Record, OperationState NewState
 public record LibraryReconciliationProgress(int CheckedFiles, int MissingFiles, int RelinkedFiles, int Errors, string? CurrentPath, int StorageUnavailableFiles = 0);
 public record RelinkPreview(string PreviewId, int MediaFileId, string CandidatePath, bool MatchesIdentity);
 public record RelinkResult(MediaFile MediaFile, FileOperationRecord? MoveRecord);
+public sealed record BatchRelinkCandidate(int MediaFileId, string MissingPath, string CandidatePath, long FileSize);
+public sealed record BatchRelinkPreview(string PreviewId, IReadOnlyList<BatchRelinkCandidate> Matches, int UnmatchedMissingCount, int SkippedAmbiguousCount);
+public sealed record BatchRelinkResult(int RelinkedCount, int FailedCount, IReadOnlyList<int> RelinkedMediaFileIds);
 
 public record LibraryHealthProgress(
     LibraryReconciliationProgress FileProgress, 

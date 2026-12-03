@@ -270,6 +270,12 @@ public interface IReconciliationUiActions
         return ConfirmMediaRelink(previewId);
     }
     void DiscardMediaRelinkPreview(string previewId);
+
+    BatchRelinkPreview PrepareBatchFolderRelink(string folderPath, Func<bool>? isCancelled = null) =>
+        throw new NotSupportedException();
+    BatchRelinkResult ConfirmBatchFolderRelink(string previewId, Func<bool>? isCancelled = null) =>
+        throw new NotSupportedException();
+    void DiscardBatchFolderRelinkPreview(string previewId) { }
     
     LibraryHealthProgress CheckLibrary(
         Action<LibraryHealthProgress>? progress = null, 

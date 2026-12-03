@@ -98,6 +98,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         AttentionLabelText.Text = LocalizationService.Text("NeedsAttention");
         TotalLabelText.Text = LocalizationService.Text("Items");
         IssuesHeadingText.Text = LocalizationService.Text("IssuesHeading");
+        RelinkFolderButtonText.Text = LocalizationService.Text("RelinkFromFolder");
         NoIssuesState.Title = LocalizationService.Text("NoIssues");
         NoIssuesState.Message = LocalizationService.Text("NoIssuesHelp");
         Refresh();
@@ -188,6 +189,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         TvShowRelinkRepeater.ItemsSource = showGroups;
         IssuesSurface.Visibility = flatIssues.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         TvShowRelinkRepeater.Visibility = showGroups.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        RelinkFolderButton.Visibility = _missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         IssuesSection.Visibility = (flatIssues.Length > 0 || showGroups.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
         NoIssuesState.Visibility = (flatIssues.Length == 0 && showGroups.Length == 0 && _staleTemps.Count == 0)
             ? Visibility.Visible
@@ -579,6 +581,121 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             if (preview is not null)
             {
                 AppServices.Reconciliation.DiscardMediaRelinkPreview(preview.PreviewId);
+            }
+        }
+    }
+
+    private async void RelinkFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_missing.Count == 0)
+        {
+            return;
+        }
+
+        var request = _relinkRequests.Begin();
+        string? previewId = null;
+        RelinkFolderButton.IsEnabled = false;
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null || !request.IsCurrent)
+            {
+                return;
+            }
+
+            var preview = await Task.Run(
+                () => AppServices.Reconciliation.PrepareBatchFolderRelink(
+                    folder.Path,
+                    () => request.Token.IsCancellationRequested),
+                request.Token);
+
+            previewId = preview.PreviewId;
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            if (preview.Matches.Count == 0)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("BatchRelinkTitle"),
+                    LocalizationService.Text("BatchRelinkNoMatches"));
+                return;
+            }
+
+            var message = LocalizationService.Format(
+                "BatchRelinkConfirmMessage",
+                preview.Matches.Count,
+                folder.Path,
+                preview.UnmatchedMissingCount,
+                preview.SkippedAmbiguousCount);
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("BatchRelinkTitle"),
+                Content = message,
+                PrimaryButtonText = LocalizationService.Text("Confirm"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+
+            var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent)
+            {
+                return;
+            }
+
+            var result = await Task.Run(
+                () => AppServices.Reconciliation.ConfirmBatchFolderRelink(
+                    preview.PreviewId,
+                    () => request.Token.IsCancellationRequested),
+                request.Token);
+            previewId = null;
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            if (result.RelinkedMediaFileIds.Count > 0)
+            {
+                var relinkedSet = result.RelinkedMediaFileIds.ToHashSet();
+                _missing = _missing.Where(file => !relinkedSet.Contains(file.Id)).ToList();
+                foreach (var id in result.RelinkedMediaFileIds)
+                {
+                    _missingEpisodeFiles.Remove(id);
+                    _missingEpisodeContexts.Remove(id);
+                }
+                Refresh();
+            }
+
+            await ShowMessageAsync(
+                LocalizationService.Text("Success"),
+                LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            if (request.IsCurrent)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    LocalizationService.Text("RelinkFailedHelp"));
+            }
+        }
+        finally
+        {
+            RelinkFolderButton.IsEnabled = true;
+            if (!string.IsNullOrWhiteSpace(previewId))
+            {
+                AppServices.Reconciliation.DiscardBatchFolderRelinkPreview(previewId);
             }
         }
     }

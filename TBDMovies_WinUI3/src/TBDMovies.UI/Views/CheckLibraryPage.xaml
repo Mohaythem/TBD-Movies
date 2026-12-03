@@ -109,7 +109,24 @@
                 </InfoBar>
 
                 <StackPanel x:Name="IssuesSection" Spacing="12" Visibility="Collapsed">
-                    <TextBlock x:Name="IssuesHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="IssuesHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                        <Button
+                            x:Name="RelinkFolderButton"
+                            Grid.Column="1"
+                            Click="RelinkFolderButton_Click"
+                            Style="{StaticResource SubtleControlButtonStyle}"
+                            Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8B7;" FontSize="14" FontFamily="{StaticResource SymbolThemeFontFamily}" />
+                                <TextBlock x:Name="RelinkFolderButtonText" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
                     <Border x:Name="IssuesSurface" Style="{StaticResource ListSurfaceBorderStyle}">
                         <ItemsRepeater x:Name="IssuesRepeater">
                             <ItemsRepeater.ItemTemplate>
