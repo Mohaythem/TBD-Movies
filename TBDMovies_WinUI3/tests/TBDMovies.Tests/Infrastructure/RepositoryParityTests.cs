@@ -112,6 +112,8 @@ public sealed class RepositoryParityTests : IDisposable
         Assert.False(history[0].Rewatch);
         Assert.True(history[1].Rewatch);
         Assert.Equal(2, personal.GetState(movieId).WatchCount);
+        Assert.False(personal.GetState(movieId).IsWatchlisted);
+        personal.AddToWatchlist(movieId, Now);
         Assert.True(personal.ClearPreference(movieId, Now).IsWatchlisted);
 
         personal.DeleteWatchEvent(later.Id);
@@ -248,10 +250,10 @@ public sealed class RepositoryParityTests : IDisposable
             unit.Commit();
         }
         var personal = new PersonalLibraryRepository(_connectionString);
-        personal.AddToWatchlist(movieId, Now);
         personal.SetPreference(movieId, section == PersonalLibrarySection.Blacklisted
             ? PersonalPreference.Blacklisted : PersonalPreference.Liked, Now);
         for (var i = 0; i < 3; i++) personal.AddWatchEvent(movieId, Now.AddDays(i), Now.AddDays(i));
+        if (section == PersonalLibrarySection.Watchlist) personal.AddToWatchlist(movieId, Now.AddDays(3));
 
         var summary = Assert.Single(personal.ListMovies(section));
         Assert.Equal(2, summary.MediaFileCount);
