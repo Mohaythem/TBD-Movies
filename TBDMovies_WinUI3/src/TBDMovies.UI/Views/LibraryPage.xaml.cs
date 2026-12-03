@@ -481,9 +481,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     PickRandomShow(shows);
                     return;
                 }
-            }
 
-            if (shows.Count == 0)
+                if (shows.Count == 0)
             {
                 PickRandomMovie(movies);
                 return;
