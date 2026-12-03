@@ -269,7 +269,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                     {
                         refreshed = await AppServices.Matching.RefreshMovieMetadataAsync(existingMovieId, request.Token).ConfigureAwait(false);
                     }
-                    catch (TBDMovies.Application.Services.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.Services.MetadataFailureKind.StaleRequest)
+                    catch (TBDMovies.Application.External.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.External.MetadataFailureKind.StaleRequest)
                     {
                         // Background hydrator already committed updated metadata; reload from DB.
                         DispatcherQueue?.TryEnqueue(() =>
