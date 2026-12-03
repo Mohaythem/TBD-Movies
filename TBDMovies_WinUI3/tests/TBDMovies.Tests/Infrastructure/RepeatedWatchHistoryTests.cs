@@ -167,6 +167,53 @@ public sealed class RepeatedWatchHistoryTests : IDisposable
         Assert.Contains(502, watchedEps);
     }
 
+    [Fact]
+    public void AddAndDeleteSeasonWatchEvents_OnlyAffectsTargetSeasonAndSkipsAlreadyWatched()
+    {
+        new DatabaseMigrator(_connectionString).Migrate();
+        using (var connection = Open())
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO tv_shows(id, provider, external_id, title, sort_title, year, date_added, created_at, updated_at, genres, metadata_status)
+                VALUES (7, 'tmdb', '700', 'Season Show', 'season show', 2026, '2026-01-01', '2026-01-01', '2026-01-01', '[]', 'READY');
+                INSERT INTO tv_seasons(id, show_id, season_number, created_at, updated_at)
+                VALUES (71, 7, 1, '2026-01-01', '2026-01-01'), (72, 7, 2, '2026-01-01', '2026-01-01');
+                INSERT INTO tv_episodes(id, season_id, episode_number, title, created_at, updated_at)
+                VALUES
+                    (701, 71, 1, 'S1E1', '2026-01-01', '2026-01-01'),
+                    (702, 71, 2, 'S1E2', '2026-01-01', '2026-01-01'),
+                    (703, 72, 1, 'S2E1', '2026-01-01', '2026-01-01');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var repo = new PersonalLibraryRepository(_connectionString);
+        var service = new TBDMovies.Application.Services.WatchHistoryService(repo);
+
+        // Pre-watch S1E1 and S2E1
+        service.RecordEpisodeWatch(701);
+        service.RecordEpisodeWatch(703);
+
+        // Mark Season 1 watched -> only S1E2 should be inserted (1 row), S1E1 not duplicated
+        var inserted = service.RecordSeasonWatch(7, 1);
+        Assert.Equal(1, inserted);
+
+        var watched = repo.GetWatchedEpisodeIds(7);
+        Assert.Contains(701, watched);
+        Assert.Contains(702, watched);
+        Assert.Contains(703, watched);
+
+        // Remove Season 1 watch -> removes S1E1 and S1E2, leaves S2E1 watched
+        var removed = service.RemoveSeasonWatch(7, 1);
+        Assert.Equal(2, removed);
+
+        watched = repo.GetWatchedEpisodeIds(7);
+        Assert.DoesNotContain(701, watched);
+        Assert.DoesNotContain(702, watched);
+        Assert.Contains(703, watched);
+    }
+
     private static void SeedMovie(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();

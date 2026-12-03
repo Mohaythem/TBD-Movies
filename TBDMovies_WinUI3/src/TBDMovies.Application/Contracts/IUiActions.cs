@@ -109,7 +109,9 @@ public interface IWatchHistoryUiActions
     IReadOnlyList<WatchHistoryItem> ListRecentWatchHistory(int limit = 50, int offset = 0);
     WatchHistoryItem RecordEpisodeWatch(int episodeId, DateTimeOffset? watchedAt = null);
     void RecordShowWatch(int showId, DateTimeOffset? watchedAt = null);
+    int RecordSeasonWatch(int showId, int seasonNumber, DateTimeOffset? watchedAt = null) => 0;
     int RemoveEpisodeWatch(int episodeId);
+    int RemoveSeasonWatch(int showId, int seasonNumber) => 0;
 
     /// <summary>
     /// Clears the entire watch history - movie, episode and orphaned events - and returns the number

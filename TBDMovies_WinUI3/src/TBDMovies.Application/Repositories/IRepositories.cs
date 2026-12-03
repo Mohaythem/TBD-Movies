@@ -198,7 +198,9 @@ public interface IWatchHistoryRepository
 {
     WatchHistoryEntry AddEpisodeWatchEvent(int episodeId, DateTimeOffset watchedAt, DateTimeOffset createdAt);
     int AddShowWatchEvents(int showId, DateTimeOffset watchedAt, DateTimeOffset createdAt);
+    int AddSeasonWatchEvents(int showId, int seasonNumber, DateTimeOffset watchedAt, DateTimeOffset createdAt) => 0;
     int DeleteEpisodeWatchEvents(int episodeId);
+    int DeleteSeasonWatchEvents(int showId, int seasonNumber) => 0;
     IReadOnlyList<WatchHistoryEntry> ListRecent(int limit = 50, int offset = 0);
 
     /// <summary>

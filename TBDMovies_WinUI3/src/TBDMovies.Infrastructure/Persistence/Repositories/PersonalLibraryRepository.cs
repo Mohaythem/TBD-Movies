@@ -1553,6 +1553,85 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         return rowsInserted;
     }
 
+    public int AddSeasonWatchEvents(int showId, int seasonNumber, DateTimeOffset watchedAt, DateTimeOffset createdAt)
+    {
+        ValidateId(showId, nameof(showId));
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var command = Command(connection, transaction, string.Format(
+            CultureInfo.InvariantCulture,
+            EpisodeWatchEventInsertSql,
+            "s.id = $showId AND se.season_number = $seasonNumber AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"));
+        command.Parameters.AddWithValue("$showId", showId);
+        command.Parameters.AddWithValue("$seasonNumber", seasonNumber);
+        command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
+        command.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+        var rowsInserted = command.ExecuteNonQuery();
+
+        using (var active = Command(connection, transaction, """
+            DELETE FROM active_viewings
+             WHERE episode_id IN (
+                 SELECT e.id FROM tv_episodes e
+                   JOIN tv_seasons se ON se.id = e.season_id
+                  WHERE se.show_id = $showId AND se.season_number = $seasonNumber
+             );
+            """))
+        {
+            active.Parameters.AddWithValue("$showId", showId);
+            active.Parameters.AddWithValue("$seasonNumber", seasonNumber);
+            active.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        if (rowsInserted > 0)
+        {
+            _tracker?.IncrementPlayback();
+        }
+        return rowsInserted;
+    }
+
+    public int DeleteSeasonWatchEvents(int showId, int seasonNumber)
+    {
+        ValidateId(showId, nameof(showId));
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var command = Command(connection, transaction, """
+            DELETE FROM watch_events
+             WHERE media_kind = 'EPISODE'
+               AND episode_id IN (
+                   SELECT e.id FROM tv_episodes e
+                     JOIN tv_seasons se ON se.id = e.season_id
+                    WHERE se.show_id = $showId AND se.season_number = $seasonNumber
+               );
+            """);
+        command.Parameters.AddWithValue("$showId", showId);
+        command.Parameters.AddWithValue("$seasonNumber", seasonNumber);
+        var removed = command.ExecuteNonQuery();
+
+        using (var active = Command(connection, transaction, """
+            DELETE FROM active_viewings
+             WHERE episode_id IN (
+                 SELECT e.id FROM tv_episodes e
+                   JOIN tv_seasons se ON se.id = e.season_id
+                  WHERE se.show_id = $showId AND se.season_number = $seasonNumber
+             );
+            """))
+        {
+            active.Parameters.AddWithValue("$showId", showId);
+            active.Parameters.AddWithValue("$seasonNumber", seasonNumber);
+            active.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        if (removed > 0)
+        {
+            _tracker?.IncrementPlayback();
+        }
+        return removed;
+    }
+
     public int DeleteEpisodeWatchEvents(int episodeId)
     {
         ValidateId(episodeId, nameof(episodeId));

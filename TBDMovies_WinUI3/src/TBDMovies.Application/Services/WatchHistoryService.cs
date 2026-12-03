@@ -35,7 +35,15 @@ public sealed class WatchHistoryService : IWatchHistoryUiActions
         _history.AddShowWatchEvents(showId, watchedAt ?? now, now);
     }
 
+    public int RecordSeasonWatch(int showId, int seasonNumber, DateTimeOffset? watchedAt = null)
+    {
+        var now = _clock();
+        return _history.AddSeasonWatchEvents(showId, seasonNumber, watchedAt ?? now, now);
+    }
+
     public int RemoveEpisodeWatch(int episodeId) => _history.DeleteEpisodeWatchEvents(episodeId);
+
+    public int RemoveSeasonWatch(int showId, int seasonNumber) => _history.DeleteSeasonWatchEvents(showId, seasonNumber);
 
     public int ClearWatchHistory() => _history.ClearWatchHistory();
 

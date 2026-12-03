@@ -63,6 +63,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private readonly TitleInteractionController _titleController;
     private DispatcherTimer? _pathCopiedTimer;
     private (int SeasonNumber, EpisodeRecord? Episode) _nextMissingEpisode;
+    private EpisodeRecord? _upNextEpisode;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Storyboard? _activeSeasonTransitionStoryboard;
     private string _currentVisualState = string.Empty;
@@ -152,6 +153,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _batchSubtitleRequests.Cancel();
         _isBatchDownloadingSubtitles = false;
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
+        _upNextEpisode = null;
+        UpNextInfoBar.IsOpen = false;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _pathCopiedTimer?.Stop();
@@ -215,12 +218,37 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 ep.Watched = watchedEpisodeIds.Contains(ep.EpisodeId);
             }
             UpdateShowSummary();
+            var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
+            UpdateMarkSeasonWatchedButton(activeSeason);
         }
     }
 
     private void OnPlaybackEnded(object? sender, int mediaFileId)
     {
-        DispatcherQueue.TryEnqueue(RefreshEpisodeProgress);
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            var hadShow = _show.Id > 0;
+            RefreshEpisodeProgress();
+            if (hadShow && _show.NextPlayableEpisode is { } next)
+            {
+                _upNextEpisode = next.Episode;
+                UpNextInfoBar.Title = LocalizationService.Text("UpNext");
+                UpNextInfoBar.Message = $"S{next.Season.Number:D2}E{next.Episode.Number:D2} — {next.Episode.Title}";
+                UpNextPlayButton.Content = LocalizationService.Text("PlayNextEpisode");
+                UpNextInfoBar.IsOpen = true;
+            }
+        });
+    }
+
+    private async void UpNextPlayButton_Click(object sender, RoutedEventArgs e)
+    {
+        var episode = _upNextEpisode ?? _show.NextPlayableEpisode?.Episode;
+        _upNextEpisode = null;
+        UpNextInfoBar.IsOpen = false;
+        if (episode is not null)
+        {
+            await PlayEpisodeAsync(episode);
+        }
     }
 
     public void SetReturnDestination(string destination)
@@ -439,6 +467,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _batchSubtitleRequests.Cancel();
         _isBatchDownloadingSubtitles = false;
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
+        _upNextEpisode = null;
+        UpNextInfoBar.IsOpen = false;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _seasons = [];
@@ -960,6 +990,73 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
+    private void UpdateMarkSeasonWatchedButton(SeasonDisplayRecord? season)
+    {
+        if (_show.Id <= 0 || season is null || season.Episodes.Count == 0)
+        {
+            MarkSeasonWatchedButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var allWatched = season.Episodes.All(ep => ep.Watched);
+        MarkSeasonWatchedGlyph.Glyph = allWatched ? "\uE711" : "\uE73E";
+        MarkSeasonWatchedText.Text = LocalizationService.Text(allWatched ? "MarkSeasonUnwatched" : "MarkSeasonWatched");
+        MarkSeasonWatchedButton.Visibility = Visibility.Visible;
+    }
+
+    private async void MarkSeasonWatchedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+        var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
+        if (activeSeason is null || activeSeason.Episodes.Count == 0) return;
+
+        var allWatched = activeSeason.Episodes.All(ep => ep.Watched);
+        var targetWatched = !allWatched;
+        var seasonNumber = activeSeason.Number;
+        var episodeNumbers = activeSeason.Episodes
+            .Where(ep => ep.Watched != targetWatched)
+            .Select(ep => ep.EpisodeNumber)
+            .ToArray();
+
+        try
+        {
+            if (targetWatched)
+            {
+                AppServices.WatchHistory.RecordSeasonWatch(_show.Id, seasonNumber);
+            }
+            else
+            {
+                AppServices.WatchHistory.RemoveSeasonWatch(_show.Id, seasonNumber);
+            }
+
+            RefreshEpisodeProgress();
+
+            int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
+            if (showTmdbId is > 0 && episodeNumbers.Length > 0 && AppServices.Trakt is { } trakt && trakt.GetSyncState().AuthState.IsConnected)
+            {
+                var watchedAt = DateTimeOffset.UtcNow;
+                _ = Task.Run(async () =>
+                {
+                    foreach (var epNum in episodeNumbers)
+                    {
+                        try
+                        {
+                            await trakt.PushEpisodeWatchedAsync(showTmdbId.Value, seasonNumber, epNum, watchedAt, targetWatched).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] Trakt season watch sync failed for S{seasonNumber:D2}E{epNum:D2}: {ex.Message}");
+                        }
+                    }
+                });
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
     /// <summary>Plays the first episode of the show that has a file on disk, or relinks if missing.</summary>
     private async void PlayNextButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1068,6 +1165,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             _activeSeasonNumber = 0;
             SeasonTabsScrollViewer.Visibility = Visibility.Collapsed;
+            MarkSeasonWatchedButton.Visibility = Visibility.Collapsed;
             DownloadSeasonSubtitlesButton.Visibility = Visibility.Collapsed;
             EpisodesRepeater.ItemsSource = null;
             CurrentSeasonMetaText.Text = string.Empty;
@@ -1380,6 +1478,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         EpisodesRepeater.ItemsSource = target.Episodes;
         CurrentSeasonMetaText.Text = target.Meta;
+        UpdateMarkSeasonWatchedButton(target);
         DownloadSeasonSubtitlesButton.Visibility = _isBatchDownloadingSubtitles ||
             target.Episodes.Any(e => e.HasLocalFile && !e.StorageUnavailable && !e.IsFileMissing && !string.IsNullOrWhiteSpace(e.FilePath))
             ? Visibility.Visible
