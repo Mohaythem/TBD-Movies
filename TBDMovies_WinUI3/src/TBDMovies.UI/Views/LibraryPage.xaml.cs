@@ -395,10 +395,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         MediaTypeMoviesItem.Content = LocalizationService.Text("MoviesTab");
         MediaTypeShowsItem.Content = LocalizationService.Text("TvShowsTab");
         FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
-            ? $"\u2715 {LocalizationService.Text("NotLocal")}"
+            ? LocalizationService.Text("NotLocal")
             : LocalizationService.Text("Local");
         FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
-            ? $"\u2715 {LocalizationService.Text("Unwatched")}"
+            ? LocalizationService.Text("Unwatched")
             : LocalizationService.Text("Watched");
         SortRecentItem.Text = LocalizationService.Text("SortRecent");
         SortTitleItem.Text = LocalizationService.Text("Title");
@@ -763,13 +763,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         var localLabel = _filterLocal switch
         {
             LibraryTriFilter.Include => LocalizationService.Text("Local"),
-            LibraryTriFilter.Exclude => $"\u2715 {LocalizationService.Text("NotLocal")}",
+            LibraryTriFilter.Exclude => LocalizationService.Text("NotLocal"),
             _ => null
         };
         var watchedLabel = _filterWatched switch
         {
             LibraryTriFilter.Include => LocalizationService.Text("Watched"),
-            LibraryTriFilter.Exclude => $"\u2715 {LocalizationService.Text("Unwatched")}",
+            LibraryTriFilter.Exclude => LocalizationService.Text("Unwatched"),
             _ => null
         };
         FilterButtonText.Text = (localLabel, watchedLabel) switch
@@ -1058,10 +1058,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             false => LibraryTriFilter.All
         };
         FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
-            ? $"\u2715 {LocalizationService.Text("NotLocal")}"
+            ? LocalizationService.Text("NotLocal")
             : LocalizationService.Text("Local");
         FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
-            ? $"\u2715 {LocalizationService.Text("Unwatched")}"
+            ? LocalizationService.Text("Unwatched")
             : LocalizationService.Text("Watched");
         Refresh();
     }
