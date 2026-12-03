@@ -54,6 +54,8 @@ internal static class AppServices
     /// check-pointed away.
     /// </summary>
     private static bool _closed;
+    private static CloudMetadataHydrator? _cloudHydrator;
+    private static CancellationTokenSource? _cloudHydrationCts;
 
     /// <summary>Why the stack is unavailable, or null when it started normally.</summary>
     public static string? InitializationError { get; private set; }
@@ -297,6 +299,10 @@ internal static class AppServices
             var readHit = _movies?.GetByExternalId("TMDB", externalId) ?? _movies?.GetByExternalId("tmdb", externalId);
             if (readHit is not null)
             {
+                if (readHit.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+                {
+                    _cloudHydrator?.Enqueue(isShow: false, readHit.Id);
+                }
                 return readHit.Id;
             }
 
@@ -305,6 +311,10 @@ internal static class AppServices
                 ?? uow.Movies.GetByExternalId("tmdb", externalId);
             if (existing is not null)
             {
+                if (existing.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+                {
+                    _cloudHydrator?.Enqueue(isShow: false, existing.Id);
+                }
                 return existing.Id;
             }
 
@@ -340,6 +350,10 @@ internal static class AppServices
             var created = uow.Movies.Create(data, DateTimeOffset.UtcNow);
             uow.Movies.SetCloudOnly(created.Id, true);
             uow.Commit();
+            if (status == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+            {
+                _cloudHydrator?.Enqueue(isShow: false, created.Id);
+            }
             return created.Id;
         }
         catch
@@ -361,6 +375,10 @@ internal static class AppServices
             var readHit = _tvShows?.GetByExternalId("TMDB", externalId) ?? _tvShows?.GetByExternalId("tmdb", externalId);
             if (readHit is not null)
             {
+                if (readHit.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+                {
+                    _cloudHydrator?.Enqueue(isShow: true, readHit.Id);
+                }
                 return readHit.Id;
             }
 
@@ -369,6 +387,10 @@ internal static class AppServices
                 ?? uow.TvShows.GetByExternalId("tmdb", externalId);
             if (existing is not null)
             {
+                if (existing.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+                {
+                    _cloudHydrator?.Enqueue(isShow: true, existing.Id);
+                }
                 return existing.Id;
             }
 
@@ -394,6 +416,10 @@ internal static class AppServices
             if (bySort is not null &&
                 (string.IsNullOrWhiteSpace(bySort.Data.ExternalId) || string.Equals(bySort.Data.ExternalId, externalId, StringComparison.Ordinal)))
             {
+                if (bySort.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+                {
+                    _cloudHydrator?.Enqueue(isShow: true, bySort.Id);
+                }
                 return bySort.Id;
             }
 
@@ -401,6 +427,10 @@ internal static class AppServices
             uow.TvShows.SetCloudOnly(created.Id, true);
             uow.TvShows.RegisterAlias(created.Id, data.SortTitle, DateTimeOffset.UtcNow);
             uow.Commit();
+            if (status == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+            {
+                _cloudHydrator?.Enqueue(isShow: true, created.Id);
+            }
             return created.Id;
         }
         catch
@@ -416,6 +446,22 @@ internal static class AppServices
         return kind == TraktMediaKind.Show
             ? EnsureCloudShow(new TVShowRecord(0, title, year ?? 0, [], string.Empty, [], ExternalId: extId))
             : EnsureCloudMovie(new MovieRecord(0, title, year ?? 0, string.Empty, 0, [], string.Empty, HasLocalFile: false, ExternalId: extId));
+    }
+
+    private static void TriggerCloudHydration()
+    {
+        if (_closed || _cloudHydrator is null || _tmdbClient is not { IsConfigured: true })
+        {
+            return;
+        }
+
+        var token = _cloudHydrationCts?.Token ?? CancellationToken.None;
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _ = Task.Run(() => _cloudHydrator.DrainAsync(token), token);
     }
 
     public static ITraktLocalSnapshotBuilder? TraktLocalSnapshot => _traktLocalSnapshot;
@@ -820,6 +866,42 @@ internal static class AppServices
                 _subtitles = new SubtitleDiscoveryService();
                 _subDlClient = new SubDlClient(() => settings.GetSubDlApiKey());
                 _subtitleDownloader = new SubtitleDownloadService();
+                _cloudHydrationCts?.Cancel();
+                _cloudHydrationCts?.Dispose();
+                _cloudHydrationCts = new CancellationTokenSource();
+                _cloudHydrator?.Dispose();
+                _cloudHydrator = new CloudMetadataHydrator(
+                    hydrateMovieAsync: async (movieId, ct) =>
+                    {
+                        var refreshed = await matching.RefreshMovieMetadataAsync(movieId, ct).ConfigureAwait(false);
+                        if (refreshed is null) return false;
+                        if (!string.IsNullOrWhiteSpace(refreshed.PosterReference))
+                        {
+                            try
+                            {
+                                await posterCache.EnsurePosterCachedAsync(refreshed.Provider ?? "TMDB", refreshed.PosterReference, ct).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch { }
+                        }
+                        return true;
+                    },
+                    hydrateShowAsync: async (showId, ct) =>
+                    {
+                        var refreshed = await matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: false, ct).ConfigureAwait(false);
+                        if (refreshed is null) return false;
+                        if (!string.IsNullOrWhiteSpace(refreshed.PosterReference))
+                        {
+                            try
+                            {
+                                await posterCache.EnsurePosterCachedAsync(refreshed.Provider ?? "TMDB", refreshed.PosterReference, ct).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) { throw; }
+                            catch { }
+                        }
+                        return true;
+                    },
+                    onBatchCompleted: () => TraktSyncCompleted?.Invoke(null, EventArgs.Empty));
 
                 TryRestoreTraktOnStartup(settingsRepository, connectionString, movies, mediaFiles, tvShows, tvSeasons, tvEpisodes, availabilityInspector, personal, personal);
 
@@ -849,6 +931,15 @@ internal static class AppServices
         lock (Gate)
         {
             _closed = true;
+            try
+            {
+                _cloudHydrationCts?.Cancel();
+            }
+            catch { }
+            _cloudHydrator?.Dispose();
+            _cloudHydrator = null;
+            _cloudHydrationCts?.Dispose();
+            _cloudHydrationCts = null;
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -1020,7 +1111,11 @@ internal static class AppServices
             var snapshot = new TraktLocalSnapshotBuilder(Require(_movies), Require(_mediaFiles),
                 Require(_tvShows), Require(_tvSeasons), Require(_tvEpisodes), Require(_availabilityInspector));
             candidateSync = new TraktSyncService(auth, candidateData, cache, candidateConfig, Require(_settingsRepository), timeProvider: null, snapshot, _personalRepo, _watchHistoryRepo, _showPersonalRepo, EnsureCloudMediaFromTrakt, GetShowTmdbId);
-            candidateSync.SyncCompleted += (_, _) => TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
+            candidateSync.SyncCompleted += (_, _) =>
+            {
+                TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
+                TriggerCloudHydration();
+            };
             var projection = new TraktProjectionService();
             var json = JsonSerializer.Serialize(new TraktConfigDto(candidateConfig.ClientId, candidateConfig.RedirectUri));
 
@@ -1148,7 +1243,11 @@ internal static class AppServices
                 _showPersonalRepo,
                 EnsureCloudMediaFromTrakt,
                 GetShowTmdbId);
-            syncService.SyncCompleted += (_, _) => TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
+            syncService.SyncCompleted += (_, _) =>
+            {
+                TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
+                TriggerCloudHydration();
+            };
 
             _traktAuthClient = authClient;
             _traktAuthService = authService;

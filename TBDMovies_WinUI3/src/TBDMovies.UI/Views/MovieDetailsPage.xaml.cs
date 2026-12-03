@@ -262,6 +262,40 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             try
             {
+                if (existingMovieId > 0)
+                {
+                    var refreshed = await AppServices.Matching.RefreshMovieMetadataAsync(existingMovieId, request.Token).ConfigureAwait(false);
+                    if (refreshed is null || request.Token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(refreshed.PosterReference))
+                    {
+                        try
+                        {
+                            await AppServices.Poster.EnsurePosterCachedAsync(refreshed.Provider ?? "TMDB", refreshed.PosterReference, request.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+                        catch
+                        {
+                            // Keep the fetched metadata even if poster caching fails.
+                        }
+                    }
+
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        if (request.IsCurrent && _movie.Id == existingMovieId)
+                        {
+                            LoadMovie(existingMovieId);
+                        }
+                    });
+                    return;
+                }
+
                 TBDMovies.Domain.Metadata.Contracts.MovieMetadata? metadata = null;
                 if (!string.IsNullOrWhiteSpace(cloudMovie.ExternalId))
                 {
