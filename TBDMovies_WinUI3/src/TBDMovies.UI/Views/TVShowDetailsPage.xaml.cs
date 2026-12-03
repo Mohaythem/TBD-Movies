@@ -269,7 +269,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             SetShow(details);
             BeginSeasonEnrichment(showId);
             IsLoadedSuccessfully = true;
-            if (details.MetadataStatus == MetadataStatus.Pending
+            if ((details.MetadataStatus == MetadataStatus.Pending || details.Seasons.Count == 0)
                 && !details.Seasons.Any(s => s.Episodes.Any(e => e.HasLocalFile))
                 && !string.IsNullOrWhiteSpace(details.ExternalId))
             {

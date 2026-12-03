@@ -379,10 +379,12 @@
                                 <StackPanel Spacing="12" Padding="4" MinWidth="180">
                                     <CheckBox
                                         x:Name="FilterLocalCheckBox"
+                                        IsThreeState="True"
                                         Click="FilterCheckBox_Click"
                                         Content="Local" />
                                     <CheckBox
                                         x:Name="FilterWatchedCheckBox"
+                                        IsThreeState="True"
                                         Click="FilterCheckBox_Click"
                                         Content="Watched" />
                                 </StackPanel>

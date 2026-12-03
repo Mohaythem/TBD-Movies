@@ -892,7 +892,7 @@ internal static class AppServices
                     },
                     hydrateShowAsync: async (showId, ct) =>
                     {
-                        var refreshed = await matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: false, ct).ConfigureAwait(false);
+                        var refreshed = await matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true, ct).ConfigureAwait(false);
                         if (refreshed is null) return false;
                         if (!string.IsNullOrWhiteSpace(refreshed.PosterReference))
                         {

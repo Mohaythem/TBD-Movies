@@ -68,7 +68,8 @@ public sealed class SubtitleDialog : ContentDialog
         var rootStack = new StackPanel
         {
             Spacing = 14,
-            Width = 520,
+            MinWidth = 440,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 380,
             MaxHeight = 540
         };

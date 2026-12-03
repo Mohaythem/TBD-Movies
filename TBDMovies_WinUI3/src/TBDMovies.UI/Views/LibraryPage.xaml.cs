@@ -27,9 +27,10 @@ public enum LibraryViewState
 
 public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableView, IDeactivatableView
 {
+    private enum LibraryTriFilter { All, Include, Exclude }
     private LibraryViewState _state = LibraryViewState.Ready;
-    private bool _filterLocalOnly;
-    private bool _filterWatchedOnly;
+    private LibraryTriFilter _filterLocal = LibraryTriFilter.All;
+    private LibraryTriFilter _filterWatched = LibraryTriFilter.All;
     private string _mediaTypeFilter = "all";
     private string _sort = "recent";
 
@@ -132,7 +133,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         if (isEmpty)
         {
-            var filtered = _query.Length > 0 || _filterLocalOnly || _filterWatchedOnly || _mediaTypeFilter != "all";
+            var filtered = _query.Length > 0 || _filterLocal != LibraryTriFilter.All || _filterWatched != LibraryTriFilter.All || _mediaTypeFilter != "all";
             EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLibrary;
             EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "EmptyLibrary");
             EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
@@ -393,8 +394,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         MediaTypeAllItem.Content = LocalizationService.Text("All");
         MediaTypeMoviesItem.Content = LocalizationService.Text("MoviesTab");
         MediaTypeShowsItem.Content = LocalizationService.Text("TvShowsTab");
-        FilterLocalCheckBox.Content = LocalizationService.Text("Local");
-        FilterWatchedCheckBox.Content = LocalizationService.Text("Watched");
+        FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
+            ? $"\u2715 {LocalizationService.Text("NotLocal")}"
+            : LocalizationService.Text("Local");
+        FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
+            ? $"\u2715 {LocalizationService.Text("Unwatched")}"
+            : LocalizationService.Text("Watched");
         SortRecentItem.Text = LocalizationService.Text("SortRecent");
         SortTitleItem.Text = LocalizationService.Text("Title");
         SortAddedItem.Text = LocalizationService.Text("SortAdded");
@@ -755,11 +760,23 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private void Refresh()
     {
         SearchBox.PlaceholderText = LocalizationService.Text("SearchLibrary");
-        FilterButtonText.Text = (_filterLocalOnly, _filterWatchedOnly) switch
+        var localLabel = _filterLocal switch
         {
-            (true, true) => $"{LocalizationService.Text("Local")} · {LocalizationService.Text("Watched")}",
-            (true, false) => LocalizationService.Text("Local"),
-            (false, true) => LocalizationService.Text("Watched"),
+            LibraryTriFilter.Include => LocalizationService.Text("Local"),
+            LibraryTriFilter.Exclude => $"\u2715 {LocalizationService.Text("NotLocal")}",
+            _ => null
+        };
+        var watchedLabel = _filterWatched switch
+        {
+            LibraryTriFilter.Include => LocalizationService.Text("Watched"),
+            LibraryTriFilter.Exclude => $"\u2715 {LocalizationService.Text("Unwatched")}",
+            _ => null
+        };
+        FilterButtonText.Text = (localLabel, watchedLabel) switch
+        {
+            (not null, not null) => $"{localLabel} · {watchedLabel}",
+            (not null, null) => localLabel,
+            (null, not null) => watchedLabel,
             _ => LocalizationService.Text("Filter"),
         };
         SortButtonText.Text = _sort switch
@@ -823,7 +840,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        var filtered = _query.Length > 0 || _filterLocalOnly || _filterWatchedOnly || _mediaTypeFilter != "all";
+        var filtered = _query.Length > 0 || _filterLocal != LibraryTriFilter.All || _filterWatched != LibraryTriFilter.All || _mediaTypeFilter != "all";
         EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLibrary;
         EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "EmptyLibrary");
         EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
@@ -865,8 +882,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         IEnumerable<LibraryCardItem> items = movieCards.Concat(showCards);
 
-        items = items.Where(item => (!_filterLocalOnly || item.HasLocalFile) &&
-                                    (!_filterWatchedOnly || item.Watched))
+        items = items.Where(item =>
+                (_filterLocal == LibraryTriFilter.All || (_filterLocal == LibraryTriFilter.Include ? item.HasLocalFile : !item.HasLocalFile)) &&
+                (_filterWatched == LibraryTriFilter.All || (_filterWatched == LibraryTriFilter.Include ? item.Watched : !item.Watched)))
                      .Where(MatchesItem);
 
         var grouped = items.OrderBy(item => item.MetadataGroupRank);
@@ -1027,8 +1045,24 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void FilterCheckBox_Click(object sender, RoutedEventArgs e)
     {
-        _filterLocalOnly = FilterLocalCheckBox.IsChecked == true;
-        _filterWatchedOnly = FilterWatchedCheckBox.IsChecked == true;
+        _filterLocal = FilterLocalCheckBox.IsChecked switch
+        {
+            true => LibraryTriFilter.Include,
+            null => LibraryTriFilter.Exclude,
+            false => LibraryTriFilter.All
+        };
+        _filterWatched = FilterWatchedCheckBox.IsChecked switch
+        {
+            true => LibraryTriFilter.Include,
+            null => LibraryTriFilter.Exclude,
+            false => LibraryTriFilter.All
+        };
+        FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
+            ? $"\u2715 {LocalizationService.Text("NotLocal")}"
+            : LocalizationService.Text("Local");
+        FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
+            ? $"\u2715 {LocalizationService.Text("Unwatched")}"
+            : LocalizationService.Text("Watched");
         Refresh();
     }
 
@@ -1103,12 +1137,20 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         SearchBox.Text = string.Empty;
         _query = string.Empty;
-        _filterLocalOnly = false;
-        _filterWatchedOnly = false;
+        _filterLocal = LibraryTriFilter.All;
+        _filterWatched = LibraryTriFilter.All;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
-        if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
-        if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
+        if (FilterLocalCheckBox != null)
+        {
+            FilterLocalCheckBox.IsChecked = false;
+            FilterLocalCheckBox.Content = LocalizationService.Text("Local");
+        }
+        if (FilterWatchedCheckBox != null)
+        {
+            FilterWatchedCheckBox.IsChecked = false;
+            FilterWatchedCheckBox.Content = LocalizationService.Text("Watched");
+        }
         Refresh();
     }
 
@@ -1184,7 +1226,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
 
         MediaCardContextMenu.ShowForContext(grid, e, _viewMode == LibraryViewMode.Compact,
-            onChanged: () => { if (_filterWatchedOnly) Refresh(); });
+            onChanged: () => { if (_filterWatched != LibraryTriFilter.All) Refresh(); });
     }
 
     private void ShowBatchContextMenu(GridView grid, ContextRequestedEventArgs e, List<LibraryCardItem> selectedItems)
