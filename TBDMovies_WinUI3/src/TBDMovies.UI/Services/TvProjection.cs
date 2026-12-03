@@ -26,7 +26,7 @@ internal static class TvProjection
         item.Id,
         item.Title,
         item.Year ?? 0,
-        [],
+        item.Genres ?? [],
         string.Empty,
         [],
         new ShowCounts(
@@ -42,7 +42,8 @@ internal static class TvProjection
         LastOpenedAt: item.LastOpenedAt,
         CustomDisplayTitle: item.CustomDisplayTitle,
         CanonicalTitle: item.CanonicalTitle,
-        ExternalId: item.ExternalId);
+        ExternalId: item.ExternalId,
+        Rating: item.Rating);
 
     /// <summary>The full hierarchy of one show: seasons in order, each with its episodes in order.</summary>
     public static TVShowRecord ToDetails(TvShowDetails details) => new(

@@ -83,7 +83,7 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
         bool pending = movie.MetadataStatus is MetadataStatus.Pending
             or MetadataStatus.NeedsMatch
             or MetadataStatus.Failed;
-        return new MovieListItem(movie.Id, movie.DisplayTitle, movie.Year, movie.PosterReference, !hasPresentFile, pending, fileCount, movie.ReviewMatch, movie.DateAdded, movie.LastOpenedAt, movie.BackdropReference, movie.CustomDisplayTitle, movie.Title, watched, movie.ExternalId);
+        return new MovieListItem(movie.Id, movie.DisplayTitle, movie.Year, movie.PosterReference, !hasPresentFile, pending, fileCount, movie.ReviewMatch, movie.DateAdded, movie.LastOpenedAt, movie.BackdropReference, movie.CustomDisplayTitle, movie.Title, watched, movie.ExternalId, movie.Rating, movie.Genres);
     }
 
     public PersonalMovieSnapshot GetPersonalSnapshot(int movieId)

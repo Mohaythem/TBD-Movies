@@ -222,4 +222,37 @@ public class ApplicationServiceTests
         Assert.Equal(now.UtcDateTime, tv.RecordShowOpened(show.Id).UtcDateTime);
         Assert.Equal(now.UtcDateTime, shows.GetById(show.Id)!.LastOpenedAt!.Value.UtcDateTime);
     }
+
+    [Fact]
+    public void ListMovies_And_ListShows_PropagateRatingAndGenres()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var movieRepo = new FakeMovieRepo();
+        movieRepo.Create(new MovieCatalogData(
+            "tmdb", "m1", "Action Hit", null, 2024, null,
+            System.Collections.Immutable.ImmutableArray.Create("Action", "Thriller"),
+            120, 8.7, null, MetadataStatus.Ready), now);
+        movieRepo.Create(new MovieCatalogData(
+            "tmdb", "m2", "Drama Film", null, 2020, null,
+            System.Collections.Immutable.ImmutableArray.Create("Drama"),
+            100, 6.2, null, MetadataStatus.Ready), now);
+
+        var movies = new LibraryService(movieRepo, new FakeMediaFileRepo()).ListMovies();
+        var actionHit = Assert.Single(movies, m => m.Title == "Action Hit");
+        var dramaFilm = Assert.Single(movies, m => m.Title == "Drama Film");
+        Assert.Equal(8.7, actionHit.Rating);
+        Assert.Equal(["Action", "Thriller"], actionHit.Genres);
+        Assert.Equal(6.2, dramaFilm.Rating);
+        Assert.Equal(["Drama"], dramaFilm.Genres);
+
+        var showRepo = new FakeTvShowRepo();
+        showRepo.Create(new TBDMovies.Domain.Library.Shows.TvShowCatalogData(
+            "tmdb", "s1", "Sci-Fi Show", year: 2023,
+            genres: System.Collections.Immutable.ImmutableArray.Create("Sci-Fi", "Mystery"),
+            rating: 9.1), now);
+        var shows = new TvLibraryService(showRepo, new FakeTvSeasonRepo(), new FakeTvEpisodeRepo()).ListShows();
+        var sciFi = Assert.Single(shows, s => s.Title == "Sci-Fi Show");
+        Assert.Equal(9.1, sciFi.Rating);
+        Assert.Equal(["Sci-Fi", "Mystery"], sciFi.Genres);
+    }
 }

@@ -22,7 +22,9 @@ public record TvShowListItem(
     string? CustomDisplayTitle = null,
     string? CanonicalTitle = null,
     int WatchedEpisodeCount = 0,
-    string? ExternalId = null);
+    string? ExternalId = null,
+    double? Rating = null,
+    IReadOnlyList<string>? Genres = null);
 
 /// <summary>The whole hierarchy of one show, read in one call.</summary>
 public record TvShowDetails(

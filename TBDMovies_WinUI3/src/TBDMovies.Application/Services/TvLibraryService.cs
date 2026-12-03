@@ -56,7 +56,9 @@ public sealed class TvLibraryService(
                 summary.Show.DateAdded, summary.Show.LastOpenedAt, summary.Show.MetadataStatus,
                 summary.Show.BackdropReference, summary.Show.CustomDisplayTitle, summary.Show.Title,
                 WatchedEpisodeCount: watchedCounts.GetValueOrDefault(summary.Show.Id, 0),
-                ExternalId: summary.Show.Data.ExternalId)).ToArray();
+                ExternalId: summary.Show.Data.ExternalId,
+                Rating: summary.Show.Data.Rating,
+                Genres: summary.Show.Data.Genres)).ToArray();
         }
 
         var result = new List<TvShowListItem>();
@@ -99,7 +101,9 @@ public sealed class TvLibraryService(
                 show.CustomDisplayTitle,
                 show.Title,
                 WatchedEpisodeCount: watchedCounts.GetValueOrDefault(show.Id, 0),
-                ExternalId: show.Data.ExternalId));
+                ExternalId: show.Data.ExternalId,
+                Rating: show.Data.Rating,
+                Genres: show.Data.Genres));
         }
 
         return result;
