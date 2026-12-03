@@ -233,7 +233,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 _upNextEpisode = next.Episode;
                 UpNextInfoBar.Title = LocalizationService.Text("UpNext");
-                UpNextInfoBar.Message = $"S{next.Season.Number:D2}E{next.Episode.Number:D2} — {next.Episode.Title}";
+                UpNextInfoBar.Message = $"S{next.SeasonNumber:D2}E{next.EpisodeNumber:D2} — {next.Episode.Title}";
                 UpNextPlayButton.Content = LocalizationService.Text("PlayNextEpisode");
                 UpNextInfoBar.IsOpen = true;
             }

@@ -671,8 +671,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 foreach (var id in result.RelinkedMediaFileIds)
                 {
                     _missingEpisodeFiles.Remove(id);
-                    _missingEpisodeContexts.Remove(id);
                 }
+                _missingEpisodeContexts = _missingEpisodeContexts
+                    .Where(kv => !relinkedSet.Contains(kv.Key))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
                 Refresh();
             }
 
