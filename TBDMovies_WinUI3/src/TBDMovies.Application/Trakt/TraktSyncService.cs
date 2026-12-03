@@ -644,34 +644,39 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     return TraktSyncResult.Aborted(uuid, sanitized, TraktSyncFailureKind.Unauthorized);
                 }
 
+                // Build the local catalog snapshot once for the entire sync cycle instead of rebuilding 5 times.
+                var syncSnapshot = _snapshotBuilder is not null
+                    ? await _snapshotBuilder.BuildSnapshotAsync(opToken).ConfigureAwait(false)
+                    : null;
+
                 // Step 5: Downstream Watched Reconciliation (Trakt -> Local) strictly for available local media
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(3, 8, "Reconciling watch history...");
                 await DrainPendingWatchedActionsAsync(opToken).ConfigureAwait(false);
-                await ReconcileDownstreamWatchedAsync(uuid, opToken).ConfigureAwait(false);
+                await ReconcileDownstreamWatchedAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
 
                 // Step 6: Downstream & Upstream Custom Lists Reconciliation (Trakt <-> Local)
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(4, 8, "Synchronizing custom lists...");
-                var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, opToken).ConfigureAwait(false);
+                var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step6Success) failedCount++;
 
                 // Step 7: Favorites Reconciliation (Trakt <-> Local)
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(5, 8, "Reconciling favorites...");
-                var step7Success = await ReconcileFavoritesAsync(uuid, opToken).ConfigureAwait(false);
+                var step7Success = await ReconcileFavoritesAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step7Success) failedCount++;
 
                 // Step 8: Watchlist Reconciliation (Trakt <-> Local)
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(6, 8, "Reconciling watchlist...");
-                var step8Success = await ReconcileWatchlistAsync(uuid, opToken).ConfigureAwait(false);
+                var step8Success = await ReconcileWatchlistAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step8Success) failedCount++;
 
                 // Step 9: Local Library Collection Upstream Reconciliation (Local -> Trakt Collection)
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(7, 8, "Reconciling collection...");
-                var step9Success = await ReconcileCollectionAsync(uuid, opToken).ConfigureAwait(false);
+                var step9Success = await ReconcileCollectionAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step9Success) failedCount++;
 
                 // Blocker 8: Recheck cancel and generation before publishing success state
@@ -1472,7 +1477,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task ReconcileDownstreamWatchedAsync(string accountId, CancellationToken cancellationToken)
+    private async Task ReconcileDownstreamWatchedAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         if (_snapshotBuilder is null || (_personalLibraryRepository is null && _watchHistoryRepository is null))
         {
@@ -1481,7 +1486,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
         try
         {
-            var snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
+            var snapshot = prebuiltSnapshot ?? await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
             if (snapshot is null || snapshot.Candidates.Count == 0) return;
 
             var now = _timeProvider.GetUtcNow();
@@ -1590,7 +1595,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task<bool> ReconcileCustomListsAsync(string accountId, bool userListsSuccess, IReadOnlyDictionary<long, bool> listItemsFetchSuccess, CancellationToken cancellationToken)
+    private async Task<bool> ReconcileCustomListsAsync(string accountId, bool userListsSuccess, IReadOnlyDictionary<long, bool> listItemsFetchSuccess, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         if (_personalLibraryRepository is null)
         {
@@ -1600,8 +1605,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         try
         {
             var now = _timeProvider.GetUtcNow();
-            TraktLocalSnapshot? snapshot = null;
-            if (_snapshotBuilder != null)
+            TraktLocalSnapshot? snapshot = prebuiltSnapshot;
+            if (snapshot is null && _snapshotBuilder != null)
             {
                 snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -2600,7 +2605,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task<bool> ReconcileFavoritesAsync(string accountId, CancellationToken cancellationToken)
+    private async Task<bool> ReconcileFavoritesAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         try
         {
@@ -2774,7 +2779,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         survivingRemoveSet.Add(key);
                 }
 
-                var snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken);
+                var snapshot = prebuiltSnapshot ?? await _snapshotBuilder.BuildSnapshotAsync(cancellationToken);
 
                 // Movies
                 if (_personalLibraryRepository != null)
@@ -3049,7 +3054,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task<bool> ReconcileWatchlistAsync(string accountId, CancellationToken cancellationToken)
+    private async Task<bool> ReconcileWatchlistAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         try
         {
@@ -3130,7 +3135,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             // 3. Downstream & Upstream Reconciliation
             if (_snapshotBuilder != null)
             {
-                var snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken);
+                var snapshot = prebuiltSnapshot ?? await _snapshotBuilder.BuildSnapshotAsync(cancellationToken);
 
                 // Movies Watchlist
                 if (_personalLibraryRepository != null)
@@ -3391,7 +3396,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task<bool> ReconcileCollectionAsync(string accountId, CancellationToken cancellationToken)
+    private async Task<bool> ReconcileCollectionAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         try
         {
@@ -3419,7 +3424,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             var remoteColMovieTmdb = remoteColMovies.Where(m => m.TmdbId.HasValue).Select(m => (int)m.TmdbId!.Value).ToHashSet();
             var remoteColShowTmdb = remoteColShows.Where(s => s.TmdbId.HasValue).Select(s => (int)s.TmdbId!.Value).ToHashSet();
 
-            var snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken);
+            var snapshot = prebuiltSnapshot ?? await _snapshotBuilder.BuildSnapshotAsync(cancellationToken);
 
             var localMoviesToPush = snapshot.ForKind(TraktMediaKind.Movie)
                 .Where(c => c.Availability == TraktAvailability.Available && c.Identity.TmdbId.HasValue && !remoteColMovieTmdb.Contains(c.Identity.TmdbId.Value))

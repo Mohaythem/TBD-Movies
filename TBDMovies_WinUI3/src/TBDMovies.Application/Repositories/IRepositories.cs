@@ -119,7 +119,7 @@ public interface IPersonalLibraryRepository
     IReadOnlySet<int> GetCustomListIdsForShow(int showId);
 
     /// <summary>The members of a custom list (movies and TV shows), newest membership first.</summary>
-    IReadOnlyList<CustomListMember> ListCustomListItems(int listId, int limit = 1000, int offset = 0);
+    IReadOnlyList<CustomListMember> ListCustomListItems(int listId, int limit = int.MaxValue, int offset = 0);
 
     /// <summary>The ids of all movies with at least one recorded watch event.</summary>
     IReadOnlySet<int> ListWatchedMovieIds() => new HashSet<int>();

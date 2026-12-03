@@ -87,15 +87,12 @@ internal sealed class AddMediaToListDialog
             Render();
         };
 
+        _list.MaxHeight = 380;
+
         var panel = new StackPanel { Spacing = 12, MinWidth = 400 };
         panel.Children.Add(tabStrip);
         panel.Children.Add(search);
-        panel.Children.Add(new ScrollViewer
-        {
-            Content = _list,
-            MaxHeight = 380,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        });
+        panel.Children.Add(_list);
 
         var dialog = new ContentDialog
         {

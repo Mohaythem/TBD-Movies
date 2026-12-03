@@ -15,14 +15,17 @@ public sealed record TraktLocalSnapshot
     public IReadOnlyList<TraktLocalCandidate> Candidates { get; }
     public DateTimeOffset CreatedAt { get; }
 
-    private readonly Lazy<ILookup<TraktMediaKind, TraktLocalCandidate>> _byKind;
+    private readonly Lazy<Dictionary<TraktMediaKind, IReadOnlyList<TraktLocalCandidate>>> _byKind;
     private readonly Lazy<SnapshotIndex> _index;
 
     public TraktLocalSnapshot(IReadOnlyList<TraktLocalCandidate> candidates, DateTimeOffset createdAt)
     {
         Candidates = candidates ?? Array.Empty<TraktLocalCandidate>();
         CreatedAt = createdAt;
-        _byKind = new Lazy<ILookup<TraktMediaKind, TraktLocalCandidate>>(() => Candidates.ToLookup(c => c.Kind));
+        _byKind = new Lazy<Dictionary<TraktMediaKind, IReadOnlyList<TraktLocalCandidate>>>(() =>
+            Candidates
+                .GroupBy(c => c.Kind)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<TraktLocalCandidate>)g.ToArray()));
         _index = new Lazy<SnapshotIndex>(() => SnapshotIndex.Build(Candidates));
     }
 
@@ -30,7 +33,7 @@ public sealed record TraktLocalSnapshot
     /// Gets all local candidates for a specific media kind.
     /// </summary>
     public IReadOnlyList<TraktLocalCandidate> ForKind(TraktMediaKind kind) =>
-        _byKind.Value[kind].ToArray();
+        _byKind.Value.TryGetValue(kind, out var list) ? list : Array.Empty<TraktLocalCandidate>();
 
     /// <summary>
     /// Matches a remote identity against the indexed local candidates in this snapshot.

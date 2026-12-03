@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 26;
+    public const int LatestVersion = 27;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -766,6 +766,15 @@ public class DatabaseMigrator
             ALTER TABLE tv_shows ADD COLUMN is_cloud_only INTEGER NOT NULL DEFAULT 0;
             CREATE INDEX IF NOT EXISTS idx_movies_cloud_only ON movies(is_cloud_only);
             CREATE INDEX IF NOT EXISTS idx_tv_shows_cloud_only ON tv_shows(is_cloud_only);
+        """,
+        // Migration 27: Scale performance indexes for 10,000+ media libraries
+        """
+            CREATE INDEX IF NOT EXISTS idx_watch_events_media_kind_episode ON watch_events(media_kind, episode_id, julianday(watched_at) DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_watch_events_media_kind_movie ON watch_events(media_kind, movie_id, julianday(watched_at) DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_movies_provider_ext ON movies(provider COLLATE NOCASE, external_id);
+            CREATE INDEX IF NOT EXISTS idx_tv_shows_provider_ext ON tv_shows(provider COLLATE NOCASE, external_id);
+            CREATE INDEX IF NOT EXISTS idx_media_files_movie_status ON media_files(movie_id, status);
+            CREATE INDEX IF NOT EXISTS idx_episode_media_files_file_id ON episode_media_files(media_file_id, episode_id);
         """
     };
 
@@ -841,7 +850,8 @@ public class DatabaseMigrator
                         includeUnifiedTraktLists: i + 1 >= 22,
                         includeRelaxedPendingActions: i + 1 >= 23,
                         includeTraktPendingActions: i + 1 >= 24,
-                        includeCloudOnly: i + 1 >= 26);
+                        includeCloudOnly: i + 1 >= 26,
+                        includePerfIndexes: i + 1 >= 27);
 
                 cmd.CommandText = $"PRAGMA user_version = {i + 1};";
                 cmd.ExecuteNonQuery();
@@ -869,7 +879,7 @@ public class DatabaseMigrator
         bool includeTrakt = true, bool includeCustomTitle = true, bool includeScaleIndexes = true,
         bool includePlaybackProgress = false, bool includeUnifiedTraktLists = true,
         bool includeRelaxedPendingActions = true, bool includeTraktPendingActions = true,
-        bool includeCloudOnly = true, bool exhaustive = true)
+        bool includeCloudOnly = true, bool includePerfIndexes = true, bool exhaustive = true)
     {
         var requiredTables = new[]
         {
@@ -925,6 +935,19 @@ public class DatabaseMigrator
         if (includeScaleIndexes)
         {
             foreach (var index in new[] { "idx_movies_date_added", "idx_movies_last_opened", "idx_movies_title", "idx_tv_shows_date_added" })
+                RequireSchemaObject(connection, "index", index, transaction);
+        }
+        if (includePerfIndexes)
+        {
+            foreach (var index in new[]
+            {
+                "idx_watch_events_media_kind_episode",
+                "idx_watch_events_media_kind_movie",
+                "idx_movies_provider_ext",
+                "idx_tv_shows_provider_ext",
+                "idx_media_files_movie_status",
+                "idx_episode_media_files_file_id"
+            })
                 RequireSchemaObject(connection, "index", index, transaction);
         }
         if (includePlaybackProgress)

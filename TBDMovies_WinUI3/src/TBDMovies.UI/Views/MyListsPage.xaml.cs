@@ -64,7 +64,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         Unloaded += (_, _) => Deactivate();
     }
 
-    // APPEND_MARKER
     public event EventHandler<MovieRecord>? MovieSelected;
 
     public event EventHandler<TVShowRecord>? ShowSelected;
@@ -309,7 +308,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         _rebuilding = false;
     }
 
-    // APPEND_MARKER2
     private void Refresh()
     {
         if (IsTraktKey(_selectedKey))
@@ -799,7 +797,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    // APPEND_MARKER3
     private int? SelectedListId() => ParseCustomKey(_selectedKey);
 
     private CustomList? SelectedList() =>
@@ -1246,7 +1243,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    // APPEND_MARKER4
     private void NewListButton_Click(object sender, RoutedEventArgs e) => _ = ShowCreateListDialogAsync();
 
     private void RenameListButton_Click(object sender, RoutedEventArgs e) => _ = ShowRenameListDialogAsync();
@@ -1371,7 +1367,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         Refresh();
     }
 
-    // APPEND_MARKER5
     /// <summary>
     /// Adds existing library items - movies and TV shows - to the selected list. The picker lists
     /// items already registered in TBDMovies; it never imports files, scans folders or fetches metadata.

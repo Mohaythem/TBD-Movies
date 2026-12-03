@@ -22,6 +22,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     private readonly string _imageBaseUrl;
     private readonly string _defaultPosterSize;
     private readonly long _maxPosterSizeBytes;
+    private int _downloadsSincePrune;
 
     public DiskPosterCache(
         string cacheDirectory,
@@ -220,7 +221,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                     }
 
                     File.Move(tempPath, targetPath, overwrite: true);
-                    PruneToSize();
+                    if (Interlocked.Increment(ref _downloadsSincePrune) % 25 == 0)
+                    {
+                        PruneToSize();
+                    }
                     return targetPath;
                 }
 

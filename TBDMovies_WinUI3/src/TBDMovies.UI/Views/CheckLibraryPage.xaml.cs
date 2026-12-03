@@ -352,7 +352,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     {
         try
         {
-            AppServices.Reconciliation.PruneDeadMissingFiles();
             var missing = AppServices.MissingMediaFiles();
             return missing.Where(file =>
             {

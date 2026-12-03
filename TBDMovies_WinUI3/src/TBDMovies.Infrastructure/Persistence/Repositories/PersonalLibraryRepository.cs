@@ -554,7 +554,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         return ids;
     }
 
-    public IReadOnlyList<CustomListMember> ListCustomListItems(int listId, int limit = 1000, int offset = 0)
+    public IReadOnlyList<CustomListMember> ListCustomListItems(int listId, int limit = int.MaxValue, int offset = 0)
     {
         ValidateId(listId, nameof(listId));
         if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
@@ -1683,7 +1683,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         var ids = new List<int>();
         using var reader = command.ExecuteReader();
         while (reader.Read()) ids.Add(reader.GetInt32(0));
-        return ids.SelectMany(id => ReadHistory(connection, null, id)).ToList();
+        return ReadHistoryBatch(connection, null, ids);
     }
 
     public IReadOnlyList<WatchHistoryEntry> ListRecentlyWatchedMedia(int limit = 50, int offset = 0)
@@ -1722,7 +1722,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         var ids = new List<int>();
         using var reader = command.ExecuteReader();
         while (reader.Read()) ids.Add(reader.GetInt32(0));
-        return ids.SelectMany(id => ReadHistory(connection, null, id)).ToList();
+        return ReadHistoryBatch(connection, null, ids);
     }
 
     public IReadOnlySet<int> GetWatchedEpisodeIds(int showId)
@@ -1786,6 +1786,54 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         return counts;
     }
 
+    private static IReadOnlyList<WatchHistoryEntry> ReadHistoryBatch(SqliteConnection connection, SqliteTransaction? transaction, IReadOnlyList<int> eventIds)
+    {
+        if (eventIds.Count == 0) return Array.Empty<WatchHistoryEntry>();
+        if (eventIds.Count == 1) return ReadHistory(connection, transaction, eventIds[0]);
+
+        var result = new List<WatchHistoryEntry>(eventIds.Count);
+        const int ChunkSize = 400;
+        for (var offset = 0; offset < eventIds.Count; offset += ChunkSize)
+        {
+            var count = Math.Min(ChunkSize, eventIds.Count - offset);
+            var paramNames = new string[count];
+            for (var i = 0; i < count; i++) paramNames[i] = $"$eid{i}";
+            var inClause = string.Join(", ", paramNames);
+
+            using var command = Command(connection, transaction, $"""
+                SELECT w.id, w.media_kind, w.movie_id, w.episode_id, w.title_snapshot, w.year_snapshot,
+                       w.show_title_snapshot, w.season_number_snapshot, w.episode_number_snapshot,
+                       w.artwork_reference, w.backdrop_reference, w.poster_reference,
+                       w.watched_at, w.created_at,
+                       CASE WHEN w.media_kind = 'MOVIE' THEN
+                            CASE WHEN m.id IS NOT NULL AND EXISTS (SELECT 1 FROM media_files mf WHERE mf.movie_id = m.id AND mf.status = 'PRESENT') THEN 1 ELSE 0 END
+                            ELSE CASE WHEN e.id IS NOT NULL AND EXISTS (
+                                SELECT 1 FROM episode_media_files emf JOIN media_files mf ON mf.id = emf.media_file_id
+                                 WHERE emf.episode_id = e.id AND mf.status = 'PRESENT') THEN 1 ELSE 0 END END AS available,
+                       COALESCE(NULLIF(m.custom_display_title, ''), m.title, w.title_snapshot), COALESCE(m.year, w.year_snapshot),
+                       se.show_id,
+                       COALESCE(NULLIF(s.custom_display_title, ''), s.title, w.show_title_snapshot), COALESCE(e.episode_number, w.episode_number_snapshot),
+                       COALESCE(w.artwork_reference, e.still_path, m.backdrop_path),
+                       COALESCE(w.backdrop_reference, s.backdrop_path),
+                       COALESCE(w.poster_reference, m.poster_path, s.poster_path)
+                  FROM watch_events w
+                  LEFT JOIN movies m ON m.id = w.movie_id
+                  LEFT JOIN tv_episodes e ON e.id = w.episode_id
+                  LEFT JOIN tv_seasons se ON se.id = e.season_id
+                  LEFT JOIN tv_shows s ON s.id = se.show_id
+                 WHERE w.id IN ({inClause})
+                 ORDER BY julianday(w.watched_at) DESC, w.id DESC;
+                """);
+            for (var i = 0; i < count; i++) command.Parameters.AddWithValue(paramNames[i], eventIds[offset + i]);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                result.Add(MapWatchHistoryEntry(reader));
+            }
+        }
+        return result;
+    }
+
     private static IReadOnlyList<WatchHistoryEntry> ReadHistory(SqliteConnection connection, SqliteTransaction? transaction, int? eventId = null)
     {
         using var command = Command(connection, transaction, """
@@ -1817,26 +1865,29 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            result.Add(new WatchHistoryEntry(
-                reader.GetInt32(0),
-                reader.GetString(1) == "MOVIE" ? WatchEventMediaKind.Movie : WatchEventMediaKind.Episode,
-                reader.IsDBNull(2) ? null : reader.GetInt32(2),
-                reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                reader.IsDBNull(17) ? null : reader.GetInt32(17),
-                reader.GetString(15),
-                reader.IsDBNull(16) ? null : reader.GetInt32(16),
-                reader.IsDBNull(18) ? null : reader.GetString(18),
-                reader.IsDBNull(7) ? null : reader.GetInt32(7),
-                reader.IsDBNull(19) ? null : reader.GetInt32(19),
-                reader.IsDBNull(20) ? null : reader.GetString(20),
-                reader.IsDBNull(21) ? null : reader.GetString(21),
-                reader.IsDBNull(22) ? null : reader.GetString(22),
-                MovieRepository.ParseTimestamp(reader.GetString(12)),
-                MovieRepository.ParseTimestamp(reader.GetString(13)),
-                reader.GetInt32(14) != 0));
+            result.Add(MapWatchHistoryEntry(reader));
         }
         return result;
     }
+
+    private static WatchHistoryEntry MapWatchHistoryEntry(SqliteDataReader reader) =>
+        new(
+            reader.GetInt32(0),
+            reader.GetString(1) == "MOVIE" ? WatchEventMediaKind.Movie : WatchEventMediaKind.Episode,
+            reader.IsDBNull(2) ? null : reader.GetInt32(2),
+            reader.IsDBNull(3) ? null : reader.GetInt32(3),
+            reader.IsDBNull(17) ? null : reader.GetInt32(17),
+            reader.GetString(15),
+            reader.IsDBNull(16) ? null : reader.GetInt32(16),
+            reader.IsDBNull(18) ? null : reader.GetString(18),
+            reader.IsDBNull(7) ? null : reader.GetInt32(7),
+            reader.IsDBNull(19) ? null : reader.GetInt32(19),
+            reader.IsDBNull(20) ? null : reader.GetString(20),
+            reader.IsDBNull(21) ? null : reader.GetString(21),
+            reader.IsDBNull(22) ? null : reader.GetString(22),
+            MovieRepository.ParseTimestamp(reader.GetString(12)),
+            MovieRepository.ParseTimestamp(reader.GetString(13)),
+            reader.GetInt32(14) != 0);
 
     private static PersonalMovieState ReadState(SqliteConnection connection, int movieId, SqliteTransaction? transaction)
     {
