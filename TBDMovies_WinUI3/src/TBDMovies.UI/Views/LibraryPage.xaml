@@ -630,23 +630,6 @@
                     SizeChanged="LibraryGrid_SizeChanged">
                 </GridView>
 
-                <GridView
-                    x:Name="ShowsGrid"
-                    Padding="32,12,32,48"
-                    HorizontalAlignment="Stretch"
-                    ScrollViewer.VerticalScrollBarVisibility="Auto"
-                    ScrollViewer.VerticalScrollMode="Enabled"
-                    ItemClick="ShowsGrid_ItemClick"
-                    ContextRequested="LibraryGrid_ContextRequested"
-                    PreviewKeyDown="Grid_PreviewKeyDown"
-                    ItemTemplate="{StaticResource ShowCardTemplate}"
-                    Style="{StaticResource MediaGridViewStyle}"
-                    Visibility="Collapsed"
-                    ItemsPanel="{StaticResource LibraryShowPosterItemsPanel}"
-                    Loaded="LibraryGrid_Loaded"
-                    SizeChanged="LibraryGrid_SizeChanged">
-                </GridView>
-
                 <!-- Marquee Selection Canvas -->
                 <Canvas
                     x:Name="SelectionCanvas"

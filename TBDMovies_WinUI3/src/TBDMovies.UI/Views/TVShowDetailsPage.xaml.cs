@@ -608,19 +608,30 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             var missingEp = _show.Seasons
                 .SelectMany(s => s.Episodes.Select(e => (SeasonNumber: s.Number, Episode: (EpisodeRecord?)e)))
-                .FirstOrDefault(pair => pair.Episode is not null && !pair.Episode.HasLocalFile && pair.Episode.FilePath is not null && SafeEpisodeFiles(pair.Episode.Id).Any(f => f.Status == MediaFileStatus.Missing));
+                .Where(pair => pair.Episode is not null && !pair.Episode.HasLocalFile && pair.Episode.FilePath is not null)
+                .ToList();
 
-            if (missingEp.Episode is not null)
+            var filesByEp = missingEp.Count > 0 && _show.Id > 0 && AppServices.IsAvailable
+                ? AppServices.ListEpisodeMediaFilesByShow(_show.Id)
+                : null;
+
+            var matchedMissing = filesByEp is not null
+                ? missingEp.FirstOrDefault(pair =>
+                    filesByEp.TryGetValue(pair.Episode!.Id, out var files) &&
+                    files.Any(f => f.Status == MediaFileStatus.Missing))
+                : default;
+
+            if (matchedMissing.Episode is not null)
             {
-                _nextMissingEpisode = missingEp;
+                _nextMissingEpisode = matchedMissing;
                 PlayNextButton.IsEnabled = true;
                 PlayNextGlyph.Glyph = "\uE71B";
                 PlayNextText.Text = LocalizationService.Text("Relink");
                 PlayNextEpisodeText.Text = LocalizationService.Digits(LocalizationService.Format(
                     "HomeContinueEpisodeFormat",
-                    missingEp.SeasonNumber,
-                    missingEp.Episode.Number,
-                    missingEp.Episode.Title));
+                    matchedMissing.SeasonNumber,
+                    matchedMissing.Episode.Number,
+                    matchedMissing.Episode.Title));
                 PlayNextEpisodeText.Visibility = Visibility.Visible;
 
                 ToolTipService.SetToolTip(PlayNextButton, LocalizationService.Text("RelinkTitle"));
@@ -1089,9 +1100,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             if (await ContentDialogCoordinator.ShowAsync(confirm) != ContentDialogResult.Primary
                 || !request.IsCurrent) return;
             RemoveShowFromLibraryItem.IsEnabled = false;
-            var pathsToIgnore = _show.Seasons
-                .SelectMany(season => season.Episodes)
-                .SelectMany(episode => SafeEpisodeFiles(episode.Id))
+            var pathsToIgnore = AppServices.ListEpisodeMediaFilesByShow(showId)
+                .Values
+                .SelectMany(files => files)
                 .Select(file => file.CurrentPath)
                 .ToArray();
             await Task.Run(() => AppServices.Repair.RemoveShowFromLibrary(showId));
@@ -2358,7 +2369,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _activePosterReference = posterRef;
 
         var cachedPath = AppServices.Poster.GetCachedPosterPath("TMDB", posterRef);
-        if (cachedPath != null && File.Exists(cachedPath))
+        if (cachedPath != null)
         {
             _posterRequests.Cancel();
             _inFlightPosterReference = null;

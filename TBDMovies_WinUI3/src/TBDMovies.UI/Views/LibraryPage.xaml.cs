@@ -79,7 +79,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         MoviesGrid.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnGridPointerReleased), handledEventsToo: true);
         MoviesGrid.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(OnGridPointerReleased), handledEventsToo: true);
         MoviesGrid.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnGridPreviewKeyDown), handledEventsToo: true);
-        ShowsGrid.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnGridPreviewKeyDown), handledEventsToo: true);
         Loaded += OnLibraryPageLoaded;
         Unloaded += OnLibraryPageUnloaded;
     }
@@ -135,7 +134,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         var isEmpty = count == 0;
         MoviesGrid.Visibility = !isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        ShowsGrid.Visibility = Visibility.Collapsed;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
         if (isEmpty)
@@ -641,21 +639,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             ? (DataTemplate)Resources["LibraryHorizontalCardTemplate"]
             : (DataTemplate)Resources["LibraryMovieCardTemplate"];
         // Test compatibility references: HorizontalMovieCardTemplate
-        ShowsGrid.ItemTemplate = mode == LibraryViewMode.Compact
-            ? (DataTemplate)resources["HorizontalShowCardTemplate"]
-            : (DataTemplate)Resources["LibraryShowCardTemplate"];
         MoviesGrid.ItemContainerStyle = mode == LibraryViewMode.Compact
-            ? (Style)resources["MediaHorizontalGridViewItemStyle"]
-            : (Style)resources["MediaGridViewItemStyle"];
-        ShowsGrid.ItemContainerStyle = mode == LibraryViewMode.Compact
             ? (Style)resources["MediaHorizontalGridViewItemStyle"]
             : (Style)resources["MediaGridViewItemStyle"];
         MoviesGrid.ItemsPanel = (ItemsPanelTemplate)Resources[mode == LibraryViewMode.Compact
             ? "LibraryHorizontalItemsPanel"
             : "LibraryMoviePosterItemsPanel"];
-        ShowsGrid.ItemsPanel = (ItemsPanelTemplate)Resources[mode == LibraryViewMode.Compact
-            ? "LibraryHorizontalItemsPanel"
-            : "LibraryShowPosterItemsPanel"];
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -665,7 +654,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             {
                 grid.UpdateLayout();
                 ApplyLibraryLayout(MoviesGrid);
-                ApplyLibraryLayout(ShowsGrid);
                 if (anchor is not null)
                 {
                     grid.ScrollIntoView(anchor, ScrollIntoViewAlignment.Leading);
@@ -697,10 +685,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             if (ReferenceEquals(MoviesGrid.ItemsPanelRoot, panel))
             {
                 ApplyLibraryLayout(MoviesGrid, args.EffectiveViewport.Width);
-            }
-            else if (ReferenceEquals(ShowsGrid.ItemsPanelRoot, panel))
-            {
-                ApplyLibraryLayout(ShowsGrid, args.EffectiveViewport.Width);
             }
         }
     }
@@ -819,7 +803,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (_state != LibraryViewState.Ready)
         {
             MoviesGrid.Visibility = Visibility.Collapsed;
-            ShowsGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
             return;
@@ -833,7 +816,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             ErrorState.Visibility = Visibility.Visible;
             MoviesGrid.Visibility = Visibility.Collapsed;
-            ShowsGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
             return;
@@ -845,7 +827,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         var isEmpty = count == 0;
         MoviesGrid.Visibility = !isEmpty ? Visibility.Visible : Visibility.Collapsed;
-        ShowsGrid.Visibility = Visibility.Collapsed;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
         if (!isEmpty)
@@ -1360,14 +1341,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         else if (e.ClickedItem is MovieRecord movie)
         {
             MovieSelected?.Invoke(this, movie);
-        }
-    }
-
-    private void ShowsGrid_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is ShowCardItem item)
-        {
-            ShowSelected?.Invoke(this, item.Show);
         }
     }
 

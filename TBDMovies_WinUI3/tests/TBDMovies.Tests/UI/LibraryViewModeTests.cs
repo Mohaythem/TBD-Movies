@@ -118,7 +118,6 @@ public sealed class LibraryViewModeTests
         Assert.Contains("Tag=\"compact\"", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectionChanged=\"ViewModeSelector_SelectionChanged\"", xaml, StringComparison.Ordinal);
         Assert.Contains("HorizontalMovieCardTemplate", handler, StringComparison.Ordinal);
-        Assert.Contains("HorizontalShowCardTemplate", handler, StringComparison.Ordinal);
         Assert.Contains("ItemContainerStyle", handler, StringComparison.Ordinal);
         Assert.DoesNotContain("ItemsSource =", handler, StringComparison.Ordinal);
         Assert.DoesNotContain("Refresh(", handler, StringComparison.Ordinal);
@@ -150,21 +149,16 @@ public sealed class LibraryViewModeTests
     {
         var xaml = ReadUi("Views", "LibraryPage.xaml");
 
-        foreach (var grid in new[] { "MoviesGrid", "ShowsGrid" })
-        {
-            var start = xaml.IndexOf($"x:Name=\"{grid}\"", StringComparison.Ordinal);
-            var end = xaml.IndexOf("</GridView>", start, StringComparison.Ordinal);
-            Assert.True(start >= 0 && end > start, $"Could not locate {grid}.");
-            var block = xaml.Substring(start, end - start);
-            Assert.Contains("ScrollViewer.VerticalScrollMode=\"Enabled\"", block, StringComparison.Ordinal);
-            Assert.Contains(grid == "MoviesGrid"
-                ? "LibraryMoviePosterItemsPanel"
-                : "LibraryShowPosterItemsPanel", block, StringComparison.Ordinal);
-            Assert.DoesNotContain("<ScrollViewer", block, StringComparison.Ordinal);
-        }
+        var start = xaml.IndexOf("x:Name=\"MoviesGrid\"", StringComparison.Ordinal);
+        var end = xaml.IndexOf("</GridView>", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start, "Could not locate MoviesGrid.");
+        var block = xaml.Substring(start, end - start);
+        Assert.Contains("ScrollViewer.VerticalScrollMode=\"Enabled\"", block, StringComparison.Ordinal);
+        Assert.Contains("LibraryMoviePosterItemsPanel", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("<ScrollViewer", block, StringComparison.Ordinal);
 
         Assert.Contains("ItemClick=\"MoviesGrid_ItemClick\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("ItemClick=\"ShowsGrid_ItemClick\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"ShowsGrid\"", xaml, StringComparison.Ordinal);
         Assert.Contains("<RowDefinition Height=\"*\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("<ScrollViewer", xaml, StringComparison.Ordinal);
 
@@ -174,9 +168,7 @@ public sealed class LibraryViewModeTests
         Assert.DoesNotContain("ContainerFromIndex", anchor, StringComparison.Ordinal);
         Assert.DoesNotContain("for (", anchor, StringComparison.Ordinal);
         Assert.Contains("Resources[\"LibraryMovieCardTemplate\"]", code, StringComparison.Ordinal);
-        Assert.Contains("Resources[\"LibraryShowCardTemplate\"]", code, StringComparison.Ordinal);
         Assert.Contains("LibraryMoviePosterItemsPanel", code, StringComparison.Ordinal);
-        Assert.Contains("LibraryShowPosterItemsPanel", code, StringComparison.Ordinal);
     }
 
     [Fact]

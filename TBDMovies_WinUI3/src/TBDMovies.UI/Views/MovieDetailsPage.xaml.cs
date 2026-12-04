@@ -1798,7 +1798,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         var posterRef = _movie.PosterReference;
         var cachedPath = AppServices.Poster.GetCachedPosterPath("TMDB", posterRef);
-        if (cachedPath != null && File.Exists(cachedPath))
+        if (cachedPath != null)
         {
             PosterImage.Source = new BitmapImage
             {

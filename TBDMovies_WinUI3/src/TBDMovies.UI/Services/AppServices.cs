@@ -343,6 +343,14 @@ internal static class AppServices
         catch { return LibraryStatistics.Empty; }
     }
 
+    public static IReadOnlyDictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>> ListEpisodeMediaFilesByShow(int showId)
+    {
+        if (showId <= 0 || _tvEpisodes is null)
+            return new Dictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>>();
+        try { return _tvEpisodes.ListMediaFilesByShow(showId); }
+        catch { return new Dictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>>(); }
+    }
+
     public static int? GetMovieTmdbId(int movieId)
     {
         if (movieId <= 0 || _movies is null) return null;
