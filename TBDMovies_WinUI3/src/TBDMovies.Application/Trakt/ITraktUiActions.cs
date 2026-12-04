@@ -105,6 +105,11 @@ public interface ITraktUiActions
     Task<bool> PushEpisodeWatchedAsync(int showTmdbId, int seasonNumber, int episodeNumber, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default);
 
     /// <summary>
+    /// Pushes entire show watched/unwatched status to Trakt history.
+    /// </summary>
+    Task<bool> PushShowWatchedAsync(int showTmdbId, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Pushes movie addition/removal to Trakt watchlist.
     /// </summary>
     Task<bool> PushMovieWatchlistAsync(long tmdbId, bool inWatchlist, CancellationToken ct = default);

@@ -307,24 +307,7 @@ public sealed class PlaybackTrackingService
 
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
-        if (QualifiesAsWatched(finalPosition, effectiveDuration))
-        {
-            try
-            {
-                if (target.IsMovie && target.MovieId.HasValue && _personalLibraryRepository is not null)
-                {
-                    _personalLibraryRepository.AddWatchEvent(target.MovieId.Value, now, now);
-                }
-                else if (!target.IsMovie && target.EpisodeId.HasValue && _watchHistoryRepository is not null)
-                {
-                    _watchHistoryRepository.AddEpisodeWatchEvent(target.EpisodeId.Value, now, now);
-                }
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"[PlaybackTrackingService] Failed to record local watch event: {ex.Message}");
-            }
-        }
+        RecordLocalWatchIfQualified(target, finalPosition, effectiveDuration, now);
 
         try
         {
@@ -338,7 +321,48 @@ public sealed class PlaybackTrackingService
         // 2. Trakt Scrobble Stop: ALWAYS send Stop to Trakt with bounded 5-second timeout
         // (Guaranteed not to block local durability or UI reactivity)
         using var scrobbleCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await TryScrobbleAsync(scrobbleTarget, Math.Max(0.0, finalPosition), TraktScrobbleAction.Stop, scrobbleCts.Token).ConfigureAwait(false);
+        var scrobbleOk = await TryScrobbleAsync(scrobbleTarget, Math.Max(0.0, finalPosition), TraktScrobbleAction.Stop, scrobbleCts.Token).ConfigureAwait(false);
+        if (!scrobbleOk && QualifiesAsWatched(finalPosition, effectiveDuration))
+        {
+            EnqueuePendingWatchedIfConnected(target, now);
+        }
+    }
+
+    private void EnqueuePendingWatchedIfConnected(PlaybackMediaTarget target, DateTimeOffset watchedAt)
+    {
+        if (_personalLibraryRepository is null) return;
+        var auth = _getTraktAuth?.Invoke()?.GetAuthState();
+        if (auth is not { IsConnected: true } || auth.RequiresReconnect) return;
+
+        try
+        {
+            if (target.IsMovie && target.MovieTmdbId is > 0)
+            {
+                _personalLibraryRepository.EnqueueTraktPendingWatched(
+                    "MOVIE",
+                    target.MovieTmdbId.Value,
+                    null,
+                    null,
+                    watchedAt,
+                    isWatched: true,
+                    watchedAt);
+            }
+            else if (!target.IsMovie && target.ShowTmdbId is > 0 && target.SeasonNumber.HasValue && target.EpisodeNumber.HasValue)
+            {
+                _personalLibraryRepository.EnqueueTraktPendingWatched(
+                    "EPISODE",
+                    target.ShowTmdbId.Value,
+                    target.SeasonNumber.Value,
+                    target.EpisodeNumber.Value,
+                    watchedAt,
+                    isWatched: true,
+                    watchedAt);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] Failed to enqueue pending Trakt watch: {ex.Message}");
+        }
     }
 
     public async Task StopActivePlaybackAsync(CancellationToken cancellationToken = default)
@@ -360,9 +384,11 @@ public sealed class PlaybackTrackingService
             ? target with { TotalDurationSeconds = duration }
             : target;
 
+        var now = _clock();
+        var scrobbleOk = false;
         try
         {
-            await TryScrobbleAsync(scrobbleTarget, Math.Max(0.0, pos), TraktScrobbleAction.Stop, cancellationToken).ConfigureAwait(false);
+            scrobbleOk = await TryScrobbleAsync(scrobbleTarget, Math.Max(0.0, pos), TraktScrobbleAction.Stop, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -371,24 +397,34 @@ public sealed class PlaybackTrackingService
 
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
-        if (QualifiesAsWatched(pos, duration))
+        RecordLocalWatchIfQualified(target, pos, duration, now);
+        if (!scrobbleOk && QualifiesAsWatched(pos, duration))
         {
-            try
+            EnqueuePendingWatchedIfConnected(target, now);
+        }
+    }
+
+    private void RecordLocalWatchIfQualified(
+        PlaybackMediaTarget target,
+        double positionSeconds,
+        double? durationSeconds,
+        DateTimeOffset now)
+    {
+        if (!QualifiesAsWatched(positionSeconds, durationSeconds)) return;
+        try
+        {
+            if (target.IsMovie && target.MovieId.HasValue && _personalLibraryRepository is not null)
             {
-                var now = _clock();
-                if (target.IsMovie && target.MovieId.HasValue && _personalLibraryRepository is not null)
-                {
-                    _personalLibraryRepository.AddWatchEvent(target.MovieId.Value, now, now);
-                }
-                else if (!target.IsMovie && target.EpisodeId.HasValue && _watchHistoryRepository is not null)
-                {
-                    _watchHistoryRepository.AddEpisodeWatchEvent(target.EpisodeId.Value, now, now);
-                }
+                _personalLibraryRepository.AddWatchEvent(target.MovieId.Value, now, now);
             }
-            catch (Exception ex)
+            else if (!target.IsMovie && target.EpisodeId.HasValue && _watchHistoryRepository is not null)
             {
-                Trace.WriteLine($"[PlaybackTrackingService] StopActivePlaybackAsync failed to record local watch event: {ex.Message}");
+                _watchHistoryRepository.AddEpisodeWatchEvent(target.EpisodeId.Value, now, now);
             }
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] Failed to record local watch event: {ex.Message}");
         }
     }
 
@@ -407,7 +443,7 @@ public sealed class PlaybackTrackingService
            && durationSeconds is > 0
            && (positionSeconds / durationSeconds.Value) * 100.0 >= WatchedPercentThreshold;
 
-    private async Task TryScrobbleAsync(
+    private async Task<bool> TryScrobbleAsync(
         PlaybackMediaTarget target,
         double currentPositionSeconds,
         TraktScrobbleAction action,
@@ -418,17 +454,17 @@ public sealed class PlaybackTrackingService
         var clientId = _getTraktClientId?.Invoke();
         if (dataClient is null || authService is null || string.IsNullOrWhiteSpace(clientId))
         {
-            return;
+            return false;
         }
 
         await _scrobbleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var auth = authService.GetAuthState();
-            if (!auth.IsConnected || auth.RequiresReconnect) return;
+            if (!auth.IsConnected || auth.RequiresReconnect) return false;
 
             var token = await authService.GetAccessTokenAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(token)) return;
+            if (string.IsNullOrWhiteSpace(token)) return false;
 
             var duration = target.TotalDurationSeconds;
             var progress = duration is > 0 ? Math.Clamp((currentPositionSeconds / duration.Value) * 100.0, 0.0, 100.0) : 0.0;
@@ -436,7 +472,7 @@ public sealed class PlaybackTrackingService
             TraktScrobblePayload payload;
             if (target.IsMovie)
             {
-                if (!target.MovieTmdbId.HasValue && string.IsNullOrWhiteSpace(target.MovieTitle)) return;
+                if (!target.MovieTmdbId.HasValue && string.IsNullOrWhiteSpace(target.MovieTitle)) return false;
                 payload = new TraktScrobblePayload(
                     Movie: new TraktScrobbleMovie(
                         Title: target.MovieTitle,
@@ -447,7 +483,7 @@ public sealed class PlaybackTrackingService
             }
             else
             {
-                if (!target.SeasonNumber.HasValue || !target.EpisodeNumber.HasValue) return;
+                if (!target.SeasonNumber.HasValue || !target.EpisodeNumber.HasValue) return false;
                 payload = new TraktScrobblePayload(
                     Show: new TraktScrobbleShow(
                         Title: target.ShowTitle,
@@ -461,34 +497,59 @@ public sealed class PlaybackTrackingService
                     AppVersion: "0.12.7");
             }
 
-            TraktScrobbleResult? result = null;
-            switch (action)
+            var result = await SendScrobbleAsync(dataClient, action, payload, clientId, token, cancellationToken).ConfigureAwait(false);
+            if (result is { Success: false } && IsUnauthorizedError(result.Error))
             {
-                case TraktScrobbleAction.Start:
-                    result = await dataClient.ScrobbleStartAsync(payload, clientId, token, cancellationToken).ConfigureAwait(false);
-                    break;
-                case TraktScrobbleAction.Pause:
-                    result = await dataClient.ScrobblePauseAsync(payload, clientId, token, cancellationToken).ConfigureAwait(false);
-                    break;
-                case TraktScrobbleAction.Stop:
-                    result = await dataClient.ScrobbleStopAsync(payload, clientId, token, cancellationToken).ConfigureAwait(false);
-                    break;
+                var refreshedToken = await authService.GetAccessTokenAsync(
+                    forceRefresh: true,
+                    rejectedAccessToken: token,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(refreshedToken) && !string.Equals(refreshedToken, token, StringComparison.Ordinal))
+                {
+                    result = await SendScrobbleAsync(dataClient, action, payload, clientId, refreshedToken, cancellationToken).ConfigureAwait(false);
+                    if (result is { Success: false } && IsUnauthorizedError(result.Error))
+                    {
+                        await authService.RejectAccessTokenAsync(refreshedToken, cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    await authService.RejectAccessTokenAsync(token, cancellationToken).ConfigureAwait(false);
+                }
             }
 
-            if (result is { Success: false, Error: { } err } && err.Contains("401", StringComparison.OrdinalIgnoreCase))
-            {
-                await authService.RejectAccessTokenAsync(token, cancellationToken).ConfigureAwait(false);
-            }
+            return result?.Success == true;
         }
         catch (Exception ex)
         {
             Trace.WriteLine($"[PlaybackTrackingService] Trakt scrobble {action} failed: {ex.Message}");
+            return false;
         }
         finally
         {
             _scrobbleGate.Release();
         }
     }
+
+    private static bool IsUnauthorizedError(string? error) =>
+        !string.IsNullOrWhiteSpace(error) &&
+        (string.Equals(error.Trim(), "Unauthorized", StringComparison.OrdinalIgnoreCase) ||
+         error.Contains("401", StringComparison.OrdinalIgnoreCase));
+
+    private static Task<TraktScrobbleResult> SendScrobbleAsync(
+        ITraktDataClient dataClient,
+        TraktScrobbleAction action,
+        TraktScrobblePayload payload,
+        string clientId,
+        string token,
+        CancellationToken cancellationToken) =>
+        action switch
+        {
+            TraktScrobbleAction.Start => dataClient.ScrobbleStartAsync(payload, clientId, token, cancellationToken),
+            TraktScrobbleAction.Pause => dataClient.ScrobblePauseAsync(payload, clientId, token, cancellationToken),
+            TraktScrobbleAction.Stop => dataClient.ScrobbleStopAsync(payload, clientId, token, cancellationToken),
+            _ => throw new ArgumentOutOfRangeException(nameof(action), action, null)
+        };
 
     public MediaPlayerType ResolvePlayerType()
     {

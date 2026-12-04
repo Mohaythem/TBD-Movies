@@ -1305,6 +1305,262 @@ public sealed class PlaybackTrackingTests
             }
         }
     }
+
+    [Fact]
+    public async Task PlaybackTrackingService_ScrobbleStop401_RefreshesTokenAndRetriesOnce()
+    {
+        var launcher = new FakePlayerLauncher
+        {
+            SimulatedDiscoveredDuration = 1000,
+            SimulatedExitPosition = 850
+        };
+        var auth = new RefreshingFakeTraktAuthService();
+        var trakt = new RetryingFakeTraktClient();
+
+        var service = new PlaybackTrackingService(
+            launcher,
+            traktDataClient: trakt,
+            traktAuthService: auth,
+            traktClientId: "dummy_client_id");
+
+        var target = new PlaybackMediaTarget(
+            MediaFileId: 0,
+            FilePath: @"C:\retry.mkv",
+            TotalDurationSeconds: 1000,
+            IsMovie: true,
+            MovieId: 50,
+            MovieTmdbId: 550,
+            MovieTitle: "Retry Movie");
+
+        await service.StartPlaybackAsync(target);
+
+        Assert.Equal(0, auth.RejectedCount);
+        Assert.True(auth.GetAuthState().IsConnected);
+        Assert.Contains(trakt.TokensUsed, t => t == "stale_token");
+        Assert.Contains(trakt.TokensUsed, t => t == "fresh_token");
+        Assert.Equal(2, trakt.StopAttempts);
+    }
+
+    [Fact]
+    public async Task PlaybackTrackingService_StopActivePlaybackAsync_WhenScrobbleFailsAndWatched_EnqueuesPendingWatched()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_stop_queue_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            using (var conn = TestDb.OpenForeignKeysOn(connStr))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+                    INSERT INTO movies (id, title, year, created_at, updated_at, date_added) VALUES (61, 'Stop Queue Movie', 2025, datetime('now'), datetime('now'), datetime('now'));
+                    INSERT INTO media_files (id, movie_id, current_path, path_key, file_size, status, discovered_at, last_seen_at) VALUES (601, 61, 'C:\stop_queue.mkv', 'c:\stop_queue.mkv', 1024, 'PRESENT', datetime('now'), datetime('now'));
+                ";
+                cmd.ExecuteNonQuery();
+            }
+
+            var personalRepo = new PersonalLibraryRepository(connStr);
+            var launcher = new FakePlayerLauncher
+            {
+                SimulatedDiscoveredDuration = 1000,
+                SimulatedExitDelayMs = 400,
+                SimulatedExitPosition = 900
+            };
+            launcher.SimulatedTicks.Add((900, 1000, false));
+            var failingTrakt = new FailingStopFakeTraktClient();
+
+            var service = new PlaybackTrackingService(
+                launcher,
+                personalLibraryRepository: personalRepo,
+                traktDataClient: failingTrakt,
+                traktAuthService: new FakeTraktAuthService(),
+                traktClientId: "dummy_client_id");
+
+            var target = new PlaybackMediaTarget(
+                MediaFileId: 601,
+                FilePath: @"C:\stop_queue.mkv",
+                TotalDurationSeconds: 1000,
+                IsMovie: true,
+                MovieId: 61,
+                MovieTmdbId: 551,
+                MovieTitle: "Stop Queue Movie");
+
+            var playTask = service.StartPlaybackAsync(target);
+            await Task.Delay(50);
+            await service.StopActivePlaybackAsync();
+            await playTask;
+
+            var pending = personalRepo.ListTraktPendingWatched();
+            Assert.Single(pending);
+            Assert.Equal("MOVIE", pending[0].MediaKind);
+            Assert.Equal(551, pending[0].TmdbId);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task PlaybackTrackingService_ScrobbleStopFails_WhenBelow80Percent_DoesNotEnqueuePendingWatched()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_no_queue_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            var personalRepo = new PersonalLibraryRepository(connStr);
+            var launcher = new FakePlayerLauncher
+            {
+                SimulatedDiscoveredDuration = 1000,
+                SimulatedExitPosition = 500 // 50% < 80%
+            };
+            var service = new PlaybackTrackingService(
+                launcher,
+                personalLibraryRepository: personalRepo,
+                traktDataClient: new FailingStopFakeTraktClient(),
+                traktAuthService: new FakeTraktAuthService(),
+                traktClientId: "dummy_client_id");
+
+            var target = new PlaybackMediaTarget(
+                MediaFileId: 0,
+                FilePath: @"C:\short.mkv",
+                TotalDurationSeconds: 1000,
+                IsMovie: true,
+                MovieId: 62,
+                MovieTmdbId: 552,
+                MovieTitle: "Short Movie");
+
+            await service.StartPlaybackAsync(target);
+
+            Assert.Empty(personalRepo.ListTraktPendingWatched());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task PlaybackTrackingService_ScrobbleStopFails_WhenWatchedThresholdMet_EnqueuesPendingWatched()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_scrobble_queue_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            using (var conn = TestDb.OpenForeignKeysOn(connStr))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+                    INSERT INTO movies (id, title, year, created_at, updated_at, date_added) VALUES (60, 'Queue Movie', 2025, datetime('now'), datetime('now'), datetime('now'));
+                    INSERT INTO media_files (id, movie_id, current_path, path_key, file_size, status, discovered_at, last_seen_at) VALUES (600, 60, 'C:\queue.mkv', 'c:\queue.mkv', 1024, 'PRESENT', datetime('now'), datetime('now'));
+                ";
+                cmd.ExecuteNonQuery();
+            }
+
+            var personalRepo = new PersonalLibraryRepository(connStr);
+            var launcher = new FakePlayerLauncher
+            {
+                SimulatedDiscoveredDuration = 1000,
+                SimulatedExitPosition = 900
+            };
+            var failingTrakt = new FailingStopFakeTraktClient();
+
+            var service = new PlaybackTrackingService(
+                launcher,
+                personalLibraryRepository: personalRepo,
+                traktDataClient: failingTrakt,
+                traktAuthService: new FakeTraktAuthService(),
+                traktClientId: "dummy_client_id");
+
+            var target = new PlaybackMediaTarget(
+                MediaFileId: 600,
+                FilePath: @"C:\queue.mkv",
+                TotalDurationSeconds: 1000,
+                IsMovie: true,
+                MovieId: 60,
+                MovieTmdbId: 550,
+                MovieTitle: "Queue Movie");
+
+            await service.StartPlaybackAsync(target);
+
+            var pending = personalRepo.ListTraktPendingWatched();
+            Assert.Single(pending);
+            Assert.Equal("MOVIE", pending[0].MediaKind);
+            Assert.Equal(550, pending[0].TmdbId);
+            Assert.True(pending[0].IsWatched);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    private sealed class RefreshingFakeTraktAuthService : ITraktAuthService
+    {
+        private bool _requiresReconnect;
+        private bool _refreshed;
+        public int RejectedCount { get; private set; }
+        public TraktAuthState GetAuthState() => _requiresReconnect
+            ? TraktAuthState.ConnectedState("dummy_user", DateTimeOffset.UtcNow.AddHours(1)) with { IsConnected = false, RequiresReconnect = true }
+            : TraktAuthState.ConnectedState("dummy_user", DateTimeOffset.UtcNow.AddHours(1));
+        public Task<string> GetAccessTokenAsync(bool forceRefresh = false, string? rejectedAccessToken = null, CancellationToken cancellationToken = default)
+        {
+            if (_requiresReconnect) throw new InvalidOperationException("Requires reconnect");
+            if (forceRefresh && rejectedAccessToken == "stale_token") _refreshed = true;
+            return Task.FromResult(_refreshed ? "fresh_token" : "stale_token");
+        }
+        public Task<TraktDeviceCode> BeginDeviceAuthAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<TraktAuthState> CompleteDeviceAuthAsync(TraktDeviceCode deviceCode, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task DisconnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RejectAccessTokenAsync(string rejectedAccessToken, CancellationToken cancellationToken = default)
+        {
+            RejectedCount++;
+            _requiresReconnect = true;
+            return Task.CompletedTask;
+        }
+        public Task<bool> RecordVerifiedAccountAsync(string accountId, string expectedAccessToken, CancellationToken cancellationToken = default) => Task.FromResult(true);
+    }
+
+    private sealed class RetryingFakeTraktClient : ITraktDataClient
+    {
+        public int StopAttempts { get; private set; }
+        public List<string> TokensUsed { get; } = [];
+        public Task<TraktScrobbleResult> ScrobbleStartAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(true, "start", payload.Progress));
+        public Task<TraktScrobbleResult> ScrobblePauseAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(true, "pause", payload.Progress));
+        public Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        {
+            StopAttempts++;
+            TokensUsed.Add(accessToken);
+            if (accessToken == "stale_token")
+                return Task.FromResult(new TraktScrobbleResult(false, null, payload.Progress, Error: "Unauthorized"));
+            return Task.FromResult(new TraktScrobbleResult(true, "scrobble", payload.Progress));
+        }
+        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+    }
+
+    private sealed class FailingStopFakeTraktClient : ITraktDataClient
+    {
+        public Task<TraktScrobbleResult> ScrobbleStartAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(true, "start", payload.Progress));
+        public Task<TraktScrobbleResult> ScrobblePauseAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(true, "pause", payload.Progress));
+        public Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(false, "stop", payload.Progress, Error: "Timeout"));
+        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+    }
 }
 
 file sealed class FakeViewingActivityRepository : IViewingActivityRepository

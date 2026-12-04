@@ -985,6 +985,27 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             AppServices.WatchHistory.RecordShowWatch(_show.Id);
             RefreshEpisodeProgress();
+
+            int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
+            if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                var auth = trakt.GetSyncState().AuthState;
+                if (auth.IsConnected || auth.RequiresReconnect)
+                {
+                    var watchedAt = DateTimeOffset.UtcNow;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await trakt.PushShowWatchedAsync(showTmdbId.Value, watchedAt, isWatched: true).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] Trakt show watch sync failed: {ex.Message}");
+                        }
+                    });
+                }
+            }
         }
         catch (Exception error)
         {

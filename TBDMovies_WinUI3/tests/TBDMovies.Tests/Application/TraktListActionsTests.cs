@@ -40,6 +40,31 @@ public sealed class TraktListActionsTests
         Assert.Equal(0, data.Posts);
     }
 
+    [Fact]
+    public async Task AddShowToListAsync_posts_show_to_custom_list_and_confirms()
+    {
+        var auth = new AuthFake(); auth.Connect(Account);
+        var data = new DataFake
+        {
+            Account = Profile(Account),
+            PostResponse = JsonDocument.Parse("{\"added\":{\"shows\":1},\"existing\":{\"shows\":0},\"not_found\":{\"shows\":[]}}").RootElement
+        };
+        using var service = Create(auth, data, out var cache);
+        cache.SaveComplete(Account, "lists", "[{\"ids\":{\"trakt\":42},\"name\":\"Fav Shows\"}]", DateTimeOffset.UtcNow);
+
+        var result = await service.AddShowToListAsync(42, 1399, Account);
+        Assert.Equal(TraktListWriteStatus.Added, result.Status);
+        Assert.True(result.IsConfirmed);
+        Assert.True(result.CacheRefreshSucceeded);
+        Assert.Equal(1, data.ShowPosts);
+        Assert.Equal(0, data.MoviePosts);
+
+        data.PostResponse = JsonDocument.Parse("{\"added\":{\"shows\":0},\"existing\":{\"shows\":0},\"not_found\":{\"shows\":[{}]}}").RootElement;
+        var notFound = await service.AddShowToListAsync(42, 9999, Account);
+        Assert.Equal(TraktListWriteStatus.NotFound, notFound.Status);
+        Assert.False(notFound.IsConfirmed);
+    }
+
     [Theory]
     [InlineData("added")]
     [InlineData("existing")]
@@ -190,7 +215,9 @@ public sealed class TraktListActionsTests
     {
         public JsonElement Account { get; set; }
         public JsonElement PostResponse { get; set; } = Response("added");
-        public int Posts { get; private set; }
+        public int Posts => MoviePosts + ShowPosts;
+        public int MoviePosts { get; private set; }
+        public int ShowPosts { get; private set; }
         public bool ThrowOnRefresh { get; set; }
         public bool BlockAccount { get; set; }
         public Func<CancellationToken, Task<JsonElement>>? AccountHandler { get; set; }
@@ -204,26 +231,26 @@ public sealed class TraktListActionsTests
         public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => ThrowOnRefresh ? throw new InvalidOperationException("refresh failed") : Task.FromResult(JsonDocument.Parse("[]").RootElement);
         public Task<JsonElement> AddMovieToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
-        { Posts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
+        { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
         public Task<JsonElement> RemoveMovieFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
-        { Posts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
+        { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
         public Task<JsonElement> AddShowToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
-        { Posts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
+        { ShowPosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
         public Task<JsonElement> RemoveShowFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
-        { Posts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
+        { ShowPosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
         public Task<JsonElement> AddItemsToListAsync(long? listId, IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string clientId, string accessToken, CancellationToken cancellationToken = default)
-        { Posts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
+        { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
         public Task<JsonElement> RemoveItemsFromListAsync(long? listId, IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string clientId, string accessToken, CancellationToken cancellationToken = default)
-        { Posts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
+        { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
         public Task<JsonElement> CreateCustomListAsync(string name, string? description, string privacy, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
-            Posts++;
+            MoviePosts++;
             var json = $"{{\"name\":\"{name}\",\"ids\":{{\"trakt\":99999,\"slug\":\"{name.ToLowerInvariant()}\"}}}}";
             return Task.FromResult(JsonDocument.Parse(json).RootElement);
         }
         public Task DeleteCustomListAsync(long listId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
-            Posts++;
+            MoviePosts++;
             return Task.CompletedTask;
         }
         public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)

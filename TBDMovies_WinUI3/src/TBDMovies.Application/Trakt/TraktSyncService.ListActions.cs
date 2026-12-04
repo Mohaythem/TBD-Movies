@@ -66,10 +66,25 @@ public sealed partial class TraktSyncService
         }
     }
 
-    public async Task<TraktListWriteResult> AddMovieToListAsync(
+    public Task<TraktListWriteResult> AddMovieToListAsync(
         long? listId,
         long tmdbId,
         string expectedAccountId,
+        CancellationToken cancellationToken = default) =>
+        AddItemToListCoreAsync(listId, tmdbId, expectedAccountId, isShow: false, cancellationToken);
+
+    public Task<TraktListWriteResult> AddShowToListAsync(
+        long? listId,
+        long tmdbId,
+        string expectedAccountId,
+        CancellationToken cancellationToken = default) =>
+        AddItemToListCoreAsync(listId, tmdbId, expectedAccountId, isShow: true, cancellationToken);
+
+    private async Task<TraktListWriteResult> AddItemToListCoreAsync(
+        long? listId,
+        long tmdbId,
+        string expectedAccountId,
+        bool isShow,
         CancellationToken cancellationToken = default)
     {
         if (listId is <= 0) throw new ArgumentOutOfRangeException(nameof(listId));
@@ -119,34 +134,38 @@ public sealed partial class TraktSyncService
                 return new(TraktListWriteStatus.Failed, false, "Trakt account changed before list write.");
             linked.Token.ThrowIfCancellationRequested();
 
+            var mediaLabel = isShow ? "show" : "movie";
+            var mediaTitle = isShow ? "Show" : "Movie";
             JsonElement response;
             try
             {
                 // The writer performs exactly one POST. Do not wrap this in auth retry.
-                response = await writer.AddMovieToListAsync(listId, tmdbId, _config.ClientId, token, linked.Token);
+                response = isShow
+                    ? await writer.AddShowToListAsync(listId, tmdbId, _config.ClientId, token, linked.Token)
+                    : await writer.AddMovieToListAsync(listId, tmdbId, _config.ClientId, token, linked.Token);
             }
             catch (OperationCanceledException) when (linked.Token.IsCancellationRequested)
             {
                 return new(TraktListWriteStatus.Failed, false,
                     "Trakt write outcome is unknown after cancellation. Sync the list before trying again; no retry was attempted.");
             }
-            var status = ParseWriteStatus(response);
+            var status = ParseWriteStatus(response, isShow ? "shows" : "movies");
             if (status == TraktListWriteStatus.Failed)
                 return new(status, false, "Trakt returned an unrecognized list write result.");
             if (status == TraktListWriteStatus.NotFound)
-                return new(status, false, "Trakt could not find the selected movie. It was not added.");
+                return new(status, false, $"Trakt could not find the selected {mediaLabel}. It was not added.");
 
             try
             {
                 var refresh = await RefreshListCoreAsync(listId, expectedAccountId, generation, linked.Token);
                 notify = refresh.Success;
-                return new(status, refresh.Success, refresh.Success ? null : "Movie was confirmed by Trakt, but the local list cache could not be refreshed.");
+                return new(status, refresh.Success, refresh.Success ? null : $"{mediaTitle} was confirmed by Trakt, but the local list cache could not be refreshed.");
             }
             catch (Exception) when (status is TraktListWriteStatus.Added or TraktListWriteStatus.AlreadyExists)
             {
                 // The POST has a known remote outcome. A later GET/cache failure must not
                 // convert that confirmation into an unknown remote write result.
-                return new(status, false, "Movie was confirmed by Trakt, but the local list cache could not be refreshed.");
+                return new(status, false, $"{mediaTitle} was confirmed by Trakt, but the local list cache could not be refreshed.");
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -194,11 +213,11 @@ public sealed partial class TraktSyncService
         return new(true, true);
     }
 
-    private static TraktListWriteStatus ParseWriteStatus(JsonElement response)
+    private static TraktListWriteStatus ParseWriteStatus(JsonElement response, string mediaProperty)
     {
-        var added = ReadMovieCount(response, "added");
-        var existing = ReadMovieCount(response, "existing");
-        var notFound = ReadNotFoundMovies(response);
+        var added = ReadMediaCount(response, "added", mediaProperty);
+        var existing = ReadMediaCount(response, "existing", mediaProperty);
+        var notFound = ReadNotFoundMedia(response, mediaProperty);
         if (added is null || existing is null || notFound is null) return TraktListWriteStatus.Failed;
         var total = added.Value + existing.Value + notFound.Value;
         if (total != 1) return TraktListWriteStatus.Failed;
@@ -207,18 +226,18 @@ public sealed partial class TraktSyncService
         return TraktListWriteStatus.NotFound;
     }
 
-    private static int? ReadMovieCount(JsonElement root, string name)
+    private static int? ReadMediaCount(JsonElement root, string name, string mediaProperty)
     {
         if (!root.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Object ||
-            !value.TryGetProperty("movies", out value) || value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetProperty(mediaProperty, out value) || value.ValueKind != JsonValueKind.Number ||
             !value.TryGetInt32(out var count) || count is < 0 or > 1) return null;
         return count;
     }
 
-    private static int? ReadNotFoundMovies(JsonElement root)
+    private static int? ReadNotFoundMedia(JsonElement root, string mediaProperty)
     {
         if (!root.TryGetProperty("not_found", out var value) || value.ValueKind != JsonValueKind.Object ||
-            !value.TryGetProperty("movies", out value) || value.ValueKind != JsonValueKind.Array) return null;
+            !value.TryGetProperty(mediaProperty, out value) || value.ValueKind != JsonValueKind.Array) return null;
         var count = 0;
         foreach (var item in value.EnumerateArray())
             if (item.ValueKind != JsonValueKind.Object) return null;

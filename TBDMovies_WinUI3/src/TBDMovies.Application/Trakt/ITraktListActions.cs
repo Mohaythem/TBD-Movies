@@ -8,6 +8,8 @@ public interface ITraktListActions
     Task<TraktListRefreshResult> RefreshListAsync(long? listId, string expectedAccountId, CancellationToken cancellationToken = default);
 
     Task<TraktListWriteResult> AddMovieToListAsync(long? listId, long tmdbId, string expectedAccountId, CancellationToken cancellationToken = default);
+
+    Task<TraktListWriteResult> AddShowToListAsync(long? listId, long tmdbId, string expectedAccountId, CancellationToken cancellationToken = default);
 }
 
 public enum TraktListWriteStatus

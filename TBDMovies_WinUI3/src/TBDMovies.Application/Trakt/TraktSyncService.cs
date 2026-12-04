@@ -1327,6 +1327,56 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     }
 
     /// <inheritdoc />
+    public async Task<bool> PushShowWatchedAsync(int showTmdbId, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default)
+    {
+        if (showTmdbId <= 0) return false;
+        var auth = _authService.GetAuthState();
+        if (!HasLinkedTraktAccount(auth)) return false;
+        if (!auth.IsConnected || auth.RequiresReconnect)
+        {
+            _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            return false;
+        }
+
+        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var payload = new TraktSyncHistoryPayload(
+                Shows: new[]
+                {
+                    new TraktSyncShowItem(
+                        Ids: new TraktSyncIds(Tmdb: showTmdbId),
+                        WatchedAt: isWatched ? watchedAt : null)
+                });
+
+            if (isWatched)
+            {
+                await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
+            }
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushShowWatchedAsync failed, enqueued offline: {ex.Message}");
+            _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            return false;
+        }
+        finally
+        {
+            _operationGate.Release();
+            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<bool> PushMovieWatchlistAsync(long tmdbId, bool inWatchlist, CancellationToken ct = default)
     {
         if (tmdbId <= 0) return false;
@@ -2577,19 +2627,16 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                TraktSyncHistoryPayload? payload = null;
                 if (string.Equals(action.MediaKind, "MOVIE", StringComparison.OrdinalIgnoreCase))
                 {
-                    var payload = new TraktSyncHistoryPayload(
+                    payload = new TraktSyncHistoryPayload(
                         Movies: new[]
                         {
                             new TraktSyncMovieItem(
                                 Ids: new TraktSyncIds(Tmdb: action.TmdbId),
                                 WatchedAt: action.IsWatched ? action.WatchedAt : null)
                         });
-                    if (action.IsWatched)
-                        await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
-                    else
-                        await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 }
                 else if (string.Equals(action.MediaKind, "EPISODE", StringComparison.OrdinalIgnoreCase) && action.SeasonNumber.HasValue && action.EpisodeNumber.HasValue)
                 {
@@ -2599,13 +2646,27 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     var seasonItem = new TraktSyncSeasonItem(
                         Number: action.SeasonNumber.Value,
                         Episodes: new[] { episodeItem });
-                    var payload = new TraktSyncHistoryPayload(
+                    payload = new TraktSyncHistoryPayload(
                         Shows: new[]
                         {
                             new TraktSyncShowItem(
                                 Ids: new TraktSyncIds(Tmdb: action.TmdbId),
                                 Seasons: new[] { seasonItem })
                         });
+                }
+                else if (string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase))
+                {
+                    payload = new TraktSyncHistoryPayload(
+                        Shows: new[]
+                        {
+                            new TraktSyncShowItem(
+                                Ids: new TraktSyncIds(Tmdb: action.TmdbId),
+                                WatchedAt: action.IsWatched ? action.WatchedAt : null)
+                        });
+                }
+
+                if (payload is not null)
+                {
                     if (action.IsWatched)
                         await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                     else
@@ -3450,7 +3511,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 .ToList();
 
             var localShowsToPush = snapshot.ForKind(TraktMediaKind.Show)
-                .Where(c => c.Availability == TraktAvailability.Available && c.Identity.TmdbId.HasValue && !remoteColShowTmdb.Contains(c.Identity.TmdbId.Value))
+                .Where(c => (c.Availability == TraktAvailability.Available || c.Availability == TraktAvailability.Partial) && c.Identity.TmdbId.HasValue && !remoteColShowTmdb.Contains(c.Identity.TmdbId.Value))
                 .Select(c => (long)c.Identity.TmdbId!.Value)
                 .Distinct()
                 .ToList();

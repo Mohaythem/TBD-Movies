@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 27;
+    public const int LatestVersion = 28;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -775,6 +775,25 @@ public class DatabaseMigrator
             CREATE INDEX IF NOT EXISTS idx_tv_shows_provider_ext ON tv_shows(provider COLLATE NOCASE, external_id);
             CREATE INDEX IF NOT EXISTS idx_media_files_movie_status ON media_files(movie_id, status);
             CREATE INDEX IF NOT EXISTS idx_episode_media_files_file_id ON episode_media_files(media_file_id, episode_id);
+        """,
+        // Migration 28: Allow 'SHOW' in trakt_pending_watched_actions
+        """
+            CREATE TABLE trakt_pending_watched_actions_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                media_kind TEXT NOT NULL CHECK(media_kind IN ('MOVIE', 'EPISODE', 'SHOW')),
+                tmdb_id INTEGER NOT NULL CHECK(tmdb_id > 0),
+                season_number INTEGER CHECK(season_number IS NULL OR season_number >= 0),
+                episode_number INTEGER CHECK(episode_number IS NULL OR episode_number > 0),
+                watched_at TEXT NOT NULL,
+                is_watched INTEGER NOT NULL CHECK(is_watched IN (0, 1)),
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO trakt_pending_watched_actions_new (id, media_kind, tmdb_id, season_number, episode_number, watched_at, is_watched, created_at)
+            SELECT id, media_kind, tmdb_id, season_number, episode_number, watched_at, is_watched, created_at
+            FROM trakt_pending_watched_actions;
+            DROP TABLE trakt_pending_watched_actions;
+            ALTER TABLE trakt_pending_watched_actions_new RENAME TO trakt_pending_watched_actions;
+            CREATE INDEX idx_trakt_pending_watched ON trakt_pending_watched_actions(media_kind, tmdb_id);
         """
     };
 

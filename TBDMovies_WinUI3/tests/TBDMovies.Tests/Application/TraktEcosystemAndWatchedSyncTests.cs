@@ -513,6 +513,47 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         var episodeResult = await syncService.PushEpisodeWatchedAsync(1399, 1, 1, DateTimeOffset.UtcNow, isWatched: true);
         Assert.True(episodeResult);
         Assert.True(syncCompletedFired);
+
+        syncCompletedFired = false;
+        var showResult = await syncService.PushShowWatchedAsync(1399, DateTimeOffset.UtcNow, isWatched: true);
+        Assert.True(showResult);
+        Assert.True(syncCompletedFired);
+    }
+
+    [Fact]
+    public async Task PushShowWatchedAsync_WhenRequiresReconnect_EnqueuesShowInRealSqlite()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_show_pending_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new TBDMovies.Infrastructure.Persistence.Migrations.DatabaseMigrator(connStr).Migrate();
+            var personalRepo = new TBDMovies.Infrastructure.Persistence.Repositories.PersonalLibraryRepository(connStr);
+
+            var authService = new TestTraktAuthService();
+            authService.SetReconnectRequired("uuid-123");
+            var dataClient = new TestTraktDataClient();
+            var cacheRepo = new TestTraktCacheRepository();
+            var settingsRepo = new TestSettingsRepository();
+            var timeProvider = new TestTimeProvider(new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
+            var config = TraktDefaults.CreateDefaultConfig();
+
+            using var syncService = new TraktSyncService(authService, dataClient, cacheRepo, config, settingsRepo, timeProvider, personalLibraryRepository: personalRepo);
+
+            var result = await syncService.PushShowWatchedAsync(1399, DateTimeOffset.UtcNow, isWatched: true);
+            Assert.False(result);
+
+            var pending = personalRepo.ListTraktPendingWatched();
+            Assert.Single(pending);
+            Assert.Equal("SHOW", pending[0].MediaKind);
+            Assert.Equal(1399, pending[0].TmdbId);
+            Assert.True(pending[0].IsWatched);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
     }
 
     [Fact]
@@ -731,6 +772,11 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         {
             _token = token;
             _state = TraktAuthState.ConnectedState(accountId, DateTimeOffset.UtcNow.AddHours(1));
+        }
+
+        public void SetReconnectRequired(string accountId)
+        {
+            _state = TraktAuthState.ConnectedState(accountId, DateTimeOffset.UtcNow.AddHours(1)) with { IsConnected = false, RequiresReconnect = true };
         }
 
         public TraktAuthState GetAuthState() => _state;
