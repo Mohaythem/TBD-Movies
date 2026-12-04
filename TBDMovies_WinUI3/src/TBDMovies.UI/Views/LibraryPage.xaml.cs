@@ -861,7 +861,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         var movieList = _mediaTypeFilter == "shows" ? (IReadOnlyList<MovieRecord>)[] : LoadMovies();
         var showList = _mediaTypeFilter == "movies" ? (IReadOnlyList<TVShowRecord>)[] : LoadShows();
-        var currentCatalogRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Catalog.MoviesRevision + AppServices.LibrarySnapshot.Catalog.ShowsRevision : 0;
+        var currentCatalogRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Catalog : 0;
         if (_filterGenresRevision != currentCatalogRevision)
         {
             _filterGenresRevision = currentCatalogRevision;
