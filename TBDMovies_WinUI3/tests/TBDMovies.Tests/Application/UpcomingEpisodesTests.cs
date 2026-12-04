@@ -1,3 +1,5 @@
+using System.Text.Json;
+using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Library.Shows;
 using TBDMovies.Infrastructure.Persistence;
 using TBDMovies.Infrastructure.Persistence.Migrations;
@@ -65,5 +67,33 @@ public sealed class UpcomingEpisodesTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
         }
+    }
+
+    [Fact]
+    public void ParseCalendarShows_ParsesValidUpcomingEpisodesAndExcludesSpecials()
+    {
+        var json = JsonDocument.Parse("""
+            [
+              {
+                "first_aired": "2026-12-05T02:00:00.000Z",
+                "episode": { "season": 0, "number": 1, "title": "Special" },
+                "show": { "title": "Show Alpha", "year": 2024, "ids": { "tmdb": 101 } }
+              },
+              {
+                "first_aired": "2026-12-06T02:00:00.000Z",
+                "episode": { "season": 2, "number": 4, "title": "The Next Chapter" },
+                "show": { "title": "Show Alpha", "year": 2024, "ids": { "tmdb": 101 } }
+              }
+            ]
+            """).RootElement;
+
+        var items = TraktDataProjections.ParseCalendarShows(json);
+        Assert.Single(items);
+        Assert.Equal(101, items[0].ShowTmdbId);
+        Assert.Equal("Show Alpha", items[0].ShowTitle);
+        Assert.Equal(2024, items[0].ShowYear);
+        Assert.Equal(2, items[0].SeasonNumber);
+        Assert.Equal(4, items[0].EpisodeNumber);
+        Assert.Equal("The Next Chapter", items[0].EpisodeTitle);
     }
 }

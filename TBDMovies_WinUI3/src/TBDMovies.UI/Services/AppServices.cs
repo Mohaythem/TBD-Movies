@@ -249,17 +249,90 @@ internal static class AppServices
 
     public static IReadOnlyList<UpcomingEpisodeInfo> ListUpcomingEpisodes(int daysAhead = 30, int limit = 24)
     {
-        if (_tvEpisodes is null) return Array.Empty<UpcomingEpisodeInfo>();
+        var today = DateTimeOffset.UtcNow.Date;
+        var from = new DateTimeOffset(today, TimeSpan.Zero);
+        var to = from.AddDays(Math.Max(1, daysAhead));
+        var merged = new List<UpcomingEpisodeInfo>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            if (_tvEpisodes is not null)
+            {
+                foreach (var ep in _tvEpisodes.ListUpcoming(from, to, limit))
+                {
+                    var key = $"{ep.ShowTitle.Trim()}|{ep.SeasonNumber}|{ep.EpisodeNumber}";
+                    if (seenKeys.Add(key))
+                        merged.Add(ep);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var traktItems = _trakt?.GetCalendarEpisodes();
+            if (traktItems is { Count: > 0 })
+            {
+                IReadOnlyList<TBDMovies.Application.Dto.TvShowListItem>? localShows = null;
+                try { localShows = Tv.ListShows(); } catch { }
+
+                foreach (var item in traktItems)
+                {
+                    var airUtc = item.AirDate.UtcDateTime.Date;
+                    if (airUtc < today || airUtc > to.UtcDateTime.Date) continue;
+
+                    var key = $"{item.ShowTitle.Trim()}|{item.SeasonNumber}|{item.EpisodeNumber}";
+                    if (!seenKeys.Add(key)) continue;
+
+                    var matchedShow = localShows?.FirstOrDefault(s =>
+                        string.Equals(s.Title, item.ShowTitle, StringComparison.OrdinalIgnoreCase) &&
+                        (!item.ShowYear.HasValue || !s.Year.HasValue || s.Year == item.ShowYear));
+
+                    merged.Add(new UpcomingEpisodeInfo(
+                        EpisodeId: 0,
+                        ShowId: matchedShow?.Id ?? 0,
+                        ShowTitle: matchedShow?.Title ?? item.ShowTitle,
+                        ShowYear: matchedShow?.Year ?? item.ShowYear,
+                        ShowPosterReference: matchedShow?.PosterReference,
+                        ShowBackdropReference: null,
+                        SeasonNumber: item.SeasonNumber,
+                        EpisodeNumber: item.EpisodeNumber,
+                        EpisodeTitle: item.EpisodeTitle,
+                        AirDate: item.AirDate,
+                        StillReference: null));
+                }
+            }
+        }
+        catch { }
+
+        return merged
+            .OrderBy(e => e.AirDate.UtcDateTime.Date)
+            .ThenBy(e => e.ShowTitle, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.SeasonNumber)
+            .ThenBy(e => e.EpisodeNumber)
+            .Take(Math.Max(1, limit))
+            .ToArray();
+    }
+
+    public static TraktCalendarEpisodeItem? GetCachedCalendarNextEpisode(string showTitle, int? showYear)
+    {
+        if (string.IsNullOrWhiteSpace(showTitle) || _trakt is null) return null;
         try
         {
             var today = DateTimeOffset.UtcNow.Date;
-            var from = new DateTimeOffset(today, TimeSpan.Zero);
-            var to = from.AddDays(Math.Max(1, daysAhead));
-            return _tvEpisodes.ListUpcoming(from, to, limit);
+            return _trakt.GetCalendarEpisodes()
+                .Where(e => e.AirDate.UtcDateTime.Date >= today &&
+                            string.Equals(e.ShowTitle, showTitle.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                            (!showYear.HasValue || !e.ShowYear.HasValue || e.ShowYear == showYear))
+                .OrderBy(e => e.AirDate)
+                .ThenBy(e => e.SeasonNumber)
+                .ThenBy(e => e.EpisodeNumber)
+                .FirstOrDefault();
         }
         catch
         {
-            return Array.Empty<UpcomingEpisodeInfo>();
+            return null;
         }
     }
 

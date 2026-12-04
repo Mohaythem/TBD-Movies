@@ -121,6 +121,15 @@ public sealed record TraktSyncRatingItem(
     int? SeasonNumber = null,
     int? EpisodeNumber = null);
 
+public sealed record TraktCalendarEpisodeItem(
+    long ShowTmdbId,
+    string ShowTitle,
+    int? ShowYear,
+    int SeasonNumber,
+    int EpisodeNumber,
+    string? EpisodeTitle,
+    DateTimeOffset AirDate);
+
 /// <summary>
 /// Episode watch record inside a watched season.
 /// </summary>
@@ -563,6 +572,58 @@ public static class TraktDataProjections
             {
                 list.Add(new TraktSyncRatingItem(normKind, tmdbId, rating, ratedAt, seasonNum, epNum));
             }
+        }
+
+        return list;
+    }
+
+    public static IReadOnlyList<TraktCalendarEpisodeItem> ParseCalendarShows(JsonElement root)
+    {
+        var list = new List<TraktCalendarEpisodeItem>();
+        if (root.ValueKind != JsonValueKind.Array) return list;
+
+        foreach (var item in root.EnumerateArray())
+        {
+            var firstAired = TryGetDateTimeOffset(item, "first_aired");
+            if (!firstAired.HasValue) continue;
+
+            if (!item.TryGetProperty("episode", out var epObj) || epObj.ValueKind != JsonValueKind.Object)
+                continue;
+            if (!epObj.TryGetProperty("season", out var sProp) || !sProp.TryGetInt32(out var seasonNum) || seasonNum <= 0)
+                continue;
+            if (!epObj.TryGetProperty("number", out var eProp) || !eProp.TryGetInt32(out var epNum) || epNum <= 0)
+                continue;
+            var epTitle = epObj.TryGetProperty("title", out var etProp) && etProp.ValueKind == JsonValueKind.String
+                ? etProp.GetString()
+                : null;
+
+            if (!item.TryGetProperty("show", out var showObj) || showObj.ValueKind != JsonValueKind.Object)
+                continue;
+            var showTitle = showObj.TryGetProperty("title", out var stProp) && stProp.ValueKind == JsonValueKind.String
+                ? stProp.GetString()
+                : null;
+            if (string.IsNullOrWhiteSpace(showTitle)) continue;
+
+            int? showYear = showObj.TryGetProperty("year", out var syProp) && syProp.ValueKind == JsonValueKind.Number && syProp.TryGetInt32(out var yVal)
+                ? yVal
+                : null;
+
+            long tmdbId = 0;
+            if (showObj.TryGetProperty("ids", out var idsObj) && idsObj.ValueKind == JsonValueKind.Object &&
+                idsObj.TryGetProperty("tmdb", out var tmProp) && tmProp.ValueKind == JsonValueKind.Number &&
+                tmProp.TryGetInt64(out var tmVal) && tmVal > 0)
+            {
+                tmdbId = tmVal;
+            }
+
+            list.Add(new TraktCalendarEpisodeItem(
+                ShowTmdbId: tmdbId,
+                ShowTitle: showTitle.Trim(),
+                ShowYear: showYear,
+                SeasonNumber: seasonNum,
+                EpisodeNumber: epNum,
+                EpisodeTitle: string.IsNullOrWhiteSpace(epTitle) ? null : epTitle.Trim(),
+                AirDate: firstAired.Value));
         }
 
         return list;

@@ -154,5 +154,8 @@ public interface ITraktUiActions
     Task<bool> PushShowRatingAsync(int tmdbId, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) => Task.FromResult(false);
 
     Task<bool> PushEpisodeRatingAsync(int showTmdbId, int seasonNumber, int episodeNumber, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) => Task.FromResult(false);
+
+    IReadOnlyList<TraktCalendarEpisodeItem> GetCalendarEpisodes(string? accountId = null) =>
+        Array.Empty<TraktCalendarEpisodeItem>();
 }
 

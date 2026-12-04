@@ -684,6 +684,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 var step10Success = await ReconcileRatingsAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step10Success) failedCount++;
 
+                // Step 11: Upcoming Shows Calendar (best-effort cache refresh)
+                EnsureOperationValid(currentGen, uuid, opToken);
+                var calendarDate = _timeProvider.GetUtcNow().UtcDateTime.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                var calendarSpec = TraktResourceSpec.CalendarMyShows(calendarDate, 30);
+                await SyncResourceAsync(uuid, calendarSpec.ToCacheResourceKey(), calendarSpec, currentGen, opToken, new List<TraktResourceSyncOutcome>()).ConfigureAwait(false);
+
                 // Blocker 8: Recheck cancel and generation before publishing success state
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(8, 8, "Finalizing sync...");
@@ -892,6 +898,26 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         catch (JsonException)
         {
             return Array.Empty<TraktHistoryItem>();
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<TraktCalendarEpisodeItem> GetCalendarEpisodes(string? accountId = null)
+    {
+        var targetAccount = ResolveTargetAccount(accountId);
+        if (string.IsNullOrWhiteSpace(targetAccount)) return Array.Empty<TraktCalendarEpisodeItem>();
+
+        var entry = _cacheRepository.Get(targetAccount, TraktResourceSpec.CalendarMyShows().ToCacheResourceKey());
+        if (entry?.PayloadJson is null) return Array.Empty<TraktCalendarEpisodeItem>();
+
+        try
+        {
+            using var doc = JsonDocument.Parse(entry.PayloadJson);
+            return TraktDataProjections.ParseCalendarShows(doc.RootElement.Clone());
+        }
+        catch (JsonException)
+        {
+            return Array.Empty<TraktCalendarEpisodeItem>();
         }
     }
 

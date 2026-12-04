@@ -753,8 +753,19 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             return;
         }
 
-        var show = _shows.FirstOrDefault(s => s.Id == card.ShowId)
-            ?? new TVShowRecord(card.ShowId, card.ShowTitle, card.ShowYear ?? 0, [], string.Empty, []);
-        ShowSelected?.Invoke(this, show);
+        if (card.ShowId > 0)
+        {
+            var show = _shows.FirstOrDefault(s => s.Id == card.ShowId)
+                ?? new TVShowRecord(card.ShowId, card.ShowTitle, card.ShowYear ?? 0, [], string.Empty, []);
+            ShowSelected?.Invoke(this, show);
+        }
+        else
+        {
+            var show = _shows.FirstOrDefault(s =>
+                string.Equals(s.Title, card.ShowTitle, StringComparison.OrdinalIgnoreCase) &&
+                (!card.ShowYear.HasValue || s.Year == card.ShowYear.Value))
+                ?? new TVShowRecord(0, card.ShowTitle, card.ShowYear ?? 0, [], string.Empty, []);
+            ShowSelected?.Invoke(this, show);
+        }
     }
 }

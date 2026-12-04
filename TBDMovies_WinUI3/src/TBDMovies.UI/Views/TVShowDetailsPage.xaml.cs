@@ -672,6 +672,16 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 countdown));
             NextAirDateText.Visibility = Visibility.Visible;
         }
+        else if (AppServices.IsAvailable && AppServices.GetCachedCalendarNextEpisode(_show.Title, _show.Year) is { } calEp)
+        {
+            var countdown = LocalizationService.FormatUpcomingCountdown(calEp.AirDate, todayUtc);
+            NextAirDateText.Text = LocalizationService.Digits(LocalizationService.Format(
+                "NextEpisodeAirsFormat",
+                calEp.SeasonNumber,
+                calEp.EpisodeNumber,
+                countdown));
+            NextAirDateText.Visibility = Visibility.Visible;
+        }
         else
         {
             NextAirDateText.Text = string.Empty;

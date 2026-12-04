@@ -19,7 +19,8 @@ public enum TraktResourceType
     CollectionShows,
     RatingMovies,
     RatingShows,
-    RatingEpisodes
+    RatingEpisodes,
+    CalendarMyShows
 }
 
 /// <summary>
@@ -32,10 +33,20 @@ public readonly record struct TraktResourceSpec
 
     public long? CustomListId { get; }
 
-    private TraktResourceSpec(TraktResourceType resourceType, long? customListId = null)
+    public string? CalendarStartDate { get; }
+
+    public int CalendarDays { get; }
+
+    private TraktResourceSpec(
+        TraktResourceType resourceType,
+        long? customListId = null,
+        string? calendarStartDate = null,
+        int calendarDays = 0)
     {
         ResourceType = resourceType;
         CustomListId = customListId;
+        CalendarStartDate = calendarStartDate;
+        CalendarDays = calendarDays;
     }
 
     /// <summary>
@@ -107,6 +118,15 @@ public readonly record struct TraktResourceSpec
     public static TraktResourceSpec RatingEpisodes() =>
         new(TraktResourceType.RatingEpisodes);
 
+    public static TraktResourceSpec CalendarMyShows(string? startDate = null, int days = 30)
+    {
+        var dateStr = string.IsNullOrWhiteSpace(startDate)
+            ? DateTime.UtcNow.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+            : startDate.Trim();
+        var clampedDays = Math.Clamp(days, 1, 33);
+        return new(TraktResourceType.CalendarMyShows, calendarStartDate: dateStr, calendarDays: clampedDays);
+    }
+
     /// <summary>
     /// Returns the whitelisted relative path for the resource.
     /// </summary>
@@ -125,6 +145,7 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.RatingMovies => "users/me/ratings/movies",
         TraktResourceType.RatingShows => "users/me/ratings/shows",
         TraktResourceType.RatingEpisodes => "users/me/ratings/episodes",
+        TraktResourceType.CalendarMyShows => $"calendars/my/shows/{CalendarStartDate}/{CalendarDays}",
         _ => throw new InvalidOperationException($"Unsupported resource type {ResourceType}.")
     };
 
@@ -146,6 +167,7 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.RatingMovies => false,
         TraktResourceType.RatingShows => false,
         TraktResourceType.RatingEpisodes => false,
+        TraktResourceType.CalendarMyShows => false,
         _ => true
     };
 
@@ -167,6 +189,7 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.RatingMovies => "ratings:movies",
         TraktResourceType.RatingShows => "ratings:shows",
         TraktResourceType.RatingEpisodes => "ratings:episodes",
+        TraktResourceType.CalendarMyShows => "calendar:my:shows",
         _ => throw new InvalidOperationException($"Unsupported resource type {ResourceType}.")
     };
 }
