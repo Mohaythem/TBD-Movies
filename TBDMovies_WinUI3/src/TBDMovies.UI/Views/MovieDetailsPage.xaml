@@ -188,7 +188,18 @@
                                      LostFocus="MovieTitleEditBox_LostFocus" />
                         </Grid>
                         <controls:WrapPanel x:Name="MovieIdentityPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="14" VerticalAlignment="Center">
-                            <TextBlock x:Name="MovieMetaText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" />
+                            <Button x:Name="YearButton"
+                                    Click="YearButton_Click"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="10,2"
+                                    Visibility="Collapsed"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="YearButtonText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
+                            </Button>
+                            <TextBlock x:Name="MovieMetaText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Border x:Name="RatingPanel"
                                     Style="{StaticResource StatusPillStyle}"
                                     Background="{ThemeResource LayerFillColorAltBrush}"

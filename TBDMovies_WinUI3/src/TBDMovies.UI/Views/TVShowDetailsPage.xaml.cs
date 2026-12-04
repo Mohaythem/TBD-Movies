@@ -139,6 +139,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     public event EventHandler? BackRequested;
     public event EventHandler<string>? GenreRequested;
+    public event EventHandler<int>? YearRequested;
 
     public void Deactivate()
     {
@@ -561,6 +562,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             _show.SeasonCount == 1 ? "SeasonCountFormat" : "SeasonsCountFormat",
             _show.SeasonCount);
         var episodeLabel = $"{LocalizationService.Number(_show.EpisodeCount)} {LocalizationService.Text("Episodes")}";
+        YearButton.Visibility = _show.Year > 0 ? Visibility.Visible : Visibility.Collapsed;
+        YearButtonText.Text = _show.Year > 0 ? LocalizationService.Digits(_show.Year.ToString(CultureInfo.InvariantCulture)) : string.Empty;
         ShowMetaText.Text = string.Join(
             " · ",
             new[] { _show.MetaLine, seasonLabel, episodeLabel }
@@ -1101,6 +1104,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (sender is Button { Tag: string genre } && !string.IsNullOrWhiteSpace(genre))
         {
             GenreRequested?.Invoke(this, genre);
+        }
+    }
+
+    private void YearButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_show.Year > 0)
+        {
+            YearRequested?.Invoke(this, _show.Year);
         }
     }
 

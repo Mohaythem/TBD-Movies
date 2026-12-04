@@ -1298,13 +1298,24 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     public void ApplyGenreFilter(string genre)
     {
         if (string.IsNullOrWhiteSpace(genre)) return;
+        ApplyExternalFilter(genre: genre.Trim(), yearRange: LibraryYearRange.All);
+    }
+
+    public void ApplyYearFilter(int year)
+    {
+        if (year <= 0) return;
+        ApplyExternalFilter(genre: null, yearRange: LibraryFilterPolicy.FromYear(year));
+    }
+
+    private void ApplyExternalFilter(string? genre, LibraryYearRange yearRange)
+    {
         SearchBox.Text = string.Empty;
         _query = string.Empty;
         _filterLocal = LibraryTriFilter.All;
         _filterWatched = LibraryTriFilter.All;
         _filterExcluded = LibraryTriFilter.Exclude;
-        _filterGenre = genre.Trim();
-        _filterYear = LibraryYearRange.All;
+        _filterGenre = genre;
+        _filterYear = yearRange;
         _filterMatch = LibraryMatchFilter.All;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;

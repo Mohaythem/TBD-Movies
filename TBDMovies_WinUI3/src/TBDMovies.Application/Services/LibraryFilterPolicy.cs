@@ -99,4 +99,14 @@ public static class LibraryFilterPolicy
         LibraryYearRange.Before1990 => year is > 0 and < 1990,
         _ => true
     };
+
+    public static LibraryYearRange FromYear(int year) => year switch
+    {
+        >= 2020 => LibraryYearRange.From2020,
+        >= 2010 => LibraryYearRange.Y2010s,
+        >= 2000 => LibraryYearRange.Y2000s,
+        >= 1990 => LibraryYearRange.Y1990s,
+        > 0 => LibraryYearRange.Before1990,
+        _ => LibraryYearRange.All
+    };
 }

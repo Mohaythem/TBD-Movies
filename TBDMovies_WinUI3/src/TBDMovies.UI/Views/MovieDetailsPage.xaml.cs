@@ -164,6 +164,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     public event EventHandler? MediaPathChanged;
     public event EventHandler<MovieRecord>? MovieSelected;
     public event EventHandler<string>? GenreRequested;
+    public event EventHandler<int>? YearRequested;
     public int CurrentMovieId => _movie.Id;
 
     public void Deactivate()
@@ -432,11 +433,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MovieTitleText, _titleController.DisplayTitle);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(MovieTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         MatchedIdentityText.Text = movie.HasPendingMetadata ? string.Empty : (movie.CanonicalTitle ?? movie.Title) + (movie.Year > 0 ? " (" + movie.Year.ToString(CultureInfo.InvariantCulture) + ")" : string.Empty);
-        MovieMetaText.Text = LocalizationService.Digits(string.Join(" · ", new[]
-        {
-            movie.Year > 0 ? movie.Year.ToString(CultureInfo.InvariantCulture) : null,
-            string.IsNullOrWhiteSpace(movie.Runtime) ? null : movie.Runtime
-        }.Where(part => !string.IsNullOrWhiteSpace(part))));
+        YearButton.Visibility = movie.Year > 0 ? Visibility.Visible : Visibility.Collapsed;
+        YearButtonText.Text = movie.Year > 0 ? LocalizationService.Digits(movie.Year.ToString(CultureInfo.InvariantCulture)) : string.Empty;
+        MovieMetaText.Text = LocalizationService.Digits(string.IsNullOrWhiteSpace(movie.Runtime) ? string.Empty : movie.Runtime);
         RatingText.Text = movie.Rating > 0
             ? LocalizationService.Digits(movie.Rating.ToString("0.0", CultureInfo.InvariantCulture) + " / 10") : string.Empty;
         RatingPanel.Visibility = movie.Rating > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -639,6 +638,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (sender is Button { Tag: string genre } && !string.IsNullOrWhiteSpace(genre))
         {
             GenreRequested?.Invoke(this, genre);
+        }
+    }
+
+    private void YearButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_movie.Year > 0)
+        {
+            YearRequested?.Invoke(this, _movie.Year);
         }
     }
 

@@ -439,6 +439,7 @@ public sealed partial class MainWindow : Window
             _movieDetailsPage.ShowRequested += OpenShowById;
             _movieDetailsPage.MovieSelected += OpenMovie;
             _movieDetailsPage.GenreRequested += OpenLibraryWithGenre;
+            _movieDetailsPage.YearRequested += OpenLibraryWithYear;
             HostLazyPage(_movieDetailsPage);
         }
         return _movieDetailsPage;
@@ -451,6 +452,7 @@ public sealed partial class MainWindow : Window
             _showDetailsPage = new TVShowDetailsPage();
             _showDetailsPage.BackRequested += (_, _) => Navigate(_detailsReturnDestination);
             _showDetailsPage.GenreRequested += OpenLibraryWithGenre;
+            _showDetailsPage.YearRequested += OpenLibraryWithYear;
             HostLazyPage(_showDetailsPage);
         }
         return _showDetailsPage;
@@ -460,6 +462,13 @@ public sealed partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(genre)) return;
         GetLibraryPage().ApplyGenreFilter(genre);
+        Navigate("library");
+    }
+
+    private void OpenLibraryWithYear(object? sender, int year)
+    {
+        if (year <= 0) return;
+        GetLibraryPage().ApplyYearFilter(year);
         Navigate("library");
     }
 

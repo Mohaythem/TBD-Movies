@@ -116,5 +116,11 @@ public sealed class LibraryFilterPolicyTests
             yearRange: LibraryYearRange.Before1990,
             matchFilter: LibraryMatchFilter.NeedsReview);
         Assert.True(needsReviewFilter);
+
+        Assert.Equal(LibraryYearRange.From2020, LibraryFilterPolicy.FromYear(2024));
+        Assert.Equal(LibraryYearRange.Y2010s, LibraryFilterPolicy.FromYear(2016));
+        Assert.Equal(LibraryYearRange.Y2000s, LibraryFilterPolicy.FromYear(2005));
+        Assert.Equal(LibraryYearRange.Y1990s, LibraryFilterPolicy.FromYear(1994));
+        Assert.Equal(LibraryYearRange.Before1990, LibraryFilterPolicy.FromYear(1985));
     }
 }
