@@ -345,7 +345,8 @@ internal static class AppServices
                 rating: cloudMovie.Rating is >= 0 and <= 10 ? cloudMovie.Rating : null,
                 posterReference: string.IsNullOrWhiteSpace(cloudMovie.PosterReference) ? null : cloudMovie.PosterReference.Trim(),
                 metadataStatus: status,
-                backdropReference: string.IsNullOrWhiteSpace(cloudMovie.BackdropReference) ? null : cloudMovie.BackdropReference.Trim());
+                backdropReference: string.IsNullOrWhiteSpace(cloudMovie.BackdropReference) ? null : cloudMovie.BackdropReference.Trim(),
+                tagline: string.IsNullOrWhiteSpace(cloudMovie.Tagline) ? null : cloudMovie.Tagline.Trim());
 
             var created = uow.Movies.Create(data, DateTimeOffset.UtcNow);
             uow.Movies.SetCloudOnly(created.Id, true);
@@ -404,14 +405,15 @@ internal static class AppServices
                 provider: "TMDB",
                 externalId: externalId,
                 title: cloudShow.Title.Trim(),
-                originalTitle: null,
+                originalTitle: string.IsNullOrWhiteSpace(cloudShow.OriginalTitle) ? null : cloudShow.OriginalTitle.Trim(),
                 year: cloudShow.Year is >= 1888 and <= 2100 ? cloudShow.Year : null,
                 overview: overview,
                 genres: cloudShow.Genres is { Count: > 0 } ? System.Collections.Immutable.ImmutableArray.CreateRange(cloudShow.Genres) : System.Collections.Immutable.ImmutableArray<string>.Empty,
                 posterReference: string.IsNullOrWhiteSpace(cloudShow.PosterReference) ? null : cloudShow.PosterReference.Trim(),
                 metadataStatus: status,
                 rating: cloudShow.Rating is >= 0 and <= 10 ? cloudShow.Rating : null,
-                backdropReference: string.IsNullOrWhiteSpace(cloudShow.BackdropReference) ? null : cloudShow.BackdropReference.Trim());
+                backdropReference: string.IsNullOrWhiteSpace(cloudShow.BackdropReference) ? null : cloudShow.BackdropReference.Trim(),
+                tagline: string.IsNullOrWhiteSpace(cloudShow.Tagline) ? null : cloudShow.Tagline.Trim());
 
             var bySort = uow.TvShows.GetBySortTitle(data.SortTitle);
             if (bySort is not null &&

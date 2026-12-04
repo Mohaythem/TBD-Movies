@@ -1000,8 +1000,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             AppServices.WatchHistory.RecordShowWatch(_show.Id);
             RefreshEpisodeProgress();
 
-            int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
-            if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var totalEpisodes = _seasons.Sum(s => s.Episodes.Count);
+            int? showTmdbId = ResolveShowTmdbId();
+            if (totalEpisodes > 0 && showTmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
                 var auth = trakt.GetSyncState().AuthState;
                 if (auth.IsConnected || auth.RequiresReconnect)

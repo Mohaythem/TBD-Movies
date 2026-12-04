@@ -254,10 +254,19 @@ public static class MediaCardContextMenu
                 if (string.IsNullOrWhiteSpace(fullMovie.FilePath)) return;
 
                 var tmdbId = ResolveTmdbId(fullMovie.Id, fullMovie.ExternalId, null, isShow: false);
+                double? durationSeconds = null;
+                if (!string.IsNullOrWhiteSpace(fullMovie.Runtime))
+                {
+                    var digits = new string(fullMovie.Runtime.TakeWhile(char.IsDigit).ToArray());
+                    if (int.TryParse(digits, out var minutes) && minutes > 0)
+                    {
+                        durationSeconds = minutes * 60.0;
+                    }
+                }
                 var target = new PlaybackMediaTarget(
                     MediaFileId: fullMovie.MediaFileId ?? fullMovie.Files.FirstOrDefault()?.MediaFileId ?? 0,
                     FilePath: fullMovie.FilePath,
-                    TotalDurationSeconds: null,
+                    TotalDurationSeconds: durationSeconds,
                     IsMovie: true,
                     MovieId: fullMovie.Id,
                     MovieTmdbId: tmdbId,
@@ -266,7 +275,12 @@ public static class MediaCardContextMenu
                 var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
                 if (!started)
                 {
-                    await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
+                    var result = await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
+                    if (!result.Succeeded)
+                    {
+                        await ShowErrorAsync(owner, new InvalidOperationException(
+                            string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                    }
                 }
             });
             menu.Items.Add(play);
@@ -334,29 +348,49 @@ public static class MediaCardContextMenu
                 var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
                 if (!started)
                 {
-                    await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
+                    var result = await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
+                    if (!result.Succeeded)
+                    {
+                        await ShowErrorAsync(owner, new InvalidOperationException(
+                            string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                    }
                 }
             });
             menu.Items.Add(playNext);
         }
 
-        var markWatched = new MenuFlyoutItem
+        if (details.EpisodeCount > 0)
         {
-            Text = LocalizationService.Text("MarkWatched"),
-            Icon = new FontIcon { Glyph = "\uE73E" }
-        };
-        markWatched.Click += (_, _) => RunSafe(owner, async () =>
-        {
-            AppServices.WatchHistory.RecordShowWatch(show.Id);
-            changed?.Invoke();
-
-            var tmdbId = AppServices.GetShowTmdbId(show.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var allWatched = details.WatchedEpisodeCount >= details.EpisodeCount;
+            var markWatched = new MenuFlyoutItem
             {
-                await trakt.PushShowWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, isWatched: true).ConfigureAwait(false);
-            }
-        });
-        menu.Items.Add(markWatched);
+                Text = LocalizationService.Text(allWatched ? "MarkUnwatched" : "MarkWatched"),
+                Icon = new FontIcon { Glyph = allWatched ? "\uE711" : "\uE73E" }
+            };
+            markWatched.Click += (_, _) => RunSafe(owner, async () =>
+            {
+                var willBeWatched = !allWatched;
+                if (willBeWatched)
+                {
+                    AppServices.WatchHistory.RecordShowWatch(show.Id);
+                }
+                else
+                {
+                    foreach (var season in details.Seasons)
+                    {
+                        AppServices.WatchHistory.RemoveSeasonWatch(show.Id, season.Number);
+                    }
+                }
+                changed?.Invoke();
+
+                var tmdbId = AppServices.GetShowTmdbId(show.Id);
+                if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+                {
+                    await trakt.PushShowWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, willBeWatched).ConfigureAwait(false);
+                }
+            });
+            menu.Items.Add(markWatched);
+        }
     }
 
     private static void AddImageItem(MenuFlyout menu, FrameworkElement owner, ImageSource? source, string title)

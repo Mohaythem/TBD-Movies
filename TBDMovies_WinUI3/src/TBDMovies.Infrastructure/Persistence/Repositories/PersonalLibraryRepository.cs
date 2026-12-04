@@ -1543,7 +1543,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var command = Command(connection, transaction, string.Format(
             CultureInfo.InvariantCulture,
             EpisodeWatchEventInsertSql,
-            "s.id = $showId"));
+            "s.id = $showId AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"));
         command.Parameters.AddWithValue("$showId", showId);
         command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
         command.Parameters.AddWithValue("$created", createdAt.ToString("O"));

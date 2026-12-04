@@ -332,7 +332,7 @@ public sealed class PlaybackTrackingService
     {
         if (_personalLibraryRepository is null) return;
         var auth = _getTraktAuth?.Invoke()?.GetAuthState();
-        if (auth is not { IsConnected: true } || auth.RequiresReconnect) return;
+        if (auth is not { } state || (!state.IsConnected && !state.RequiresReconnect && string.IsNullOrWhiteSpace(state.AccountId))) return;
 
         try
         {

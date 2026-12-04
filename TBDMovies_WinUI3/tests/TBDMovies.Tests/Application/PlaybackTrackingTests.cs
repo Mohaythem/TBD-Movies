@@ -1342,6 +1342,105 @@ public sealed class PlaybackTrackingTests
     }
 
     [Fact]
+    public async Task PlaybackTrackingService_Double401_RejectsToken_AndStillEnqueuesPendingWatched()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_double401_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            var personalRepo = new PersonalLibraryRepository(connStr);
+            var launcher = new FakePlayerLauncher
+            {
+                SimulatedDiscoveredDuration = 1000,
+                SimulatedExitPosition = 900
+            };
+            var auth = new RefreshingFakeTraktAuthService();
+            var always401Trakt = new Always401FakeTraktClient();
+
+            var service = new PlaybackTrackingService(
+                launcher,
+                personalLibraryRepository: personalRepo,
+                traktDataClient: always401Trakt,
+                traktAuthService: auth,
+                traktClientId: "dummy_client_id");
+
+            var target = new PlaybackMediaTarget(
+                MediaFileId: 0,
+                FilePath: @"C:\double401.mkv",
+                TotalDurationSeconds: 1000,
+                IsMovie: true,
+                MovieId: 63,
+                MovieTmdbId: 553,
+                MovieTitle: "Double 401 Movie");
+
+            await service.StartPlaybackAsync(target);
+
+            Assert.Equal(1, auth.RejectedCount);
+            Assert.True(auth.GetAuthState().RequiresReconnect);
+            var pending = personalRepo.ListTraktPendingWatched();
+            Assert.Single(pending);
+            Assert.Equal("MOVIE", pending[0].MediaKind);
+            Assert.Equal(553, pending[0].TmdbId);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task PlaybackTrackingService_EpisodeScrobbleStopFails_EnqueuesEpisodePendingWatched()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_ep_queue_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            var personalRepo = new PersonalLibraryRepository(connStr);
+            var launcher = new FakePlayerLauncher
+            {
+                SimulatedDiscoveredDuration = 1000,
+                SimulatedExitPosition = 900
+            };
+
+            var service = new PlaybackTrackingService(
+                launcher,
+                personalLibraryRepository: personalRepo,
+                traktDataClient: new FailingStopFakeTraktClient(),
+                traktAuthService: new FakeTraktAuthService(),
+                traktClientId: "dummy_client_id");
+
+            var target = new PlaybackMediaTarget(
+                MediaFileId: 0,
+                FilePath: @"C:\ep.mkv",
+                TotalDurationSeconds: 1000,
+                IsMovie: false,
+                EpisodeId: 77,
+                ShowTmdbId: 1399,
+                ShowTitle: "Show",
+                SeasonNumber: 2,
+                EpisodeNumber: 5,
+                EpisodeTitle: "Ep 5");
+
+            await service.StartPlaybackAsync(target);
+
+            var pending = personalRepo.ListTraktPendingWatched();
+            Assert.Single(pending);
+            Assert.Equal("EPISODE", pending[0].MediaKind);
+            Assert.Equal(1399, pending[0].TmdbId);
+            Assert.Equal(2, pending[0].SeasonNumber);
+            Assert.Equal(5, pending[0].EpisodeNumber);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task PlaybackTrackingService_StopActivePlaybackAsync_WhenScrobbleFailsAndWatched_EnqueuesPendingWatched()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_stop_queue_{Guid.NewGuid():N}.db");
@@ -1542,6 +1641,20 @@ public sealed class PlaybackTrackingTests
                 return Task.FromResult(new TraktScrobbleResult(false, null, payload.Progress, Error: "Unauthorized"));
             return Task.FromResult(new TraktScrobbleResult(true, "scrobble", payload.Progress));
         }
+        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
+    }
+
+    private sealed class Always401FakeTraktClient : ITraktDataClient
+    {
+        public Task<TraktScrobbleResult> ScrobbleStartAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(true, "start", payload.Progress));
+        public Task<TraktScrobbleResult> ScrobblePauseAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(true, "pause", payload.Progress));
+        public Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+            => Task.FromResult(new TraktScrobbleResult(false, null, payload.Progress, Error: "Unauthorized"));
         public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
         public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
         public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));

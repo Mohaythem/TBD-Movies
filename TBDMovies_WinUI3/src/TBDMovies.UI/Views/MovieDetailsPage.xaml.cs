@@ -364,7 +364,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                     Genres = metadata.Genres is { IsDefaultOrEmpty: false } ? metadata.Genres : cloudMovie.Genres,
                     Runtime = metadata.RuntimeMinutes is > 0 ? $"{metadata.RuntimeMinutes.Value} min" : cloudMovie.Runtime,
                     Rating = metadata.Rating ?? cloudMovie.Rating,
-                    ExternalId = string.IsNullOrWhiteSpace(metadata.ExternalId) ? cloudMovie.ExternalId : metadata.ExternalId
+                    ExternalId = string.IsNullOrWhiteSpace(metadata.ExternalId) ? cloudMovie.ExternalId : metadata.ExternalId,
+                    OriginalTitle = string.IsNullOrWhiteSpace(metadata.OriginalTitle) ? cloudMovie.OriginalTitle : metadata.OriginalTitle,
+                    Tagline = string.IsNullOrWhiteSpace(metadata.Tagline) ? cloudMovie.Tagline : metadata.Tagline
                 };
                 if (!string.IsNullOrWhiteSpace(metadata.PosterReference))
                 {

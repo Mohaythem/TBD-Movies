@@ -697,22 +697,10 @@ public sealed partial class MyListsPage
             if (pick.Kind == CustomListMediaKind.Show)
             {
                 if (!showIds.TryGetValue(pick.Id, out var tmdb) || tmdb <= 0) continue;
-                if (destinationKey == TraktWatchlistKey)
-                {
-                    var ok = await trakt.PushShowWatchlistAsync(tmdb, true, operationToken);
-                    if (!IsCurrent()) return;
-                    if (!ok) { await ShowMessageAsync(LocalizationService.Text("TraktLists"), LocalizationService.Text("TraktAddFailed")); break; }
-                    var refresh = await writer.RefreshListAsync(null, account, operationToken);
-                    if (!IsCurrent()) return;
-                    if (!refresh.Success) { await ShowMessageAsync(LocalizationService.Text("TraktLists"), LocalizationService.Text("TraktAddCacheStale")); break; }
-                }
-                else
-                {
-                    var result = await writer.AddShowToListAsync(destinationListId, tmdb, account, operationToken);
-                    if (!IsCurrent()) return;
-                    if (!result.IsConfirmed) { await ShowMessageAsync(LocalizationService.Text("TraktLists"), result.Error ?? LocalizationService.Text("TraktAddFailed")); break; }
-                    if (!result.CacheRefreshSucceeded) { await ShowMessageAsync(LocalizationService.Text("TraktLists"), LocalizationService.Text("TraktAddCacheStale")); break; }
-                }
+                var result = await writer.AddShowToListAsync(destinationListId, tmdb, account, operationToken);
+                if (!IsCurrent()) return;
+                if (!result.IsConfirmed) { await ShowMessageAsync(LocalizationService.Text("TraktLists"), result.Error ?? LocalizationService.Text("TraktAddFailed")); break; }
+                if (!result.CacheRefreshSucceeded) { await ShowMessageAsync(LocalizationService.Text("TraktLists"), LocalizationService.Text("TraktAddCacheStale")); break; }
             }
             else
             {

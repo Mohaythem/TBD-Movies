@@ -557,6 +557,37 @@ public sealed class TraktEcosystemAndWatchedSyncTests
     }
 
     [Fact]
+    public void DatabaseMigrator_UpgradesV27ToV28_PreservesExistingRowsAndAllowsShowPendingWatched()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_v27_v28_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            var migrator = new TBDMovies.Infrastructure.Persistence.Migrations.DatabaseMigrator(connStr);
+            migrator.Migrate(27);
+
+            var repo = new TBDMovies.Infrastructure.Persistence.Repositories.PersonalLibraryRepository(connStr);
+            var now = DateTimeOffset.UtcNow;
+            repo.EnqueueTraktPendingWatched("MOVIE", 550, null, null, now, isWatched: true, now);
+            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+                repo.EnqueueTraktPendingWatched("SHOW", 1399, null, null, now, isWatched: true, now));
+
+            migrator.Migrate(28);
+            repo.EnqueueTraktPendingWatched("SHOW", 1399, null, null, now, isWatched: true, now);
+
+            var pending = repo.ListTraktPendingWatched();
+            Assert.Equal(2, pending.Count);
+            Assert.Contains(pending, p => p.MediaKind == "MOVIE" && p.TmdbId == 550);
+            Assert.Contains(pending, p => p.MediaKind == "SHOW" && p.TmdbId == 1399);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task TraktDataClient_Watchlist_SendsCorrectPayloadAndHeaders()
     {
         HttpRequestMessage? capturedRequest = null;
