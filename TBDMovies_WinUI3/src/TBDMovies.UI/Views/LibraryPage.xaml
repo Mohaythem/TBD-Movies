@@ -376,7 +376,7 @@
                         </StackPanel>
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedRight">
-                                <StackPanel Spacing="12" Padding="4" MinWidth="180">
+                                <StackPanel Spacing="10" Padding="6" MinWidth="220">
                                     <CheckBox
                                         x:Name="FilterLocalCheckBox"
                                         IsThreeState="True"
@@ -387,6 +387,30 @@
                                         IsThreeState="True"
                                         Click="FilterCheckBox_Click"
                                         Content="Watched" />
+                                    <CheckBox
+                                        x:Name="FilterExcludedCheckBox"
+                                        IsThreeState="True"
+                                        IsChecked="{x:Null}"
+                                        Click="FilterCheckBox_Click"
+                                        Content="Hide excluded" />
+                                    <MenuFlyoutSeparator />
+                                    <ComboBox
+                                        x:Name="FilterGenreCombo"
+                                        HorizontalAlignment="Stretch"
+                                        SelectionChanged="FilterCombo_SelectionChanged" />
+                                    <ComboBox
+                                        x:Name="FilterYearCombo"
+                                        HorizontalAlignment="Stretch"
+                                        SelectionChanged="FilterCombo_SelectionChanged" />
+                                    <ComboBox
+                                        x:Name="FilterMatchCombo"
+                                        HorizontalAlignment="Stretch"
+                                        SelectionChanged="FilterCombo_SelectionChanged" />
+                                    <Button
+                                        x:Name="ClearFiltersButton"
+                                        HorizontalAlignment="Stretch"
+                                        Click="EmptyStateAction_Click"
+                                        Style="{StaticResource SubtleControlButtonStyle}" />
                                 </StackPanel>
                             </Flyout>
                         </Button.Flyout>
@@ -549,6 +573,16 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE8B3;" />
                                 <TextBlock x:Name="SelectAllButtonText" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="BatchMarkWatchedButton"
+                            Click="BatchMarkWatchedButton_Click"
+                            Style="{StaticResource SubtleControlButtonStyle}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE73E;" />
+                                <TextBlock x:Name="BatchMarkWatchedButtonText" />
                             </StackPanel>
                         </Button>
 

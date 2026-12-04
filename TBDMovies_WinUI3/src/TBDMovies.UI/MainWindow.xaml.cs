@@ -69,6 +69,65 @@ public sealed partial class MainWindow : Window
             args.Handled = true;
         };
         RootGrid.KeyboardAccelerators.Add(settingsShortcut);
+
+        var searchShortcut = new KeyboardAccelerator
+        {
+            Key = Windows.System.VirtualKey.F,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control,
+        };
+        searchShortcut.Invoked += (_, args) =>
+        {
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+            {
+                args.Handled = true;
+                return;
+            }
+            if (_currentPage is LibraryPage libPage)
+            {
+                libPage.FocusSearchBox();
+                args.Handled = true;
+            }
+            else if (_currentPage is MyListsPage listsPage)
+            {
+                listsPage.FocusSearchBox();
+                args.Handled = true;
+            }
+        };
+        RootGrid.KeyboardAccelerators.Add(searchShortcut);
+
+        var playShortcut = new KeyboardAccelerator
+        {
+            Key = Windows.System.VirtualKey.P,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control,
+        };
+        playShortcut.Invoked += (_, args) =>
+        {
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+            {
+                args.Handled = true;
+                return;
+            }
+            if (_currentPage is MovieDetailsPage movieDetails)
+            {
+                movieDetails.TriggerPlayFromShortcut();
+                args.Handled = true;
+            }
+            else if (_currentPage is TVShowDetailsPage tvDetails)
+            {
+                tvDetails.TriggerPlayFromShortcut();
+                args.Handled = true;
+            }
+        };
+        RootGrid.KeyboardAccelerators.Add(playShortcut);
+
+        RootGrid.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Back) return;
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
+            var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            if (focused is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or ComboBox) return;
+            if (GoBack()) e.Handled = true;
+        };
         _navigationPane = new NavigationPaneState(AppSettingsStore.ReadWideNavigationPaneOpen());
         AppServices.UiDispatcherQueue = this.DispatcherQueue;
         _uiSettings.ColorValuesChanged += OnSystemColorsChanged;

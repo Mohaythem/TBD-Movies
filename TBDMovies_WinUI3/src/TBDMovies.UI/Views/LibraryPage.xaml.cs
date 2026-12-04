@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Threading.Tasks;
 using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.Repositories;
+using TBDMovies.Application.Services;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Dispatching;
@@ -27,10 +28,16 @@ public enum LibraryViewState
 
 public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableView, IDeactivatableView
 {
-    private enum LibraryTriFilter { All, Include, Exclude }
     private LibraryViewState _state = LibraryViewState.Ready;
     private LibraryTriFilter _filterLocal = LibraryTriFilter.All;
     private LibraryTriFilter _filterWatched = LibraryTriFilter.All;
+    private LibraryTriFilter _filterExcluded = LibraryTriFilter.Exclude;
+    private string? _filterGenre;
+    private LibraryYearRange _filterYear = LibraryYearRange.All;
+    private LibraryMatchFilter _filterMatch = LibraryMatchFilter.All;
+    private bool _syncingFilterControls;
+    private long _filterGenresRevision = -1;
+    private HashSet<int> _blacklistedMovieIds = new();
     private string _mediaTypeFilter = "all";
     private string _sort = "recent";
 
@@ -133,7 +140,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         if (isEmpty)
         {
-            var filtered = _query.Length > 0 || _filterLocal != LibraryTriFilter.All || _filterWatched != LibraryTriFilter.All || _mediaTypeFilter != "all";
+            var filtered = _query.Length > 0 || HasActiveFilters() || _mediaTypeFilter != "all";
             EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLibrary;
             EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "EmptyLibrary");
             EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
@@ -394,12 +401,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         MediaTypeAllItem.Content = LocalizationService.Text("All");
         MediaTypeMoviesItem.Content = LocalizationService.Text("MoviesTab");
         MediaTypeShowsItem.Content = LocalizationService.Text("TvShowsTab");
-        FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
-            ? LocalizationService.Text("NotLocal")
-            : LocalizationService.Text("Local");
-        FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
-            ? LocalizationService.Text("Unwatched")
-            : LocalizationService.Text("Watched");
+        SyncFilterCheckBoxLabels();
+        PopulateAdvancedFilterCombos();
+        ClearFiltersButton.Content = LocalizationService.Text("ClearFilters");
         SortRecentItem.Text = LocalizationService.Text("SortRecent");
         SortTitleItem.Text = LocalizationService.Text("Title");
         SortAddedItem.Text = LocalizationService.Text("SortAdded");
@@ -423,6 +427,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         ErrorState.Message = LocalizationService.Text("LibraryErrorHelp");
         ErrorState.ActionText = LocalizationService.Text("Retry");
         SelectAllButtonText.Text = LocalizationService.Text("SelectAll");
+        BatchMarkWatchedButtonText.Text = LocalizationService.Text("MarkWatched");
         AddToListButtonText.Text = LocalizationService.Text("AddToList");
         ToolTipService.SetToolTip(ClearSelectionButton, LocalizationService.Text("Cancel"));
         var randomTooltip = LocalizationService.Text("RandomPicker");
@@ -767,25 +772,22 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private void Refresh()
     {
         SearchBox.PlaceholderText = LocalizationService.Text("SearchLibrary");
-        var localLabel = _filterLocal switch
-        {
-            LibraryTriFilter.Include => LocalizationService.Text("Local"),
-            LibraryTriFilter.Exclude => LocalizationService.Text("NotLocal"),
-            _ => null
-        };
-        var watchedLabel = _filterWatched switch
-        {
-            LibraryTriFilter.Include => LocalizationService.Text("Watched"),
-            LibraryTriFilter.Exclude => LocalizationService.Text("Unwatched"),
-            _ => null
-        };
-        FilterButtonText.Text = (localLabel, watchedLabel) switch
-        {
-            (not null, not null) => $"{localLabel} · {watchedLabel}",
-            (not null, null) => localLabel,
-            (null, not null) => watchedLabel,
-            _ => LocalizationService.Text("Filter"),
-        };
+        var activeFilterParts = new List<string>();
+        if (_filterLocal != LibraryTriFilter.All)
+            activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "NotLocal"));
+        if (_filterWatched != LibraryTriFilter.All)
+            activeFilterParts.Add(LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
+        if (_filterExcluded != LibraryTriFilter.Exclude)
+            activeFilterParts.Add(LocalizationService.Text(_filterExcluded == LibraryTriFilter.Include ? "FilterOnlyExcluded" : "FilterIncludeExcluded"));
+        if (!string.IsNullOrWhiteSpace(_filterGenre))
+            activeFilterParts.Add(_filterGenre);
+        if (_filterYear != LibraryYearRange.All)
+            activeFilterParts.Add(YearRangeLabel(_filterYear));
+        if (_filterMatch != LibraryMatchFilter.All)
+            activeFilterParts.Add(LocalizationService.Text(_filterMatch == LibraryMatchFilter.Matched ? "FilterMatched" : "FilterNeedsReview"));
+        FilterButtonText.Text = activeFilterParts.Count > 0
+            ? string.Join(" · ", activeFilterParts.Take(2)) + (activeFilterParts.Count > 2 ? $" (+{activeFilterParts.Count - 2})" : string.Empty)
+            : LocalizationService.Text("Filter");
         SortButtonText.Text = _sort switch
         {
             "recent" => LocalizationService.Text("SortRecent"),
@@ -847,7 +849,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        var filtered = _query.Length > 0 || _filterLocal != LibraryTriFilter.All || _filterWatched != LibraryTriFilter.All || _mediaTypeFilter != "all";
+        var filtered = _query.Length > 0 || HasActiveFilters() || _mediaTypeFilter != "all";
         EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLibrary;
         EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "EmptyLibrary");
         EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
@@ -859,6 +861,22 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         var movieList = _mediaTypeFilter == "shows" ? (IReadOnlyList<MovieRecord>)[] : LoadMovies();
         var showList = _mediaTypeFilter == "movies" ? (IReadOnlyList<TVShowRecord>)[] : LoadShows();
+        var currentCatalogRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Catalog.MoviesRevision + AppServices.LibrarySnapshot.Catalog.ShowsRevision : 0;
+        if (_filterGenresRevision != currentCatalogRevision)
+        {
+            _filterGenresRevision = currentCatalogRevision;
+            PopulateAdvancedFilterCombos();
+        }
+        try
+        {
+            _blacklistedMovieIds = AppServices.IsAvailable
+                ? AppServices.Personal.ListPersonalMovies(PersonalLibrarySection.Blacklisted).Select(m => m.Id).ToHashSet()
+                : new HashSet<int>();
+        }
+        catch
+        {
+            _blacklistedMovieIds = new HashSet<int>();
+        }
 
         var movieCards = _mediaTypeFilter == "shows"
             ? []
@@ -890,8 +908,21 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         IEnumerable<LibraryCardItem> items = movieCards.Concat(showCards);
 
         items = items.Where(item =>
-                (_filterLocal == LibraryTriFilter.All || (_filterLocal == LibraryTriFilter.Include ? item.HasLocalFile : !item.HasLocalFile)) &&
-                (_filterWatched == LibraryTriFilter.All || (_filterWatched == LibraryTriFilter.Include ? item.Watched : !item.Watched)))
+                LibraryFilterPolicy.Matches(
+                    hasLocalFile: item.HasLocalFile,
+                    watched: item.Watched,
+                    isExcluded: !item.IsShow && _blacklistedMovieIds.Contains(item.Id),
+                    genres: item.Movie?.Genres ?? item.Show?.Genres ?? Array.Empty<string>(),
+                    year: item.Year,
+                    needsReviewOrPending: item.Movie is { } m
+                        ? (m.ReviewMatch || m.HasPendingMetadata)
+                        : (item.Show is { } s && s.MetadataStatus != TBDMovies.Domain.Library.Movies.MetadataStatus.Ready),
+                    localFilter: _filterLocal,
+                    watchedFilter: _filterWatched,
+                    excludedFilter: _filterExcluded,
+                    selectedGenre: _filterGenre,
+                    yearRange: _filterYear,
+                    matchFilter: _filterMatch))
                      .Where(MatchesItem);
 
         var grouped = items.OrderBy(item => item.MetadataGroupRank);
@@ -1050,6 +1081,113 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _searchDebounceTimer?.Start();
     }
 
+    private bool HasActiveFilters() =>
+        _filterLocal != LibraryTriFilter.All ||
+        _filterWatched != LibraryTriFilter.All ||
+        _filterExcluded != LibraryTriFilter.Exclude ||
+        !string.IsNullOrWhiteSpace(_filterGenre) ||
+        _filterYear != LibraryYearRange.All ||
+        _filterMatch != LibraryMatchFilter.All;
+
+    private static string YearRangeLabel(LibraryYearRange range) => range switch
+    {
+        LibraryYearRange.From2020 => LocalizationService.Text("Year2020Plus"),
+        LibraryYearRange.Y2010s => LocalizationService.Text("Year2010s"),
+        LibraryYearRange.Y2000s => LocalizationService.Text("Year2000s"),
+        LibraryYearRange.Y1990s => LocalizationService.Text("Year1990s"),
+        LibraryYearRange.Before1990 => LocalizationService.Text("YearBefore1990"),
+        _ => LocalizationService.Text("FilterAll")
+    };
+
+    private void SyncFilterCheckBoxLabels()
+    {
+        if (FilterLocalCheckBox is not null)
+        {
+            FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
+                ? LocalizationService.Text("NotLocal")
+                : LocalizationService.Text("Local");
+        }
+        if (FilterWatchedCheckBox is not null)
+        {
+            FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
+                ? LocalizationService.Text("Unwatched")
+                : LocalizationService.Text("Watched");
+        }
+        if (FilterExcludedCheckBox is not null)
+        {
+            FilterExcludedCheckBox.Content = _filterExcluded switch
+            {
+                LibraryTriFilter.Include => LocalizationService.Text("FilterOnlyExcluded"),
+                LibraryTriFilter.Exclude => LocalizationService.Text("FilterHideExcluded"),
+                _ => LocalizationService.Text("FilterIncludeExcluded")
+            };
+        }
+    }
+
+    private void PopulateAdvancedFilterCombos()
+    {
+        if (FilterGenreCombo is null || FilterYearCombo is null || FilterMatchCombo is null) return;
+        _syncingFilterControls = true;
+        try
+        {
+            var genres = (_movies ?? Array.Empty<MovieRecord>()).SelectMany(m => m.Genres)
+                .Concat((_shows ?? Array.Empty<TVShowRecord>()).SelectMany(s => s.Genres))
+                .Where(g => !string.IsNullOrWhiteSpace(g))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+
+            var genreItems = new List<ComboBoxItem>
+            {
+                new() { Content = $"{LocalizationService.Text("FilterGenre")}: {LocalizationService.Text("FilterAll")}", Tag = string.Empty }
+            };
+            foreach (var g in genres)
+            {
+                genreItems.Add(new ComboBoxItem { Content = g, Tag = g });
+            }
+            FilterGenreCombo.ItemsSource = genreItems.ToArray();
+            var selectedGenreIdx = string.IsNullOrWhiteSpace(_filterGenre)
+                ? 0
+                : Math.Max(0, genreItems.FindIndex(i => string.Equals(i.Tag as string, _filterGenre, StringComparison.OrdinalIgnoreCase)));
+            FilterGenreCombo.SelectedIndex = selectedGenreIdx;
+
+            var yearItems = new ComboBoxItem[]
+            {
+                new() { Content = $"{LocalizationService.Text("FilterYear")}: {LocalizationService.Text("FilterAll")}", Tag = LibraryYearRange.All },
+                new() { Content = LocalizationService.Text("Year2020Plus"), Tag = LibraryYearRange.From2020 },
+                new() { Content = LocalizationService.Text("Year2010s"), Tag = LibraryYearRange.Y2010s },
+                new() { Content = LocalizationService.Text("Year2000s"), Tag = LibraryYearRange.Y2000s },
+                new() { Content = LocalizationService.Text("Year1990s"), Tag = LibraryYearRange.Y1990s },
+                new() { Content = LocalizationService.Text("YearBefore1990"), Tag = LibraryYearRange.Before1990 }
+            };
+            FilterYearCombo.ItemsSource = yearItems;
+            FilterYearCombo.SelectedIndex = Math.Max(0, Array.FindIndex(yearItems, i => Equals(i.Tag, _filterYear)));
+
+            var matchItems = new ComboBoxItem[]
+            {
+                new() { Content = $"{LocalizationService.Text("FilterMatchStatus")}: {LocalizationService.Text("FilterAll")}", Tag = LibraryMatchFilter.All },
+                new() { Content = LocalizationService.Text("FilterMatched"), Tag = LibraryMatchFilter.Matched },
+                new() { Content = LocalizationService.Text("FilterNeedsReview"), Tag = LibraryMatchFilter.NeedsReview }
+            };
+            FilterMatchCombo.ItemsSource = matchItems;
+            FilterMatchCombo.SelectedIndex = Math.Max(0, Array.FindIndex(matchItems, i => Equals(i.Tag, _filterMatch)));
+        }
+        finally
+        {
+            _syncingFilterControls = false;
+        }
+    }
+
+    private void FilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingFilterControls) return;
+        _filterGenre = (FilterGenreCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.IsNullOrWhiteSpace(_filterGenre)) _filterGenre = null;
+        _filterYear = (FilterYearCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryYearRange yr ? yr : LibraryYearRange.All;
+        _filterMatch = (FilterMatchCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryMatchFilter mf ? mf : LibraryMatchFilter.All;
+        Refresh();
+    }
+
     private void FilterCheckBox_Click(object sender, RoutedEventArgs e)
     {
         _filterLocal = FilterLocalCheckBox.IsChecked switch
@@ -1064,12 +1202,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             null => LibraryTriFilter.Exclude,
             false => LibraryTriFilter.All
         };
-        FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
-            ? LocalizationService.Text("NotLocal")
-            : LocalizationService.Text("Local");
-        FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
-            ? LocalizationService.Text("Unwatched")
-            : LocalizationService.Text("Watched");
+        _filterExcluded = FilterExcludedCheckBox.IsChecked switch
+        {
+            true => LibraryTriFilter.Include,
+            null => LibraryTriFilter.Exclude,
+            false => LibraryTriFilter.All
+        };
+        SyncFilterCheckBoxLabels();
         Refresh();
     }
 
@@ -1146,18 +1285,17 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _query = string.Empty;
         _filterLocal = LibraryTriFilter.All;
         _filterWatched = LibraryTriFilter.All;
+        _filterExcluded = LibraryTriFilter.Exclude;
+        _filterGenre = null;
+        _filterYear = LibraryYearRange.All;
+        _filterMatch = LibraryMatchFilter.All;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
-        if (FilterLocalCheckBox != null)
-        {
-            FilterLocalCheckBox.IsChecked = false;
-            FilterLocalCheckBox.Content = LocalizationService.Text("Local");
-        }
-        if (FilterWatchedCheckBox != null)
-        {
-            FilterWatchedCheckBox.IsChecked = false;
-            FilterWatchedCheckBox.Content = LocalizationService.Text("Watched");
-        }
+        if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
+        if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
+        if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = null;
+        SyncFilterCheckBoxLabels();
+        PopulateAdvancedFilterCombos();
         Refresh();
     }
 
@@ -1233,7 +1371,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
 
         MediaCardContextMenu.ShowForContext(grid, e, _viewMode == LibraryViewMode.Compact,
-            onChanged: () => { if (_filterWatched != LibraryTriFilter.All) Refresh(); });
+            onChanged: () =>
+            {
+                ReconcileLocalSnapshotChanges();
+                if (_filterWatched != LibraryTriFilter.All || _filterExcluded != LibraryTriFilter.All) Refresh();
+            });
     }
 
     private void ShowBatchContextMenu(GridView grid, ContextRequestedEventArgs e, List<LibraryCardItem> selectedItems)
@@ -1298,6 +1440,40 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             }
         };
         menu.Items.Add(watchlistItem);
+
+        bool anyUnwatched = selectedItems.Any(item => !item.Watched);
+        var watchedItem = new MenuFlyoutItem
+        {
+            Text = anyUnwatched
+                ? LocalizationService.Format("MarkSelectedWatchedFormat", count)
+                : LocalizationService.Format("MarkSelectedUnwatchedFormat", count),
+            Icon = new FontIcon { Glyph = anyUnwatched ? "\uE73E" : "\uE711" }
+        };
+        watchedItem.Click += async (_, _) =>
+        {
+            try { await SetSelectedWatchedAsync(anyUnwatched); }
+            catch (Exception ex) { ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false); }
+        };
+        menu.Items.Add(watchedItem);
+
+        var selectedMovies = selectedItems.Where(i => !i.IsShow).ToList();
+        if (selectedMovies.Count > 0)
+        {
+            bool anyNotExcluded = selectedMovies.Any(i => !_blacklistedMovieIds.Contains(i.Id));
+            var excludeItem = new MenuFlyoutItem
+            {
+                Text = anyNotExcluded
+                    ? LocalizationService.Format("ExcludeSelectedFormat", selectedMovies.Count)
+                    : LocalizationService.Format("UnexcludeSelectedFormat", selectedMovies.Count),
+                Icon = new FontIcon { Glyph = "\uE711" }
+            };
+            excludeItem.Click += async (_, _) =>
+            {
+                try { await SetSelectedExcludedAsync(anyNotExcluded); }
+                catch (Exception ex) { ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false); }
+            };
+            menu.Items.Add(excludeItem);
+        }
 
         var addToListSub = new MenuFlyoutSubItem
         {
@@ -1426,6 +1602,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
 
         ClearSelection();
+        ReconcileLocalSnapshotChanges();
         Refresh();
 
         string msg = setFavorite
@@ -1482,12 +1659,123 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
 
         ClearSelection();
+        ReconcileLocalSnapshotChanges();
         Refresh();
 
         string msg = setWatchlist
             ? LocalizationService.Format("AddedToWatchlistFormat", count)
             : LocalizationService.Format("RemovedFromWatchlistFormat", count);
         ShowHeaderNotification(msg, isSuccess: true);
+    }
+
+    private async void BatchMarkWatchedButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
+            if (selected.Count == 0) return;
+            bool anyUnwatched = selected.Any(item => !item.Watched);
+            await SetSelectedWatchedAsync(anyUnwatched);
+        }
+        catch (Exception ex)
+        {
+            ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+        }
+    }
+
+    private async Task SetSelectedWatchedAsync(bool setWatched)
+    {
+        var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
+        if (selected.Count == 0) return;
+
+        int count = selected.Count;
+        var movieTmdbIds = new List<int>();
+        var showTmdbIds = new List<int>();
+
+        await Task.Run(() =>
+        {
+            foreach (var item in selected)
+            {
+                if (item.IsShow)
+                {
+                    if (setWatched)
+                    {
+                        AppServices.WatchHistory.RecordShowWatch(item.Id);
+                    }
+                    else
+                    {
+                        var details = AppServices.Tv.GetShowDetails(item.Id);
+                        foreach (var season in details.Seasons)
+                        {
+                            AppServices.WatchHistory.RemoveSeasonWatch(item.Id, season.Number);
+                        }
+                    }
+                    var tmdbId = AppServices.GetShowTmdbId(item.Id);
+                    if (tmdbId is > 0) showTmdbIds.Add(tmdbId.Value);
+                }
+                else
+                {
+                    if (setWatched)
+                    {
+                        if (AppServices.Personal.ListWatchEvents(item.Id).Count == 0)
+                            AppServices.Personal.RecordWatch(item.Id);
+                    }
+                    else
+                    {
+                        foreach (var ev in AppServices.Personal.ListWatchEvents(item.Id))
+                            AppServices.Personal.RemoveWatchEvent(ev.Id);
+                    }
+                    var tmdbId = AppServices.GetMovieTmdbId(item.Id);
+                    if (tmdbId is > 0) movieTmdbIds.Add(tmdbId.Value);
+                }
+            }
+        });
+
+        if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
+        {
+            var now = DateTimeOffset.UtcNow;
+            _ = Task.Run(async () =>
+            {
+                foreach (var tmdbId in movieTmdbIds)
+                {
+                    try { await trakt.PushMovieWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
+                    catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"PushMovieWatchedAsync failed: {ex.Message}"); }
+                }
+                foreach (var tmdbId in showTmdbIds)
+                {
+                    try { await trakt.PushShowWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
+                    catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"PushShowWatchedAsync failed: {ex.Message}"); }
+                }
+            });
+        }
+
+        ClearSelection();
+        ReconcileLocalSnapshotChanges();
+        Refresh();
+        ShowHeaderNotification(
+            LocalizationService.Format(setWatched ? "BatchMarkedWatchedFormat" : "BatchMarkedUnwatchedFormat", count),
+            isSuccess: true);
+    }
+
+    private async Task SetSelectedExcludedAsync(bool exclude)
+    {
+        var selectedMovies = GetDisplayedItems().Where(item => item.IsSelected && !item.IsShow).ToList();
+        if (selectedMovies.Count == 0) return;
+
+        await Task.Run(() =>
+        {
+            foreach (var item in selectedMovies)
+            {
+                if (exclude)
+                    AppServices.Personal.SetPersonalPreference(item.Id, PersonalPreference.Blacklisted);
+                else
+                    AppServices.Personal.ClearPersonalPreference(item.Id);
+            }
+        });
+
+        ClearSelection();
+        ReconcileLocalSnapshotChanges();
+        Refresh();
     }
 
     #region Batch Selection & Marquee
@@ -2128,13 +2416,53 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         Deactivate();
     }
 
+    public void FocusSearchBox() => SearchBox?.Focus(FocusState.Programmatic);
+
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (!_isActivated || Visibility != Visibility.Visible || XamlRoot is null) return;
+
         if (e.Key == Windows.System.VirtualKey.Escape && SelectedCount > 0)
         {
             ClearSelection();
             e.Handled = true;
             Focus(FocusState.Programmatic);
+            return;
+        }
+
+        bool isCtrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (isCtrl && e.Key == Windows.System.VirtualKey.F)
+        {
+            FocusSearchBox();
+            e.Handled = true;
+            return;
+        }
+
+        var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot);
+        if (focused is TextBox or RichEditBox or PasswordBox) return;
+
+        if (isCtrl && e.Key == Windows.System.VirtualKey.A)
+        {
+            SelectAllButton_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        if (isCtrl && e.Key == Windows.System.VirtualKey.P)
+        {
+            var targetItem = GetDisplayedItems().FirstOrDefault(i => i.IsSelected);
+            if (targetItem is { Movie: { } movie })
+            {
+                MovieSelected?.Invoke(this, movie);
+                e.Handled = true;
+            }
+            else if (targetItem is { Show: { } show })
+            {
+                ShowSelected?.Invoke(this, show);
+                e.Handled = true;
+            }
         }
     }
 

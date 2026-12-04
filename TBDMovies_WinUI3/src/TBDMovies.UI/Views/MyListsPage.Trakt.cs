@@ -39,6 +39,8 @@ public sealed partial class MyListsPage
 
     private bool IsTraktKey(string key) => key == "trakt" || key.StartsWith("trakt:", StringComparison.Ordinal);
 
+    public void FocusSearchBox() => SearchBox?.Focus(FocusState.Programmatic);
+
     public void SelectTraktList(string key)
     {
         var normalized = key switch

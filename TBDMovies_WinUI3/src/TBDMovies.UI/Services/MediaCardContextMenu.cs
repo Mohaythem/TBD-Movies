@@ -196,6 +196,21 @@ public static class MediaCardContextMenu
             }
         });
         menu.Items.Add(watch);
+        var excluded = new ToggleMenuFlyoutItem
+        {
+            Text = LocalizationService.Text("Exclude"),
+            IsChecked = state.Preference == PersonalPreference.Blacklisted
+        };
+        excluded.Click += (_, _) => RunSafe(owner, () =>
+        {
+            if (state.Preference == PersonalPreference.Blacklisted)
+                AppServices.Personal.ClearPersonalPreference(movie.Id);
+            else
+                AppServices.Personal.SetPersonalPreference(movie.Id, PersonalPreference.Blacklisted);
+            changed?.Invoke();
+            return Task.CompletedTask;
+        });
+        menu.Items.Add(excluded);
         AddMovieLists(menu, owner, movie.Id, changed);
     }
 

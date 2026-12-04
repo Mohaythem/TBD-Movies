@@ -831,6 +831,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     /// Hands the file to whatever the user has registered for it. ShellExecute is the only way to
     /// honour the user's default player, and UseShellExecute is required for that.
     /// </summary>
+    public void TriggerPlayFromShortcut()
+    {
+        if (PlayButton.IsEnabled && PlayButton.Visibility == Visibility.Visible) PlayButton_Click(PlayButton, new RoutedEventArgs());
+    }
+
     private async void PlayButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isRelinkMode)

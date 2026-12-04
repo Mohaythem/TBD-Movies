@@ -1095,6 +1095,11 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
+    public void TriggerPlayFromShortcut()
+    {
+        if (PlayNextButton.IsEnabled && PlayNextButton.Visibility == Visibility.Visible) PlayNextButton_Click(PlayNextButton, new RoutedEventArgs());
+    }
+
     /// <summary>Plays the first episode of the show that has a file on disk, or relinks if missing.</summary>
     private async void PlayNextButton_Click(object sender, RoutedEventArgs e)
     {
