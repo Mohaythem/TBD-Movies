@@ -389,10 +389,10 @@
                                         Content="Watched" />
                                     <CheckBox
                                         x:Name="FilterExcludedCheckBox"
-                                        IsThreeState="True"
-                                        IsChecked="{x:Null}"
+                                        IsThreeState="False"
+                                        IsChecked="False"
                                         Click="FilterCheckBox_Click"
-                                        Content="Hide excluded" />
+                                        Content="Show excluded" />
                                     <MenuFlyoutSeparator />
                                     <ComboBox
                                         x:Name="FilterGenreCombo"
@@ -410,6 +410,7 @@
                                         x:Name="ClearFiltersButton"
                                         HorizontalAlignment="Stretch"
                                         Click="EmptyStateAction_Click"
+                                        Visibility="Collapsed"
                                         Style="{StaticResource SubtleControlButtonStyle}" />
                                 </StackPanel>
                             </Flyout>

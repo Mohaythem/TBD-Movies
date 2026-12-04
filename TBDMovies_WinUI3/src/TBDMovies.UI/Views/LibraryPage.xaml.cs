@@ -777,8 +777,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "NotLocal"));
         if (_filterWatched != LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
-        if (_filterExcluded != LibraryTriFilter.Exclude)
-            activeFilterParts.Add(LocalizationService.Text(_filterExcluded == LibraryTriFilter.Include ? "FilterOnlyExcluded" : "FilterIncludeExcluded"));
+        if (_filterExcluded == LibraryTriFilter.All)
+            activeFilterParts.Add(LocalizationService.Text("ShowExcluded"));
         if (!string.IsNullOrWhiteSpace(_filterGenre))
             activeFilterParts.Add(_filterGenre);
         if (_filterYear != LibraryYearRange.All)
@@ -788,6 +788,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         FilterButtonText.Text = activeFilterParts.Count > 0
             ? string.Join(" · ", activeFilterParts.Take(2)) + (activeFilterParts.Count > 2 ? $" (+{activeFilterParts.Count - 2})" : string.Empty)
             : LocalizationService.Text("Filter");
+        if (ClearFiltersButton is not null)
+        {
+            ClearFiltersButton.Visibility = HasActiveFilters() ? Visibility.Visible : Visibility.Collapsed;
+        }
         SortButtonText.Text = _sort switch
         {
             "recent" => LocalizationService.Text("SortRecent"),
@@ -1115,12 +1119,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
         if (FilterExcludedCheckBox is not null)
         {
-            FilterExcludedCheckBox.Content = _filterExcluded switch
-            {
-                LibraryTriFilter.Include => LocalizationService.Text("FilterOnlyExcluded"),
-                LibraryTriFilter.Exclude => LocalizationService.Text("FilterHideExcluded"),
-                _ => LocalizationService.Text("FilterIncludeExcluded")
-            };
+            FilterExcludedCheckBox.Content = LocalizationService.Text("ShowExcluded");
         }
     }
 
@@ -1202,12 +1201,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             null => LibraryTriFilter.Exclude,
             false => LibraryTriFilter.All
         };
-        _filterExcluded = FilterExcludedCheckBox.IsChecked switch
-        {
-            true => LibraryTriFilter.Include,
-            null => LibraryTriFilter.Exclude,
-            false => LibraryTriFilter.All
-        };
+        _filterExcluded = FilterExcludedCheckBox.IsChecked == true
+            ? LibraryTriFilter.All
+            : LibraryTriFilter.Exclude;
         SyncFilterCheckBoxLabels();
         Refresh();
     }
@@ -1293,7 +1289,28 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
         if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
         if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
-        if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = null;
+        if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
+        SyncFilterCheckBoxLabels();
+        PopulateAdvancedFilterCombos();
+        Refresh();
+    }
+
+    public void ApplyGenreFilter(string genre)
+    {
+        if (string.IsNullOrWhiteSpace(genre)) return;
+        SearchBox.Text = string.Empty;
+        _query = string.Empty;
+        _filterLocal = LibraryTriFilter.All;
+        _filterWatched = LibraryTriFilter.All;
+        _filterExcluded = LibraryTriFilter.Exclude;
+        _filterGenre = genre.Trim();
+        _filterYear = LibraryYearRange.All;
+        _filterMatch = LibraryMatchFilter.All;
+        _mediaTypeFilter = "all";
+        if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
+        if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
+        if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
+        if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
         PopulateAdvancedFilterCombos();
         Refresh();

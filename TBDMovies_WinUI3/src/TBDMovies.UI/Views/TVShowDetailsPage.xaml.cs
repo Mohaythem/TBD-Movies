@@ -138,6 +138,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     }
 
     public event EventHandler? BackRequested;
+    public event EventHandler<string>? GenreRequested;
 
     public void Deactivate()
     {
@@ -1092,6 +1093,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         catch (Exception error)
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
+    private void GenreChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string genre } && !string.IsNullOrWhiteSpace(genre))
+        {
+            GenreRequested?.Invoke(this, genre);
         }
     }
 

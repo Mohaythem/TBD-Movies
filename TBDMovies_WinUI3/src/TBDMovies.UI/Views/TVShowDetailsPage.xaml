@@ -233,13 +233,15 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="x:String">
-                                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            <Button Click="GenreChip_Click"
+                                                    Tag="{x:Bind}"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="12"
                                                     Padding="10,3">
                                                 <TextBlock Text="{x:Bind}" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
-                                            </Border>
+                                            </Button>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>

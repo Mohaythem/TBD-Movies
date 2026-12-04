@@ -438,6 +438,7 @@ public sealed partial class MainWindow : Window
             };
             _movieDetailsPage.ShowRequested += OpenShowById;
             _movieDetailsPage.MovieSelected += OpenMovie;
+            _movieDetailsPage.GenreRequested += OpenLibraryWithGenre;
             HostLazyPage(_movieDetailsPage);
         }
         return _movieDetailsPage;
@@ -449,9 +450,17 @@ public sealed partial class MainWindow : Window
         {
             _showDetailsPage = new TVShowDetailsPage();
             _showDetailsPage.BackRequested += (_, _) => Navigate(_detailsReturnDestination);
+            _showDetailsPage.GenreRequested += OpenLibraryWithGenre;
             HostLazyPage(_showDetailsPage);
         }
         return _showDetailsPage;
+    }
+
+    private void OpenLibraryWithGenre(object? sender, string genre)
+    {
+        if (string.IsNullOrWhiteSpace(genre)) return;
+        GetLibraryPage().ApplyGenreFilter(genre);
+        Navigate("library");
     }
 
     private void ConfigureNativeWindow()

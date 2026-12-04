@@ -163,6 +163,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     public event EventHandler? BackRequested;
     public event EventHandler? MediaPathChanged;
     public event EventHandler<MovieRecord>? MovieSelected;
+    public event EventHandler<string>? GenreRequested;
     public int CurrentMovieId => _movie.Id;
 
     public void Deactivate()
@@ -630,6 +631,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (sender is Button { Tag: CollectionPartCard card } && !card.IsCurrentMovie)
         {
             MovieSelected?.Invoke(this, card.Record);
+        }
+    }
+
+    private void GenreChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string genre } && !string.IsNullOrWhiteSpace(genre))
+        {
+            GenreRequested?.Invoke(this, genre);
         }
     }
 
