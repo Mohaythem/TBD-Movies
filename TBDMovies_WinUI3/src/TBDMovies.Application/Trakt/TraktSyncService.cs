@@ -36,6 +36,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     private readonly IShowPersonalRepository? _showPersonalRepository;
     private readonly Func<TraktMediaKind, int, string, int?, int?>? _ensureCloudMedia;
     private readonly Func<int, int?>? _resolveShowTmdbId;
+    private readonly Func<TraktMediaKind, int, (int MediaFileId, double? DurationSeconds)?>? _resolvePlaybackFile;
 
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly object _ctsLock = new();
@@ -83,7 +84,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         IWatchHistoryRepository? watchHistoryRepository = null,
         IShowPersonalRepository? showPersonalRepository = null,
         Func<TraktMediaKind, int, string, int?, int?>? ensureCloudMedia = null,
-        Func<int, int?>? resolveShowTmdbId = null)
+        Func<int, int?>? resolveShowTmdbId = null,
+        Func<TraktMediaKind, int, (int MediaFileId, double? DurationSeconds)?>? resolvePlaybackFile = null)
     {
         _authService = authService ?? throw new ArgumentNullException(nameof(authService));
         _dataClient = dataClient ?? throw new ArgumentNullException(nameof(dataClient));
@@ -97,6 +99,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         _showPersonalRepository = showPersonalRepository;
         _ensureCloudMedia = ensureCloudMedia;
         _resolveShowTmdbId = resolveShowTmdbId;
+        _resolvePlaybackFile = resolvePlaybackFile;
 
         var authState = _authService.GetAuthState();
         _currentAccountId = authState.IsConnected ? authState.AccountId : null;
@@ -689,6 +692,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 var calendarDate = _timeProvider.GetUtcNow().UtcDateTime.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
                 var calendarSpec = TraktResourceSpec.CalendarMyShows(calendarDate, 30);
                 await SyncResourceAsync(uuid, calendarSpec.ToCacheResourceKey(), calendarSpec, currentGen, opToken, new List<TraktResourceSyncOutcome>()).ConfigureAwait(false);
+
+                // Step 12: Cross-Device Playback Resume Progress (best-effort downstream sync)
+                EnsureOperationValid(currentGen, uuid, opToken);
+                await ReconcilePlaybackProgressAsync(opToken, syncSnapshot).ConfigureAwait(false);
 
                 // Blocker 8: Recheck cancel and generation before publishing success state
                 EnsureOperationValid(currentGen, uuid, opToken);
@@ -3747,6 +3754,58 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             AppDiagnosticsLog.Record("TraktRatings", $"ReconcileRatingsAsync error: {ex.Message}");
             return false;
+        }
+    }
+
+    private async Task ReconcilePlaybackProgressAsync(CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    {
+        if (_personalLibraryRepository is null || _resolvePlaybackFile is null) return;
+        if (prebuiltSnapshot is null && _snapshotBuilder is null) return;
+
+        try
+        {
+            var json = await MutateWithAuthRetryAsync(
+                token => _dataClient.GetResourceAsync(TraktResourceSpec.PlaybackProgress(), _config.ClientId, token, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+
+            var remoteItems = TraktDataProjections.ParsePlaybackProgress(json);
+            if (remoteItems.Count == 0) return;
+
+            var snapshot = prebuiltSnapshot ?? await _snapshotBuilder!.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
+            foreach (var item in remoteItems)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (item.TmdbId is <= 0 or > int.MaxValue) continue;
+                int tmdbInt = (int)item.TmdbId;
+
+                var kind = item.MediaKind == "EPISODE" ? TraktMediaKind.Episode : TraktMediaKind.Movie;
+                TraktIdentity identity = kind == TraktMediaKind.Episode && item.SeasonNumber.HasValue && item.EpisodeNumber.HasValue
+                    ? new TraktIdentity(TraktMediaKind.Episode, ShowTmdbId: tmdbInt, SeasonNumber: item.SeasonNumber.Value, EpisodeNumber: item.EpisodeNumber.Value)
+                    : new TraktIdentity(TraktMediaKind.Movie, TmdbId: tmdbInt);
+                if (!identity.IsValid) continue;
+
+                var match = snapshot.Match(identity);
+                if (match.Status != TraktMatchStatus.Matched || match.Candidate is not { } cand || cand.LocalId <= 0)
+                    continue;
+
+                var fileInfo = _resolvePlaybackFile(kind, cand.LocalId);
+                if (fileInfo is not { MediaFileId: > 0, DurationSeconds: double dur and > 0 } resolved)
+                    continue;
+
+                var remotePos = (item.ProgressPercent / 100.0) * dur;
+                if (remotePos < 10.0) continue;
+
+                var local = _personalLibraryRepository.GetPlaybackProgress(resolved.MediaFileId);
+                if (local is null || item.PausedAt > local.LastWatchedAt)
+                {
+                    _personalLibraryRepository.SavePlaybackProgress(resolved.MediaFileId, remotePos, dur, item.PausedAt);
+                }
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        {
+            AppDiagnosticsLog.Record("TraktPlayback", $"ReconcilePlaybackProgressAsync error: {ex.Message}");
         }
     }
 }

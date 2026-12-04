@@ -592,7 +592,12 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             PlayNextButton.IsEnabled = true;
             PlayNextGlyph.Glyph = "\uE768";
             
-            var playLabel = LocalizationService.Text("PlayNextEpisode");
+            var resumeSeconds = AppServices.IsAvailable
+                ? AppServices.GetEpisodeResumeSeconds(next.Episode.Id)
+                : null;
+            var playLabel = resumeSeconds is double pos
+                ? LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", AppServices.FormatResumeTimestamp(pos)))
+                : LocalizationService.Text("PlayNextEpisode");
             PlayNextText.Text = playLabel;
             ToolTipService.SetToolTip(PlayNextButton, playLabel);
             PlayNextButton.SetValue(AutomationProperties.NameProperty, playLabel);

@@ -130,6 +130,14 @@ public sealed record TraktCalendarEpisodeItem(
     string? EpisodeTitle,
     DateTimeOffset AirDate);
 
+public sealed record TraktPlaybackProgressItem(
+    string MediaKind,
+    long TmdbId,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    double ProgressPercent,
+    DateTimeOffset PausedAt);
+
 /// <summary>
 /// Episode watch record inside a watched season.
 /// </summary>
@@ -624,6 +632,49 @@ public static class TraktDataProjections
                 EpisodeNumber: epNum,
                 EpisodeTitle: string.IsNullOrWhiteSpace(epTitle) ? null : epTitle.Trim(),
                 AirDate: firstAired.Value));
+        }
+
+        return list;
+    }
+
+    public static IReadOnlyList<TraktPlaybackProgressItem> ParsePlaybackProgress(JsonElement root)
+    {
+        var list = new List<TraktPlaybackProgressItem>();
+        if (root.ValueKind != JsonValueKind.Array) return list;
+
+        foreach (var item in root.EnumerateArray())
+        {
+            if (!item.TryGetProperty("progress", out var pProp) || !pProp.TryGetDouble(out var progress) || progress is <= 0 or >= 80)
+                continue;
+
+            var pausedAt = TryGetDateTimeOffset(item, "paused_at");
+            if (!pausedAt.HasValue) continue;
+
+            var type = item.TryGetProperty("type", out var tProp) && tProp.ValueKind == JsonValueKind.String
+                ? tProp.GetString()?.Trim().ToLowerInvariant()
+                : null;
+
+            if (type == "movie")
+            {
+                if (item.TryGetProperty("movie", out var mObj) && mObj.ValueKind == JsonValueKind.Object &&
+                    mObj.TryGetProperty("ids", out var mIds) && mIds.TryGetProperty("tmdb", out var mTm) &&
+                    mTm.TryGetInt64(out var tmdbId) && tmdbId > 0)
+                {
+                    list.Add(new TraktPlaybackProgressItem("MOVIE", tmdbId, null, null, progress, pausedAt.Value));
+                }
+            }
+            else if (type == "episode")
+            {
+                if (item.TryGetProperty("show", out var sObj) && sObj.ValueKind == JsonValueKind.Object &&
+                    sObj.TryGetProperty("ids", out var sIds) && sIds.TryGetProperty("tmdb", out var sTm) &&
+                    sTm.TryGetInt64(out var showTmdbId) && showTmdbId > 0 &&
+                    item.TryGetProperty("episode", out var epObj) && epObj.ValueKind == JsonValueKind.Object &&
+                    epObj.TryGetProperty("season", out var snProp) && snProp.TryGetInt32(out var sn) &&
+                    epObj.TryGetProperty("number", out var epProp) && epProp.TryGetInt32(out var en))
+                {
+                    list.Add(new TraktPlaybackProgressItem("EPISODE", showTmdbId, sn, en, progress, pausedAt.Value));
+                }
+            }
         }
 
         return list;

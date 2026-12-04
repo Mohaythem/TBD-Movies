@@ -20,7 +20,8 @@ public enum TraktResourceType
     RatingMovies,
     RatingShows,
     RatingEpisodes,
-    CalendarMyShows
+    CalendarMyShows,
+    PlaybackProgress
 }
 
 /// <summary>
@@ -127,6 +128,9 @@ public readonly record struct TraktResourceSpec
         return new(TraktResourceType.CalendarMyShows, calendarStartDate: dateStr, calendarDays: clampedDays);
     }
 
+    public static TraktResourceSpec PlaybackProgress() =>
+        new(TraktResourceType.PlaybackProgress);
+
     /// <summary>
     /// Returns the whitelisted relative path for the resource.
     /// </summary>
@@ -146,6 +150,7 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.RatingShows => "users/me/ratings/shows",
         TraktResourceType.RatingEpisodes => "users/me/ratings/episodes",
         TraktResourceType.CalendarMyShows => $"calendars/my/shows/{CalendarStartDate}/{CalendarDays}",
+        TraktResourceType.PlaybackProgress => "sync/playback",
         _ => throw new InvalidOperationException($"Unsupported resource type {ResourceType}.")
     };
 
@@ -168,6 +173,7 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.RatingShows => false,
         TraktResourceType.RatingEpisodes => false,
         TraktResourceType.CalendarMyShows => false,
+        TraktResourceType.PlaybackProgress => false,
         _ => true
     };
 
@@ -190,6 +196,7 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.RatingShows => "ratings:shows",
         TraktResourceType.RatingEpisodes => "ratings:episodes",
         TraktResourceType.CalendarMyShows => "calendar:my:shows",
+        TraktResourceType.PlaybackProgress => "playback:progress",
         _ => throw new InvalidOperationException($"Unsupported resource type {ResourceType}.")
     };
 }

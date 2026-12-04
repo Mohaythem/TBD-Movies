@@ -902,7 +902,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         else
         {
             PlayButton.IsEnabled = canOpenFile;
-            var playLabel = LocalizationService.Text("PlayMovie");
+            var resumeSeconds = canOpenFile && _movie.Id > 0 && AppServices.IsAvailable
+                ? AppServices.GetMovieResumeSeconds(_movie.Id)
+                : null;
+            var playLabel = resumeSeconds is double pos
+                ? LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", AppServices.FormatResumeTimestamp(pos)))
+                : LocalizationService.Text("PlayMovie");
             PlayGlyph.Glyph = "\uE768";
             PlayText.Text = playLabel;
             ToolTipService.SetToolTip(PlayButton, playLabel);

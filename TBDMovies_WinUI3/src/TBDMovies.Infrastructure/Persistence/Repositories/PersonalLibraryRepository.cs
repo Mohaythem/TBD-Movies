@@ -2312,6 +2312,56 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             MonthlyActivity: monthlyActivity);
     }
 
+    public PlaybackProgressRecord? GetPlaybackProgress(int mediaFileId)
+    {
+        if (mediaFileId <= 0) return null;
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, """
+            SELECT media_file_id, position_seconds, total_duration_seconds, last_watched_at
+              FROM playback_progress
+             WHERE media_file_id = $id;
+            """);
+        command.Parameters.AddWithValue("$id", mediaFileId);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new PlaybackProgressRecord(
+            reader.GetInt32(0),
+            reader.GetDouble(1),
+            reader.IsDBNull(2) ? null : reader.GetDouble(2),
+            MovieRepository.ParseTimestamp(reader.GetString(3)));
+    }
+
+    public void SavePlaybackProgress(int mediaFileId, double positionSeconds, double? totalDurationSeconds, DateTimeOffset now)
+    {
+        ValidateId(mediaFileId, nameof(mediaFileId));
+        var safePos = Math.Max(0.0, positionSeconds);
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, """
+            INSERT INTO playback_progress (media_file_id, position_seconds, total_duration_seconds, last_watched_at)
+            VALUES ($id, $pos, $dur, $now)
+            ON CONFLICT(media_file_id) DO UPDATE SET
+                position_seconds = excluded.position_seconds,
+                total_duration_seconds = COALESCE(excluded.total_duration_seconds, playback_progress.total_duration_seconds),
+                last_watched_at = excluded.last_watched_at;
+            """);
+        command.Parameters.AddWithValue("$id", mediaFileId);
+        command.Parameters.AddWithValue("$pos", safePos);
+        command.Parameters.AddWithValue("$dur", (object?)totalDurationSeconds ?? DBNull.Value);
+        command.Parameters.AddWithValue("$now", now.ToString("O"));
+        command.ExecuteNonQuery();
+    }
+
+    public void ClearPlaybackProgress(int mediaFileId)
+    {
+        if (mediaFileId <= 0) return;
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, "DELETE FROM playback_progress WHERE media_file_id = $id;");
+        command.Parameters.AddWithValue("$id", mediaFileId);
+        command.ExecuteNonQuery();
+    }
+
     private static void AccumulateGenres(string raw, Dictionary<string, int> counts)
     {
         var trimmed = raw.Trim();

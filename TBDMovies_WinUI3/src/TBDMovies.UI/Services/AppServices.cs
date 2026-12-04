@@ -351,6 +351,75 @@ internal static class AppServices
         catch { return new Dictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>>(); }
     }
 
+    public static double? GetMovieResumeSeconds(int movieId)
+    {
+        if (movieId <= 0 || _mediaFiles is null || _personalRepo is null) return null;
+        try
+        {
+            var file = _mediaFiles.ListByMovie(movieId).FirstOrDefault(f => f.Status == MediaFileStatus.Present)
+                ?? _mediaFiles.ListByMovie(movieId).FirstOrDefault();
+            if (file is null) return null;
+            var prog = _personalRepo.GetPlaybackProgress(file.Id);
+            return prog is { PositionSeconds: >= 10.0 } &&
+                   !(prog.TotalDurationSeconds is > 0 && prog.PositionSeconds / prog.TotalDurationSeconds.Value >= 0.80)
+                ? prog.PositionSeconds
+                : null;
+        }
+        catch { return null; }
+    }
+
+    public static double? GetEpisodeResumeSeconds(int episodeId)
+    {
+        if (episodeId <= 0 || _tvEpisodes is null || _personalRepo is null) return null;
+        try
+        {
+            var files = _tvEpisodes.ListMediaFiles(episodeId);
+            var file = files.FirstOrDefault(f => f.Status == MediaFileStatus.Present) ?? files.FirstOrDefault();
+            if (file is null) return null;
+            var prog = _personalRepo.GetPlaybackProgress(file.Id);
+            return prog is { PositionSeconds: >= 10.0 } &&
+                   !(prog.TotalDurationSeconds is > 0 && prog.PositionSeconds / prog.TotalDurationSeconds.Value >= 0.80)
+                ? prog.PositionSeconds
+                : null;
+        }
+        catch { return null; }
+    }
+
+    public static string FormatResumeTimestamp(double seconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return ts.TotalHours >= 1
+            ? ts.ToString(@"h\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture)
+            : ts.ToString(@"m\:ss", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static (int MediaFileId, double? DurationSeconds)? ResolvePlaybackFileForTrakt(TraktMediaKind kind, int localId)
+    {
+        if (localId <= 0) return null;
+        try
+        {
+            if (kind == TraktMediaKind.Movie && _mediaFiles is not null && _movies is not null)
+            {
+                var file = _mediaFiles.ListByMovie(localId).FirstOrDefault(f => f.Status == MediaFileStatus.Present)
+                    ?? _mediaFiles.ListByMovie(localId).FirstOrDefault();
+                if (file is null) return null;
+                var runtimeMin = _movies.GetById(localId)?.RuntimeMinutes;
+                return (file.Id, runtimeMin is > 0 ? runtimeMin.Value * 60.0 : null);
+            }
+
+            if (kind == TraktMediaKind.Episode && _tvEpisodes is not null)
+            {
+                var files = _tvEpisodes.ListMediaFiles(localId);
+                var file = files.FirstOrDefault(f => f.Status == MediaFileStatus.Present) ?? files.FirstOrDefault();
+                if (file is null) return null;
+                var runtimeMin = _tvEpisodes.GetById(localId)?.RuntimeMinutes;
+                return (file.Id, runtimeMin is > 0 ? runtimeMin.Value * 60.0 : null);
+            }
+        }
+        catch { }
+        return null;
+    }
+
     public static int? GetMovieTmdbId(int movieId)
     {
         if (movieId <= 0 || _movies is null) return null;
@@ -1250,7 +1319,7 @@ internal static class AppServices
             candidateData = new TraktDataClient();
             var snapshot = new TraktLocalSnapshotBuilder(Require(_movies), Require(_mediaFiles),
                 Require(_tvShows), Require(_tvSeasons), Require(_tvEpisodes), Require(_availabilityInspector));
-            candidateSync = new TraktSyncService(auth, candidateData, cache, candidateConfig, Require(_settingsRepository), timeProvider: null, snapshot, _personalRepo, _watchHistoryRepo, _showPersonalRepo, EnsureCloudMediaFromTrakt, GetShowTmdbId);
+            candidateSync = new TraktSyncService(auth, candidateData, cache, candidateConfig, Require(_settingsRepository), timeProvider: null, snapshot, _personalRepo, _watchHistoryRepo, _showPersonalRepo, EnsureCloudMediaFromTrakt, GetShowTmdbId, ResolvePlaybackFileForTrakt);
             candidateSync.SyncCompleted += (_, _) =>
             {
                 TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
@@ -1382,7 +1451,8 @@ internal static class AppServices
                 watchHistoryRepo,
                 _showPersonalRepo,
                 EnsureCloudMediaFromTrakt,
-                GetShowTmdbId);
+                GetShowTmdbId,
+                ResolvePlaybackFileForTrakt);
             syncService.SyncCompleted += (_, _) =>
             {
                 TraktSyncCompleted?.Invoke(null, EventArgs.Empty);

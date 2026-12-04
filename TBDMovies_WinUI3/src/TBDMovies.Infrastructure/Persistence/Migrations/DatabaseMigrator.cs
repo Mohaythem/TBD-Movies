@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 30;
+    public const int LatestVersion = 31;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -821,6 +821,17 @@ public class DatabaseMigrator
                 created_at TEXT NOT NULL
             );
             CREATE INDEX idx_trakt_pending_ratings ON trakt_pending_rating_actions(media_kind, tmdb_id);
+        """,
+
+        // Migration 31: Restore playback_progress for local & cross-device resume position
+        """
+            CREATE TABLE IF NOT EXISTS playback_progress (
+                media_file_id INTEGER PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+                position_seconds REAL NOT NULL CHECK(position_seconds >= 0),
+                total_duration_seconds REAL,
+                last_watched_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_playback_progress_watched ON playback_progress(julianday(last_watched_at) DESC);
         """
     };
 
@@ -892,7 +903,7 @@ public class DatabaseMigrator
                     ValidateSchema(connection, tx, includeActivity: i + 1 >= 15,
                         includeViewing: i + 1 >= 16, includeShowPersonal: i + 1 >= 17,
                         includeTrakt: i + 1 >= 18, includeCustomTitle: i + 1 >= 19,
-                        includeScaleIndexes: i + 1 >= 20, includePlaybackProgress: i + 1 >= 21 && i + 1 < 25,
+                        includeScaleIndexes: i + 1 >= 20, includePlaybackProgress: (i + 1 >= 21 && i + 1 < 25) || i + 1 >= 31,
                         includeUnifiedTraktLists: i + 1 >= 22,
                         includeRelaxedPendingActions: i + 1 >= 23,
                         includeTraktPendingActions: i + 1 >= 24,
@@ -925,7 +936,7 @@ public class DatabaseMigrator
     private static void ValidateSchema(SqliteConnection connection, SqliteTransaction? transaction = null,
         bool includeActivity = true, bool includeViewing = true, bool includeShowPersonal = true,
         bool includeTrakt = true, bool includeCustomTitle = true, bool includeScaleIndexes = true,
-        bool includePlaybackProgress = false, bool includeUnifiedTraktLists = true,
+        bool includePlaybackProgress = true, bool includeUnifiedTraktLists = true,
         bool includeRelaxedPendingActions = true, bool includeTraktPendingActions = true,
         bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool includeRatings = true, bool exhaustive = true)
     {

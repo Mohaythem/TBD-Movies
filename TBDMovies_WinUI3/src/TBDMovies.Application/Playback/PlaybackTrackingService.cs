@@ -108,7 +108,20 @@ public sealed class PlaybackTrackingService
         await _startPlaybackGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            const double startPosition = 0.0;
+            double startPosition = 0.0;
+            if (target.MediaFileId > 0 && _personalLibraryRepository is not null)
+            {
+                try
+                {
+                    var saved = _personalLibraryRepository.GetPlaybackProgress(target.MediaFileId);
+                    var effectiveDur = saved?.TotalDurationSeconds ?? target.TotalDurationSeconds;
+                    if (saved is { PositionSeconds: >= 10.0 } && !QualifiesAsWatched(saved.PositionSeconds, effectiveDur))
+                    {
+                        startPosition = saved.PositionSeconds;
+                    }
+                }
+                catch { }
+            }
 
             var playerType = ResolvePlayerType();
             var customPath = _settingsRepository?.Get(SettingsKeys.PlaybackPlayerCustomPath);
@@ -220,11 +233,16 @@ public sealed class PlaybackTrackingService
 
                     if (shouldScrobblePause)
                     {
+                        PersistOrClearProgress(target.MediaFileId, pos, duration, _clock());
                         await TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Pause).ConfigureAwait(false);
                     }
                     else if (shouldScrobbleResume)
                     {
                         await TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Start).ConfigureAwait(false);
+                    }
+                    else if (pos >= 10.0)
+                    {
+                        PersistOrClearProgress(target.MediaFileId, pos, duration, _clock());
                     }
                 },
                 subtitleFilePath: subtitlePath).ConfigureAwait(false);
@@ -308,6 +326,7 @@ public sealed class PlaybackTrackingService
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
         RecordLocalWatchIfQualified(target, finalPosition, effectiveDuration, now);
+        PersistOrClearProgress(target.MediaFileId, finalPosition, effectiveDuration, now);
 
         try
         {
@@ -398,9 +417,34 @@ public sealed class PlaybackTrackingService
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
         RecordLocalWatchIfQualified(target, pos, duration, now);
+        PersistOrClearProgress(target.MediaFileId, pos, duration, now);
         if (!scrobbleOk && QualifiesAsWatched(pos, duration))
         {
             EnqueuePendingWatchedIfConnected(target, now);
+        }
+    }
+
+    private void PersistOrClearProgress(
+        int mediaFileId,
+        double positionSeconds,
+        double? durationSeconds,
+        DateTimeOffset now)
+    {
+        if (_personalLibraryRepository is null || mediaFileId <= 0) return;
+        try
+        {
+            if (QualifiesAsWatched(positionSeconds, durationSeconds))
+            {
+                _personalLibraryRepository.ClearPlaybackProgress(mediaFileId);
+            }
+            else if (positionSeconds >= 10.0)
+            {
+                _personalLibraryRepository.SavePlaybackProgress(mediaFileId, positionSeconds, durationSeconds, now);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] Failed to persist playback progress: {ex.Message}");
         }
     }
 

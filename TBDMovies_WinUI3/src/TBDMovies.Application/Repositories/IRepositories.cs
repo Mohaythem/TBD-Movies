@@ -204,7 +204,17 @@ public interface IPersonalLibraryRepository
     void DeleteTraktPendingRating(int actionId) { }
 
     LibraryStatistics GetLibraryStatistics() => LibraryStatistics.Empty;
+
+    PlaybackProgressRecord? GetPlaybackProgress(int mediaFileId) => null;
+    void SavePlaybackProgress(int mediaFileId, double positionSeconds, double? totalDurationSeconds, DateTimeOffset now) { }
+    void ClearPlaybackProgress(int mediaFileId) { }
 }
+
+public sealed record PlaybackProgressRecord(
+    int MediaFileId,
+    double PositionSeconds,
+    double? TotalDurationSeconds,
+    DateTimeOffset LastWatchedAt);
 
 public sealed record GenreStatItem(string Genre, int Count, double PercentOfMax);
 
