@@ -276,7 +276,7 @@ public static class MediaCardContextMenu
                 if (!started)
                 {
                     var result = await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
-                    if (!result.Succeeded)
+                    if (result.Status != TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
                     {
                         await ShowErrorAsync(owner, new InvalidOperationException(
                             string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
@@ -349,7 +349,7 @@ public static class MediaCardContextMenu
                 if (!started)
                 {
                     var result = await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
-                    if (!result.Succeeded)
+                    if (result.Status != TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
                     {
                         await ShowErrorAsync(owner, new InvalidOperationException(
                             string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));

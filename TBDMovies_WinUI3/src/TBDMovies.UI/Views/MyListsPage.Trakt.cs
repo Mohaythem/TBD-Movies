@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using TBDMovies.Application.Dto;
 using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.UI.Models;
@@ -370,8 +371,8 @@ public sealed partial class MyListsPage
     private static WatchHistoryCardRecord CreateHistoryCardFromTrakt(
         TraktProjectedHistoryItem item,
         TraktLocalSnapshot? snapshot,
-        IReadOnlyDictionary<int, TVShowRecord> showsById,
-        IReadOnlyDictionary<int, MovieRecord> moviesById,
+        IReadOnlyDictionary<int, TvShowListItem> showsById,
+        IReadOnlyDictionary<int, MovieListItem> moviesById,
         CancellationToken cancellationToken)
     {
         var isEpisode = string.Equals(item.Type, "episode", StringComparison.OrdinalIgnoreCase) ||
