@@ -28,9 +28,11 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     private IReadOnlyList<ListMediaItem> _recentItems = [];
     private IReadOnlyList<HomeActivityCard> _continueCards = [];
     private IReadOnlyList<WatchHistoryCardRecord> _historyCards = [];
+    private IReadOnlyList<UpcomingEpisodeCardRecord> _upcomingCards = Array.Empty<UpcomingEpisodeCardRecord>();
     private readonly PostHandoffRequestLifetime _playbackRequests = new();
     private int _renderedContinueCount = -1;
     private int _renderedWatchlistCount = -1;
+    private int _renderedUpcomingCount = -1;
     private int _renderedHistoryCount = -1;
     private int _renderedRecentCount = -1;
     private LibrarySnapshotToken? _lastLoadedSnapshot = null;
@@ -45,6 +47,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         WatchlistGrid.ItemContainerTransitions = [];
         this.SizeChanged += HomePage_SizeChanged;
         ContinueRowGrid.SizeChanged += HomePage_SizeChanged;
+        UpcomingRowGrid.SizeChanged += HomePage_SizeChanged;
         WatchlistRowGrid.SizeChanged += WatchlistRowGrid_SizeChanged;
         HistoryRowGrid.SizeChanged += HomePage_SizeChanged;
         RecentRowGrid.SizeChanged += RecentRowGrid_SizeChanged;
@@ -111,10 +114,12 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         _watchlistItems = LoadWatchlistItems();
         _recentItems = BuildRecentItems();
         _continueCards = BuildContinueWatching();
+        _upcomingCards = BuildUpcomingCards();
         _historyCards = BuildHistoryCards();
         ApplyAdaptiveLayoutState();
         _renderedContinueCount = -1;
         _renderedWatchlistCount = -1;
+        _renderedUpcomingCount = -1;
         _renderedHistoryCount = -1;
         _renderedRecentCount = -1;
         UpdateActivityShelves();
@@ -133,10 +138,12 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         _history = LoadHistory();
         _watchlistItems = LoadWatchlistItems();
         _continueCards = BuildContinueWatching();
+        _upcomingCards = BuildUpcomingCards();
         _historyCards = BuildHistoryCards();
         ApplyAdaptiveLayoutState();
         _renderedContinueCount = -1;
         _renderedWatchlistCount = -1;
+        _renderedUpcomingCount = -1;
         _renderedHistoryCount = -1;
         UpdateActivityShelves();
         _activityDirty = false;
@@ -169,6 +176,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         CompactStripMessageText.Text = LocalizationService.Text("HomeCompactStripMessage");
         CompactOpenLibraryButton.Content = LocalizationService.Text("HomeOpenLibrary");
         HistoryHeadingText.Text = LocalizationService.Text("RecentlyWatched");
+        UpcomingHeadingText.Text = LocalizationService.Text("UpcomingEpisodes");
         RecentHeadingText.Text = LocalizationService.Text("RecentlyAdded");
         SeeAllButton.Content = LocalizationService.Text("SeeAll");
         ContinueSeeAllButton.Content = LocalizationService.Text("SeeAll");
@@ -180,6 +188,14 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             $"{LocalizationService.Text("SeeAll")}: {LocalizationService.Text("HomeFromWatchlist")}");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(HistorySeeAllButton,
             $"{LocalizationService.Text("SeeAll")}: {LocalizationService.Text("RecentlyWatched")}");
+
+        if (_lastLoadedSnapshot.HasValue)
+        {
+            _upcomingCards = BuildUpcomingCards();
+            _renderedUpcomingCount = -1;
+            ApplyAdaptiveLayoutState();
+            UpdateActivityShelves();
+        }
     }
 
     /// <summary>A catalog read failure leaves Home with zero movies rather than taking the page down.</summary>
@@ -347,6 +363,40 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         }
     }
 
+    private IReadOnlyList<UpcomingEpisodeCardRecord> BuildUpcomingCards()
+    {
+        try
+        {
+            var items = AppServices.ListUpcomingEpisodes(daysAhead: 30, limit: 24);
+            if (items.Count == 0) return Array.Empty<UpcomingEpisodeCardRecord>();
+            var todayUtc = DateTime.UtcNow.Date;
+            return items.Select(item =>
+            {
+                var epTitle = string.IsNullOrWhiteSpace(item.EpisodeTitle) ? $"E{item.EpisodeNumber:D2}" : item.EpisodeTitle.Trim();
+                var epLine = LocalizationService.Digits(LocalizationService.Format(
+                    "HomeContinueEpisodeFormat",
+                    item.SeasonNumber,
+                    item.EpisodeNumber,
+                    epTitle));
+                var badge = LocalizationService.FormatUpcomingCountdown(item.AirDate, todayUtc);
+                var fullDate = LocalizationService.Digits(item.AirDate.UtcDateTime.ToString("d", LocalizationService.Culture));
+                return new UpcomingEpisodeCardRecord(
+                    item.EpisodeId,
+                    item.ShowId,
+                    item.ShowTitle,
+                    item.ShowYear,
+                    epLine,
+                    badge,
+                    fullDate,
+                    new[] { item.StillReference, item.ShowBackdropReference, item.ShowPosterReference });
+            }).ToArray();
+        }
+        catch
+        {
+            return Array.Empty<UpcomingEpisodeCardRecord>();
+        }
+    }
+
     private void ApplyAdaptiveLayoutState()
     {
         var layout = HomePageLayoutPolicy.ResolveVisibility(
@@ -354,13 +404,15 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             _continueCards.Count,
             _watchlistItems.Count,
             _historyCards.Count,
-            _recentItems.Count);
+            _recentItems.Count,
+            _upcomingCards.Count);
 
         UpdateGreetingText(layout.ShowOnboarding);
         OnboardingCard.Visibility = layout.ShowOnboarding ? Visibility.Visible : Visibility.Collapsed;
         ContinueSection.Visibility = layout.ShowContinueShelf ? Visibility.Visible : Visibility.Collapsed;
         WatchlistSection.Visibility = layout.ShowWatchlistShelf ? Visibility.Visible : Visibility.Collapsed;
         CompactStripCard.Visibility = layout.ShowCompactStrip ? Visibility.Visible : Visibility.Collapsed;
+        UpcomingSection.Visibility = layout.ShowUpcomingShelf ? Visibility.Visible : Visibility.Collapsed;
         HistorySection.Visibility = layout.ShowHistoryShelf ? Visibility.Visible : Visibility.Collapsed;
         RecentSection.Visibility = layout.ShowRecentShelf ? Visibility.Visible : Visibility.Collapsed;
 
@@ -404,6 +456,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             return ContinueRowGrid.ActualWidth;
         if (WatchlistSection.Visibility == Visibility.Visible && WatchlistRowGrid.ActualWidth > 0)
             return WatchlistRowGrid.ActualWidth;
+        if (UpcomingSection.Visibility == Visibility.Visible && UpcomingRowGrid.ActualWidth > 0)
+            return UpcomingRowGrid.ActualWidth;
         if (HistorySection.Visibility == Visibility.Visible && HistoryRowGrid.ActualWidth > 0)
             return HistoryRowGrid.ActualWidth;
         if (RecentSection.Visibility == Visibility.Visible && RecentRowGrid.ActualWidth > 0)
@@ -479,16 +533,24 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         {
             var clipRect = new Windows.Foundation.Rect(0, 0, availableWidth, 196);
             ContinueRowGrid.Clip = new RectangleGeometry { Rect = clipRect };
+            UpcomingRowGrid.Clip = new RectangleGeometry { Rect = clipRect };
             HistoryRowGrid.Clip = new RectangleGeometry { Rect = clipRect };
         }
 
         var continueRender = HomeActivityLayout.CalculateItemsToRender(availableWidth, _continueCards.Count);
+        var upcomingRender = HomeActivityLayout.CalculateItemsToRender(availableWidth, _upcomingCards.Count);
         var historyRender = HomeActivityLayout.CalculateItemsToRender(availableWidth, _historyCards.Count);
 
         if (continueRender != _renderedContinueCount)
         {
             _renderedContinueCount = continueRender;
             ContinueRepeater.ItemsSource = _continueCards.Take(continueRender).ToArray();
+        }
+
+        if (upcomingRender != _renderedUpcomingCount)
+        {
+            _renderedUpcomingCount = upcomingRender;
+            UpcomingRepeater.ItemsSource = _upcomingCards.Take(upcomingRender).ToArray();
         }
 
         if (historyRender != _renderedHistoryCount)
@@ -683,4 +745,16 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     private void CompactOpenLibraryButton_Click(object sender, RoutedEventArgs e) =>
         LibraryRequested?.Invoke(this, EventArgs.Empty);
+
+    private void UpcomingCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: UpcomingEpisodeCardRecord card })
+        {
+            return;
+        }
+
+        var show = _shows.FirstOrDefault(s => s.Id == card.ShowId)
+            ?? new TVShowRecord(card.ShowId, card.ShowTitle, card.ShowYear ?? 0, [], string.Empty, []);
+        ShowSelected?.Invoke(this, show);
+    }
 }

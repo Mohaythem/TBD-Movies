@@ -667,6 +667,47 @@ public sealed class WatchHistoryCardRecord : INotifyPropertyChanged
     public ImageSource? ArtworkSource => _artwork.Source;
 }
 
+/// <summary>An upcoming TV episode card rendered on Home with countdown badge and show navigation.</summary>
+public sealed class UpcomingEpisodeCardRecord : INotifyPropertyChanged
+{
+    private readonly ArtworkLoader _artwork;
+
+    public UpcomingEpisodeCardRecord(
+        int episodeId,
+        int showId,
+        string showTitle,
+        int? showYear,
+        string episodeLine,
+        string airDateBadge,
+        string airDateFull,
+        IEnumerable<string?> artworkReferences)
+    {
+        EpisodeId = episodeId;
+        ShowId = showId;
+        ShowTitle = showTitle;
+        ShowYear = showYear;
+        EpisodeLine = episodeLine;
+        AirDateBadge = airDateBadge;
+        AirDateFull = airDateFull;
+        _artwork = new ArtworkLoader(artworkReferences, () =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ArtworkSource))));
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public int EpisodeId { get; }
+    public int ShowId { get; }
+    public string ShowTitle { get; }
+    public int? ShowYear { get; }
+    public string EpisodeLine { get; }
+    public string AirDateBadge { get; }
+    public string AirDateFull { get; }
+    public string AutomationId => $"HomeUpcomingCard_{EpisodeId}";
+    public string AccessibleName => string.Join(", ", new[] { ShowTitle, EpisodeLine, AirDateBadge, AirDateFull }
+        .Where(value => !string.IsNullOrWhiteSpace(value)));
+    public ImageSource? ArtworkSource => _artwork.Source;
+}
+
 /// <summary>
 /// Lazy artwork source shared by the Home landscape cards. It is intentionally UI-only: references
 /// remain application DTO data and the cache/download implementation stays behind AppServices.

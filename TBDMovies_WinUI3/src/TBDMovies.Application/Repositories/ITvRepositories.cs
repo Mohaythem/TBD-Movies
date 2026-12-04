@@ -131,4 +131,21 @@ public interface ITvEpisodeRepository
     /// hierarchy instead of one query per episode.
     /// </summary>
     IReadOnlyDictionary<int, IReadOnlyList<MediaFile>> ListMediaFilesByShow(int showId);
+
+    /// <summary>Lists upcoming episodes whose air date falls within the inclusive UTC date window, ordered soonest first.</summary>
+    IReadOnlyList<UpcomingEpisodeInfo> ListUpcoming(DateTimeOffset fromUtcDate, DateTimeOffset toUtcDate, int limit = 30) =>
+        Array.Empty<UpcomingEpisodeInfo>();
 }
+
+public sealed record UpcomingEpisodeInfo(
+    int EpisodeId,
+    int ShowId,
+    string ShowTitle,
+    int? ShowYear,
+    string? ShowPosterReference,
+    string? ShowBackdropReference,
+    int SeasonNumber,
+    int EpisodeNumber,
+    string? EpisodeTitle,
+    DateTimeOffset AirDate,
+    string? StillReference);

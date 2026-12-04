@@ -56,6 +56,52 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
         return ReadMany(command);
     }
 
+    public IReadOnlyList<UpcomingEpisodeInfo> ListUpcoming(DateTimeOffset fromUtcDate, DateTimeOffset toUtcDate, int limit = 30)
+    {
+        var cappedLimit = Math.Clamp(limit, 1, 200);
+        var fromStr = fromUtcDate.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var toStr = toUtcDate.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+        using var command = Command("""
+            SELECT e.id, s.id, s.title, s.year, s.poster_path, s.backdrop_path,
+                   se.season_number, e.episode_number, e.title, e.air_date, e.still_path
+              FROM tv_episodes e
+              JOIN tv_seasons se ON se.id = e.season_id
+              JOIN tv_shows s ON s.id = se.show_id
+             WHERE se.season_number > 0
+               AND e.air_date IS NOT NULL
+               AND TRIM(e.air_date) != ''
+               AND substr(e.air_date, 1, 10) >= $fromDate
+               AND substr(e.air_date, 1, 10) <= $toDate
+             ORDER BY substr(e.air_date, 1, 10) ASC, s.title ASC, se.season_number ASC, e.episode_number ASC
+             LIMIT $limit;
+            """);
+        command.Parameters.AddWithValue("$fromDate", fromStr);
+        command.Parameters.AddWithValue("$toDate", toStr);
+        command.Parameters.AddWithValue("$limit", cappedLimit);
+
+        var result = new List<UpcomingEpisodeInfo>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var airDate = ParseEpisodeAirDate(reader.IsDBNull(9) ? null : reader.GetString(9));
+            if (airDate is null) continue;
+            result.Add(new UpcomingEpisodeInfo(
+                EpisodeId: reader.GetInt32(0),
+                ShowId: reader.GetInt32(1),
+                ShowTitle: reader.GetString(2),
+                ShowYear: reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                ShowPosterReference: reader.IsDBNull(4) ? null : reader.GetString(4),
+                ShowBackdropReference: reader.IsDBNull(5) ? null : reader.GetString(5),
+                SeasonNumber: reader.GetInt32(6),
+                EpisodeNumber: reader.GetInt32(7),
+                EpisodeTitle: reader.IsDBNull(8) ? null : reader.GetString(8),
+                AirDate: airDate.Value,
+                StillReference: reader.IsDBNull(10) ? null : reader.GetString(10)));
+        }
+        return result;
+    }
+
     public TvEpisode Create(
         int seasonId,
         int episodeNumber,
@@ -254,8 +300,11 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
     private static DateTimeOffset? ParseEpisodeAirDate(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
-        if (DateTimeOffset.TryParse(value, null, System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)) return parsed;
-        if (DateTimeOffset.TryParse(value, out var parsedFallback)) return parsedFallback;
+        if (DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var parsed))
+            return parsed;
+        if (DateTimeOffset.TryParse(value, null, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var parsedFallback))
+            return parsedFallback;
         return null;
     }
 

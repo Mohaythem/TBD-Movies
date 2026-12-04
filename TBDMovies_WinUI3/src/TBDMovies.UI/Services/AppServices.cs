@@ -247,6 +247,22 @@ internal static class AppServices
             _personalRepo.ClearPersonalRating(mediaKind, mediaId);
     }
 
+    public static IReadOnlyList<UpcomingEpisodeInfo> ListUpcomingEpisodes(int daysAhead = 30, int limit = 24)
+    {
+        if (_tvEpisodes is null) return Array.Empty<UpcomingEpisodeInfo>();
+        try
+        {
+            var today = DateTimeOffset.UtcNow.Date;
+            var from = new DateTimeOffset(today, TimeSpan.Zero);
+            var to = from.AddDays(Math.Max(1, daysAhead));
+            return _tvEpisodes.ListUpcoming(from, to, limit);
+        }
+        catch
+        {
+            return Array.Empty<UpcomingEpisodeInfo>();
+        }
+    }
+
     public static int? GetMovieTmdbId(int movieId)
     {
         if (movieId <= 0 || _movies is null) return null;

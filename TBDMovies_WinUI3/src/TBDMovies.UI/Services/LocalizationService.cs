@@ -678,6 +678,11 @@ public static class LocalizationService
         ["YourRating"] = "Your rating",
         ["ClearRating"] = "Clear rating",
         ["PersonalRatingFormat"] = "{0} / 10",
+        ["UpcomingEpisodes"] = "Upcoming Episodes",
+        ["AirsToday"] = "Today",
+        ["AirsTomorrow"] = "Tomorrow",
+        ["AirsInDaysFormat"] = "In {0} days",
+        ["NextEpisodeAirsFormat"] = "Next episode: S{0:D2}E{1:D2} · {2}",
         ["ClearPreference"] = "Clear",
         ["AddToWatchlist"] = "Add to Watchlist",
         ["InWatchlist"] = "In Watchlist",
@@ -1550,6 +1555,11 @@ public static class LocalizationService
         ["YourRating"] = "تقييمك",
         ["ClearRating"] = "إزالة التقييم",
         ["PersonalRatingFormat"] = "{0} / 10",
+        ["UpcomingEpisodes"] = "الحلقات القادمة",
+        ["AirsToday"] = "اليوم",
+        ["AirsTomorrow"] = "غدًا",
+        ["AirsInDaysFormat"] = "خلال {0} أيام",
+        ["NextEpisodeAirsFormat"] = "الحلقة القادمة: م{0} ح{1} · {2}",
         ["ClearPreference"] = "مسح",
         ["AddToWatchlist"] = "إضافة إلى قائمة المشاهدة",
         ["InWatchlist"] = "في قائمة المشاهدة",
@@ -1860,6 +1870,20 @@ public static class LocalizationService
 
     /// <summary>Formats a count for display with Western digits in every language.</summary>
     public static string Number(int value) => Digits(value.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>Formats an upcoming air date as a short localized countdown label (Today, Tomorrow, In N days, or short date).</summary>
+    public static string FormatUpcomingCountdown(DateTimeOffset airDate, DateTime? referenceUtcDate = null)
+    {
+        var today = (referenceUtcDate ?? DateTime.UtcNow).Date;
+        var days = (airDate.UtcDateTime.Date - today).Days;
+        return days switch
+        {
+            <= 0 => Text("AirsToday"),
+            1 => Text("AirsTomorrow"),
+            <= 14 => Digits(Format("AirsInDaysFormat", days)),
+            _ => Digits(airDate.UtcDateTime.ToString("d", Culture))
+        };
+    }
 
     /// <summary>Applies the stored language at startup without re-writing it to the store.</summary>
     public static void Restore(UiLanguage language)

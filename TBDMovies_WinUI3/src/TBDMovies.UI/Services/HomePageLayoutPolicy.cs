@@ -18,7 +18,8 @@ public sealed record HomeLayoutVisibility(
     bool ShowWatchlistShelf,
     bool ShowCompactStrip,
     bool ShowHistoryShelf,
-    bool ShowRecentShelf);
+    bool ShowRecentShelf,
+    bool ShowUpcomingShelf = false);
 
 /// <summary>
 /// Pure, headless 4-state adaptive layout policy for HomePage.
@@ -54,7 +55,8 @@ public static class HomePageLayoutPolicy
         int continueWatchingCount,
         int watchlistCount,
         int historyCount,
-        int recentCount)
+        int recentCount,
+        int upcomingCount = 0)
     {
         var state = ResolveState(totalMediaCount, continueWatchingCount, watchlistCount);
 
@@ -68,7 +70,8 @@ public static class HomePageLayoutPolicy
                 ShowWatchlistShelf: false,
                 ShowCompactStrip: false,
                 ShowHistoryShelf: false,
-                ShowRecentShelf: false);
+                ShowRecentShelf: false,
+                ShowUpcomingShelf: false);
         }
 
         return new HomeLayoutVisibility(
@@ -79,6 +82,7 @@ public static class HomePageLayoutPolicy
             ShowWatchlistShelf: state == HomeLayoutState.WatchlistPromoted,
             ShowCompactStrip: state == HomeLayoutState.CompactStrip,
             ShowHistoryShelf: historyCount > 0,
-            ShowRecentShelf: recentCount > 0);
+            ShowRecentShelf: recentCount > 0,
+            ShowUpcomingShelf: upcomingCount > 0);
     }
 }

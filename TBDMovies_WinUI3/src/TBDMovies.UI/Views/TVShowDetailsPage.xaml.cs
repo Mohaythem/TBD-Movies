@@ -538,6 +538,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         PlayNextText.Text = LocalizationService.Text("PlayNextEpisode");
         AddToListText.Text = LocalizationService.Text("AddToList");
         UpdateShowPersonalVisuals();
+        UpdateNextAirDateVisuals();
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
         ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
         MarkShowWatchedItem.Text = LocalizationService.Text("MarkWatched");
@@ -637,6 +638,44 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 ToolTipService.SetToolTip(PlayNextButton, LocalizationService.Text("PlayNextEpisode"));
                 PlayNextButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("PlayNextEpisode"));
             }
+        }
+    }
+
+    private void UpdateNextAirDateVisuals()
+    {
+        var todayUtc = DateTime.UtcNow.Date;
+        var nextUpcoming = _show.Seasons
+            .Where(s => s.Number > 0)
+            .SelectMany(s => s.Episodes.Select(ep => (SeasonNumber: s.Number, Episode: ep)))
+            .Select(pair =>
+            {
+                var parsed = !string.IsNullOrWhiteSpace(pair.Episode.AirDate) &&
+                    DateTimeOffset.TryParse(pair.Episode.AirDate, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var dto)
+                    ? dto
+                    : (DateTimeOffset?)null;
+                return (pair.SeasonNumber, pair.Episode, AirDate: parsed);
+            })
+            .Where(x => x.AirDate.HasValue && x.AirDate.Value.UtcDateTime.Date >= todayUtc)
+            .OrderBy(x => x.AirDate!.Value)
+            .ThenBy(x => x.SeasonNumber)
+            .ThenBy(x => x.Episode.Number)
+            .FirstOrDefault();
+
+        if (nextUpcoming.AirDate is DateTimeOffset airDate)
+        {
+            var countdown = LocalizationService.FormatUpcomingCountdown(airDate, todayUtc);
+            NextAirDateText.Text = LocalizationService.Digits(LocalizationService.Format(
+                "NextEpisodeAirsFormat",
+                nextUpcoming.SeasonNumber,
+                nextUpcoming.Episode.Number,
+                countdown));
+            NextAirDateText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            NextAirDateText.Text = string.Empty;
+            NextAirDateText.Visibility = Visibility.Collapsed;
         }
     }
 

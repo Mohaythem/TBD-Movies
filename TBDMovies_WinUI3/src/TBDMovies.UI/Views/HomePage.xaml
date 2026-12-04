@@ -116,6 +116,54 @@
                     </Button>
                 </Grid>
             </DataTemplate>
+
+            <DataTemplate x:Key="UpcomingEpisodeTemplate" x:DataType="models:UpcomingEpisodeCardRecord">
+                <Grid Width="320" Height="196">
+                    <Button
+                        Width="320" Height="196"
+                        AutomationProperties.AutomationId="{x:Bind AutomationId}"
+                        AutomationProperties.Name="{x:Bind AccessibleName}"
+                        Click="UpcomingCard_Click"
+                        Style="{StaticResource HomeHeroButtonStyle}"
+                        Tag="{x:Bind}">
+                        <Border CornerRadius="{ThemeResource ControlCornerRadius}">
+                            <Grid Width="320" Height="196" Background="{ThemeResource PosterShowPlaceholderBrush}">
+                                <FontIcon Margin="0,0,0,64" FontSize="40"
+                                          Foreground="{ThemeResource PosterGlyphForegroundBrush}"
+                                          Glyph="&#xE787;" />
+                                <Image Height="196" Source="{x:Bind ArtworkSource, Mode=OneWay}"
+                                       Stretch="UniformToFill" />
+                                <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
+                                <Border Margin="12" Padding="8,3"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                        CornerRadius="4"
+                                        Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                    <TextBlock Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                               FontWeight="SemiBold"
+                                               Text="{x:Bind AirDateBadge}" />
+                                </Border>
+                                <Grid Margin="16,68,16,16" VerticalAlignment="Bottom">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
+                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                   Text="{x:Bind ShowTitle}" MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                        <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
+                                                   Style="{StaticResource SecondaryCaptionTextStyle}"
+                                                   Text="{x:Bind EpisodeLine}" MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                        <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
+                                                   Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                   Text="{x:Bind AirDateFull}"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Button>
+                </Grid>
+            </DataTemplate>
         </ResourceDictionary>
     </Page.Resources>
 
@@ -286,6 +334,21 @@
                             Style="{StaticResource AccentControlButtonStyle}" />
                     </Grid>
                 </Border>
+
+                <!-- Upcoming Episodes Shelf -->
+                <StackPanel x:Name="UpcomingSection" Spacing="12" Visibility="Collapsed">
+                    <TextBlock x:Name="UpcomingHeadingText" VerticalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Grid x:Name="UpcomingRowGrid" Height="196">
+                        <ItemsRepeater
+                            x:Name="UpcomingRepeater"
+                            HorizontalAlignment="Left"
+                            ItemTemplate="{StaticResource UpcomingEpisodeTemplate}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="12" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </Grid>
+                </StackPanel>
 
                 <!-- Watch History Shelf -->
                 <StackPanel x:Name="HistorySection" Spacing="12" Visibility="Collapsed">
