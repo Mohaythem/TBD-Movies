@@ -75,7 +75,9 @@ public sealed record TVShowRecord(
     string? BackdropReference = null,
     string? CustomDisplayTitle = null,
     string? CanonicalTitle = null,
-    double? Rating = null)
+    double? Rating = null,
+    string? OriginalTitle = null,
+    string? Tagline = null)
 {
     public DateTimeOffset? LastOpenedAt { get; private set; } = LastOpenedAt;
 

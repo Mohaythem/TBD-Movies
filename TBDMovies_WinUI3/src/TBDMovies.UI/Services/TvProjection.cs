@@ -63,7 +63,9 @@ internal static class TvProjection
         CustomDisplayTitle: details.CustomDisplayTitle,
         CanonicalTitle: details.CanonicalTitle,
         BackdropReference: details.BackdropReference,
-        Rating: details.Rating);
+        Rating: details.Rating,
+        OriginalTitle: details.OriginalTitle,
+        Tagline: details.Tagline);
 
     private static EpisodeRecord ToEpisode(int seasonNumber, TvEpisodeDetails episode)
     {

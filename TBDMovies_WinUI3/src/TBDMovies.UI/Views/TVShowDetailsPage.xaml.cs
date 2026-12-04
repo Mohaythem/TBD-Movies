@@ -424,6 +424,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                     BackdropReference = metadata.BackdropReference ?? cloudShow.BackdropReference,
                     Seasons = seasons.Length > 0 ? seasons : cloudShow.Seasons,
                     ExternalId = metadata.ExternalId ?? cloudShow.ExternalId,
+                    OriginalTitle = metadata.OriginalTitle ?? cloudShow.OriginalTitle,
+                    Tagline = metadata.Tagline ?? cloudShow.Tagline,
                 };
 
                 var materializedId = AppServices.EnsureCloudShow(updated);
@@ -483,6 +485,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShowTitleText, _titleController.DisplayTitle);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ShowTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         OverviewText.Text = show.Overview;
+        GenresControl.ItemsSource = show.Genres.ToArray();
+        GenresControl.Visibility = show.Genres.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TaglineText.Text = show.Tagline?.Trim() ?? string.Empty;
+        TaglineText.Visibility = string.IsNullOrWhiteSpace(show.Tagline) ? Visibility.Collapsed : Visibility.Visible;
 
         // A show registered from file names has no overview yet; a heading with nothing under it reads
         // as a rendering fault, so the block goes away until there is text for it.
@@ -496,6 +502,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
         UpdateExternalLinksVisibility();
         ApplyLocalization();
         if (_seasons.Count == 0)
@@ -513,6 +520,13 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ReadingPane.FlowDirection = LocalizationService.FlowDirection;
 
         KindText.Text = LocalizationService.Text("TvShow");
+        OriginalTitleText.Text = string.IsNullOrWhiteSpace(_show.OriginalTitle)
+            ? string.Empty
+            : LocalizationService.Format("OriginalTitleFormat", _show.OriginalTitle);
+        OriginalTitleText.Visibility = string.IsNullOrWhiteSpace(_show.OriginalTitle) || string.Equals(_show.Title, _show.OriginalTitle, StringComparison.OrdinalIgnoreCase)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        CloudOnlyNoticeText.Text = LocalizationService.Text("CloudOnlyDetailsNotice");
         ShowTitleCopiedText.Text = LocalizationService.Text("TitleCopied");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ShowTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         ProgressLabelText.Text = LocalizationService.Text("EpisodesOnDisk");

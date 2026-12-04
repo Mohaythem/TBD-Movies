@@ -70,7 +70,8 @@ public sealed record MovieRecord(
     string? CustomDisplayTitle = null,
     string? CanonicalTitle = null,
     bool Watched = false,
-    string? ExternalId = null) : INotifyPropertyChanged
+    string? ExternalId = null,
+    string? Tagline = null) : INotifyPropertyChanged
 {
     public DateTimeOffset? LastOpenedAt { get; private set; } = LastOpenedAt;
     public string? PosterReference { get; private set; } = PosterReference;

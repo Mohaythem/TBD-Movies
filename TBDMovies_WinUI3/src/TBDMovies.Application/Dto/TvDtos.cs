@@ -97,7 +97,8 @@ public record TvShowDetails(
     string? CustomDisplayTitle = null,
     string? CanonicalTitle = null,
     double? Rating = null,
-    string? BackdropReference = null);
+    string? BackdropReference = null,
+    string? Tagline = null);
 
 public record TvSeasonDetails(
     int Id,

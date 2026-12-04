@@ -56,7 +56,8 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
             movie.Genres, movie.RuntimeMinutes, movie.Rating, movie.PosterReference, files, movie.ReviewMatch,
             MovieOrganizationNaming.HasTrustworthyMetadata(movie),
             movie.CustomDisplayTitle,
-            movie.Title);
+            movie.Title,
+            movie.Tagline);
     }
 
     public void SetCustomDisplayTitle(int movieId, string? customDisplayTitle)

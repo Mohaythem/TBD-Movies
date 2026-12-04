@@ -111,7 +111,8 @@ public record MovieDetails(
     bool ReviewMatch = false,
     bool HasTrustworthyMetadata = false,
     string? CustomDisplayTitle = null,
-    string? CanonicalTitle = null);
+    string? CanonicalTitle = null,
+    string? Tagline = null);
 
 public record MovieFileIngestionResult(Movie Movie, MediaFile MediaFile, bool AlreadyRegistered = false);
 

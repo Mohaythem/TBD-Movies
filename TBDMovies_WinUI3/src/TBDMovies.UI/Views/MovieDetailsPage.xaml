@@ -233,6 +233,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                         <TextBlock x:Name="OriginalTitleText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="TaglineText" Style="{StaticResource DetailsSmallStyle}" FontStyle="Italic" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Border x:Name="OverviewSection" BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" BorderThickness="0" Padding="0">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="OverviewTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" Visibility="Collapsed" />

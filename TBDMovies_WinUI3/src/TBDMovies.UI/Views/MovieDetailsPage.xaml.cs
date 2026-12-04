@@ -438,6 +438,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         UpdateOverview();
         GenresControl.ItemsSource = movie.Genres.ToArray();
         GenresControl.Visibility = movie.Genres.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TaglineText.Text = movie.Tagline?.Trim() ?? string.Empty;
+        TaglineText.Visibility = string.IsNullOrWhiteSpace(movie.Tagline) ? Visibility.Collapsed : Visibility.Visible;
 
         // A movie registered from a file name has no overview yet. A heading with nothing under it
         // reads as a rendering fault, so the whole block goes away until there is text for it.

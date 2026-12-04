@@ -24,7 +24,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     private IReadOnlyList<MovieRecord> _movies = [];
     private IReadOnlyList<TVShowRecord> _shows = [];
     private IReadOnlyList<WatchHistoryItem> _history = [];
-    private IReadOnlyList<MovieRecord> _watchlistMovies = [];
+    private IReadOnlyList<ListMediaItem> _watchlistItems = [];
+    private IReadOnlyList<ListMediaItem> _recentItems = [];
     private IReadOnlyList<HomeActivityCard> _continueCards = [];
     private IReadOnlyList<WatchHistoryCardRecord> _historyCards = [];
     private readonly PostHandoffRequestLifetime _playbackRequests = new();
@@ -107,7 +108,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         _movies = LoadMovies();
         _shows = LoadShows();
         _history = LoadHistory();
-        _watchlistMovies = LoadWatchlistMovies();
+        _watchlistItems = LoadWatchlistItems();
+        _recentItems = BuildRecentItems();
         _continueCards = BuildContinueWatching();
         _historyCards = BuildHistoryCards();
         ApplyAdaptiveLayoutState();
@@ -119,7 +121,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         _lastLoadedSnapshot = currentSnapshot;
         _activityDirty = false;
 
-        if (!_transitionsAttached && _movies.Count > 0)
+        if (!_transitionsAttached && _recentItems.Count > 0)
         {
             _transitionsAttached = true;
             RecentGrid.ItemContainerTransitions = [new AddDeleteThemeTransition()];
@@ -129,7 +131,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     private void RefreshActivityShelvesOnly()
     {
         _history = LoadHistory();
-        _watchlistMovies = LoadWatchlistMovies();
+        _watchlistItems = LoadWatchlistItems();
         _continueCards = BuildContinueWatching();
         _historyCards = BuildHistoryCards();
         ApplyAdaptiveLayoutState();
@@ -218,19 +220,39 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         }
     }
 
-    private static IReadOnlyList<MovieRecord> LoadWatchlistMovies()
+    private static IReadOnlyList<ListMediaItem> LoadWatchlistItems()
     {
         try
         {
-            return AppServices.Personal
+            var movies = AppServices.Personal
                 .ListPersonalMovies(PersonalLibrarySection.Watchlist)
                 .Select(LibraryProjection.ToCard)
+                .Select(m => (m.DateAdded, Item: new ListMediaItem(m, showLocalBadge: false, isLocal: false, localBadgeText: string.Empty)));
+            var shows = AppServices.ShowPersonal
+                .ListShows(PersonalLibrarySection.Watchlist)
+                .Select(TvProjection.ToCard)
+                .Select(s => (s.DateAdded, Item: new ListMediaItem(s, showLocalBadge: false, isLocal: false, localBadgeText: string.Empty)));
+            return movies
+                .Concat(shows)
+                .OrderByDescending(x => x.DateAdded)
+                .Select(x => x.Item)
                 .ToArray();
         }
         catch (Exception)
         {
-            return Array.Empty<MovieRecord>();
+            return Array.Empty<ListMediaItem>();
         }
+    }
+
+    private IReadOnlyList<ListMediaItem> BuildRecentItems()
+    {
+        var movies = _movies.Select(m => (m.DateAdded, Item: new ListMediaItem(m, showLocalBadge: false, isLocal: false, localBadgeText: string.Empty)));
+        var shows = _shows.Select(s => (s.DateAdded, Item: new ListMediaItem(s, showLocalBadge: false, isLocal: false, localBadgeText: string.Empty)));
+        return movies
+            .Concat(shows)
+            .OrderByDescending(x => x.DateAdded)
+            .Select(x => x.Item)
+            .ToArray();
     }
 
     public static string HistoryTypeLabel(WatchEventMediaKind mediaKind) =>
@@ -330,9 +352,9 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         var layout = HomePageLayoutPolicy.ResolveVisibility(
             _movies.Count + _shows.Count,
             _continueCards.Count,
-            _watchlistMovies.Count,
+            _watchlistItems.Count,
             _historyCards.Count,
-            _movies.Count);
+            _recentItems.Count);
 
         UpdateGreetingText(layout.ShowOnboarding);
         OnboardingCard.Visibility = layout.ShowOnboarding ? Visibility.Visible : Visibility.Collapsed;
@@ -350,7 +372,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         if (!layout.ShowWatchlistShelf)
         {
             WatchlistSeeAllButton.Visibility = Visibility.Collapsed;
-            WatchlistGrid.ItemsSource = Array.Empty<MovieRecord>();
+            WatchlistGrid.ItemsSource = Array.Empty<ListMediaItem>();
             _renderedWatchlistCount = 0;
         }
 
@@ -413,13 +435,13 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         WatchlistRowGrid.Clip = new RectangleGeometry
             { Rect = new Windows.Foundation.Rect(0, 0, width, height) };
 
-        var watchlistCount = HomeActivityLayout.CalculateItemsToRender(width, _watchlistMovies.Count, cellWidth, 0);
+        var watchlistCount = HomeActivityLayout.CalculateItemsToRender(width, _watchlistItems.Count, cellWidth, 0);
         if (watchlistCount != _renderedWatchlistCount)
         {
             _renderedWatchlistCount = watchlistCount;
-            WatchlistGrid.ItemsSource = _watchlistMovies.Take(watchlistCount).ToArray();
+            WatchlistGrid.ItemsSource = _watchlistItems.Take(watchlistCount).ToArray();
         }
-        WatchlistSeeAllButton.Visibility = HomeActivityLayout.ShouldShowSeeAll(width, _watchlistMovies.Count, cellWidth, 0)
+        WatchlistSeeAllButton.Visibility = HomeActivityLayout.ShouldShowSeeAll(width, _watchlistItems.Count, cellWidth, 0)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -440,13 +462,13 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         RecentRowGrid.Clip = new RectangleGeometry
             { Rect = new Windows.Foundation.Rect(0, 0, width, height) };
 
-        var recentCount = HomeActivityLayout.CalculateItemsToRender(width, _movies.Count, cellWidth, 0);
+        var recentCount = HomeActivityLayout.CalculateItemsToRender(width, _recentItems.Count, cellWidth, 0);
         if (recentCount != _renderedRecentCount)
         {
             _renderedRecentCount = recentCount;
-            RecentGrid.ItemsSource = _movies.Take(recentCount).ToArray();
+            RecentGrid.ItemsSource = _recentItems.Take(recentCount).ToArray();
         }
-        SeeAllButton.Visibility = HomeActivityLayout.ShouldShowSeeAll(width, _movies.Count, cellWidth, 0)
+        SeeAllButton.Visibility = HomeActivityLayout.ShouldShowSeeAll(width, _recentItems.Count, cellWidth, 0)
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -616,10 +638,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     private void RecentGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is MovieRecord movie)
-        {
-            MovieSelected?.Invoke(this, movie);
-        }
+        OpenListMediaItem(e.ClickedItem);
     }
 
     private void SeeAllButton_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) =>
@@ -633,9 +652,23 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     private void WatchlistGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is MovieRecord movie)
+        OpenListMediaItem(e.ClickedItem);
+    }
+
+    private void OpenListMediaItem(object? clickedItem)
+    {
+        if (clickedItem is ListMediaItem item)
+        {
+            if (item.Movie is { } movie) MovieSelected?.Invoke(this, movie);
+            else if (item.Show is { } show) ShowSelected?.Invoke(this, show);
+        }
+        else if (clickedItem is MovieRecord movie)
         {
             MovieSelected?.Invoke(this, movie);
+        }
+        else if (clickedItem is TVShowRecord show)
+        {
+            ShowSelected?.Invoke(this, show);
         }
     }
 

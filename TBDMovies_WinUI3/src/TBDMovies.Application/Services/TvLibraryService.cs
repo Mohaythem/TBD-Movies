@@ -151,7 +151,7 @@ public sealed class TvLibraryService(
     private static TvShowDetails ComposeDetails(TvShow show, IReadOnlyList<TvSeasonDetails> seasonDetails) =>
         new(show.Id, show.DisplayTitle, show.Data.OriginalTitle, show.Year, show.Overview, show.Genres,
             show.PosterReference, seasonDetails, show.ExternalId, show.MetadataStatus,
-            show.CustomDisplayTitle, show.Title, show.Rating, show.Data.BackdropReference);
+            show.CustomDisplayTitle, show.Title, show.Rating, show.Data.BackdropReference, show.Data.Tagline);
 
     private readonly record struct ShowGraph(
         TvShow Show,

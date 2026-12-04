@@ -103,7 +103,8 @@ internal static class LibraryProjection
             ReviewMatch: details.ReviewMatch,
             CustomDisplayTitle: details.CustomDisplayTitle,
             CanonicalTitle: details.CanonicalTitle,
-            Watched: watchEvents.Count > 0);
+            Watched: watchEvents.Count > 0,
+            Tagline: details.Tagline);
     }
 
     /// <summary>

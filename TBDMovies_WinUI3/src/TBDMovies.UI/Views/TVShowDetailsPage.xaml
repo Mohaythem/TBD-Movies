@@ -225,6 +225,26 @@
                                         </StackPanel>
                                     </Border>
                                 </controls:WrapPanel>
+                                <ItemsControl x:Name="GenresControl" Visibility="Collapsed">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="6" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="12"
+                                                    Padding="10,3">
+                                                <TextBlock Text="{x:Bind}" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="OriginalTitleText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <TextBlock x:Name="TaglineText" Style="{StaticResource SecondaryBodyTextStyle}" FontStyle="Italic" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <TextBlock x:Name="OverviewText" HorizontalAlignment="Left" MaxWidth="1000" Style="{StaticResource TvDetailsOverviewStyle}" TextWrapping="Wrap" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="ProgressValueText" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -302,6 +322,18 @@
                             </StackPanel>
                         </StackPanel>
                     </Grid>
+                </Border>
+                <Border x:Name="CloudOnlyBanner"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16,12"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </StackPanel>
                 </Border>
                 <StackPanel Margin="0,16,0,0" Spacing="24">
                     <Grid ColumnSpacing="12">
