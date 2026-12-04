@@ -113,6 +113,14 @@ public sealed record TraktWatchedSeason(
     int Number,
     IReadOnlyList<TraktWatchedEpisode> Episodes);
 
+public sealed record TraktSyncRatingItem(
+    string MediaKind,
+    long? TmdbId,
+    int Rating,
+    DateTimeOffset? RatedAt,
+    int? SeasonNumber = null,
+    int? EpisodeNumber = null);
+
 /// <summary>
 /// Episode watch record inside a watched season.
 /// </summary>
@@ -503,6 +511,58 @@ public static class TraktDataProjections
             }
 
             list.Add(new TraktSyncCollectionItem(type, tmdbId, title, year, collectedAt, item));
+        }
+
+        return list;
+    }
+
+    public static IReadOnlyList<TraktSyncRatingItem> ParseRatings(JsonElement root, string mediaKind)
+    {
+        var list = new List<TraktSyncRatingItem>();
+        if (root.ValueKind != JsonValueKind.Array) return list;
+        var normKind = mediaKind.Trim().ToUpperInvariant();
+
+        foreach (var item in root.EnumerateArray())
+        {
+            if (!item.TryGetProperty("rating", out var rProp) || rProp.ValueKind != JsonValueKind.Number || !rProp.TryGetInt32(out var rating) || rating is < 1 or > 10)
+                continue;
+
+            var ratedAt = TryGetDateTimeOffset(item, "rated_at");
+            long? tmdbId = null;
+            int? seasonNum = null;
+            int? epNum = null;
+
+            if (normKind == "EPISODE")
+            {
+                if (item.TryGetProperty("show", out var showObj) && showObj.ValueKind == JsonValueKind.Object &&
+                    showObj.TryGetProperty("ids", out var sIds) && sIds.TryGetProperty("tmdb", out var sTm) &&
+                    sTm.ValueKind == JsonValueKind.Number && sTm.TryGetInt64(out var sTmVal))
+                {
+                    tmdbId = sTmVal;
+                }
+                if (item.TryGetProperty("episode", out var epObj) && epObj.ValueKind == JsonValueKind.Object)
+                {
+                    if (epObj.TryGetProperty("season", out var sProp) && sProp.ValueKind == JsonValueKind.Number && sProp.TryGetInt32(out var sv))
+                        seasonNum = sv;
+                    if (epObj.TryGetProperty("number", out var eProp) && eProp.ValueKind == JsonValueKind.Number && eProp.TryGetInt32(out var ev))
+                        epNum = ev;
+                }
+            }
+            else
+            {
+                var propName = normKind == "SHOW" ? "show" : "movie";
+                if (item.TryGetProperty(propName, out var mediaObj) && mediaObj.ValueKind == JsonValueKind.Object &&
+                    mediaObj.TryGetProperty("ids", out var idsObj) && idsObj.TryGetProperty("tmdb", out var tmProp) &&
+                    tmProp.ValueKind == JsonValueKind.Number && tmProp.TryGetInt64(out var tmVal))
+                {
+                    tmdbId = tmVal;
+                }
+            }
+
+            if (tmdbId is > 0)
+            {
+                list.Add(new TraktSyncRatingItem(normKind, tmdbId, rating, ratedAt, seasonNum, epNum));
+            }
         }
 
         return list;

@@ -40,6 +40,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private bool _isMatching;
     private bool _showFavorite;
     private bool _showWatchLater;
+    private int? _showRating;
     private bool _showPersonalAvailable;
     private bool _playbackTrackingSubscribed;
     private readonly PostHandoffRequestLifetime _metadataRequests = new();
@@ -504,6 +505,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        ShowRateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        _showRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("SHOW", show.Id) : null;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
         UpdateExternalLinksVisibility();
         ApplyLocalization();
@@ -668,6 +671,67 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ShowWatchLaterButton.Style = (Style)Resources[_showWatchLater ? "TvDetailsSelectedButtonStyle" : "TvDetailsButtonStyle"];
         ToolTipService.SetToolTip(ShowFavoriteButton, LocalizationService.Text(_showFavorite ? "RemoveFromFavorites" : "AddToFavorites"));
         ToolTipService.SetToolTip(ShowWatchLaterButton, LocalizationService.Text(_showWatchLater ? "RemoveFromWatchLater" : "AddToWatchLater"));
+        UpdateShowRateVisuals();
+    }
+
+    private void UpdateShowRateVisuals()
+    {
+        if (ShowRateGlyph is null || ShowRateText is null) return;
+        ShowRateGlyph.Glyph = _showRating is > 0 ? "\uE735" : "\uE734";
+        ShowRateText.Text = _showRating is > 0
+            ? LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", _showRating.Value))
+            : LocalizationService.Text("RateTitle");
+    }
+
+    private void ShowRateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+        RatingFlyoutHelper.Show(ShowRateButton, _showRating, rating =>
+        {
+            _showRating = rating;
+            AppServices.SetPersonalRating("SHOW", _show.Id, rating);
+            UpdateShowRateVisuals();
+
+            int? showTmdbId = ResolveShowTmdbId();
+            if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                var auth = trakt.GetSyncState().AuthState;
+                if (auth.IsConnected || auth.RequiresReconnect)
+                {
+                    var ratedAt = DateTimeOffset.UtcNow;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await trakt.PushShowRatingAsync(showTmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] PushShowRatingAsync failed: {ex.Message}"); }
+                    });
+                }
+            }
+        });
+    }
+
+    private void EpisodeRate_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not EpisodeDisplayRecord row || row.EpisodeId <= 0 || !AppServices.IsAvailable) return;
+        RatingFlyoutHelper.Show(btn, row.UserRating, rating =>
+        {
+            row.UserRating = rating;
+            AppServices.SetPersonalRating("EPISODE", row.EpisodeId, rating);
+
+            int? showTmdbId = ResolveShowTmdbId();
+            if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                var auth = trakt.GetSyncState().AuthState;
+                if (auth.IsConnected || auth.RequiresReconnect)
+                {
+                    var ratedAt = DateTimeOffset.UtcNow;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await trakt.PushEpisodeRatingAsync(showTmdbId.Value, row.SeasonNumber, row.EpisodeNumber, rating, ratedAt).ConfigureAwait(false); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] PushEpisodeRatingAsync failed: {ex.Message}"); }
+                    });
+                }
+            }
+        });
     }
 
     private void ShowFavoriteButton_Click(object sender, RoutedEventArgs e) => ToggleShowPersonal(favorite: true);
@@ -2148,6 +2212,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     /// <summary>Builds seasons applying strict Specials rules and enriching episodes with thumbnails and metadata.</summary>
     private IReadOnlyList<SeasonDisplayRecord> BuildSeasons(TVShowRecord show, IReadOnlySet<string>? unavailablePaths = null)
     {
+        var episodeRatings = AppServices.IsAvailable ? AppServices.GetPersonalRatingsByKind("EPISODE") : new Dictionary<int, int>();
         var labels = new EpisodeActionLabels(
             LocalizationService.Text("Watched"),
             LocalizationService.Text("MarkWatched"),
@@ -2169,26 +2234,31 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 SeasonMeta(season),
                 season.Episodes.Count == 0 ? 0 : 100.0 * season.LocalCount / season.Episodes.Count,
                 isExpanded: false,
-                season.Episodes.Select(episode => new EpisodeDisplayRecord(
-                    show.Id,
-                    season.Number,
-                    episode.Number,
-                    episode.Id,
-                    ShowFormatting.EpisodeThumbnailLabel(episode.Number),
-                    episode.Title,
-                    EpisodeMeta(season.Number, episode),
-                    episode.Watched,
-                    episode.HasLocalFile,
-                    episode.IsFileMissing,
-                    labels,
-                    StorageUnavailable: episode.HasLocalFile
-                        && episode.FilePath is { Length: > 0 } path
-                        && unavailablePaths?.Contains(path) == true,
-                    stillReference: episode.StillReference,
-                    overview: episode.Overview,
-                    airDate: episode.AirDate,
-                    fallbackArtReferences: null,
-                    filePath: episode.FilePath)).ToArray(),
+                season.Episodes.Select(episode =>
+                {
+                    var row = new EpisodeDisplayRecord(
+                        show.Id,
+                        season.Number,
+                        episode.Number,
+                        episode.Id,
+                        ShowFormatting.EpisodeThumbnailLabel(episode.Number),
+                        episode.Title,
+                        EpisodeMeta(season.Number, episode),
+                        episode.Watched,
+                        episode.HasLocalFile,
+                        episode.IsFileMissing,
+                        labels,
+                        StorageUnavailable: episode.HasLocalFile
+                            && episode.FilePath is { Length: > 0 } path
+                            && unavailablePaths?.Contains(path) == true,
+                        stillReference: episode.StillReference,
+                        overview: episode.Overview,
+                        airDate: episode.AirDate,
+                        fallbackArtReferences: null,
+                        filePath: episode.FilePath);
+                    if (episodeRatings.TryGetValue(episode.Id, out var r)) row.UserRating = r;
+                    return row;
+                }).ToArray(),
                 season.PosterReference)).ToArray();
     }
 

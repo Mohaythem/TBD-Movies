@@ -304,6 +304,12 @@
                                     <TextBlock x:Name="WatchlistText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
+                            <Button x:Name="RateButton" Click="RateButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon x:Name="RateGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE734;" />
+                                    <TextBlock x:Name="RateText" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="OpenOnTmdbButton" Click="OpenOnTmdbButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon VerticalAlignment="Center" FontSize="14" Glyph="&#xE8A7;" />

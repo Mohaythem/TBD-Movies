@@ -1337,7 +1337,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM trakt_pending_watched_actions; DELETE FROM trakt_pending_watchlist_actions; DELETE FROM custom_list_pending_actions;";
+        command.CommandText = "DELETE FROM trakt_pending_watched_actions; DELETE FROM trakt_pending_watchlist_actions; DELETE FROM trakt_pending_rating_actions; DELETE FROM custom_list_pending_actions;";
         command.ExecuteNonQuery();
         _tracker?.IncrementPersonal();
     }
@@ -1972,6 +1972,181 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         command.Transaction = transaction;
         command.CommandText = sql;
         return command;
+    }
+
+    public int? GetPersonalRating(string mediaKind, int mediaId)
+    {
+        if (mediaId <= 0 || string.IsNullOrWhiteSpace(mediaKind)) return null;
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null,
+            "SELECT rating FROM personal_ratings WHERE media_kind = $kind AND media_id = $id;");
+        command.Parameters.AddWithValue("$kind", mediaKind.Trim().ToUpperInvariant());
+        command.Parameters.AddWithValue("$id", mediaId);
+        var scalar = command.ExecuteScalar();
+        return scalar is null || scalar is DBNull ? null : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+    }
+
+    public IReadOnlyDictionary<int, int> GetPersonalRatingsByKind(string mediaKind)
+    {
+        var result = new Dictionary<int, int>();
+        if (string.IsNullOrWhiteSpace(mediaKind)) return result;
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null,
+            "SELECT media_id, rating FROM personal_ratings WHERE media_kind = $kind;");
+        command.Parameters.AddWithValue("$kind", mediaKind.Trim().ToUpperInvariant());
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result[reader.GetInt32(0)] = reader.GetInt32(1);
+        }
+        return result;
+    }
+
+    public IReadOnlyDictionary<int, (int Rating, DateTimeOffset RatedAt)> GetPersonalRatingEntriesByKind(string mediaKind)
+    {
+        var result = new Dictionary<int, (int Rating, DateTimeOffset RatedAt)>();
+        if (string.IsNullOrWhiteSpace(mediaKind)) return result;
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null,
+            "SELECT media_id, rating, rated_at FROM personal_ratings WHERE media_kind = $kind;");
+        command.Parameters.AddWithValue("$kind", mediaKind.Trim().ToUpperInvariant());
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var ratedAt = DateTimeOffset.TryParse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+                ? parsed
+                : DateTimeOffset.MinValue;
+            result[reader.GetInt32(0)] = (reader.GetInt32(1), ratedAt);
+        }
+        return result;
+    }
+
+    public void SetPersonalRating(string mediaKind, int mediaId, int rating, DateTimeOffset now)
+    {
+        ValidateId(mediaId, nameof(mediaId));
+        if (rating is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(rating));
+        var normKind = mediaKind.Trim().ToUpperInvariant();
+        var nowStr = now.ToString("O");
+
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, """
+            INSERT INTO personal_ratings (media_kind, media_id, rating, rated_at, updated_at)
+            VALUES ($kind, $id, $rating, $now, $now)
+            ON CONFLICT(media_kind, media_id) DO UPDATE SET
+                rating = excluded.rating,
+                rated_at = excluded.rated_at,
+                updated_at = excluded.updated_at;
+            """);
+        command.Parameters.AddWithValue("$kind", normKind);
+        command.Parameters.AddWithValue("$id", mediaId);
+        command.Parameters.AddWithValue("$rating", rating);
+        command.Parameters.AddWithValue("$now", nowStr);
+        command.ExecuteNonQuery();
+        _tracker?.IncrementPersonal();
+    }
+
+    public void ClearPersonalRating(string mediaKind, int mediaId)
+    {
+        ValidateId(mediaId, nameof(mediaId));
+        var normKind = mediaKind.Trim().ToUpperInvariant();
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null,
+            "DELETE FROM personal_ratings WHERE media_kind = $kind AND media_id = $id;");
+        command.Parameters.AddWithValue("$kind", normKind);
+        command.Parameters.AddWithValue("$id", mediaId);
+        command.ExecuteNonQuery();
+        _tracker?.IncrementPersonal();
+    }
+
+    public void EnqueueTraktPendingRating(
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        int? rating,
+        DateTimeOffset ratedAt,
+        DateTimeOffset now)
+    {
+        if (tmdbId <= 0) return;
+        if (rating.HasValue && rating.Value is < 1 or > 10)
+            throw new ArgumentOutOfRangeException(nameof(rating));
+        var normKind = mediaKind.Trim().ToUpperInvariant();
+
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        using (var del = Command(connection, transaction, """
+            DELETE FROM trakt_pending_rating_actions
+             WHERE media_kind = $kind
+               AND tmdb_id = $tmdb
+               AND COALESCE(season_number, -1) = COALESCE($season, -1)
+               AND COALESCE(episode_number, -1) = COALESCE($episode, -1);
+            """))
+        {
+            del.Parameters.AddWithValue("$kind", normKind);
+            del.Parameters.AddWithValue("$tmdb", tmdbId);
+            del.Parameters.AddWithValue("$season", (object?)seasonNumber ?? DBNull.Value);
+            del.Parameters.AddWithValue("$episode", (object?)episodeNumber ?? DBNull.Value);
+            del.ExecuteNonQuery();
+        }
+
+        using (var ins = Command(connection, transaction, """
+            INSERT INTO trakt_pending_rating_actions
+                (media_kind, tmdb_id, season_number, episode_number, rating, rated_at, created_at)
+            VALUES ($kind, $tmdb, $season, $episode, $rating, $ratedAt, $now);
+            """))
+        {
+            ins.Parameters.AddWithValue("$kind", normKind);
+            ins.Parameters.AddWithValue("$tmdb", tmdbId);
+            ins.Parameters.AddWithValue("$season", (object?)seasonNumber ?? DBNull.Value);
+            ins.Parameters.AddWithValue("$episode", (object?)episodeNumber ?? DBNull.Value);
+            ins.Parameters.AddWithValue("$rating", (object?)rating ?? DBNull.Value);
+            ins.Parameters.AddWithValue("$ratedAt", ratedAt.ToString("O"));
+            ins.Parameters.AddWithValue("$now", now.ToString("O"));
+            ins.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        _tracker?.IncrementPersonal();
+    }
+
+    public IReadOnlyList<TraktPendingRatingAction> ListTraktPendingRatings()
+    {
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, """
+            SELECT id, media_kind, tmdb_id, season_number, episode_number, rating, rated_at, created_at
+              FROM trakt_pending_rating_actions
+             ORDER BY created_at ASC, id ASC;
+            """);
+        var list = new List<TraktPendingRatingAction>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            list.Add(new TraktPendingRatingAction(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                reader.GetInt32(2),
+                reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                reader.IsDBNull(4) ? null : reader.GetInt32(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                MovieRepository.ParseTimestamp(reader.GetString(6)),
+                MovieRepository.ParseTimestamp(reader.GetString(7))));
+        }
+        return list;
+    }
+
+    public void DeleteTraktPendingRating(int actionId)
+    {
+        ValidateId(actionId, nameof(actionId));
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, "DELETE FROM trakt_pending_rating_actions WHERE id = $id;");
+        command.Parameters.AddWithValue("$id", actionId);
+        command.ExecuteNonQuery();
+        _tracker?.IncrementPersonal();
     }
 
     private static void ValidateId(int value, string name)

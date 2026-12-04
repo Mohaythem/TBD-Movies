@@ -331,6 +331,16 @@
                                             <TextBlock x:Name="ShowFavoriteText" Grid.Column="1" TextWrapping="Wrap" />
                                         </Grid>
                                     </Button>
+                                    <Button x:Name="ShowRateButton" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Left" Click="ShowRateButton_Click" Style="{StaticResource TvDetailsButtonStyle}" Visibility="Collapsed">
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon x:Name="ShowRateGlyph" FontSize="16" Glyph="&#xE734;" />
+                                            <TextBlock x:Name="ShowRateText" Grid.Column="1" TextWrapping="Wrap" />
+                                        </Grid>
+                                    </Button>
                                 </Grid>
                             </StackPanel>
                         </StackPanel>
@@ -570,6 +580,18 @@
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <FontIcon Glyph="&#xE190;" FontSize="13" />
                                                     <TextBlock Text="+ Sub" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button
+                                                Height="28"
+                                                CornerRadius="6"
+                                                Padding="6,0"
+                                                Style="{StaticResource SubtleControlButtonStyle}"
+                                                Click="EpisodeRate_Click"
+                                                Tag="{x:Bind}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <FontIcon Glyph="{x:Bind UserRatingGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" />
+                                                    <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
                                             <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind Watched, Mode=OneWay}">

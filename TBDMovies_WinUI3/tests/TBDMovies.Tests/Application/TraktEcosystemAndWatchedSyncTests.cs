@@ -588,6 +588,68 @@ public sealed class TraktEcosystemAndWatchedSyncTests
     }
 
     [Fact]
+    public async Task PersonalRatings_V30Migration_RoundTripsAndSyncsWithTrakt()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_ratings_v30_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            var migrator = new TBDMovies.Infrastructure.Persistence.Migrations.DatabaseMigrator(connStr);
+            migrator.Migrate(29);
+            migrator.Migrate(30);
+
+            var personalRepo = new TBDMovies.Infrastructure.Persistence.Repositories.PersonalLibraryRepository(connStr);
+            var now = DateTimeOffset.UtcNow;
+
+            personalRepo.SetPersonalRating("MOVIE", 10, 9, now);
+            personalRepo.SetPersonalRating("SHOW", 20, 8, now);
+            personalRepo.SetPersonalRating("EPISODE", 30, 10, now);
+
+            Assert.Equal(9, personalRepo.GetPersonalRating("MOVIE", 10));
+            Assert.Equal(8, personalRepo.GetPersonalRating("SHOW", 20));
+            Assert.Equal(10, personalRepo.GetPersonalRating("EPISODE", 30));
+            Assert.Equal(8, personalRepo.GetPersonalRatingsByKind("SHOW")[20]);
+            Assert.Equal(10, personalRepo.GetPersonalRatingEntriesByKind("EPISODE")[30].Rating);
+
+            personalRepo.ClearPersonalRating("MOVIE", 10);
+            Assert.Null(personalRepo.GetPersonalRating("MOVIE", 10));
+
+            var authService = new TestTraktAuthService();
+            authService.SetReconnectRequired("uuid-123");
+            var dataClient = new TestTraktDataClient();
+            var cacheRepo = new TestTraktCacheRepository();
+            var settingsRepo = new TestSettingsRepository();
+            var timeProvider = new TestTimeProvider(new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
+            var config = TraktDefaults.CreateDefaultConfig();
+
+            using var syncService = new TraktSyncService(authService, dataClient, cacheRepo, config, settingsRepo, timeProvider, personalLibraryRepository: personalRepo);
+
+            Assert.False(await syncService.PushMovieRatingAsync(550, 9, now));
+            Assert.False(await syncService.PushEpisodeRatingAsync(1399, 1, 1, 10, now));
+            var pending = personalRepo.ListTraktPendingRatings();
+            Assert.Equal(2, pending.Count);
+
+            authService.SetConnected("uuid-123", "valid-token");
+            Assert.True(await syncService.PushShowRatingAsync(1399, 8, now));
+
+            var parsedMovieRatings = TraktDataProjections.ParseRatings(
+                JsonDocument.Parse("""[{"rating":9,"rated_at":"2026-11-01T00:00:00Z","movie":{"ids":{"tmdb":550}}}]""").RootElement,
+                "MOVIE");
+            Assert.Single(parsedMovieRatings);
+            Assert.Equal(550, parsedMovieRatings[0].TmdbId);
+            Assert.Equal(9, parsedMovieRatings[0].Rating);
+
+            personalRepo.ClearTraktPendingActions();
+            Assert.Empty(personalRepo.ListTraktPendingRatings());
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task TraktDataClient_Watchlist_SendsCorrectPayloadAndHeaders()
     {
         HttpRequestMessage? capturedRequest = null;

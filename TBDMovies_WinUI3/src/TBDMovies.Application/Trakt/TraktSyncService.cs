@@ -679,6 +679,11 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 var step9Success = await ReconcileCollectionAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step9Success) failedCount++;
 
+                // Step 10: Personal Ratings Reconciliation (Trakt <-> Local)
+                EnsureOperationValid(currentGen, uuid, opToken);
+                var step10Success = await ReconcileRatingsAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                if (!step10Success) failedCount++;
+
                 // Blocker 8: Recheck cancel and generation before publishing success state
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(8, 8, "Finalizing sync...");
@@ -3530,6 +3535,191 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
         {
             AppDiagnosticsLog.Record("TraktCollection", $"ReconcileCollectionAsync error: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<bool> PushMovieRatingAsync(int tmdbId, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) =>
+        PushRatingCoreAsync("MOVIE", tmdbId, null, null, rating, ratedAt, ct);
+
+    /// <inheritdoc />
+    public Task<bool> PushShowRatingAsync(int tmdbId, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) =>
+        PushRatingCoreAsync("SHOW", tmdbId, null, null, rating, ratedAt, ct);
+
+    /// <inheritdoc />
+    public Task<bool> PushEpisodeRatingAsync(int showTmdbId, int seasonNumber, int episodeNumber, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) =>
+        PushRatingCoreAsync("EPISODE", showTmdbId, seasonNumber, episodeNumber, rating, ratedAt, ct);
+
+    private async Task<bool> PushRatingCoreAsync(
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        int? rating,
+        DateTimeOffset ratedAt,
+        CancellationToken ct)
+    {
+        if (tmdbId <= 0) return false;
+        if (rating.HasValue && rating.Value is < 1 or > 10) return false;
+        var normKind = mediaKind.Trim().ToUpperInvariant();
+        if (normKind == "EPISODE" && (!seasonNumber.HasValue || !episodeNumber.HasValue)) return false;
+
+        var auth = _authService.GetAuthState();
+        if (!HasLinkedTraktAccount(auth)) return false;
+        if (!auth.IsConnected || auth.RequiresReconnect)
+        {
+            _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+            return false;
+        }
+
+        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var result = await MutateWithAuthRetryAsync(token =>
+                rating.HasValue
+                    ? _dataClient.SetRatingAsync(normKind, tmdbId, seasonNumber, episodeNumber, rating.Value, ratedAt, token, _config.ClientId, ct)
+                    : _dataClient.RemoveRatingAsync(normKind, tmdbId, seasonNumber, episodeNumber, token, _config.ClientId, ct),
+                ct).ConfigureAwait(false);
+
+            if (!result.Success)
+            {
+                _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+                return false;
+            }
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("TraktRatings", $"PushRatingCoreAsync error, enqueued offline: {ex.Message}");
+            _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+            return false;
+        }
+        finally
+        {
+            _operationGate.Release();
+            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
+        }
+    }
+
+    private async Task<bool> ReconcileRatingsAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    {
+        if (_personalLibraryRepository is null) return true;
+        try
+        {
+            var pending = _personalLibraryRepository.ListTraktPendingRatings();
+            foreach (var action in pending)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var res = await MutateWithAuthRetryAsync(token =>
+                        action.Rating.HasValue
+                            ? _dataClient.SetRatingAsync(action.MediaKind, action.TmdbId, action.SeasonNumber, action.EpisodeNumber, action.Rating.Value, action.RatedAt, token, _config.ClientId, cancellationToken)
+                            : _dataClient.RemoveRatingAsync(action.MediaKind, action.TmdbId, action.SeasonNumber, action.EpisodeNumber, token, _config.ClientId, cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
+                    if (res.Success)
+                    {
+                        _personalLibraryRepository.DeleteTraktPendingRating(action.Id);
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    AppDiagnosticsLog.Record("TraktRatings", $"Drain rating action {action.Id} failed: {ex.Message}");
+                }
+            }
+
+            if (prebuiltSnapshot is null && _snapshotBuilder is null)
+                return true;
+
+            var snapshot = prebuiltSnapshot ?? await _snapshotBuilder!.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
+            var now = _timeProvider.GetUtcNow();
+            var survivingPending = _personalLibraryRepository.ListTraktPendingRatings()
+                .Select(a => (a.MediaKind, a.TmdbId, a.SeasonNumber, a.EpisodeNumber))
+                .ToHashSet();
+            var allSucceeded = true;
+
+            async Task PullKindAsync(TraktResourceSpec spec, string kind)
+            {
+                JsonElement json;
+                try
+                {
+                    json = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(spec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+                {
+                    AppDiagnosticsLog.Record("TraktRatings", $"Failed to fetch remote {kind} ratings: {ex.Message}");
+                    allSucceeded = false;
+                    return;
+                }
+
+                var localEntries = _personalLibraryRepository.GetPersonalRatingEntriesByKind(kind);
+                var remoteItems = TraktDataProjections.ParseRatings(json, kind);
+                foreach (var item in remoteItems)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (item.TmdbId is not > 0 || item.TmdbId.Value > int.MaxValue) continue;
+                    int tmdbInt = (int)item.TmdbId.Value;
+
+                    if (survivingPending.Contains((kind, tmdbInt, item.SeasonNumber, item.EpisodeNumber)))
+                        continue;
+
+                    TraktIdentity identity = kind switch
+                    {
+                        "EPISODE" when item.SeasonNumber.HasValue && item.EpisodeNumber.HasValue => new TraktIdentity(
+                            TraktMediaKind.Episode,
+                            ShowTmdbId: tmdbInt,
+                            SeasonNumber: item.SeasonNumber.Value,
+                            EpisodeNumber: item.EpisodeNumber.Value),
+                        "SHOW" => new TraktIdentity(TraktMediaKind.Show, TmdbId: tmdbInt),
+                        _ => new TraktIdentity(TraktMediaKind.Movie, TmdbId: tmdbInt)
+                    };
+                    if (!identity.IsValid) continue;
+
+                    var match = snapshot.Match(identity);
+                    if (match.Status != TraktMatchStatus.Matched || match.Candidate is not { } cand || cand.LocalId <= 0)
+                        continue;
+
+                    if (localEntries.TryGetValue(cand.LocalId, out var localEntry))
+                    {
+                        if (!item.RatedAt.HasValue || localEntry.RatedAt > item.RatedAt.Value)
+                        {
+                            // Local rating is strictly newer than remote; push local upstream.
+                            try
+                            {
+                                await MutateWithAuthRetryAsync(token =>
+                                    _dataClient.SetRatingAsync(kind, tmdbInt, item.SeasonNumber, item.EpisodeNumber, localEntry.Rating, localEntry.RatedAt, token, _config.ClientId, cancellationToken),
+                                    cancellationToken).ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+                            {
+                                AppDiagnosticsLog.Record("TraktRatings", $"Upstream rating conflict push failed: {ex.Message}");
+                            }
+                            continue;
+                        }
+
+                        if (item.RatedAt.Value <= localEntry.RatedAt)
+                            continue;
+                    }
+
+                    _personalLibraryRepository.SetPersonalRating(kind, cand.LocalId, item.Rating, item.RatedAt ?? now);
+                }
+            }
+
+            await PullKindAsync(TraktResourceSpec.RatingMovies(), "MOVIE").ConfigureAwait(false);
+            await PullKindAsync(TraktResourceSpec.RatingShows(), "SHOW").ConfigureAwait(false);
+            await PullKindAsync(TraktResourceSpec.RatingEpisodes(), "EPISODE").ConfigureAwait(false);
+            return allSucceeded;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        {
+            AppDiagnosticsLog.Record("TraktRatings", $"ReconcileRatingsAsync error: {ex.Message}");
             return false;
         }
     }

@@ -34,6 +34,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private MovieRecord _movie = Placeholder;
     private string? _preference;
     private bool _inWatchlist;
+    private int? _userRating;
     private string _returnDestination = "library";
     private bool _playbackTrackingSubscribed;
 
@@ -484,6 +485,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchlistButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        RateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        _userRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("MOVIE", movie.Id) : null;
+        UpdateRateVisuals();
         MarkWatchedButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchedDatePicker.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         MarkOnDateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -859,6 +863,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         UpdatePreferenceVisuals();
         UpdateWatchlistVisuals();
+        UpdateRateVisuals();
         RelabelHistory();
         UpdateMatchButtonVisuals();
     }
@@ -1236,6 +1241,41 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void FavoriteButton_Click(object sender, RoutedEventArgs e) =>
         WritePreference(_preference == "liked" ? null : "liked");
+
+    private void UpdateRateVisuals()
+    {
+        if (RateGlyph is null || RateText is null) return;
+        RateGlyph.Glyph = _userRating is > 0 ? "\uE735" : "\uE734";
+        RateText.Text = _userRating is > 0
+            ? LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", _userRating.Value))
+            : LocalizationService.Text("RateTitle");
+    }
+
+    private void RateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
+        RatingFlyoutHelper.Show(RateButton, _userRating, rating =>
+        {
+            _userRating = rating;
+            AppServices.SetPersonalRating("MOVIE", _movie.Id, rating);
+            UpdateRateVisuals();
+
+            var tmdbId = (int.TryParse(_movie.ExternalId, out var parsed) && parsed > 0 ? (int?)parsed : null) ?? AppServices.GetMovieTmdbId(_movie.Id);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                var auth = trakt.GetSyncState().AuthState;
+                if (auth.IsConnected || auth.RequiresReconnect)
+                {
+                    var ratedAt = DateTimeOffset.UtcNow;
+                    _ = Task.Run(async () =>
+                    {
+                        try { await trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] PushMovieRatingAsync failed: {ex.Message}"); }
+                    });
+                }
+            }
+        });
+    }
 
     /// <summary>
     /// Writes the preference through the personal library and then redraws from the snapshot the

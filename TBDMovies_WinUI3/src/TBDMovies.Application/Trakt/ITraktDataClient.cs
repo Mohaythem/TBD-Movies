@@ -144,6 +144,26 @@ public interface ITraktDataClient
         string? clientId = null,
         CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 0));
 
+    Task<TraktSyncWriteResult> SetRatingAsync(
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        int rating,
+        DateTimeOffset ratedAt,
+        string token,
+        string? clientId = null,
+        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+
+    Task<TraktSyncWriteResult> RemoveRatingAsync(
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        string token,
+        string? clientId = null,
+        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+
     /// <summary>
     /// Adds batch movies or shows to the user's collection via POST sync/collection.
     /// </summary>

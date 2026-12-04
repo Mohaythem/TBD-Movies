@@ -16,7 +16,10 @@ public enum TraktResourceType
     FavoriteMovies,
     FavoriteShows,
     CollectionMovies,
-    CollectionShows
+    CollectionShows,
+    RatingMovies,
+    RatingShows,
+    RatingEpisodes
 }
 
 /// <summary>
@@ -95,6 +98,15 @@ public readonly record struct TraktResourceSpec
     public static TraktResourceSpec CollectionShows() =>
         new(TraktResourceType.CollectionShows);
 
+    public static TraktResourceSpec RatingMovies() =>
+        new(TraktResourceType.RatingMovies);
+
+    public static TraktResourceSpec RatingShows() =>
+        new(TraktResourceType.RatingShows);
+
+    public static TraktResourceSpec RatingEpisodes() =>
+        new(TraktResourceType.RatingEpisodes);
+
     /// <summary>
     /// Returns the whitelisted relative path for the resource.
     /// </summary>
@@ -110,6 +122,9 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.FavoriteShows => "sync/favorites/shows",
         TraktResourceType.CollectionMovies => "sync/collection/movies",
         TraktResourceType.CollectionShows => "sync/collection/shows",
+        TraktResourceType.RatingMovies => "users/me/ratings/movies",
+        TraktResourceType.RatingShows => "users/me/ratings/shows",
+        TraktResourceType.RatingEpisodes => "users/me/ratings/episodes",
         _ => throw new InvalidOperationException($"Unsupported resource type {ResourceType}.")
     };
 
@@ -128,6 +143,9 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.FavoriteShows => false,
         TraktResourceType.CollectionMovies => true,
         TraktResourceType.CollectionShows => true,
+        TraktResourceType.RatingMovies => false,
+        TraktResourceType.RatingShows => false,
+        TraktResourceType.RatingEpisodes => false,
         _ => true
     };
 
@@ -146,6 +164,9 @@ public readonly record struct TraktResourceSpec
         TraktResourceType.FavoriteShows => "favorites:shows",
         TraktResourceType.CollectionMovies => "collection:movies",
         TraktResourceType.CollectionShows => "collection:shows",
+        TraktResourceType.RatingMovies => "ratings:movies",
+        TraktResourceType.RatingShows => "ratings:shows",
+        TraktResourceType.RatingEpisodes => "ratings:episodes",
         _ => throw new InvalidOperationException($"Unsupported resource type {ResourceType}.")
     };
 }

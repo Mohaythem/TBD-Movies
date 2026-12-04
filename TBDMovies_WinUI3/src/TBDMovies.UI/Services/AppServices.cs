@@ -224,6 +224,29 @@ internal static class AppServices
         }
     }
 
+    public static int? GetPersonalRating(string mediaKind, int mediaId)
+    {
+        if (mediaId <= 0 || _personalRepo is null) return null;
+        try { return _personalRepo.GetPersonalRating(mediaKind, mediaId); }
+        catch { return null; }
+    }
+
+    public static IReadOnlyDictionary<int, int> GetPersonalRatingsByKind(string mediaKind)
+    {
+        if (_personalRepo is null) return new Dictionary<int, int>();
+        try { return _personalRepo.GetPersonalRatingsByKind(mediaKind); }
+        catch { return new Dictionary<int, int>(); }
+    }
+
+    public static void SetPersonalRating(string mediaKind, int mediaId, int? rating)
+    {
+        if (mediaId <= 0 || _personalRepo is null) return;
+        if (rating.HasValue)
+            _personalRepo.SetPersonalRating(mediaKind, mediaId, rating.Value, DateTimeOffset.UtcNow);
+        else
+            _personalRepo.ClearPersonalRating(mediaKind, mediaId);
+    }
+
     public static int? GetMovieTmdbId(int movieId)
     {
         if (movieId <= 0 || _movies is null) return null;

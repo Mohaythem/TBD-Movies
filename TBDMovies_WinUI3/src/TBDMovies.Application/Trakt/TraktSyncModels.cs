@@ -149,6 +149,19 @@ public sealed record TraktPendingWatchlistAction(
     DateTimeOffset CreatedAt);
 
 /// <summary>
+/// Pending rating mutation queued while offline.
+/// </summary>
+public sealed record TraktPendingRatingAction(
+    int Id,
+    string MediaKind,
+    int TmdbId,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    int? Rating,
+    DateTimeOffset RatedAt,
+    DateTimeOffset CreatedAt);
+
+/// <summary>
 /// Progress reporting payload for Trakt synchronization operations.
 /// </summary>
 public sealed record TraktSyncProgress(

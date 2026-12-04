@@ -58,8 +58,9 @@ public class LibraryMaintenanceRepository : ILibraryMaintenanceRepository
 
         var tables = new[]
         {
-            "trakt_pending_watched_actions", "trakt_pending_watchlist_actions",
+            "trakt_pending_watched_actions", "trakt_pending_watchlist_actions", "trakt_pending_rating_actions",
             "custom_list_pending_actions", "custom_list_members", "custom_lists",
+            "personal_ratings",
             "metadata_cache", "watch_events", "active_viewings", "movie_personal_state", "tv_show_personal_state",
             "episode_media_files", "tv_episodes", "tv_seasons", "tv_shows",
             "media_files", "movies",

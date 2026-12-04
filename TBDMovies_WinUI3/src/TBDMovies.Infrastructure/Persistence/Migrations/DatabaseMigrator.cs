@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 29;
+    public const int LatestVersion = 30;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -799,6 +799,28 @@ public class DatabaseMigrator
         """
             ALTER TABLE movies ADD COLUMN collection_id INTEGER;
             ALTER TABLE movies ADD COLUMN collection_name TEXT;
+        """,
+        // Migration 30: Personal 1-10 ratings and Trakt pending rating queue
+        """
+            CREATE TABLE personal_ratings (
+                media_kind TEXT NOT NULL CHECK(media_kind IN ('MOVIE', 'SHOW', 'EPISODE')),
+                media_id INTEGER NOT NULL CHECK(media_id > 0),
+                rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 10),
+                rated_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (media_kind, media_id)
+            );
+            CREATE TABLE trakt_pending_rating_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                media_kind TEXT NOT NULL CHECK(media_kind IN ('MOVIE', 'SHOW', 'EPISODE')),
+                tmdb_id INTEGER NOT NULL CHECK(tmdb_id > 0),
+                season_number INTEGER CHECK(season_number IS NULL OR season_number >= 0),
+                episode_number INTEGER CHECK(episode_number IS NULL OR episode_number > 0),
+                rating INTEGER CHECK(rating IS NULL OR (rating BETWEEN 1 AND 10)),
+                rated_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX idx_trakt_pending_ratings ON trakt_pending_rating_actions(media_kind, tmdb_id);
         """
     };
 
@@ -876,7 +898,8 @@ public class DatabaseMigrator
                         includeTraktPendingActions: i + 1 >= 24,
                         includeCloudOnly: i + 1 >= 26,
                         includePerfIndexes: i + 1 >= 27,
-                        includeCollections: i + 1 >= 29);
+                        includeCollections: i + 1 >= 29,
+                        includeRatings: i + 1 >= 30);
 
                 cmd.CommandText = $"PRAGMA user_version = {i + 1};";
                 cmd.ExecuteNonQuery();
@@ -904,7 +927,7 @@ public class DatabaseMigrator
         bool includeTrakt = true, bool includeCustomTitle = true, bool includeScaleIndexes = true,
         bool includePlaybackProgress = false, bool includeUnifiedTraktLists = true,
         bool includeRelaxedPendingActions = true, bool includeTraktPendingActions = true,
-        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool exhaustive = true)
+        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool includeRatings = true, bool exhaustive = true)
     {
         var requiredTables = new[]
         {
@@ -930,7 +953,7 @@ public class DatabaseMigrator
             RequireSchemaObject(connection, "table", "active_viewings", transaction);
             foreach (var index in new[] { "ux_active_viewings_movie", "ux_active_viewings_episode", "idx_active_viewings_started" })
                 RequireSchemaObject(connection, "index", index, transaction);
-            if (exhaustive)
+        if (exhaustive)
             {
                 RequireTableColumns(connection, "active_viewings", transaction,
                     "media_kind", "movie_id", "episode_id", "media_file_id", "path", "started_at");
@@ -941,7 +964,7 @@ public class DatabaseMigrator
             RequireSchemaObject(connection, "table", "tv_show_personal_state", transaction);
             foreach (var index in new[] { "idx_tv_show_personal_state_favorite", "idx_tv_show_personal_state_watch_later" })
                 RequireSchemaObject(connection, "index", index, transaction);
-            if (exhaustive)
+        if (exhaustive)
             {
                 RequireTableColumns(connection, "tv_show_personal_state", transaction,
                     "show_id", "is_favorite", "watch_later_added_at", "created_at", "updated_at");
@@ -951,7 +974,7 @@ public class DatabaseMigrator
         {
             RequireSchemaObject(connection, "table", "trakt_resource_cache", transaction);
             RequireSchemaObject(connection, "index", "idx_trakt_resource_cache_account", transaction);
-            if (exhaustive)
+        if (exhaustive)
             {
                 RequireTableColumns(connection, "trakt_resource_cache", transaction,
                     "account_id", "resource_key", "payload_json", "succeeded_at", "attempted_at", "error_code");
@@ -979,7 +1002,7 @@ public class DatabaseMigrator
         {
             RequireSchemaObject(connection, "table", "playback_progress", transaction);
             RequireSchemaObject(connection, "index", "idx_playback_progress_watched", transaction);
-            if (exhaustive)
+        if (exhaustive)
             {
                 RequireTableColumns(connection, "playback_progress", transaction,
                     "media_file_id", "position_seconds", "total_duration_seconds", "last_watched_at");
@@ -991,7 +1014,7 @@ public class DatabaseMigrator
             RequireSchemaObject(connection, "index", "idx_pending_actions_list", transaction);
             RequireSchemaObject(connection, "index", "idx_custom_lists_trakt", transaction);
             RequireSchemaObject(connection, "index", "ux_custom_list_members_tmdb", transaction);
-            if (exhaustive)
+        if (exhaustive)
             {
                 RequireTableColumns(connection, "custom_lists", transaction,
                     "trakt_list_id", "trakt_slug", "sync_status", "is_deleted", "last_synced_at");
@@ -1011,13 +1034,19 @@ public class DatabaseMigrator
             RequireSchemaObject(connection, "table", "trakt_pending_watchlist_actions", transaction);
             RequireSchemaObject(connection, "index", "idx_trakt_pending_watched", transaction);
             RequireSchemaObject(connection, "index", "idx_trakt_pending_watchlist", transaction);
-            if (exhaustive)
+        if (exhaustive)
             {
                 RequireTableColumns(connection, "trakt_pending_watched_actions", transaction,
                     "media_kind", "tmdb_id", "season_number", "episode_number", "watched_at", "is_watched", "created_at");
                 RequireTableColumns(connection, "trakt_pending_watchlist_actions", transaction,
                     "media_kind", "tmdb_id", "action", "created_at");
             }
+        }
+        if (includeRatings)
+        {
+            RequireSchemaObject(connection, "table", "personal_ratings", transaction);
+            RequireSchemaObject(connection, "table", "trakt_pending_rating_actions", transaction);
+            RequireSchemaObject(connection, "index", "idx_trakt_pending_ratings", transaction);
         }
         if (exhaustive)
         {

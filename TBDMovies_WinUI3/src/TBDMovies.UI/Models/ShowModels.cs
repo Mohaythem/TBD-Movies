@@ -346,6 +346,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
     private bool _hasLocalFile;
     private bool _isFileMissing;
     private bool _storageUnavailable;
+    private int? _userRating;
 
     public EpisodeDisplayRecord(
         int showId,
@@ -506,6 +507,27 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
     }
 
     public Visibility WatchedVisibility => _watched ? Visibility.Visible : Visibility.Collapsed;
+
+    public int? UserRating
+    {
+        get => _userRating;
+        set
+        {
+            if (_userRating != value)
+            {
+                _userRating = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UserRating)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UserRatingLabel)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(UserRatingGlyph)));
+            }
+        }
+    }
+
+    public string UserRatingLabel => _userRating is > 0
+        ? LocalizationService.Digits($"{_userRating.Value}/10")
+        : string.Empty;
+
+    public string UserRatingGlyph => _userRating is > 0 ? "\uE735" : "\uE734";
 
     public bool HasLocalFile
     {

@@ -190,8 +190,18 @@ public interface IPersonalLibraryRepository
     /// <summary>Deletes a pending watchlist action by its primary key.</summary>
     void DeleteTraktPendingWatchlist(int actionId) { }
 
-    /// <summary>Clears all pending offline actions from trakt_pending_watched_actions and trakt_pending_watchlist_actions.</summary>
+    /// <summary>Clears all pending offline actions from trakt_pending_watched_actions, trakt_pending_watchlist_actions, trakt_pending_rating_actions, and custom_list_pending_actions.</summary>
     void ClearTraktPendingActions() { }
+
+    int? GetPersonalRating(string mediaKind, int mediaId) => null;
+    IReadOnlyDictionary<int, int> GetPersonalRatingsByKind(string mediaKind) => new Dictionary<int, int>();
+    IReadOnlyDictionary<int, (int Rating, DateTimeOffset RatedAt)> GetPersonalRatingEntriesByKind(string mediaKind)
+        => new Dictionary<int, (int Rating, DateTimeOffset RatedAt)>();
+    void SetPersonalRating(string mediaKind, int mediaId, int rating, DateTimeOffset now) { }
+    void ClearPersonalRating(string mediaKind, int mediaId) { }
+    void EnqueueTraktPendingRating(string mediaKind, int tmdbId, int? seasonNumber, int? episodeNumber, int? rating, DateTimeOffset ratedAt, DateTimeOffset now) { }
+    IReadOnlyList<TraktPendingRatingAction> ListTraktPendingRatings() => Array.Empty<TraktPendingRatingAction>();
+    void DeleteTraktPendingRating(int actionId) { }
 }
 
 public interface IWatchHistoryRepository

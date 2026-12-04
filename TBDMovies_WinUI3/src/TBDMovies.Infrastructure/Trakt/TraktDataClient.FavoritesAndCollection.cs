@@ -44,14 +44,100 @@ public sealed partial class TraktDataClient
         return await SendChunkedBatchPayloadAsync("sync/favorites", movieTmdbIds, showTmdbIds, token, clientId, ct).ConfigureAwait(false);
     }
 
-    public async Task<TraktSyncWriteResult> RemoveFavoritesBatchAsync(
+    public Task<TraktSyncWriteResult> RemoveFavoritesBatchAsync(
         IReadOnlyList<long>? movieTmdbIds,
         IReadOnlyList<long>? showTmdbIds,
         string token,
         string? clientId = null,
         CancellationToken ct = default)
     {
-        return await SendChunkedBatchPayloadAsync("sync/favorites/remove", movieTmdbIds, showTmdbIds, token, clientId, ct).ConfigureAwait(false);
+        return SendChunkedBatchPayloadAsync("sync/favorites/remove", movieTmdbIds, showTmdbIds, token, clientId, ct);
+    }
+
+    public Task<TraktSyncWriteResult> SetRatingAsync(
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        int rating,
+        DateTimeOffset ratedAt,
+        string token,
+        string? clientId = null,
+        CancellationToken ct = default)
+    {
+        if (rating is < 1 or > 10) return Task.FromResult(new TraktSyncWriteResult(false, 0, "Rating must be 1-10"));
+        return SendRatingMutationAsync("sync/ratings", mediaKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, token, clientId, ct);
+    }
+
+    public Task<TraktSyncWriteResult> RemoveRatingAsync(
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        string token,
+        string? clientId = null,
+        CancellationToken ct = default)
+    {
+        return SendRatingMutationAsync("sync/ratings/remove", mediaKind, tmdbId, seasonNumber, episodeNumber, null, null, token, clientId, ct);
+    }
+
+    private Task<TraktSyncWriteResult> SendRatingMutationAsync(
+        string relativePath,
+        string mediaKind,
+        int tmdbId,
+        int? seasonNumber,
+        int? episodeNumber,
+        int? rating,
+        DateTimeOffset? ratedAt,
+        string token,
+        string? clientId,
+        CancellationToken ct)
+    {
+        if (tmdbId <= 0) return Task.FromResult(new TraktSyncWriteResult(false, 0, "Invalid tmdbId"));
+        if (string.IsNullOrWhiteSpace(token)) return Task.FromResult(new TraktSyncWriteResult(false, 0, "Missing token"));
+
+        var normKind = mediaKind.Trim().ToUpperInvariant();
+        object payloadObject;
+        if (normKind == "EPISODE" && seasonNumber.HasValue && episodeNumber.HasValue)
+        {
+            object epObj = rating.HasValue
+                ? new { number = episodeNumber.Value, rating = rating.Value, rated_at = ratedAt?.ToUniversalTime().ToString("O") }
+                : new { number = episodeNumber.Value };
+            payloadObject = new
+            {
+                shows = new[]
+                {
+                    new
+                    {
+                        ids = new { tmdb = tmdbId },
+                        seasons = new[]
+                        {
+                            new
+                            {
+                                number = seasonNumber.Value,
+                                episodes = new[] { epObj }
+                            }
+                        }
+                    }
+                }
+            };
+        }
+        else if (normKind == "SHOW")
+        {
+            object showObj = rating.HasValue
+                ? new { ids = new { tmdb = tmdbId }, rating = rating.Value, rated_at = ratedAt?.ToUniversalTime().ToString("O") }
+                : new { ids = new { tmdb = tmdbId } };
+            payloadObject = new { shows = new[] { showObj } };
+        }
+        else
+        {
+            object movieObj = rating.HasValue
+                ? new { ids = new { tmdb = tmdbId }, rating = rating.Value, rated_at = ratedAt?.ToUniversalTime().ToString("O") }
+                : new { ids = new { tmdb = tmdbId } };
+            payloadObject = new { movies = new[] { movieObj } };
+        }
+
+        return SendBatchSyncPayloadAsync(relativePath, payloadObject, token, clientId, ct);
     }
 
     private async Task<TraktSyncWriteResult> SendChunkedBatchPayloadAsync(

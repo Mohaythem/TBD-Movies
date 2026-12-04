@@ -148,5 +148,11 @@ public interface ITraktUiActions
     /// Pushes a batch of movie and show items to a custom list on Trakt in a single operation.
     /// </summary>
     Task<bool> PushBatchCustomListItemsAsync(int localListId, IReadOnlyList<long> movieTmdbIds, IReadOnlyList<long> showTmdbIds, bool isAdd, CancellationToken ct = default);
+
+    Task<bool> PushMovieRatingAsync(int tmdbId, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) => Task.FromResult(false);
+
+    Task<bool> PushShowRatingAsync(int tmdbId, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) => Task.FromResult(false);
+
+    Task<bool> PushEpisodeRatingAsync(int showTmdbId, int seasonNumber, int episodeNumber, int? rating, DateTimeOffset ratedAt, CancellationToken ct = default) => Task.FromResult(false);
 }
 
