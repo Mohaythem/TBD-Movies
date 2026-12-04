@@ -2149,6 +2149,199 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         _tracker?.IncrementPersonal();
     }
 
+    public LibraryStatistics GetLibraryStatistics()
+    {
+        using var connection = SqliteConnections.Open(_connectionString);
+
+        int totalMovies = 0, localMovies = 0;
+        using (var cmd = Command(connection, null, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_cloud_only = 0 THEN 1 ELSE 0 END), 0) FROM movies;"))
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                totalMovies = r.GetInt32(0);
+                localMovies = r.GetInt32(1);
+            }
+        }
+
+        int totalShows = 0, localShows = 0;
+        using (var cmd = Command(connection, null, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_cloud_only = 0 THEN 1 ELSE 0 END), 0) FROM tv_shows;"))
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                totalShows = r.GetInt32(0);
+                localShows = r.GetInt32(1);
+            }
+        }
+
+        int totalEpisodes = 0;
+        using (var cmd = Command(connection, null, "SELECT COUNT(*) FROM tv_episodes e JOIN tv_seasons se ON se.id = e.season_id WHERE se.season_number > 0;"))
+        {
+            totalEpisodes = Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        int watchedMovies = 0, watchedEpisodes = 0;
+        using (var cmd = Command(connection, null, """
+            SELECT COUNT(DISTINCT CASE WHEN media_kind = 'MOVIE' THEN movie_id END),
+                   COUNT(DISTINCT CASE WHEN media_kind = 'EPISODE' THEN episode_id END)
+              FROM watch_events;
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                watchedMovies = r.GetInt32(0);
+                watchedEpisodes = r.GetInt32(1);
+            }
+        }
+
+        long totalWatchMinutes = 0;
+        using (var cmd = Command(connection, null, """
+            SELECT COALESCE(SUM(
+                CASE WHEN w.media_kind = 'MOVIE' THEN COALESCE(m.runtime_minutes, 0)
+                     WHEN w.media_kind = 'EPISODE' THEN COALESCE(e.runtime_minutes, 0)
+                     ELSE 0 END), 0)
+              FROM watch_events w
+              LEFT JOIN movies m ON m.id = w.movie_id
+              LEFT JOIN tv_episodes e ON e.id = w.episode_id;
+            """))
+        {
+            totalWatchMinutes = Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        int totalFavorites = 0, totalWatchlist = 0;
+        using (var cmd = Command(connection, null, """
+            SELECT
+                (SELECT COUNT(*) FROM movie_personal_state WHERE preference = 'LIKED') +
+                (SELECT COUNT(*) FROM tv_show_personal_state WHERE is_favorite = 1),
+                (SELECT COUNT(*) FROM movie_personal_state WHERE watchlist_added_at IS NOT NULL) +
+                (SELECT COUNT(*) FROM tv_show_personal_state WHERE watch_later_added_at IS NOT NULL);
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                totalFavorites = r.GetInt32(0);
+                totalWatchlist = r.GetInt32(1);
+            }
+        }
+
+        int totalRatings = 0;
+        double averageRating = 0;
+        using (var cmd = Command(connection, null, "SELECT COUNT(*), COALESCE(AVG(CAST(rating AS REAL)), 0) FROM personal_ratings;"))
+        using (var r = cmd.ExecuteReader())
+        {
+            if (r.Read())
+            {
+                totalRatings = r.GetInt32(0);
+                averageRating = totalRatings > 0 ? Math.Round(r.GetDouble(1), 1) : 0;
+            }
+        }
+
+        var genreCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = Command(connection, null, """
+            SELECT genres FROM movies WHERE genres IS NOT NULL AND TRIM(genres) != ''
+            UNION ALL
+            SELECT genres FROM tv_shows WHERE genres IS NOT NULL AND TRIM(genres) != '';
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                AccumulateGenres(r.GetString(0), genreCounts);
+            }
+        }
+
+        var topGenrePairs = genreCounts
+            .OrderByDescending(kv => kv.Value)
+            .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Take(6)
+            .ToList();
+        var maxGenreCount = topGenrePairs.Count > 0 ? topGenrePairs[0].Value : 1;
+        var topGenres = topGenrePairs
+            .Select(kv => new GenreStatItem(kv.Key, kv.Value, Math.Round(kv.Value * 100.0 / maxGenreCount, 1)))
+            .ToArray();
+
+        var monthCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        using (var cmd = Command(connection, null, """
+            SELECT substr(watched_at, 1, 7) AS ym, COUNT(*)
+              FROM watch_events
+             WHERE watched_at IS NOT NULL AND length(watched_at) >= 7
+             GROUP BY ym;
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                var ym = r.GetString(0);
+                monthCounts[ym] = r.GetInt32(1);
+            }
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var currentMonthStart = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var rawMonths = new List<(int Year, int Month, int Count)>(6);
+        for (var i = 5; i >= 0; i--)
+        {
+            var dt = currentMonthStart.AddMonths(-i);
+            var key = $"{dt.Year:D4}-{dt.Month:D2}";
+            monthCounts.TryGetValue(key, out var c);
+            rawMonths.Add((dt.Year, dt.Month, c));
+        }
+
+        var maxMonthCount = Math.Max(1, rawMonths.Max(m => m.Count));
+        var monthlyActivity = rawMonths
+            .Select(m => new MonthlyWatchStatItem(m.Year, m.Month, m.Count, Math.Round(m.Count * 100.0 / maxMonthCount, 1)))
+            .ToArray();
+
+        return new LibraryStatistics(
+            TotalMovies: totalMovies,
+            LocalMovies: localMovies,
+            TotalShows: totalShows,
+            LocalShows: localShows,
+            TotalEpisodes: totalEpisodes,
+            WatchedMovies: watchedMovies,
+            WatchedEpisodes: watchedEpisodes,
+            TotalWatchMinutes: totalWatchMinutes,
+            TotalFavorites: totalFavorites,
+            TotalWatchlist: totalWatchlist,
+            TotalRatings: totalRatings,
+            AverageRating: averageRating,
+            TopGenres: topGenres,
+            MonthlyActivity: monthlyActivity);
+    }
+
+    private static void AccumulateGenres(string raw, Dictionary<string, int> counts)
+    {
+        var trimmed = raw.Trim();
+        if (trimmed.StartsWith('['))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    foreach (var elem in doc.RootElement.EnumerateArray())
+                    {
+                        if (elem.ValueKind != System.Text.Json.JsonValueKind.String) continue;
+                        var g = elem.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(g))
+                            counts[g] = counts.GetValueOrDefault(g) + 1;
+                    }
+                    return;
+                }
+            }
+            catch { }
+        }
+
+        foreach (var part in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrWhiteSpace(part))
+                counts[part] = counts.GetValueOrDefault(part) + 1;
+        }
+    }
+
     private static void ValidateId(int value, string name)
     {
         if (value <= 0) throw new ArgumentOutOfRangeException(name);

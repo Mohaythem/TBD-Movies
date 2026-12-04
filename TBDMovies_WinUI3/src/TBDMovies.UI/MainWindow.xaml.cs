@@ -341,6 +341,18 @@ public sealed partial class MainWindow : Window
         return _myListsPage;
     }
 
+    private StatsPage? _statsPage;
+
+    private StatsPage GetStatsPage()
+    {
+        if (_statsPage is null)
+        {
+            _statsPage = new StatsPage();
+            HostLazyPage(_statsPage);
+        }
+        return _statsPage;
+    }
+
     private AddMediaPage GetAddMediaPage()
     {
         if (_addMediaPage is null)
@@ -740,6 +752,7 @@ public sealed partial class MainWindow : Window
         {
             "library" => GetLibraryPage(),
             "lists" => GetMyListsPage(),
+            "stats" => GetStatsPage(),
             "add" => GetAddMediaPage(),
             "check" => GetCheckLibraryPage(),
             "settings" => GetSettingsPage(),
@@ -770,6 +783,7 @@ public sealed partial class MainWindow : Window
         {
             "library" or "details" or "show" => LibraryNavItem,
             "lists" => MyListsNavItem,
+            "stats" => StatsNavItem,
             "add" => AddMediaNavItem,
             "check" => CheckLibraryNavItem,
             "settings" or "operations" => SettingsNavItem,
@@ -910,6 +924,7 @@ public sealed partial class MainWindow : Window
         SetNavigationItemText(HomeNavItem, "Home");
         SetNavigationItemText(LibraryNavItem, "Library");
         SetNavigationItemText(MyListsNavItem, "MyLists");
+        SetNavigationItemText(StatsNavItem, "StatsNav");
         SetNavigationItemText(AddMediaNavItem, "AddMedia");
         SetNavigationItemText(CheckLibraryNavItem, "CheckLibrary");
         SetNavigationItemText(SettingsNavItem, "Settings");
@@ -1102,6 +1117,7 @@ public sealed partial class MainWindow : Window
         _homePage.ApplyLocalization();
         _libraryPage?.ApplyLocalization();
         _myListsPage?.ApplyLocalization();
+        _statsPage?.ApplyLocalization();
         _addMediaPage?.ApplyLocalization();
         _checkLibraryPage?.ApplyLocalization();
         _settingsPage?.ApplyLocalization();

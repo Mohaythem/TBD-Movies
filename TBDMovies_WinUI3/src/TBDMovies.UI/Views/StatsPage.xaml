@@ -1,0 +1,168 @@
+<Page
+    x:Class="TBDMovies.UI.Views.StatsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:TBDMovies.UI.Views"
+    Background="Transparent">
+
+    <Page.Resources>
+        <DataTemplate x:Key="StatBarRowTemplate" x:DataType="views:StatBarDisplayItem">
+            <StackPanel Spacing="6" Margin="0,0,0,12">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Label}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind CountText}" />
+                </Grid>
+                <ProgressBar
+                    Minimum="0"
+                    Maximum="100"
+                    Value="{x:Bind Percent}"
+                    Height="6"
+                    CornerRadius="3" />
+            </StackPanel>
+        </DataTemplate>
+    </Page.Resources>
+
+    <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
+        <StackPanel Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
+            <!-- Header -->
+            <StackPanel Spacing="4">
+                <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="PageSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" />
+            </StackPanel>
+
+            <!-- 4 Balanced KPI Cards -->
+            <Grid ColumnSpacing="16" RowSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Total Watch Time -->
+                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE823;" />
+                            <TextBlock x:Name="WatchTimeLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="WatchTimeValueText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="WatchTimeSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Movies Watched -->
+                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
+                            <TextBlock x:Name="MoviesWatchedLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="MoviesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="MoviesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Episodes Watched -->
+                <Border Grid.Column="2" Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE7F4;" />
+                            <TextBlock x:Name="EpisodesWatchedLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="EpisodesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="EpisodesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Average Personal Rating -->
+                <Border Grid.Column="3" Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
+                            <TextBlock x:Name="AvgRatingLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="AvgRatingValueText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="AvgRatingSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Two-Column Breakdown: Top Genres & Monthly Activity -->
+            <Grid ColumnSpacing="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Top Genres -->
+                <Border Padding="24" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <TextBlock x:Name="TopGenresTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="NoGenresText" Style="{StaticResource SecondaryBodyTextStyle}" Visibility="Collapsed" />
+                        <ItemsControl x:Name="TopGenresList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Monthly Activity -->
+                <Border Grid.Column="1" Padding="24" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="MonthlyActivityTitleText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="MonthlyActivitySubText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </Grid>
+                        <ItemsControl x:Name="MonthlyActivityList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Library & Lists Overview Card -->
+            <Border Padding="24" Style="{StaticResource CardBorderStyle}">
+                <StackPanel Spacing="16">
+                    <TextBlock x:Name="LibraryOverviewTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="LocalMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="LocalMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="LocalShowsValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Spacing="4">
+                            <TextBlock x:Name="WatchlistValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="WatchlistLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

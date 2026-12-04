@@ -336,6 +336,13 @@ internal static class AppServices
         }
     }
 
+    public static LibraryStatistics GetLibraryStatistics()
+    {
+        if (_personalRepo is null) return LibraryStatistics.Empty;
+        try { return _personalRepo.GetLibraryStatistics(); }
+        catch { return LibraryStatistics.Empty; }
+    }
+
     public static int? GetMovieTmdbId(int movieId)
     {
         if (movieId <= 0 || _movies is null) return null;

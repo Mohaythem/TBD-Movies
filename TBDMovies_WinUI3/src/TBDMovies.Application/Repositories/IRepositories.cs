@@ -202,6 +202,34 @@ public interface IPersonalLibraryRepository
     void EnqueueTraktPendingRating(string mediaKind, int tmdbId, int? seasonNumber, int? episodeNumber, int? rating, DateTimeOffset ratedAt, DateTimeOffset now) { }
     IReadOnlyList<TraktPendingRatingAction> ListTraktPendingRatings() => Array.Empty<TraktPendingRatingAction>();
     void DeleteTraktPendingRating(int actionId) { }
+
+    LibraryStatistics GetLibraryStatistics() => LibraryStatistics.Empty;
+}
+
+public sealed record GenreStatItem(string Genre, int Count, double PercentOfMax);
+
+public sealed record MonthlyWatchStatItem(int Year, int Month, int Count, double PercentOfMax);
+
+public sealed record LibraryStatistics(
+    int TotalMovies,
+    int LocalMovies,
+    int TotalShows,
+    int LocalShows,
+    int TotalEpisodes,
+    int WatchedMovies,
+    int WatchedEpisodes,
+    long TotalWatchMinutes,
+    int TotalFavorites,
+    int TotalWatchlist,
+    int TotalRatings,
+    double AverageRating,
+    IReadOnlyList<GenreStatItem> TopGenres,
+    IReadOnlyList<MonthlyWatchStatItem> MonthlyActivity)
+{
+    public static LibraryStatistics Empty { get; } = new(
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        Array.Empty<GenreStatItem>(),
+        Array.Empty<MonthlyWatchStatItem>());
 }
 
 public interface IWatchHistoryRepository
