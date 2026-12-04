@@ -149,7 +149,9 @@ public sealed class MetadataMatchingService
             posterReference: NullIfBlank(metadata.PosterReference),
             metadataStatus: MetadataStatus.Ready,
             backdropReference: NullIfBlank(metadata.BackdropReference),
-            tagline: NullIfBlank(metadata.Tagline));
+            tagline: NullIfBlank(metadata.Tagline),
+            collectionId: metadata.CollectionId,
+            collectionName: NullIfBlank(metadata.CollectionName));
 
         uow.Movies.UpdateMetadata(movieId, updatedCatalogData, now);
         // A definitive match clears the review flag; an auto-picked close/ambiguous match sets it so the
@@ -173,7 +175,7 @@ public sealed class MetadataMatchingService
         EnsureExpectedMetadataStatus(movie.MetadataStatus, expectedStatus);
         var data = new MovieCatalogData(movie.Provider, movie.ExternalId, movie.Title, movie.OriginalTitle,
             movie.Year, movie.Overview, movie.Genres, movie.RuntimeMinutes, movie.Rating,
-            movie.PosterReference, status, movie.BackdropReference, movie.Tagline);
+            movie.PosterReference, status, movie.BackdropReference, movie.Tagline, movie.CollectionId, movie.CollectionName);
         var updated = uow.Movies.UpdateMetadata(movieId, data, _clock());
         uow.Commit();
         return updated;
@@ -228,7 +230,9 @@ public sealed class MetadataMatchingService
             posterReference: NullIfBlank(metadata.PosterReference),
             metadataStatus: MetadataStatus.Ready,
             backdropReference: NullIfBlank(metadata.BackdropReference),
-            tagline: NullIfBlank(metadata.Tagline));
+            tagline: NullIfBlank(metadata.Tagline),
+            collectionId: metadata.CollectionId,
+            collectionName: NullIfBlank(metadata.CollectionName));
 
         var updatedMovie = uow.Movies.UpdateMetadata(movieId, updatedCatalogData, now);
 

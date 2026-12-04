@@ -55,6 +55,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private readonly PostHandoffRequestLifetime _actionRequests = new();
     private readonly PostHandoffRequestLifetime _organizationRequests = new();
     private readonly PostHandoffRequestLifetime _subtitleRequests = new();
+    private readonly PostHandoffRequestLifetime _collectionRequests = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, TBDMovies.Domain.Metadata.Contracts.MovieCollectionMetadata> _collectionCache = new();
     private readonly TitleInteractionController _titleController;
 
     private readonly Windows.UI.ViewManagement.AccessibilitySettings _accessibilitySettings = new();
@@ -160,6 +162,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     public event EventHandler? BackRequested;
     public event EventHandler? MediaPathChanged;
+    public event EventHandler<MovieRecord>? MovieSelected;
     public int CurrentMovieId => _movie.Id;
 
     public void Deactivate()
@@ -171,6 +174,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         _actionRequests.Cancel();
         _organizationRequests.Cancel();
         _subtitleRequests.Cancel();
+        _collectionRequests.Cancel();
         _titleController.Dispose();
     }
 
@@ -366,7 +370,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                     Rating = metadata.Rating ?? cloudMovie.Rating,
                     ExternalId = string.IsNullOrWhiteSpace(metadata.ExternalId) ? cloudMovie.ExternalId : metadata.ExternalId,
                     OriginalTitle = string.IsNullOrWhiteSpace(metadata.OriginalTitle) ? cloudMovie.OriginalTitle : metadata.OriginalTitle,
-                    Tagline = string.IsNullOrWhiteSpace(metadata.Tagline) ? cloudMovie.Tagline : metadata.Tagline
+                    Tagline = string.IsNullOrWhiteSpace(metadata.Tagline) ? cloudMovie.Tagline : metadata.Tagline,
+                    CollectionId = metadata.CollectionId ?? cloudMovie.CollectionId,
+                    CollectionName = metadata.CollectionName ?? cloudMovie.CollectionName
                 };
                 if (!string.IsNullOrWhiteSpace(metadata.PosterReference))
                 {
@@ -499,6 +505,132 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         ApplyLocalization();
         ProbeStorageAvailability(movie);
         DiscoverSubtitlesAsync(movie);
+        LoadCollectionStrip(movie);
+    }
+
+    private async void LoadCollectionStrip(MovieRecord movie)
+    {
+        var request = _collectionRequests.Begin();
+        CollectionSection.Visibility = Visibility.Collapsed;
+        CollectionPartsRepeater.ItemsSource = Array.Empty<CollectionPartCard>();
+
+        if (!AppServices.IsAvailable || AppServices.Metadata is not { IsConfigured: true } metadata)
+        {
+            return;
+        }
+
+        try
+        {
+            int? collectionId = movie.CollectionId;
+            if (collectionId is null or <= 0 &&
+                int.TryParse(movie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tmdbId) &&
+                tmdbId > 0)
+            {
+                var meta = await metadata.GetMovieAsync(tmdbId.ToString(CultureInfo.InvariantCulture), request.Token).ConfigureAwait(false);
+                if (!request.IsCurrent || meta?.CollectionId is not > 0) return;
+                collectionId = meta.CollectionId;
+            }
+
+            if (collectionId is not > 0) return;
+
+            if (!_collectionCache.TryGetValue(collectionId.Value, out var collection))
+            {
+                collection = await metadata.GetMovieCollectionAsync(collectionId.Value, request.Token).ConfigureAwait(false);
+                if (collection is not null)
+                {
+                    _collectionCache[collectionId.Value] = collection;
+                }
+            }
+
+            if (!request.IsCurrent || collection is null || collection.Parts.Length <= 1) return;
+
+            int.TryParse(movie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var currentTmdbId);
+            var localTmdbToId = await Task.Run(() =>
+            {
+                request.Token.ThrowIfCancellationRequested();
+                var map = new Dictionary<int, int>();
+                foreach (var localMovie in AppServices.Library.ListMovies())
+                {
+                    if (!string.IsNullOrWhiteSpace(localMovie.ExternalId) &&
+                        int.TryParse(localMovie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mTmdb) &&
+                        mTmdb > 0)
+                    {
+                        map.TryAdd(mTmdb, localMovie.Id);
+                    }
+                }
+                return map;
+            }, request.Token).ConfigureAwait(false);
+
+            var resolvedParts = new List<(TBDMovies.Domain.Metadata.Contracts.MovieCollectionPart Part, int? LocalId, bool IsCurrent)>(collection.Parts.Length);
+            int ownedCount = 0;
+            foreach (var part in collection.Parts)
+            {
+                int? localId = localTmdbToId.TryGetValue(part.TmdbId, out var id) ? id : null;
+                if (localId is > 0) ownedCount++;
+                bool isCurrent = currentTmdbId > 0 && part.TmdbId == currentTmdbId;
+                resolvedParts.Add((part, localId, isCurrent));
+            }
+
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!request.IsCurrent) return;
+
+                var accentBrush = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["AccentFillColorDefaultBrush"];
+                var ownedBg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBackgroundBrush"];
+                var ownedFg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBrush"];
+                var missingBg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["LayerFillColorAltBrush"];
+                var missingFg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["FigmaTextSecondaryBrush"];
+                var transparentBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+                var cards = new List<CollectionPartCard>(resolvedParts.Count);
+                foreach (var (part, localId, isCurrent) in resolvedParts)
+                {
+                    bool isOwned = localId is > 0;
+                    var record = new MovieRecord(
+                        localId ?? 0,
+                        part.Title,
+                        part.Year ?? 0,
+                        string.Empty,
+                        part.Rating ?? 0,
+                        [],
+                        string.Empty,
+                        HasLocalFile: isOwned,
+                        PosterReference: part.PosterReference,
+                        ExternalId: part.TmdbId.ToString(CultureInfo.InvariantCulture));
+
+                    cards.Add(new CollectionPartCard(
+                        Record: record,
+                        Title: part.Title,
+                        YearText: part.Year is > 0 ? LocalizationService.Digits(part.Year.Value.ToString(CultureInfo.InvariantCulture)) : string.Empty,
+                        YearVisibility: part.Year is > 0 ? Visibility.Visible : Visibility.Collapsed,
+                        PosterSource: record.PosterSource,
+                        StatusLabel: LocalizationService.Text(isOwned ? "InLibrary" : "MissingFromLibrary"),
+                        BadgeBackground: isOwned ? ownedBg : missingBg,
+                        BadgeForeground: isOwned ? ownedFg : missingFg,
+                        CardBorderBrush: isCurrent ? accentBrush : transparentBrush,
+                        CardBorderThickness: isCurrent ? new Thickness(2) : new Thickness(0),
+                        IsCurrentMovie: isCurrent));
+                }
+
+                CollectionHeadingText.Text = LocalizationService.Format("CollectionSectionHeadingFormat", collection.Name);
+                CollectionCountText.Text = LocalizationService.Format("CollectionOwnedCountFormat", ownedCount, cards.Count);
+                CollectionPartsRepeater.ItemsSource = cards.ToArray();
+                CollectionSection.Visibility = Visibility.Visible;
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] LoadCollectionStrip failed: {ex.Message}");
+        }
+    }
+
+    private void CollectionPart_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: CollectionPartCard card } && !card.IsCurrentMovie)
+        {
+            MovieSelected?.Invoke(this, card.Record);
+        }
     }
 
     private void DiscoverSubtitlesAsync(MovieRecord movie)
@@ -2043,3 +2175,16 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         _titleController.HandleBlur(MovieTitleEditBox.Text);
     }
 }
+
+public sealed record CollectionPartCard(
+    MovieRecord Record,
+    string Title,
+    string YearText,
+    Visibility YearVisibility,
+    Microsoft.UI.Xaml.Media.ImageSource? PosterSource,
+    string StatusLabel,
+    Microsoft.UI.Xaml.Media.Brush BadgeBackground,
+    Microsoft.UI.Xaml.Media.Brush BadgeForeground,
+    Microsoft.UI.Xaml.Media.Brush CardBorderBrush,
+    Thickness CardBorderThickness,
+    bool IsCurrentMovie);

@@ -61,6 +61,8 @@ public record MovieMetadata
     public string? PosterReference { get; }
     public string? BackdropReference { get; }
     public string? Tagline { get; }
+    public int? CollectionId { get; }
+    public string? CollectionName { get; }
 
     public MovieMetadata(
         string provider,
@@ -74,7 +76,9 @@ public record MovieMetadata
         double? rating,
         string? posterReference,
         string? backdropReference = null,
-        string? tagline = null)
+        string? tagline = null,
+        int? collectionId = null,
+        string? collectionName = null)
     {
         Provider = provider;
         ExternalId = externalId;
@@ -88,8 +92,23 @@ public record MovieMetadata
         PosterReference = posterReference;
         BackdropReference = backdropReference;
         Tagline = tagline;
+        CollectionId = collectionId;
+        CollectionName = collectionName;
     }
 }
+
+public sealed record MovieCollectionPart(
+    int TmdbId,
+    string Title,
+    int? Year,
+    string? PosterReference,
+    double? Rating);
+
+public sealed record MovieCollectionMetadata(
+    int CollectionId,
+    string Name,
+    string? PosterReference,
+    ImmutableArray<MovieCollectionPart> Parts);
 
 public record TvSearchQuery(string Title, int? FirstAirYear = null, string? OriginalTitle = null, string? Provider = null);
 

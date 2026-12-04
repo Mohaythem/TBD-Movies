@@ -186,7 +186,7 @@ public sealed class CatalogUnitOfWorkFactory : ICatalogUnitOfWorkFactory
 
 public sealed class MovieRepository : IMovieRepository
 {
-    private const string Columns = "id, provider, external_id, title, original_title, year, overview, runtime_minutes, rating, poster_path, date_added, created_at, updated_at, genres, metadata_status, backdrop_path, tagline, review_match, last_opened_at, custom_display_title";
+    private const string Columns = "id, provider, external_id, title, original_title, year, overview, runtime_minutes, rating, poster_path, date_added, created_at, updated_at, genres, metadata_status, backdrop_path, tagline, review_match, last_opened_at, custom_display_title, collection_id, collection_name";
     private readonly SqliteConnection _connection;
     private readonly SqliteTransaction? _transaction;
 
@@ -203,11 +203,11 @@ public sealed class MovieRepository : IMovieRepository
             INSERT INTO movies (
                 provider, external_id, title, original_title, year, overview,
                 runtime_minutes, rating, poster_path, date_added, created_at, updated_at,
-                genres, metadata_status, backdrop_path, tagline
+                genres, metadata_status, backdrop_path, tagline, collection_id, collection_name
             ) VALUES (
                 $provider, $external, $title, $original, $year, $overview,
                 $runtime, $rating, $poster, $dateAdded, $created, $updated,
-                $genres, $status, $backdrop, $tagline
+                $genres, $status, $backdrop, $tagline, $collectionId, $collectionName
             );
             SELECT last_insert_rowid();
             """);
@@ -225,7 +225,8 @@ public sealed class MovieRepository : IMovieRepository
                    original_title = $original, year = $year, overview = $overview,
                    runtime_minutes = $runtime, rating = $rating, poster_path = $poster,
                    genres = $genres, metadata_status = $status, updated_at = $updated,
-                   backdrop_path = $backdrop, tagline = $tagline
+                   backdrop_path = $backdrop, tagline = $tagline,
+                   collection_id = $collectionId, collection_name = $collectionName
              WHERE id = $id;
             """);
         AddMovieParameters(command, data, now);
@@ -345,6 +346,8 @@ public sealed class MovieRepository : IMovieRepository
         command.Parameters.AddWithValue("$status", EnumText.MetadataStatus(data.MetadataStatus));
         command.Parameters.AddWithValue("$backdrop", (object?)data.BackdropReference ?? DBNull.Value);
         command.Parameters.AddWithValue("$tagline", (object?)data.Tagline ?? DBNull.Value);
+        command.Parameters.AddWithValue("$collectionId", (object?)data.CollectionId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$collectionName", (object?)data.CollectionName ?? DBNull.Value);
     }
 
     private static Movie? ReadOne(SqliteCommand command)
@@ -377,7 +380,9 @@ public sealed class MovieRepository : IMovieRepository
             reader.IsDBNull(9) ? null : reader.GetString(9),
             EnumText.ParseMetadataStatus(reader.GetString(14)),
             reader.IsDBNull(15) ? null : reader.GetString(15),
-            reader.IsDBNull(16) ? null : reader.GetString(16));
+            reader.IsDBNull(16) ? null : reader.GetString(16),
+            reader.FieldCount > 20 && !reader.IsDBNull(20) ? reader.GetInt32(20) : null,
+            reader.FieldCount > 21 && !reader.IsDBNull(21) ? reader.GetString(21) : null);
         return new Movie(
             reader.GetInt32(0),
             data,

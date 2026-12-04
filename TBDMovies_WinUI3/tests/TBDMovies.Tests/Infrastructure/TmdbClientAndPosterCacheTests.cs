@@ -393,6 +393,112 @@ public class TmdbClientAndPosterCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task TmdbClient_GetMovieAsync_ParsesBelongsToCollection_AndGetMovieCollectionAsync_SortsPartsByYear()
+    {
+        var handler = new MockHttpMessageHandler
+        {
+            Handler = req =>
+            {
+                var uri = req.RequestUri!.ToString();
+                if (uri.Contains("3/movie/11", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                            "id": 11,
+                            "title": "Star Wars",
+                            "release_date": "1977-05-25",
+                            "belongs_to_collection": { "id": 10, "name": "Star Wars Collection" }
+                        }
+                        """, Encoding.UTF8, "application/json")
+                    };
+                }
+                if (uri.Contains("3/collection/10", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                            "id": 10,
+                            "name": "Star Wars Collection",
+                            "poster_path": "/sw_col.jpg",
+                            "parts": [
+                                { "id": 1891, "title": "The Empire Strikes Back", "release_date": "1980-05-20", "poster_path": "/esb.jpg", "vote_average": 8.4 },
+                                { "id": 11, "title": "Star Wars", "release_date": "1977-05-25", "poster_path": "/anh.jpg", "vote_average": 8.2 }
+                            ]
+                        }
+                        """, Encoding.UTF8, "application/json")
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        };
+        var client = new TmdbClient(() => "token", new HttpClient(handler));
+
+        var movie = await client.GetMovieAsync("11");
+        Assert.NotNull(movie);
+        Assert.Equal(10, movie!.CollectionId);
+        Assert.Equal("Star Wars Collection", movie.CollectionName);
+
+        var col = await client.GetMovieCollectionAsync(10);
+        Assert.NotNull(col);
+        Assert.Equal(10, col!.CollectionId);
+        Assert.Equal("Star Wars Collection", col.Name);
+        Assert.Equal(2, col.Parts.Length);
+        Assert.Equal(11, col.Parts[0].TmdbId);
+        Assert.Equal(1977, col.Parts[0].Year);
+        Assert.Equal(1891, col.Parts[1].TmdbId);
+        Assert.Equal(1980, col.Parts[1].Year);
+
+        Assert.Null(await client.GetMovieCollectionAsync(0));
+        Assert.Null(await client.GetMovieCollectionAsync(999999));
+    }
+
+    [Fact]
+    public void MovieRepository_RoundTripsCollectionIdAndName_AcrossV28ToV29Migration()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_v28_v29_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            var migrator = new TBDMovies.Infrastructure.Persistence.Migrations.DatabaseMigrator(connStr);
+            migrator.Migrate(28);
+            migrator.Migrate(29);
+
+            using var conn = new Microsoft.Data.Sqlite.SqliteConnection(connStr);
+            conn.Open();
+            var repo = new TBDMovies.Infrastructure.Persistence.Repositories.MovieRepository(conn);
+            var now = DateTimeOffset.UtcNow;
+            var created = repo.Create(new TBDMovies.Domain.Library.Movies.MovieCatalogData(
+                "TMDB", "11", "Star Wars", null, 1977, "A long time ago",
+                System.Collections.Immutable.ImmutableArray.Create("Sci-Fi"), 121, 8.2, "/anh.jpg",
+                TBDMovies.Domain.Library.Movies.MetadataStatus.Ready,
+                collectionId: 10,
+                collectionName: "Star Wars Collection"), now);
+
+            var fetched = repo.GetById(created.Id);
+            Assert.NotNull(fetched);
+            Assert.Equal(10, fetched!.CollectionId);
+            Assert.Equal("Star Wars Collection", fetched.CollectionName);
+
+            var personal = new TBDMovies.Infrastructure.Persistence.Repositories.PersonalLibraryRepository(connStr);
+            personal.AddToWatchlist(created.Id, now);
+            var watchlist = personal.ListMovies(TBDMovies.Domain.Library.Personal.PersonalLibrarySection.Watchlist);
+            Assert.Single(watchlist);
+            Assert.Equal(10, watchlist[0].Movie.CollectionId);
+            Assert.Equal("Star Wars Collection", watchlist[0].Movie.CollectionName);
+            Assert.Equal(0, watchlist[0].MediaFileCount);
+            Assert.True(watchlist[0].Watchlisted);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task TmdbClient_GetTvSeasonAsync_NullEpisodeRuntimePreservesSeason()
     {
         var handler = new MockHttpMessageHandler

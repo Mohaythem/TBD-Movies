@@ -57,7 +57,9 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
             MovieOrganizationNaming.HasTrustworthyMetadata(movie),
             movie.CustomDisplayTitle,
             movie.Title,
-            movie.Tagline);
+            movie.Tagline,
+            movie.CollectionId,
+            movie.CollectionName);
     }
 
     public void SetCustomDisplayTitle(int movieId, string? customDisplayTitle)

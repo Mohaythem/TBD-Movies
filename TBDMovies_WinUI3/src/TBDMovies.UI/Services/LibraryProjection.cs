@@ -104,7 +104,9 @@ internal static class LibraryProjection
             CustomDisplayTitle: details.CustomDisplayTitle,
             CanonicalTitle: details.CanonicalTitle,
             Watched: watchEvents.Count > 0,
-            Tagline: details.Tagline);
+            Tagline: details.Tagline,
+            CollectionId: details.CollectionId,
+            CollectionName: details.CollectionName);
     }
 
     /// <summary>

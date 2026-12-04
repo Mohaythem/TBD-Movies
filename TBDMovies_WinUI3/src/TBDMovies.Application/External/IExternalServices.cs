@@ -28,6 +28,8 @@ public interface IMetadataProvider
         Task.FromResult<TvShowMetadata?>(null);
     Task<TvSeasonMetadata?> GetTvSeasonAsync(string showExternalId, int seasonNumber, CancellationToken cancellationToken = default) =>
         Task.FromResult<TvSeasonMetadata?>(null);
+    Task<MovieCollectionMetadata?> GetMovieCollectionAsync(int collectionId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<MovieCollectionMetadata?>(null);
 }
 
 public record PosterRequest(string Provider, string Reference);

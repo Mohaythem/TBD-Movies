@@ -437,6 +437,7 @@ public sealed partial class MainWindow : Window
                 }
             };
             _movieDetailsPage.ShowRequested += OpenShowById;
+            _movieDetailsPage.MovieSelected += OpenMovie;
             HostLazyPage(_movieDetailsPage);
         }
         return _movieDetailsPage;
@@ -502,7 +503,10 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OpenMovie(object? sender, MovieRecord movie)
     {
-        _detailsReturnDestination = ReturnDestinationFor(sender);
+        if (!ReferenceEquals(sender, _movieDetailsPage))
+        {
+            _detailsReturnDestination = ReturnDestinationFor(sender);
+        }
         var detailsPage = GetMovieDetailsPage();
         detailsPage.SetReturnDestination(_detailsReturnDestination);
         if (movie.Id > 0)

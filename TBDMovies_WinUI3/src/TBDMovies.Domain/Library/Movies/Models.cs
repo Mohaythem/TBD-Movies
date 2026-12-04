@@ -33,6 +33,8 @@ public record MovieCatalogData
     public MetadataStatus MetadataStatus { get; }
     public string? BackdropReference { get; }
     public string? Tagline { get; }
+    public int? CollectionId { get; }
+    public string? CollectionName { get; }
 
     public MovieCatalogData(
         string? provider,
@@ -47,7 +49,9 @@ public record MovieCatalogData
         string? posterReference,
         MetadataStatus metadataStatus = MetadataStatus.Ready,
         string? backdropReference = null,
-        string? tagline = null)
+        string? tagline = null,
+        int? collectionId = null,
+        string? collectionName = null)
     {
         if ((provider == null) != (externalId == null))
             throw new ArgumentException("provider and external_id must both be populated or both be null");
@@ -106,6 +110,8 @@ public record MovieCatalogData
         MetadataStatus = metadataStatus;
         BackdropReference = backdropReference?.Trim();
         Tagline = tagline?.Trim();
+        CollectionId = collectionId is > 0 ? collectionId : null;
+        CollectionName = string.IsNullOrWhiteSpace(collectionName) ? null : collectionName.Trim();
     }
 }
 
@@ -155,6 +161,8 @@ public record Movie
     public string? PosterReference => Data.PosterReference;
     public string? BackdropReference => Data.BackdropReference;
     public string? Tagline => Data.Tagline;
+    public int? CollectionId => Data.CollectionId;
+    public string? CollectionName => Data.CollectionName;
 }
 
 public record VerifiedMediaFileFacts

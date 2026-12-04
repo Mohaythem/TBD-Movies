@@ -112,7 +112,9 @@ public record MovieDetails(
     bool HasTrustworthyMetadata = false,
     string? CustomDisplayTitle = null,
     string? CanonicalTitle = null,
-    string? Tagline = null);
+    string? Tagline = null,
+    int? CollectionId = null,
+    string? CollectionName = null);
 
 public record MovieFileIngestionResult(Movie Movie, MediaFile MediaFile, bool AlreadyRegistered = false);
 

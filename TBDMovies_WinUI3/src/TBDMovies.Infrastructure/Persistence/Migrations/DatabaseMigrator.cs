@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 28;
+    public const int LatestVersion = 29;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -794,6 +794,11 @@ public class DatabaseMigrator
             DROP TABLE trakt_pending_watched_actions;
             ALTER TABLE trakt_pending_watched_actions_new RENAME TO trakt_pending_watched_actions;
             CREATE INDEX idx_trakt_pending_watched ON trakt_pending_watched_actions(media_kind, tmdb_id);
+        """,
+        // Migration 29: Movie collection columns
+        """
+            ALTER TABLE movies ADD COLUMN collection_id INTEGER;
+            ALTER TABLE movies ADD COLUMN collection_name TEXT;
         """
     };
 
@@ -870,7 +875,8 @@ public class DatabaseMigrator
                         includeRelaxedPendingActions: i + 1 >= 23,
                         includeTraktPendingActions: i + 1 >= 24,
                         includeCloudOnly: i + 1 >= 26,
-                        includePerfIndexes: i + 1 >= 27);
+                        includePerfIndexes: i + 1 >= 27,
+                        includeCollections: i + 1 >= 29);
 
                 cmd.CommandText = $"PRAGMA user_version = {i + 1};";
                 cmd.ExecuteNonQuery();
@@ -898,7 +904,7 @@ public class DatabaseMigrator
         bool includeTrakt = true, bool includeCustomTitle = true, bool includeScaleIndexes = true,
         bool includePlaybackProgress = false, bool includeUnifiedTraktLists = true,
         bool includeRelaxedPendingActions = true, bool includeTraktPendingActions = true,
-        bool includeCloudOnly = true, bool includePerfIndexes = true, bool exhaustive = true)
+        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool exhaustive = true)
     {
         var requiredTables = new[]
         {
@@ -1039,6 +1045,10 @@ public class DatabaseMigrator
                 RequireSchemaObject(connection, "index", "idx_tv_shows_cloud_only", transaction);
                 RequireTableColumns(connection, "movies", transaction, "is_cloud_only");
                 RequireTableColumns(connection, "tv_shows", transaction, "is_cloud_only");
+            }
+            if (includeCollections)
+            {
+                RequireTableColumns(connection, "movies", transaction, "collection_id", "collection_name");
             }
             EnsureForeignKeyIntegrity(connection, transaction, "Database schema");
         }

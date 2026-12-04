@@ -283,6 +283,21 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             var backdrop = root.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
             var tagline = root.TryGetProperty("tagline", out var tagProp) ? tagProp.GetString() : null;
 
+            int? collectionId = null;
+            string? collectionName = null;
+            if (root.TryGetProperty("belongs_to_collection", out var colElem) && colElem.ValueKind == JsonValueKind.Object)
+            {
+                if (colElem.TryGetProperty("id", out var colIdProp) && colIdProp.TryGetInt32(out var cid) && cid > 0)
+                {
+                    collectionId = cid;
+                }
+                if (colElem.TryGetProperty("name", out var colNameProp))
+                {
+                    var cname = colNameProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(cname)) collectionName = cname.Trim();
+                }
+            }
+
             return new MovieMetadata(
                 provider: ProviderName,
                 externalId: id,
@@ -295,7 +310,76 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 rating: rating,
                 posterReference: poster,
                 backdropReference: backdrop,
-                tagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline);
+                tagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline,
+                collectionId: collectionId,
+                collectionName: collectionName);
+        }
+        catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
+        catch (MetadataServiceException) { throw; }
+        catch (HttpRequestException) { throw new MetadataServiceException(MetadataFailureKind.Network); }
+        catch (JsonException) { throw new MetadataServiceException(MetadataFailureKind.InvalidResponse); }
+        catch
+        {
+            throw new MetadataServiceException(MetadataFailureKind.Api);
+        }
+    }
+
+    public async Task<MovieCollectionMetadata?> GetMovieCollectionAsync(int collectionId, CancellationToken cancellationToken = default)
+    {
+        if (collectionId <= 0) return null;
+        if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
+
+        try
+        {
+            var path = $"3/collection/{collectionId}?language=en-US";
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                ThrowForStatus(response.StatusCode);
+            }
+
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var name = root.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(name)) return null;
+
+            var poster = root.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
+            var parts = new List<MovieCollectionPart>();
+            if (root.TryGetProperty("parts", out var partsElem) && partsElem.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var part in partsElem.EnumerateArray())
+                {
+                    if (!part.TryGetProperty("id", out var pidProp) || !pidProp.TryGetInt32(out var pid) || pid <= 0)
+                        continue;
+                    var pTitle = part.TryGetProperty("title", out var ptProp) ? ptProp.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(pTitle)) continue;
+
+                    int? pYear = null;
+                    if (part.TryGetProperty("release_date", out var relProp) && relProp.ValueKind == JsonValueKind.String)
+                    {
+                        var relDate = relProp.GetString();
+                        if (!string.IsNullOrWhiteSpace(relDate) && relDate.Length >= 4 && int.TryParse(relDate[..4], out var y))
+                            pYear = y;
+                    }
+
+                    var pPoster = part.TryGetProperty("poster_path", out var ppProp) ? ppProp.GetString() : null;
+                    double? pRating = null;
+                    if (part.TryGetProperty("vote_average", out var pvProp) && pvProp.TryGetDouble(out var d))
+                        pRating = Math.Round(d, 1);
+
+                    parts.Add(new MovieCollectionPart(pid, pTitle.Trim(), pYear, string.IsNullOrWhiteSpace(pPoster) ? null : pPoster, pRating));
+                }
+            }
+
+            var orderedParts = parts
+                .OrderBy(p => p.Year ?? int.MaxValue)
+                .ThenBy(p => p.TmdbId)
+                .ToImmutableArray();
+
+            return new MovieCollectionMetadata(collectionId, name.Trim(), string.IsNullOrWhiteSpace(poster) ? null : poster, orderedParts);
         }
         catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
         catch (MetadataServiceException) { throw; }

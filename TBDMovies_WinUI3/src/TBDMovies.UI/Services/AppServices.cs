@@ -346,7 +346,9 @@ internal static class AppServices
                 posterReference: string.IsNullOrWhiteSpace(cloudMovie.PosterReference) ? null : cloudMovie.PosterReference.Trim(),
                 metadataStatus: status,
                 backdropReference: string.IsNullOrWhiteSpace(cloudMovie.BackdropReference) ? null : cloudMovie.BackdropReference.Trim(),
-                tagline: string.IsNullOrWhiteSpace(cloudMovie.Tagline) ? null : cloudMovie.Tagline.Trim());
+                tagline: string.IsNullOrWhiteSpace(cloudMovie.Tagline) ? null : cloudMovie.Tagline.Trim(),
+                collectionId: cloudMovie.CollectionId,
+                collectionName: cloudMovie.CollectionName);
 
             var created = uow.Movies.Create(data, DateTimeOffset.UtcNow);
             uow.Movies.SetCloudOnly(created.Id, true);

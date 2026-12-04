@@ -3,7 +3,8 @@
       x:Class="TBDMovies.UI.Views.MovieDetailsPage"
       Background="Transparent"
       xmlns:models="using:TBDMovies.UI.Models"
-      xmlns:controls="using:TBDMovies.UI.Controls">
+      xmlns:controls="using:TBDMovies.UI.Controls"
+      xmlns:local="using:TBDMovies.UI.Views">
     <Page.Resources>
         <ResourceDictionary>
             <Style TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}" x:Key="DetailsBodyStyle">
@@ -644,6 +645,54 @@
                         </StackPanel>
                         </Border>
                     </Grid>
+                    <StackPanel x:Name="CollectionSection" Spacing="12" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <TextBlock x:Name="CollectionHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                            <Border x:Name="CollectionCountPill"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="10,2"
+                                    VerticalAlignment="Center">
+                                <TextBlock x:Name="CollectionCountText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
+                            </Border>
+                        </StackPanel>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                            <ItemsRepeater x:Name="CollectionPartsRepeater">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Orientation="Horizontal" Spacing="12" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="local:CollectionPartCard">
+                                        <Button Click="CollectionPart_Click"
+                                                Tag="{x:Bind}"
+                                                Padding="0"
+                                                Background="Transparent"
+                                                BorderThickness="{x:Bind CardBorderThickness}"
+                                                BorderBrush="{x:Bind CardBorderBrush}"
+                                                CornerRadius="8"
+                                                VerticalAlignment="Top">
+                                            <StackPanel Width="124" Spacing="6" Padding="4">
+                                                <Border Width="116" Height="174" CornerRadius="6" Background="{ThemeResource PosterMoviePlaceholderBrush}">
+                                                    <Grid>
+                                                        <FontIcon Glyph="&#xE714;" FontSize="28" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
+                                                        <Image Source="{x:Bind Record.PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
+                                                        <Border Margin="6" Padding="6,2" CornerRadius="6" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                                Background="{x:Bind BadgeBackground}">
+                                                            <TextBlock Text="{x:Bind StatusLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{x:Bind BadgeForeground}" />
+                                                        </Border>
+                                                    </Grid>
+                                                </Border>
+                                                <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="12" MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
+                                                <TextBlock Text="{x:Bind YearText}" Style="{StaticResource SecondaryCaptionTextStyle}" Visibility="{x:Bind YearVisibility}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </ScrollViewer>
+                    </StackPanel>
                     <Border BorderBrush="{ThemeResource FigmaBorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0" x:Name="MetadataFooter">
                         <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="12">
                             <TextBlock x:Name="MetadataStatusText" Style="{StaticResource DetailsStatusStyle}" TextWrapping="Wrap" />

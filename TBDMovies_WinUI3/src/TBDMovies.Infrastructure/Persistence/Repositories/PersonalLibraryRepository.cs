@@ -218,7 +218,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             SELECT m.id, m.provider, m.external_id, m.title, m.original_title, m.year, m.overview,
                    m.runtime_minutes, m.rating, m.poster_path, m.date_added, m.created_at, m.updated_at,
                    m.genres, m.metadata_status, m.backdrop_path, m.tagline, m.review_match, m.last_opened_at,
-                   m.custom_display_title,
+                   m.custom_display_title, m.collection_id, m.collection_name,
                    COUNT(DISTINCT mf.id),
                    COUNT(DISTINCT CASE WHEN mf.status = 'MISSING' THEN mf.id END),
                    ps.preference,
@@ -244,12 +244,12 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         {
             result.Add(new PersonalMovieSummary(
                 MovieRepository.Map(reader),
-                 reader.GetInt32(20),
-                 reader.GetInt32(21),
-                 ParsePreference(reader.GetString(22)),
-                 reader.GetInt32(23) != 0,
-                 reader.GetInt32(24),
-                 reader.IsDBNull(25) ? null : MovieRepository.ParseTimestamp(reader.GetString(25))));
+                 reader.GetInt32(22),
+                 reader.GetInt32(23),
+                 ParsePreference(reader.GetString(24)),
+                 reader.GetInt32(25) != 0,
+                 reader.GetInt32(26),
+                 reader.IsDBNull(27) ? null : MovieRepository.ParseTimestamp(reader.GetString(27))));
         }
         return result;
     }
