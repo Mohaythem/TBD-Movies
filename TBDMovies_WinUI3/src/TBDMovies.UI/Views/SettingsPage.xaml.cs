@@ -352,8 +352,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
-        var tmdbStatus = AppServices.Metadata.GetStatus();
-        if (!tmdbStatus.IsConfigured)
+        if (ReadTmdbState() != TmdbCredentialState.Configured)
         {
             RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Warning;
             RefreshAllMetadataInfoBar.Message = LocalizationService.Text("RefreshAllMetadataNoProvider");
