@@ -356,8 +356,9 @@ internal static class AppServices
         if (movieId <= 0 || _mediaFiles is null || _personalRepo is null) return null;
         try
         {
-            var file = _mediaFiles.ListByMovie(movieId).FirstOrDefault(f => f.Status == MediaFileStatus.Present)
-                ?? _mediaFiles.ListByMovie(movieId).FirstOrDefault();
+            var files = _mediaFiles.GetByMovieId(movieId);
+            var file = files.FirstOrDefault(f => f.Status == MediaFileStatus.Present)
+                ?? files.FirstOrDefault();
             if (file is null) return null;
             var prog = _personalRepo.GetPlaybackProgress(file.Id);
             return prog is { PositionSeconds: >= 10.0 } &&
@@ -400,8 +401,9 @@ internal static class AppServices
         {
             if (kind == TraktMediaKind.Movie && _mediaFiles is not null && _movies is not null)
             {
-                var file = _mediaFiles.ListByMovie(localId).FirstOrDefault(f => f.Status == MediaFileStatus.Present)
-                    ?? _mediaFiles.ListByMovie(localId).FirstOrDefault();
+                var files = _mediaFiles.GetByMovieId(localId);
+                var file = files.FirstOrDefault(f => f.Status == MediaFileStatus.Present)
+                    ?? files.FirstOrDefault();
                 if (file is null) return null;
                 var runtimeMin = _movies.GetById(localId)?.RuntimeMinutes;
                 return (file.Id, runtimeMin is > 0 ? runtimeMin.Value * 60.0 : null);
