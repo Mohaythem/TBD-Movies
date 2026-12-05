@@ -147,9 +147,9 @@
                             </Grid>
                         </Border>
 
-                        <StackPanel x:Name="HeroCopyPanel" Grid.Column="1" Grid.Row="0" Spacing="24">
+                        <StackPanel x:Name="HeroCopyPanel" Grid.Column="1" Grid.Row="0" Spacing="16">
                             <TextBlock x:Name="KindText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                            <StackPanel x:Name="ReadingPane" Spacing="24">
+                            <StackPanel x:Name="ReadingPane" Spacing="12">
                                 <Grid x:Name="ShowTitleContainer" VerticalAlignment="Center">
                                     <controls:WrapPanel x:Name="ShowTitleViewPanel" Orientation="Horizontal" RowSpacing="6" ColumnSpacing="10" VerticalAlignment="Center">
                                         <TextBlock x:Name="ShowTitleText"
@@ -230,7 +230,8 @@
                                 </ItemsControl>
                                 <TextBlock x:Name="OriginalTitleText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <TextBlock x:Name="TaglineText" Style="{StaticResource SecondaryBodyTextStyle}" FontStyle="Italic" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
-                                <TextBlock x:Name="OverviewText" HorizontalAlignment="Left" MaxWidth="1000" Style="{StaticResource TvDetailsOverviewStyle}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="OverviewText" HorizontalAlignment="Left" MaxWidth="{StaticResource ProseMaxWidth}" MaxLines="5" Style="{StaticResource TvDetailsOverviewStyle}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" IsTextTrimmedChanged="OverviewText_IsTextTrimmedChanged" />
+                                <Button x:Name="OverviewToggleButton" Click="OverviewToggleButton_Click" HorizontalAlignment="Left" Style="{StaticResource DetailsLinkStyle}" Visibility="Collapsed" />
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <TextBlock x:Name="ProgressValueText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock x:Name="ProgressLabelText" VerticalAlignment="Bottom" Style="{StaticResource SecondaryCaptionTextStyle}" />
@@ -328,7 +329,7 @@
                                 Style="{StaticResource TvDetailsButtonStyle}"
                                 Visibility="Collapsed">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="&#xE896;" FontSize="14" />
+                                    <FontIcon Glyph="&#xE190;" FontSize="14" />
                                     <TextBlock x:Name="DownloadSeasonSubtitlesText" />
                                 </StackPanel>
                             </Button>
@@ -349,7 +350,7 @@
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:SeasonTabItem">
-                                    <Grid Margin="0,0,8,0">
+                                    <Grid>
                                         <Button
                                             Click="SeasonTab_Click"
                                             KeyDown="SeasonTabs_KeyDown"
@@ -407,7 +408,6 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="192" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
@@ -467,118 +467,118 @@
                                                 TextTrimming="CharacterEllipsis"
                                                 Margin="0,4,0,0"
                                                 Visibility="{x:Bind OverviewVisibility}" />
-                                        </StackPanel>
 
-                                        <!-- Status Badges -->
-                                        <StackPanel
-                                            Grid.Column="2"
-                                            Orientation="Horizontal"
-                                            Spacing="8"
-                                            VerticalAlignment="Center">
-                                            <ItemsRepeater ItemsSource="{x:Bind SubtitleBadges, Mode=OneWay}" Visibility="{x:Bind SubtitleBadgesVisibility, Mode=OneWay}">
-                                                <ItemsRepeater.Layout>
-                                                    <StackLayout Orientation="Horizontal" Spacing="0" />
-                                                </ItemsRepeater.Layout>
-                                                <ItemsRepeater.ItemTemplate>
-                                                    <DataTemplate x:DataType="models:SubtitleBadgeModel">
-                                                        <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
-                                                            <Border Visibility="{x:Bind ArabicVisibility}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,2"
-                                                                    Background="{ThemeResource BadgeSuccessBackgroundBrush}"
-                                                                    BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
-                                                                    BorderThickness="1">
-                                                                <TextBlock Text="{x:Bind BadgeText}"
-                                                                           FontSize="11"
-                                                                           FontWeight="SemiBold"
-                                                                           Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
-                                                            </Border>
-                                                            <Border Visibility="{x:Bind OtherVisibility}"
-                                                                    CornerRadius="4"
-                                                                    Padding="6,2"
-                                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                                                    BorderThickness="1">
-                                                                <TextBlock Text="{x:Bind BadgeText}"
-                                                                           FontSize="11"
-                                                                           FontWeight="SemiBold"
-                                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                                            </Border>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsRepeater.ItemTemplate>
-                                            </ItemsRepeater>
-                                            <Button
-                                                Height="28"
-                                                CornerRadius="6"
-                                                Padding="6,0"
-                                                Style="{StaticResource SubtleControlButtonStyle}"
-                                                Click="EpisodeDownloadSubtitles_Click"
-                                                Tag="{x:Bind}"
-                                                Visibility="{x:Bind CanDownloadSubtitlesVisibility, Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon Glyph="&#xE190;" FontSize="13" />
-                                                    <TextBlock Text="+ Sub" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </Button>
-                                            <Button
-                                                Height="28"
-                                                CornerRadius="6"
-                                                Padding="6,0"
-                                                Style="{StaticResource SubtleControlButtonStyle}"
-                                                Click="EpisodeRate_Click"
-                                                Tag="{x:Bind}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon Glyph="{x:Bind UserRatingGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" />
-                                                    <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </Button>
-                                            <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind Watched, Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon
-                                                        VerticalAlignment="Center"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource SystemFillColorSuccessBrush}"
-                                                        Glyph="&#xE73E;" />
-                                                    <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                        Text="{x:Bind Labels.Watched}" />
-                                                </StackPanel>
-                                            </Border>
-                                            <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind IsMissing, Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon
-                                                        VerticalAlignment="Center"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                                        Glyph="&#xE7BA;" />
-                                                    <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                        Text="{x:Bind Labels.Missing}" />
-                                                </StackPanel>
-                                            </Border>
-                                            <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind StorageUnavailable, Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <FontIcon
-                                                        VerticalAlignment="Center"
-                                                        FontSize="12"
-                                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                                        Glyph="&#xEA6A;" />
-                                                    <TextBlock
-                                                        VerticalAlignment="Center"
-                                                        Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                        Text="{x:Bind Labels.StorageUnavailable}" />
-                                                </StackPanel>
-                                            </Border>
+                                            <!-- Status Badges (wrapped cleanly under overview) -->
+                                            <controls:WrapPanel
+                                                Margin="0,4,0,0"
+                                                Orientation="Horizontal"
+                                                RowSpacing="6"
+                                                ColumnSpacing="6">
+                                                <ItemsRepeater ItemsSource="{x:Bind SubtitleBadges, Mode=OneWay}" Visibility="{x:Bind SubtitleBadgesVisibility, Mode=OneWay}">
+                                                    <ItemsRepeater.Layout>
+                                                        <StackLayout Orientation="Horizontal" Spacing="0" />
+                                                    </ItemsRepeater.Layout>
+                                                    <ItemsRepeater.ItemTemplate>
+                                                        <DataTemplate x:DataType="models:SubtitleBadgeModel">
+                                                            <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
+                                                                <Border Visibility="{x:Bind ArabicVisibility}"
+                                                                        CornerRadius="4"
+                                                                        Padding="6,2"
+                                                                        Background="{ThemeResource BadgeSuccessBackgroundBrush}"
+                                                                        BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
+                                                                        BorderThickness="1">
+                                                                    <TextBlock Text="{x:Bind BadgeText}"
+                                                                               FontSize="11"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
+                                                                </Border>
+                                                                <Border Visibility="{x:Bind OtherVisibility}"
+                                                                        CornerRadius="4"
+                                                                        Padding="6,2"
+                                                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                                        BorderThickness="1">
+                                                                    <TextBlock Text="{x:Bind BadgeText}"
+                                                                               FontSize="11"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsRepeater.ItemTemplate>
+                                                </ItemsRepeater>
+                                                <Button
+                                                    Height="28"
+                                                    CornerRadius="6"
+                                                    Padding="6,0"
+                                                    Style="{StaticResource SubtleControlButtonStyle}"
+                                                    Click="EpisodeDownloadSubtitles_Click"
+                                                    Tag="{x:Bind}"
+                                                    Visibility="{x:Bind CanDownloadSubtitlesVisibility, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <FontIcon Glyph="&#xE190;" FontSize="13" />
+                                                        <TextBlock Text="{x:Bind local:TVShowDetailsPage.AddSubtitleLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button
+                                                    Height="28"
+                                                    CornerRadius="6"
+                                                    Padding="6,0"
+                                                    Style="{StaticResource SubtleControlButtonStyle}"
+                                                    Click="EpisodeRate_Click"
+                                                    Tag="{x:Bind}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <FontIcon Glyph="{x:Bind UserRatingGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" />
+                                                        <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind Watched, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <FontIcon
+                                                            VerticalAlignment="Center"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                            Glyph="&#xE73E;" />
+                                                        <TextBlock
+                                                            VerticalAlignment="Center"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Text="{x:Bind Labels.Watched}" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind IsMissing, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <FontIcon
+                                                            VerticalAlignment="Center"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                            Glyph="&#xE7BA;" />
+                                                        <TextBlock
+                                                            VerticalAlignment="Center"
+                                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Text="{x:Bind Labels.Missing}" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind StorageUnavailable, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <FontIcon
+                                                            VerticalAlignment="Center"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                            Glyph="&#xEA6A;" />
+                                                        <TextBlock
+                                                            VerticalAlignment="Center"
+                                                            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Text="{x:Bind Labels.StorageUnavailable}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </controls:WrapPanel>
                                         </StackPanel>
 
                                         <!-- Actions -->
                                         <StackPanel
-                                            Grid.Column="3"
+                                            Grid.Column="2"
                                             Orientation="Horizontal"
                                             Spacing="6"
                                             VerticalAlignment="Center"

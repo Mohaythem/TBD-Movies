@@ -497,6 +497,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         // as a rendering fault, so the block goes away until there is text for it.
         var hasOverview = !string.IsNullOrWhiteSpace(show.Overview);
         OverviewText.Visibility = hasOverview ? Visibility.Visible : Visibility.Collapsed;
+        _overviewExpanded = false;
+        UpdateOverview();
 
         UpdateShowSummary();
         var isLocalCatalogEntry = show.Id > 0;
@@ -517,8 +519,33 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         PreloadSeasonPosters(show);
     }
 
+    public static string AddSubtitleLabel => LocalizationService.Text("AddSubtitleShort");
+
+    private bool _overviewExpanded;
+
+    private void OverviewText_IsTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args)
+        => UpdateOverviewToggle();
+
+    private void OverviewToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        _overviewExpanded = !_overviewExpanded;
+        UpdateOverview();
+    }
+
+    private void UpdateOverview()
+    {
+        OverviewText.MaxLines = _overviewExpanded ? 0 : 5;
+        UpdateOverviewToggle();
+        OverviewToggleButton.Content = LocalizationService.Text(_overviewExpanded ? "DetailsShowLess" : "DetailsShowMore");
+    }
+
+    private void UpdateOverviewToggle() => OverviewToggleButton.Visibility =
+        !string.IsNullOrWhiteSpace(_show?.Overview) && (_overviewExpanded || OverviewText.IsTextTrimmed)
+            ? Visibility.Visible : Visibility.Collapsed;
+
     public void ApplyLocalization()
     {
+        UpdateOverview();
         Root.FlowDirection = LocalizationService.FlowDirection;
         HeroGrid.FlowDirection = LocalizationService.FlowDirection;
         HeroCopyPanel.FlowDirection = LocalizationService.FlowDirection;
