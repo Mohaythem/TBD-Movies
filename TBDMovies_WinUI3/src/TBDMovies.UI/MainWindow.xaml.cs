@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private string _detailsReturnDestination = "library";
     private AppWindow? _appWindow;
     private MinimumWindowSize? _minimumWindowSize;
+    private WindowBoundsState? _lastRestoredBounds;
     private Page? _currentPage;
     private NavigationPaneState _navigationPane = new(true);
     private long _paneOpenCallbackToken;
@@ -160,6 +161,11 @@ public sealed partial class MainWindow : Window
     {
         _isClosed = true;
         Closed -= OnWindowClosed;
+        SaveWindowBounds();
+        if (_appWindow is not null)
+        {
+            _appWindow.Changed -= OnAppWindowChanged;
+        }
         _minimumWindowSize?.Dispose();
         ShellNavigation.SizeChanged -= ShellNavigation_SizeChanged;
         ShellNavigation.UnregisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, _paneOpenCallbackToken);
@@ -503,8 +509,68 @@ public sealed partial class MainWindow : Window
         _appWindow = AppWindow.GetFromWindowId(windowId);
         _minimumWindowSize = new MinimumWindowSize(windowHandle);
         var minimum = _minimumWindowSize.MinimumOuterSize;
-        _appWindow.Resize(new Windows.Graphics.SizeInt32(
-            Math.Max(1360, minimum.Width), Math.Max(860, minimum.Height)));
+        RestoreWindowBounds(minimum.Width, minimum.Height);
+        _appWindow.Changed += OnAppWindowChanged;
+    }
+
+    private void RestoreWindowBounds(int minWidth, int minHeight)
+    {
+        if (_appWindow is null) return;
+        var saved = AppSettingsStore.ReadWindowBounds();
+        if (saved is not null)
+        {
+            var targetRect = new Windows.Graphics.RectInt32(saved.X, saved.Y, saved.Width, saved.Height);
+            var displayArea = DisplayArea.GetFromRect(targetRect, DisplayAreaFallback.Nearest);
+            var work = displayArea.WorkArea;
+            var clamped = WindowBoundsPreference.ClampToWorkArea(
+                saved, minWidth, minHeight, work.X, work.Y, work.Width, work.Height);
+
+            _appWindow.MoveAndResize(new Windows.Graphics.RectInt32(
+                clamped.X, clamped.Y, clamped.Width, clamped.Height));
+            _lastRestoredBounds = clamped;
+
+            if (saved.IsMaximized && _appWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.Maximize();
+            }
+        }
+        else
+        {
+            var defaultW = Math.Max(1360, minWidth);
+            var defaultH = Math.Max(860, minHeight);
+            _appWindow.Resize(new Windows.Graphics.SizeInt32(defaultW, defaultH));
+            _lastRestoredBounds = new WindowBoundsState(_appWindow.Position.X, _appWindow.Position.Y, defaultW, defaultH, false);
+        }
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_isClosed || (!args.DidPositionChange && !args.DidSizeChange)) return;
+        if (sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored } &&
+            sender.Size.Width >= 400 && sender.Size.Height >= 300)
+        {
+            _lastRestoredBounds = new WindowBoundsState(
+                sender.Position.X, sender.Position.Y, sender.Size.Width, sender.Size.Height, false);
+        }
+    }
+
+    private void SaveWindowBounds()
+    {
+        if (_appWindow is null || !AppServices.IsAvailable) return;
+        try
+        {
+            var isMaximized = (_appWindow.Presenter as OverlappedPresenter)?.State == OverlappedPresenterState.Maximized;
+            WindowBoundsState? toSave = !isMaximized && _appWindow.Size.Width >= 400 && _appWindow.Size.Height >= 300
+                ? new WindowBoundsState(_appWindow.Position.X, _appWindow.Position.Y, _appWindow.Size.Width, _appWindow.Size.Height, false)
+                : _lastRestoredBounds is not null
+                    ? _lastRestoredBounds with { IsMaximized = isMaximized }
+                    : null;
+            if (toSave is not null)
+            {
+                AppSettingsStore.WriteWindowBounds(toSave);
+            }
+        }
+        catch { }
     }
 
     /// <summary>

@@ -71,6 +71,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         this.InitializeComponent();
         _viewMode = AppSettingsStore.ReadLibraryViewMode();
+        RestorePersistedLibraryState();
         _isReady = true;
         ApplyLocalization();
         ApplyViewMode(_viewMode, persist: false);
@@ -1165,6 +1166,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (string.IsNullOrWhiteSpace(_filterGenre)) _filterGenre = null;
         _filterYear = (FilterYearCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryYearRange yr ? yr : LibraryYearRange.All;
         _filterMatch = (FilterMatchCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryMatchFilter mf ? mf : LibraryMatchFilter.All;
+        PersistLibraryState();
         Refresh();
     }
 
@@ -1186,6 +1188,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             ? LibraryTriFilter.All
             : LibraryTriFilter.Exclude;
         SyncFilterCheckBoxLabels();
+        PersistLibraryState();
         Refresh();
     }
 
@@ -1195,6 +1198,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (sender is RadioButton { Tag: string tag })
         {
             _mediaTypeFilter = tag;
+            PersistLibraryState();
             Refresh();
         }
     }
@@ -1208,6 +1212,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             // highest/newest first for Recent, Date added, Year, and Rating.
             _sortDescending = DefaultDescendingFor(sort);
             UpdateSortSelectionUI();
+            PersistLibraryState();
             Refresh();
         }
     }
@@ -1218,8 +1223,51 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             _sortDescending = dir == "desc";
             UpdateSortSelectionUI();
+            PersistLibraryState();
             Refresh();
         }
+    }
+
+    private void RestorePersistedLibraryState()
+    {
+        var state = AppSettingsStore.ReadLibraryState();
+        _mediaTypeFilter = state.MediaTypeFilter;
+        _sort = state.Sort;
+        _sortDescending = state.SortDescending;
+        _filterLocal = state.Local;
+        _filterWatched = state.Watched;
+        _filterExcluded = state.Excluded;
+        _filterGenre = state.Genre;
+        _filterYear = state.Year;
+        _filterMatch = state.Match;
+
+        if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = _mediaTypeFilter == "all";
+        if (MediaTypeMoviesItem != null) MediaTypeMoviesItem.IsChecked = _mediaTypeFilter == "movies";
+        if (MediaTypeShowsItem != null) MediaTypeShowsItem.IsChecked = _mediaTypeFilter == "shows";
+
+        if (FilterLocalCheckBox != null)
+            FilterLocalCheckBox.IsChecked = _filterLocal switch { LibraryTriFilter.Include => true, LibraryTriFilter.Exclude => null, _ => false };
+        if (FilterWatchedCheckBox != null)
+            FilterWatchedCheckBox.IsChecked = _filterWatched switch { LibraryTriFilter.Include => true, LibraryTriFilter.Exclude => null, _ => false };
+        if (FilterExcludedCheckBox != null)
+            FilterExcludedCheckBox.IsChecked = _filterExcluded == LibraryTriFilter.All;
+
+        UpdateSortSelectionUI();
+    }
+
+    private void PersistLibraryState()
+    {
+        if (!_isReady) return;
+        AppSettingsStore.WriteLibraryState(new LibraryStateSnapshot(
+            _mediaTypeFilter,
+            _sort,
+            _sortDescending,
+            _filterLocal,
+            _filterWatched,
+            _filterExcluded,
+            _filterGenre,
+            _filterYear,
+            _filterMatch));
     }
 
     private void UpdateSortSelectionUI()
@@ -1273,6 +1321,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
         PopulateAdvancedFilterCombos();
+        PersistLibraryState();
         Refresh();
     }
 
@@ -1305,6 +1354,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
         PopulateAdvancedFilterCombos();
+        PersistLibraryState();
         Refresh();
     }
 

@@ -19,6 +19,8 @@ internal static class AppSettingsStore
     private const string MovieFolderKey = "ui_movie_folder"; // legacy, imported once
     private const string ShowFolderKey = "ui_show_folder";   // legacy, imported once
     private const string LibraryViewModeKey = "ui_library_view_mode";
+    private const string LibraryStateKey = "ui_library_state";
+    private const string WindowBoundsKey = "ui_window_bounds";
     private const string WideNavigationPaneOpenKey = "ui_navigation_wide_pane_open";
     private const string InboundFolderKey = "ui_inbound_folder";
     private const string InboundAutoScanEnabledKey = "ui_inbound_autoscan_enabled";
@@ -47,6 +49,18 @@ internal static class AppSettingsStore
 
     public static bool WriteLibraryViewMode(LibraryViewMode mode) =>
         Write(LibraryViewModeKey, LibraryViewModePreference.Serialize(mode));
+
+    public static WindowBoundsState? ReadWindowBounds() =>
+        WindowBoundsPreference.Parse(Read(WindowBoundsKey));
+
+    public static bool WriteWindowBounds(WindowBoundsState state) =>
+        Write(WindowBoundsKey, WindowBoundsPreference.Serialize(state));
+
+    public static LibraryStateSnapshot ReadLibraryState() =>
+        LibraryStatePreference.Parse(Read(LibraryStateKey));
+
+    public static bool WriteLibraryState(LibraryStateSnapshot state) =>
+        Write(LibraryStateKey, LibraryStatePreference.Serialize(state));
 
     /// <summary>
     /// User-configured inbound folder for automatic scanning on Add Media, or null when unset.
