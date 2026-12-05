@@ -367,64 +367,85 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task RefreshMissingMetadataForActiveLanguageAsync()
     {
-        if (_isRefreshingAllMetadata || !AppServices.IsAvailable || ReadTmdbState() != TmdbCredentialState.Configured)
+        try
         {
-            return;
-        }
+            if (_isRefreshingAllMetadata || !AppServices.IsAvailable || ReadTmdbState() != TmdbCredentialState.Configured)
+            {
+                return;
+            }
 
-        var store = AppServices.LocalizedMetadata;
-        if (store is null)
+            var store = AppServices.LocalizedMetadata;
+            if (store is null)
+            {
+                return;
+            }
+
+            var targetLang = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en";
+            var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
+            var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
+
+            var missingMovies = AppServices.Library.ListMovies()
+                .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
+                .Select(m => m.Id)
+                .ToArray();
+            var missingShows = AppServices.Tv.ListShows()
+                .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
+                .Select(s => s.Id)
+                .ToArray();
+
+            if (missingMovies.Length == 0 && missingShows.Length == 0)
+            {
+                return;
+            }
+
+            await RunMetadataRefreshBatchAsync(missingMovies, missingShows, "RefreshingMissingMetadataFormat");
+        }
+        catch (Exception error)
         {
-            return;
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("MetadataRefresh", error, AppServices.DataFolder);
         }
-
-        var targetLang = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en";
-        var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
-        var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
-
-        var missingMovies = AppServices.Library.ListMovies()
-            .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
-            .Select(m => m.Id)
-            .ToArray();
-        var missingShows = AppServices.Tv.ListShows()
-            .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
-            .Select(s => s.Id)
-            .ToArray();
-
-        if (missingMovies.Length == 0 && missingShows.Length == 0)
-        {
-            return;
-        }
-
-        await RunMetadataRefreshBatchAsync(missingMovies, missingShows, "RefreshingMissingMetadataFormat");
     }
 
     private async void RefreshAllMetadataButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isRefreshingAllMetadata || !AppServices.IsAvailable)
+        try
         {
-            return;
-        }
+            if (_isRefreshingAllMetadata || !AppServices.IsAvailable)
+            {
+                return;
+            }
 
-        if (ReadTmdbState() != TmdbCredentialState.Configured)
+            if (ReadTmdbState() != TmdbCredentialState.Configured)
+            {
+                RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Warning;
+                RefreshAllMetadataInfoBar.Message = LocalizationService.Text("RefreshAllMetadataNoProvider");
+                RefreshAllMetadataInfoBar.Visibility = Visibility.Visible;
+                RefreshAllMetadataInfoBar.IsOpen = true;
+                return;
+            }
+
+            var movies = AppServices.Library.ListMovies()
+                .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
+                .Select(m => m.Id)
+                .ToArray();
+            var shows = AppServices.Tv.ListShows()
+                .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
+                .Select(s => s.Id)
+                .ToArray();
+
+            await RunMetadataRefreshBatchAsync(movies, shows, "RefreshAllMetadataProgressFormat");
+        }
+        catch (Exception error)
         {
-            RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Warning;
-            RefreshAllMetadataInfoBar.Message = LocalizationService.Text("RefreshAllMetadataNoProvider");
-            RefreshAllMetadataInfoBar.Visibility = Visibility.Visible;
-            RefreshAllMetadataInfoBar.IsOpen = true;
-            return;
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("MetadataRefresh", error, AppServices.DataFolder);
+            if (RefreshAllMetadataInfoBar is not null)
+            {
+                RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Error;
+                RefreshAllMetadataInfoBar.Message = MetadataErrorText.For(error);
+                RefreshAllMetadataInfoBar.Visibility = Visibility.Visible;
+                RefreshAllMetadataInfoBar.IsOpen = true;
+            }
         }
-
-        var movies = AppServices.Library.ListMovies()
-            .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
-            .Select(m => m.Id)
-            .ToArray();
-        var shows = AppServices.Tv.ListShows()
-            .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
-            .Select(s => s.Id)
-            .ToArray();
-
-        await RunMetadataRefreshBatchAsync(movies, shows, "RefreshAllMetadataProgressFormat");
     }
 
     private async Task RunMetadataRefreshBatchAsync(int[] movies, int[] shows, string progressFormatKey)
@@ -441,6 +462,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             var processed = 0;
             var succeeded = 0;
             var failed = 0;
+            var rateLimited = false;
 
             RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
                 LocalizationService.Format(progressFormatKey, 0, total));
@@ -449,11 +471,17 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             {
                 foreach (var movieId in movies)
                 {
+                    if (rateLimited) break;
                     try
                     {
                         var updated = await AppServices.Matching.RefreshMovieMetadataAsync(movieId).ConfigureAwait(false);
                         if (updated is not null) succeeded++;
                     }
+                    catch (TBDMovies.Domain.Metadata.Contracts.MetadataServiceException ex) when (ex.Kind == TBDMovies.Domain.Metadata.Contracts.MetadataFailureKind.RateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
                     catch
                     {
                         failed++;
@@ -463,18 +491,28 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                     var snap = processed;
                     DispatcherQueue?.TryEnqueue(() =>
                     {
-                        RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
-                            LocalizationService.Format(progressFormatKey, snap, total));
+                        if (IsLoaded)
+                        {
+                            RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                                LocalizationService.Format(progressFormatKey, snap, total));
+                        }
                     });
+                    await Task.Delay(150).ConfigureAwait(false);
                 }
 
                 foreach (var showId in shows)
                 {
+                    if (rateLimited) break;
                     try
                     {
                         var updated = await AppServices.Matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true).ConfigureAwait(false);
                         if (updated is not null) succeeded++;
                     }
+                    catch (TBDMovies.Domain.Metadata.Contracts.MetadataServiceException ex) when (ex.Kind == TBDMovies.Domain.Metadata.Contracts.MetadataFailureKind.RateLimited)
+                    {
+                        rateLimited = true;
+                        break;
+                    }
                     catch
                     {
                         failed++;
@@ -484,9 +522,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                     var snap = processed;
                     DispatcherQueue?.TryEnqueue(() =>
                     {
-                        RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
-                            LocalizationService.Format(progressFormatKey, snap, total));
+                        if (IsLoaded)
+                        {
+                            RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                                LocalizationService.Format(progressFormatKey, snap, total));
+                        }
                     });
+                    await Task.Delay(150).ConfigureAwait(false);
                 }
             });
 
@@ -496,11 +538,26 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 LibraryDataChanged?.Invoke(this, EventArgs.Empty);
             }
 
-            RefreshAllMetadataInfoBar.Severity = failed > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
-            RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
-                failed > 0
-                    ? LocalizationService.Format("RefreshAllMetadataPartialFormat", succeeded, failed)
-                    : LocalizationService.Format("RefreshAllMetadataSuccessFormat", succeeded));
+            if (rateLimited)
+            {
+                RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Warning;
+                RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                    LocalizationService.Format("RefreshAllMetadataRateLimitedFormat", succeeded));
+            }
+            else
+            {
+                RefreshAllMetadataInfoBar.Severity = failed > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
+                RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                    failed > 0
+                        ? LocalizationService.Format("RefreshAllMetadataPartialFormat", succeeded, failed)
+                        : LocalizationService.Format("RefreshAllMetadataSuccessFormat", succeeded));
+            }
+        }
+        catch (Exception error)
+        {
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("MetadataRefresh", error, AppServices.DataFolder);
+            RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Error;
+            RefreshAllMetadataInfoBar.Message = MetadataErrorText.For(error);
         }
         finally
         {
