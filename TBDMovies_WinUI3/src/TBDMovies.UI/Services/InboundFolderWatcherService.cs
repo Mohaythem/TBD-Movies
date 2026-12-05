@@ -18,7 +18,7 @@ public sealed record InboundScanResult(
 /// Watches the configured inbound downloads folder in the background, defers files that are still
 /// downloading or write-locked, and auto-imports confident TMDB matches without requiring AddMediaPage.
 /// </summary>
-public sealed class InboundFolderWatcherService : IDisposable
+public sealed class InboundMonitorService : IDisposable
 {
     private readonly IImportUiActions _import;
     private readonly Func<string, bool> _isIncomplete;
@@ -38,7 +38,7 @@ public sealed class InboundFolderWatcherService : IDisposable
 
     public event EventHandler<InboundScanResult>? ScanCompleted;
 
-    public InboundFolderWatcherService(
+    public InboundMonitorService(
         IImportUiActions import,
         Func<string, bool>? isIncomplete = null,
         Func<IReadOnlySet<string>>? getIgnoredPaths = null,
@@ -101,7 +101,7 @@ public sealed class InboundFolderWatcherService : IDisposable
             _enabled = enabled;
             _watchedFolder = normalizedFolder;
 
-            if (!enabled || string.IsNullOrWhiteSpace(normalizedFolder) || !_directoryExists(normalizedFolder))
+            if (!enabled || string.IsNullOrWhiteSpace(normalizedFolder) || !Path.IsPathRooted(normalizedFolder))
             {
                 return;
             }
@@ -135,7 +135,10 @@ public sealed class InboundFolderWatcherService : IDisposable
         }
     }
 
-    public async Task<InboundScanResult> TriggerScanAsync(CancellationToken cancellationToken = default)
+    public Task<InboundScanResult> TriggerScanAsync(CancellationToken cancellationToken = default) =>
+        TriggerScanAsync(cancellationToken, raiseEvent: true);
+
+    public async Task<InboundScanResult> TriggerScanAsync(CancellationToken cancellationToken, bool raiseEvent)
     {
         string? folder;
         bool enabled;
@@ -263,7 +266,7 @@ public sealed class InboundFolderWatcherService : IDisposable
                 LockedSkippedCount: lockedSkipped,
                 NeedsReviewCount: needsReviewCount);
 
-            if (importedCount > 0 || lockedSkipped > 0 || needsReviewCount > 0)
+            if (raiseEvent && (importedCount > 0 || lockedSkipped > 0 || needsReviewCount > 0))
             {
                 ScanCompleted?.Invoke(this, result);
             }

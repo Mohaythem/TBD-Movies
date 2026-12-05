@@ -523,7 +523,7 @@ public sealed class PlaybackTrackingService
                         Year: target.MovieYear,
                         Ids: new TraktSyncIds(Tmdb: target.MovieTmdbId)),
                     Progress: progress,
-                    AppVersion: "0.12.7");
+                    AppVersion: "0.3.0");
             }
             else
             {
@@ -538,7 +538,7 @@ public sealed class PlaybackTrackingService
                         Number: target.EpisodeNumber.Value,
                         Title: target.EpisodeTitle),
                     Progress: progress,
-                    AppVersion: "0.12.7");
+                    AppVersion: "0.3.0");
             }
 
             var result = await SendScrobbleAsync(dataClient, action, payload, clientId, token, cancellationToken).ConfigureAwait(false);

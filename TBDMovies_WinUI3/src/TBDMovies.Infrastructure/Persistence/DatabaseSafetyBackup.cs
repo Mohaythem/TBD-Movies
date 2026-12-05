@@ -264,7 +264,24 @@ public static class DatabaseSafetyBackup
 
         var normalizedRoot = backupDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             + Path.DirectorySeparatorChar;
-        return fullBackupPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+        if (!fullBackupPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        // Also reject any intermediate reparse-point subdirectory inside backups/.
+        var currentDir = Path.GetDirectoryName(fullBackupPath);
+        while (!string.IsNullOrWhiteSpace(currentDir)
+            && currentDir.Length > backupDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Length)
+        {
+            if (IsReparsePoint(currentDir))
+            {
+                return false;
+            }
+            currentDir = Path.GetDirectoryName(currentDir);
+        }
+
+        return true;
     }
 
     public static void RestoreFromBackup(string backupPath, string connectionString)

@@ -1,6 +1,6 @@
 # TBD Movies — Official Documentation Index (`docs/README.md`)
 
-Welcome to the official developer and architecture documentation index for **TBD Movies** (`v0.12.7`).
+Welcome to the official developer and architecture documentation index for **TBD Movies** (`v0.3.0`).
 
 ---
 

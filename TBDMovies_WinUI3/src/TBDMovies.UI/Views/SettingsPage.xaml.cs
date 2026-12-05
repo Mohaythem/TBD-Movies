@@ -111,6 +111,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ThemeLightItem.Content = LocalizationService.Text("Light");
         LanguageLabelText.Text = LocalizationService.Text("Language");
         LanguageHelpText.Text = LocalizationService.Text("LanguageHelp");
+        RefreshAllMetadataLabelText.Text = LocalizationService.Text("RefreshAllMetadataLabel");
+        RefreshAllMetadataHelpText.Text = LocalizationService.Text("RefreshAllMetadataHelp");
+        RefreshAllMetadataButton.Content = LocalizationService.Text("RefreshAllMetadataAction");
         LanguageEnglishItem.Content = LocalizationService.Text("EnglishLanguage");
         LanguageArabicItem.Content = LocalizationService.Text("ArabicLanguage");
 
@@ -338,6 +341,112 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
         LocalizationService.SetLanguage(
             LanguageSelector.SelectedIndex == 1 ? UiLanguage.Arabic : UiLanguage.English);
+    }
+
+    private bool _isRefreshingAllMetadata;
+
+    private async void RefreshAllMetadataButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isRefreshingAllMetadata || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        var tmdbStatus = AppServices.Metadata.GetStatus();
+        if (!tmdbStatus.IsConfigured)
+        {
+            RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Warning;
+            RefreshAllMetadataInfoBar.Message = LocalizationService.Text("RefreshAllMetadataNoProvider");
+            RefreshAllMetadataInfoBar.Visibility = Visibility.Visible;
+            RefreshAllMetadataInfoBar.IsOpen = true;
+            return;
+        }
+
+        _isRefreshingAllMetadata = true;
+        RefreshAllMetadataButton.IsEnabled = false;
+        RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Informational;
+        RefreshAllMetadataInfoBar.Visibility = Visibility.Visible;
+        RefreshAllMetadataInfoBar.IsOpen = true;
+
+        try
+        {
+            var movies = AppServices.Library.ListMovies()
+                .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
+                .Select(m => m.Id)
+                .ToArray();
+            var shows = AppServices.Tv.ListShows()
+                .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
+                .Select(s => s.Id)
+                .ToArray();
+            var total = movies.Length + shows.Length;
+            var processed = 0;
+            var succeeded = 0;
+            var failed = 0;
+
+            RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                LocalizationService.Format("RefreshAllMetadataProgressFormat", 0, total));
+
+            await Task.Run(async () =>
+            {
+                foreach (var movieId in movies)
+                {
+                    try
+                    {
+                        var updated = await AppServices.Matching.RefreshMovieMetadataAsync(movieId).ConfigureAwait(false);
+                        if (updated is not null) succeeded++;
+                    }
+                    catch
+                    {
+                        failed++;
+                    }
+
+                    processed++;
+                    var snap = processed;
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                            LocalizationService.Format("RefreshAllMetadataProgressFormat", snap, total));
+                    });
+                }
+
+                foreach (var showId in shows)
+                {
+                    try
+                    {
+                        var updated = await AppServices.Matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true).ConfigureAwait(false);
+                        if (updated is not null) succeeded++;
+                    }
+                    catch
+                    {
+                        failed++;
+                    }
+
+                    processed++;
+                    var snap = processed;
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                            LocalizationService.Format("RefreshAllMetadataProgressFormat", snap, total));
+                    });
+                }
+            });
+
+            if (succeeded > 0)
+            {
+                LibraryDataChanged?.Invoke(this, EventArgs.Empty);
+            }
+
+            RefreshAllMetadataInfoBar.Severity = failed > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success;
+            RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
+                failed > 0
+                    ? LocalizationService.Format("RefreshAllMetadataPartialFormat", succeeded, failed)
+                    : LocalizationService.Format("RefreshAllMetadataSuccessFormat", succeeded));
+        }
+        finally
+        {
+            _isRefreshingAllMetadata = false;
+            RefreshAllMetadataButton.IsEnabled = true;
+        }
     }
 
     private void PlayerSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)

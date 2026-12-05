@@ -382,7 +382,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         var lang = ResolveLanguageTag();
         var primary = await GetMovieCollectionCoreAsync(collectionId, lang, cancellationToken);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
-            (primary is null || primary.Parts.IsEmpty))
+            (primary is null || primary.Parts.IsEmpty || string.IsNullOrWhiteSpace(primary.PosterReference)))
         {
             MovieCollectionMetadata? fallback = null;
             try
@@ -394,9 +394,13 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 return primary;
             }
             if (primary is null) return fallback;
-            if (fallback is not null && primary.Parts.IsEmpty)
+            if (fallback is not null)
             {
-                return primary with { Parts = fallback.Parts };
+                return primary with
+                {
+                    Parts = primary.Parts.IsEmpty ? fallback.Parts : primary.Parts,
+                    PosterReference = string.IsNullOrWhiteSpace(primary.PosterReference) ? fallback.PosterReference : primary.PosterReference
+                };
             }
         }
 

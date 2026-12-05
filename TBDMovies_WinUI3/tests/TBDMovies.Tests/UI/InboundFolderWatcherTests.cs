@@ -67,7 +67,7 @@ public sealed class InboundFolderWatcherTests : IDisposable
                     MatchStatus.ReviewRequired),
             });
 
-        using var watcher = new InboundFolderWatcherService(
+        using var watcher = new InboundMonitorService(
             fake,
             isIncomplete: path => string.Equals(path, lockedPath, StringComparison.OrdinalIgnoreCase),
             getIgnoredPaths: () => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(ignoredPath) },
@@ -110,7 +110,7 @@ public sealed class InboundFolderWatcherTests : IDisposable
             });
 
         using var importedSignal = new SemaphoreSlim(0, 4);
-        using var watcher = new InboundFolderWatcherService(
+        using var watcher = new InboundMonitorService(
             fake,
             isIncomplete: _ => Volatile.Read(ref isStillDownloading),
             getIgnoredPaths: () => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
@@ -141,7 +141,7 @@ public sealed class InboundFolderWatcherTests : IDisposable
     public async Task TriggerScanAsync_returns_unscanned_when_disabled_or_missing()
     {
         var fake = new FakeImportUiActions([], new HashSet<string>(), new Dictionary<string, ImportMetadataPreview>());
-        using var watcher = new InboundFolderWatcherService(fake);
+        using var watcher = new InboundMonitorService(fake);
 
         watcher.Configure(_tempDir, enabled: false);
         var disabledResult = await watcher.TriggerScanAsync();

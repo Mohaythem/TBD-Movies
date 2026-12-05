@@ -77,6 +77,32 @@
                                     <ComboBoxItem x:Name="LanguageArabicItem" Tag="ar" />
                                 </ComboBox>
                             </Grid>
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="RefreshAllMetadataLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="RefreshAllMetadataHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="RefreshAllMetadataButton"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Click="RefreshAllMetadataButton_Click"
+                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                            </Grid>
+                            <InfoBar
+                                x:Name="RefreshAllMetadataInfoBar"
+                                IsClosable="True"
+                                IsOpen="False"
+                                Severity="Informational"
+                                Visibility="Collapsed" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

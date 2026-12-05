@@ -56,7 +56,7 @@ internal static class AppServices
     private static bool _closed;
     private static CloudMetadataHydrator? _cloudHydrator;
     private static CancellationTokenSource? _cloudHydrationCts;
-    private static InboundFolderWatcherService? _inboundWatcher;
+    private static InboundMonitorService? _inboundWatcher;
 
     /// <summary>Why the stack is unavailable, or null when it started normally.</summary>
     public static string? InitializationError { get; private set; }
@@ -183,7 +183,7 @@ internal static class AppServices
 
     public static IPosterService Poster => Require(_posterCache);
 
-    public static InboundFolderWatcherService? InboundWatcher
+    public static InboundMonitorService? InboundWatcher
     {
         get
         {
@@ -211,7 +211,7 @@ internal static class AppServices
             AppSettingsStore.InboundFolder,
             AppSettingsStore.IsInboundAutoScanEnabled,
             triggerInitialScan: false);
-        return _inboundWatcher.TriggerScanAsync(cancellationToken);
+        return _inboundWatcher.TriggerScanAsync(cancellationToken, raiseEvent: false);
     }
 
     public static IPosterCacheMaintenance PosterMaintenance => Require(_posterCache);
@@ -1148,7 +1148,7 @@ internal static class AppServices
                 TryRestoreTraktOnStartup(settingsRepository, connectionString, movies, mediaFiles, tvShows, tvSeasons, tvEpisodes, availabilityInspector, personal, personal);
 
                 _inboundWatcher?.Dispose();
-                _inboundWatcher = new InboundFolderWatcherService(
+                _inboundWatcher = new InboundMonitorService(
                     import,
                     getIgnoredPaths: AppSettingsStore.GetInboundIgnoredPaths);
                 _inboundWatcher.Configure(

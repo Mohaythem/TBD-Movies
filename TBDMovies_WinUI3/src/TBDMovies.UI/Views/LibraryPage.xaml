@@ -105,15 +105,15 @@
                             Margin="8"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Top"
-                            Background="#CC161B22"
-                            BorderBrush="#66F5C518"
+                            Background="#D910141A"
+                            BorderBrush="#2EFFFFFF"
                             BorderThickness="1"
-                            CornerRadius="6"
-                            Padding="6,2"
+                            CornerRadius="8"
+                            Padding="7,3"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
                             <TextBlock
-                                Foreground="#F5C518"
+                                Foreground="#FFFFFF"
                                 FontWeight="SemiBold"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
@@ -205,15 +205,15 @@
                         Margin="8"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Top"
-                        Background="#CC161B22"
-                        BorderBrush="#66F5C518"
+                        Background="#D910141A"
+                        BorderBrush="#2EFFFFFF"
                         BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="6,2"
+                        CornerRadius="8"
+                        Padding="7,3"
                         Canvas.ZIndex="5"
                         Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
                         <TextBlock
-                            Foreground="#F5C518"
+                            Foreground="#FFFFFF"
                             FontWeight="SemiBold"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
