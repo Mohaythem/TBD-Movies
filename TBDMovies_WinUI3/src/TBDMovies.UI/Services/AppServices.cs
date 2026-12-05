@@ -1151,12 +1151,14 @@ internal static class AppServices
                 _inboundWatcher = new InboundMonitorService(
                     import,
                     getIgnoredPaths: AppSettingsStore.GetInboundIgnoredPaths);
-                _inboundWatcher.Configure(
-                    AppSettingsStore.InboundFolder,
-                    AppSettingsStore.IsInboundAutoScanEnabled);
 
                 InitializationError = null;
                 _initialized = true;
+
+                // Configure after _initialized = true because AppSettingsStore reads AppServices.IsAvailable.
+                _inboundWatcher.Configure(
+                    AppSettingsStore.InboundFolder,
+                    AppSettingsStore.IsInboundAutoScanEnabled);
             }
             catch (Exception error)
             {
