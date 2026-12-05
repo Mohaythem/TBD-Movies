@@ -236,7 +236,15 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
             (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
         {
-            var fallback = await GetMovieDetailsCoreAsync(externalId, "en-US", cancellationToken);
+            MovieMetadata? fallback = null;
+            try
+            {
+                fallback = await GetMovieDetailsCoreAsync(externalId, "en-US", cancellationToken);
+            }
+            catch (MetadataServiceException) when (primary is not null)
+            {
+                return primary;
+            }
             if (primary is null) return fallback;
             if (fallback is not null)
             {
@@ -534,7 +542,15 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
             (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
         {
-            var fallback = await GetTvShowDetailsCoreAsync(externalId, "en-US", cancellationToken);
+            TvShowMetadata? fallback = null;
+            try
+            {
+                fallback = await GetTvShowDetailsCoreAsync(externalId, "en-US", cancellationToken);
+            }
+            catch (MetadataServiceException) when (primary is not null)
+            {
+                return primary;
+            }
             if (primary is null) return fallback;
             if (fallback is not null)
             {

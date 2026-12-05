@@ -93,4 +93,49 @@ public sealed class TmdbMetadataLanguageTests
         Assert.Single(handler.RequestedUris);
         Assert.Contains("language=ar", handler.RequestedUris[0].Query);
     }
+
+    [Fact]
+    public async Task GetMovieAsync_PreservesPrimaryArabicMetadataWhenFallbackFails()
+    {
+        var handler = new StubHttpHandler(req =>
+        {
+            var query = req.RequestUri?.Query ?? string.Empty;
+            if (query.Contains("language=ar", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"id":550,"title":"نادي القتال","release_date":"1999-10-15","overview":""}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+
+        using var http = new HttpClient(handler);
+        using var client = new TmdbClient(() => "test-token", http, languageProvider: () => "ar");
+
+        var details = await client.GetMovieAsync("550");
+
+        Assert.NotNull(details);
+        Assert.Equal("نادي القتال", details!.Title);
+        Assert.Equal(2, handler.RequestedUris.Count);
+    }
+
+    [Fact]
+    public async Task GetMovieAsync_EnglishProvider_DoesNotSendDuplicateFallbackRequest()
+    {
+        var handler = new StubHttpHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":550,"title":"Fight Club","release_date":"1999-10-15","overview":""}""", Encoding.UTF8, "application/json")
+            });
+
+        using var http = new HttpClient(handler);
+        using var client = new TmdbClient(() => "test-token", http, languageProvider: () => "en-US");
+
+        var details = await client.GetMovieAsync("550");
+
+        Assert.NotNull(details);
+        Assert.Single(handler.RequestedUris);
+        Assert.Contains("language=en-US", handler.RequestedUris[0].Query);
+    }
 }
