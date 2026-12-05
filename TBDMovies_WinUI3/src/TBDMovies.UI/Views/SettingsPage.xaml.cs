@@ -497,6 +497,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                                 LocalizationService.Format(progressFormatKey, snap, total));
                         }
                     });
+                    await Task.Delay(10).ConfigureAwait(false);
                 }
 
                 foreach (var showId in shows)
@@ -527,6 +528,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                                 LocalizationService.Format(progressFormatKey, snap, total));
                         }
                     });
+                    await Task.Delay(10).ConfigureAwait(false);
                 }
             });
 
