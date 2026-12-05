@@ -979,6 +979,18 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task ExecuteRestoreAsync(string backupPath)
     {
+        if (!AppServices.IsBackupWithinSafeDirectory(backupPath))
+        {
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record(
+                "SettingsRestore",
+                $"Rejected restore outside backup directory: '{backupPath}'.",
+                AppServices.DataFolder);
+            await ShowMessageAsync(
+                LocalizationService.Text("Failed"),
+                LocalizationService.Text("RestoreOutsideBackupDirectory"));
+            return;
+        }
+
         if (!TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.IsRestorableDatabase(backupPath, out _))
         {
             await ShowMessageAsync(
@@ -1007,6 +1019,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         catch (Exception error)
         {
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("SettingsRestore", error, AppServices.DataFolder);
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
         finally

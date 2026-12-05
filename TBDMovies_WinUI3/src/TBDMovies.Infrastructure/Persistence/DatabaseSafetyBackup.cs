@@ -233,19 +233,64 @@ public static class DatabaseSafetyBackup
     /// startup reconciliation, and the user-facing restore workflow, are a documented pre-1.0 release
     /// gate (see FUTURE_PLAN.md); this primitive is not yet wired into any user or startup path.
     /// </summary>
+    /// <summary>
+    /// Returns true only when <paramref name="backupPath" /> resolves cleanly inside the dedicated
+    /// <c>backups/</c> directory for <paramref name="connectionString" />, and neither the backup
+    /// directory nor the backup file is a reparse point.
+    /// </summary>
+    public static bool IsWithinBackupDirectory(string backupPath, string connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(backupPath) || string.IsNullOrWhiteSpace(connectionString))
+        {
+            return false;
+        }
+
+        string backupDirectory;
+        string fullBackupPath;
+        try
+        {
+            backupDirectory = Path.GetFullPath(BackupDirectoryFor(connectionString));
+            fullBackupPath = Path.GetFullPath(backupPath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (IsReparsePoint(backupDirectory) || IsReparsePoint(fullBackupPath))
+        {
+            return false;
+        }
+
+        var normalizedRoot = backupDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        return fullBackupPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void RestoreFromBackup(string backupPath, string connectionString)
     {
+        var target = new SqliteConnectionStringBuilder(connectionString).DataSource;
+        var dataDir = string.IsNullOrWhiteSpace(target) ? null : Path.GetDirectoryName(Path.GetFullPath(target));
+
+        if (!IsWithinBackupDirectory(backupPath, connectionString))
+        {
+            SecurityDiagnostics.Record(
+                "DatabaseRestore",
+                $"Refused restore path outside backup directory: '{backupPath}'.",
+                dataDir);
+            throw new DatabaseBackupException($"Refusing to restore from '{backupPath}' because it is outside the backups directory.");
+        }
+
         // Accept only a structurally sound TBDMovies database within the supported schema range, so a
         // restore can never overwrite the library with an unrelated or unsupported-version file.
         if (!IsRestorableDatabase(backupPath, out _))
             throw new DatabaseBackupException($"The backup at '{backupPath}' is not a restorable TBDMovies database.");
 
-        var target = new SqliteConnectionStringBuilder(connectionString).DataSource;
         if (string.IsNullOrWhiteSpace(target))
             throw new DatabaseBackupException("The database connection has no file to restore into.");
         target = Path.GetFullPath(target);
 
-        var dataDir = Path.GetDirectoryName(target);
+        dataDir = Path.GetDirectoryName(target);
         if (!string.IsNullOrWhiteSpace(dataDir) && IsReparsePoint(dataDir))
             throw new DatabaseBackupException($"Refusing to restore into reparse-point directory '{dataDir}'.");
         if (IsReparsePoint(target) || HasReparseSidecar(target))

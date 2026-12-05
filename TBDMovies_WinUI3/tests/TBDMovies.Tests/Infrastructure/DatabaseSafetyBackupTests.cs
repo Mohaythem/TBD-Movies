@@ -697,6 +697,35 @@ public sealed class DatabaseSafetyBackupTests : IDisposable
         }
     }
 
+    [Fact]
+    public void RestoreFromBackup_RejectsPathsOutsideBackupDirectory_AndLogsSecurityDiagnostic()
+    {
+        new DatabaseMigrator(_connectionString).Migrate();
+        SeedMovie(1);
+        var validBackup = CreateBackupDirectly(out _);
+
+        var outsideBackup = Path.Combine(_directory, "outside_copy.db");
+        File.Copy(validBackup, outsideBackup, overwrite: true);
+
+        var traversalPath = Path.Combine(
+            DatabaseSafetyBackup.BackupDirectoryFor(_connectionString),
+            "..",
+            "outside_copy.db");
+
+        Assert.True(DatabaseSafetyBackup.IsWithinBackupDirectory(validBackup, _connectionString));
+        Assert.False(DatabaseSafetyBackup.IsWithinBackupDirectory(outsideBackup, _connectionString));
+        Assert.False(DatabaseSafetyBackup.IsWithinBackupDirectory(traversalPath, _connectionString));
+
+        Assert.Throws<DatabaseBackupException>(() => DatabaseSafetyBackup.RestoreFromBackup(outsideBackup, _connectionString));
+        Assert.Throws<DatabaseBackupException>(() => DatabaseSafetyBackup.RestoreFromBackup(traversalPath, _connectionString));
+
+        var logPath = Path.Combine(_directory, "logs", "security_diagnostics.log");
+        Assert.True(File.Exists(logPath));
+        var logContent = File.ReadAllText(logPath);
+        Assert.Contains("[DatabaseRestore]", logContent, StringComparison.Ordinal);
+        Assert.Contains("outside backup directory", logContent, StringComparison.Ordinal);
+    }
+
     private static int CountMovies(string dbPath)
     {
         var connString = new SqliteConnectionStringBuilder

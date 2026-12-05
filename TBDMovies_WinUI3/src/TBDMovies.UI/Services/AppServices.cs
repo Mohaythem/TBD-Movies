@@ -921,6 +921,9 @@ internal static class AppServices
     public static string CreateDatabaseBackup(string label = "manual") =>
         TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.CreateVerifiedBackup(LibraryConnectionString(), label);
 
+    public static bool IsBackupWithinSafeDirectory(string backupPath) =>
+        TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.IsWithinBackupDirectory(backupPath, LibraryConnectionString());
+
     public static void RestoreDatabaseBackup(string backupPath)
     {
         TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.RestoreFromBackup(backupPath, LibraryConnectionString());
