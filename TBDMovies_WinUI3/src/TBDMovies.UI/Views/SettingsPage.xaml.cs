@@ -477,7 +477,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                         var updated = await AppServices.Matching.RefreshMovieMetadataAsync(movieId).ConfigureAwait(false);
                         if (updated is not null) succeeded++;
                     }
-                    catch (TBDMovies.Domain.Metadata.Contracts.MetadataServiceException ex) when (ex.Kind == TBDMovies.Domain.Metadata.Contracts.MetadataFailureKind.RateLimited)
+                    catch (TBDMovies.Application.External.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.External.MetadataFailureKind.RateLimited)
                     {
                         rateLimited = true;
                         break;
@@ -508,7 +508,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                         var updated = await AppServices.Matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true).ConfigureAwait(false);
                         if (updated is not null) succeeded++;
                     }
-                    catch (TBDMovies.Domain.Metadata.Contracts.MetadataServiceException ex) when (ex.Kind == TBDMovies.Domain.Metadata.Contracts.MetadataFailureKind.RateLimited)
+                    catch (TBDMovies.Application.External.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.External.MetadataFailureKind.RateLimited)
                     {
                         rateLimited = true;
                         break;
