@@ -55,8 +55,7 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
         }
 
         using var gate = DatabaseWriteGate.Enter(_connectionString);
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        using var conn = SqliteConnections.Open(_connectionString);
         using var tx = conn.BeginTransaction();
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
@@ -106,7 +105,7 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT
-                a.entity_id,
+                ids.entity_id,
                 COALESCE(a.original_language, en.original_language) AS orig_lang,
                 COALESCE(NULLIF(a.title, ''), en.title) AS active_title,
                 en.title AS en_title,
@@ -185,7 +184,7 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
         cmd.CommandText = """
             SELECT entity_id
             FROM localized_metadata
-            WHERE entity_type = $type AND lang = $lang AND NULLIF(overview, '') IS NOT NULL;
+            WHERE entity_type = $type AND lang = $lang;
             """;
         cmd.Parameters.AddWithValue("$type", entityType);
         cmd.Parameters.AddWithValue("$lang", lang);
@@ -199,12 +198,7 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
         return ids;
     }
 
-    private SqliteConnection OpenReadOnly()
-    {
-        var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        return conn;
-    }
+    private SqliteConnection OpenReadOnly() => SqliteConnections.Open(_connectionString);
 
     private static string NormalizeLang(string lang) =>
         string.Equals(lang, "ar", StringComparison.OrdinalIgnoreCase) ? "ar" : "en";

@@ -855,6 +855,9 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                     var stillPath = ep.TryGetProperty("still_path", out var epsProp) ? epsProp.GetString() : null;
                     var epId = ep.TryGetProperty("id", out var epidProp) ? epidProp.ToString() : null;
 
+                    var epEntry = new LocalizedMetadataEntry(epTitle, epOverview);
+                    var isEpArabic = languageTag.StartsWith("ar", StringComparison.OrdinalIgnoreCase);
+
                     episodesBuilder.Add(new TvEpisodeMetadata(
                         EpisodeNumber: epNum,
                         Title: epTitle,
@@ -863,9 +866,14 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                         AirDate: epAirDate,
                         Rating: epRating,
                         StillReference: stillPath,
-                        ExternalId: epId));
+                        ExternalId: epId,
+                        EnglishText: isEpArabic ? null : epEntry,
+                        ArabicText: isEpArabic ? epEntry : null));
                 }
             }
+
+            var seasonEntry = new LocalizedMetadataEntry(sName, sOverview);
+            var isSeasonArabic = languageTag.StartsWith("ar", StringComparison.OrdinalIgnoreCase);
 
             return new TvSeasonMetadata(
                 SeasonNumber: seasonNum,
@@ -874,7 +882,9 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 PosterReference: sPoster,
                 AirDate: sAirDate,
                 Episodes: episodesBuilder.ToImmutable(),
-                ExternalId: sId);
+                ExternalId: sId,
+                EnglishText: isSeasonArabic ? null : seasonEntry,
+                ArabicText: isSeasonArabic ? seasonEntry : null);
         }
         catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
         catch (MetadataServiceException) { throw; }
@@ -1117,14 +1127,24 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         var primaryEntry = new LocalizedMetadataEntry(primaryTitle, primaryOverview, primaryTagline, collectionName);
         if (isArabicRequest)
         {
-            arabic ??= primaryEntry;
+            arabic = MergeLocalizedEntry(primaryEntry, arabic);
         }
         else
         {
-            english ??= primaryEntry;
+            english = MergeLocalizedEntry(primaryEntry, english);
         }
 
         return (originalLanguage, english, arabic);
+    }
+
+    private static LocalizedMetadataEntry MergeLocalizedEntry(LocalizedMetadataEntry preferred, LocalizedMetadataEntry? secondary)
+    {
+        if (secondary is null) return preferred;
+        return new LocalizedMetadataEntry(
+            string.IsNullOrWhiteSpace(preferred.Title) ? secondary.Title : preferred.Title,
+            string.IsNullOrWhiteSpace(preferred.Overview) ? secondary.Overview : preferred.Overview,
+            string.IsNullOrWhiteSpace(preferred.Tagline) ? secondary.Tagline : preferred.Tagline,
+            string.IsNullOrWhiteSpace(preferred.CollectionName) ? secondary.CollectionName : preferred.CollectionName);
     }
 
     public void Dispose()

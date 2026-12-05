@@ -85,6 +85,18 @@ public sealed class LocalizedMetadataTests : IDisposable
         var arIds = repo.GetEntityIdsWithLanguage("movie", "ar");
         Assert.Contains(10, arIds);
         Assert.Contains(20, arIds);
+
+        // Regression guard: entity with ONLY an 'en' row must not throw DBNull when querying "ar"
+        repo.UpsertBilingual(
+            "movie",
+            entityId: 30,
+            originalLanguage: "en",
+            english: new LocalizedMetadataEntry("Dune", "A noble family becomes embroiled in a war.", null),
+            arabic: null);
+        var arMapWithFallback = repo.GetByType("movie", "ar");
+        Assert.True(arMapWithFallback.TryGetValue(30, out var enOnlyView));
+        Assert.Equal("Dune", enOnlyView!.ResolveTitle(keepForeignTitlesInEnglish: true, isArabicUi: true));
+        Assert.Equal("A noble family becomes embroiled in a war.", enOnlyView.Overview);
     }
 
     [Fact]

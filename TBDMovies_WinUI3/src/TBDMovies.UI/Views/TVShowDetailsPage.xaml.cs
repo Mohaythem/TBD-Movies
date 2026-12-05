@@ -981,7 +981,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 var enriched = await AppServices.Tv.GetShowDetailsEnrichedAsync(showId, request.Token);
                 if (enriched is null || !request.IsCurrent) return;
-                var record = TvProjection.ToDetails(enriched);
+                var record = AppServices.LocalizeShow(TvProjection.ToDetails(enriched));
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (request.IsCurrent && _show.Id == showId)
