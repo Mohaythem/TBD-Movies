@@ -200,6 +200,24 @@
                            Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="Uniform"
                            Visibility="{x:Bind HorizontalPosterVisibility, Mode=OneWay}" FlowDirection="LeftToRight" />
                     <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
+                    <!-- Personal 1-10 rating badge in top-left corner -->
+                    <Border
+                        Margin="8"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Background="#CC161B22"
+                        BorderBrush="#66F5C518"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="6,2"
+                        Canvas.ZIndex="5"
+                        Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
+                        <TextBlock
+                            Foreground="#F5C518"
+                            FontWeight="SemiBold"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
+                    </Border>
                     <!-- Selection Circle (26x26, CornerRadius 13) -->
                     <Border
                         Width="26"

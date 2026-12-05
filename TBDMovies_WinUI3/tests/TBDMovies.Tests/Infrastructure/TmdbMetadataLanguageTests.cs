@@ -138,4 +138,59 @@ public sealed class TmdbMetadataLanguageTests
         Assert.Single(handler.RequestedUris);
         Assert.Contains("language=en-US", handler.RequestedUris[0].Query);
     }
+
+    [Fact]
+    public async Task GetMovieCollectionAsync_FallsBackToEnglishWhenArabicNameIsMissing()
+    {
+        var handler = new StubHttpHandler(req =>
+        {
+            var query = req.RequestUri?.Query ?? string.Empty;
+            var json = query.Contains("language=ar", StringComparison.Ordinal)
+                ? """{"id":10,"name":"","parts":[]}"""
+                : """{"id":10,"name":"Star Wars Collection","parts":[{"id":11,"title":"Star Wars","release_date":"1977-05-25"}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        using var client = new TmdbClient(() => "test-token", http, languageProvider: () => "ar");
+
+        var col = await client.GetMovieCollectionAsync(10);
+
+        Assert.NotNull(col);
+        Assert.Equal("Star Wars Collection", col!.Name);
+        Assert.Single(col.Parts);
+        Assert.Equal(2, handler.RequestedUris.Count);
+    }
+
+    [Fact]
+    public async Task GetTvSeasonAsync_MergesEnglishEpisodeOverviewsWhenArabicIsBlank()
+    {
+        var handler = new StubHttpHandler(req =>
+        {
+            var query = req.RequestUri?.Query ?? string.Empty;
+            var json = query.Contains("language=ar", StringComparison.Ordinal)
+                ? """{"id":1,"season_number":1,"name":"الموسم 1","overview":"","episodes":[{"id":100,"episode_number":1,"name":"الحلقة الأولى","overview":""}]}"""
+                : """{"id":1,"season_number":1,"name":"Season 1","overview":"English season overview","episodes":[{"id":100,"episode_number":1,"name":"Pilot","overview":"English episode overview"}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        using var client = new TmdbClient(() => "test-token", http, languageProvider: () => "ar");
+
+        var season = await client.GetTvSeasonAsync("1399", 1);
+
+        Assert.NotNull(season);
+        Assert.Equal("الموسم 1", season!.Title);
+        Assert.Equal("English season overview", season.Overview);
+        Assert.Single(season.Episodes);
+        Assert.Equal("الحلقة الأولى", season.Episodes[0].Title);
+        Assert.Equal("English episode overview", season.Episodes[0].Overview);
+        Assert.Equal(2, handler.RequestedUris.Count);
+    }
 }

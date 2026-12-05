@@ -34,6 +34,20 @@ public sealed class WindowAndLibraryPersistenceTests
         Assert.Equal(0, clamped.Y);
         Assert.Equal(1600, clamped.Width);
         Assert.Equal(1000, clamped.Height);
+
+        // Clamp oversized window and negative secondary monitor work area
+        var clampedNarrow = WindowBoundsPreference.ClampToWorkArea(
+            new WindowBoundsState(-1900, -100, 3000, 2000, false),
+            minWidth: 900,
+            minHeight: 600,
+            workX: -1920,
+            workY: 0,
+            workWidth: 1920,
+            workHeight: 1040);
+        Assert.Equal(-1920, clampedNarrow.X);
+        Assert.Equal(0, clampedNarrow.Y);
+        Assert.Equal(1920, clampedNarrow.Width);
+        Assert.Equal(1040, clampedNarrow.Height);
     }
 
     [Fact]
@@ -57,5 +71,14 @@ public sealed class WindowAndLibraryPersistenceTests
 
         Assert.Equal(LibraryStateSnapshot.Default, LibraryStatePreference.Parse(null));
         Assert.Equal(LibraryStateSnapshot.Default, LibraryStatePreference.Parse("{not-json"));
+
+        // Numeric/undefined enum values fall back to safe defaults
+        var spoofing = LibraryStatePreference.Parse("""{"mediaType":"shows","sort":"title","local":"999","year":"999","match":"Invalid"}""");
+        Assert.Equal("shows", spoofing.MediaTypeFilter);
+        Assert.Equal("title", spoofing.Sort);
+        Assert.False(spoofing.SortDescending);
+        Assert.Equal(LibraryTriFilter.All, spoofing.Local);
+        Assert.Equal(LibraryYearRange.All, spoofing.Year);
+        Assert.Equal(LibraryMatchFilter.All, spoofing.Match);
     }
 }

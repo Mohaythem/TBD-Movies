@@ -379,9 +379,35 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (collectionId <= 0) return null;
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
+        var lang = ResolveLanguageTag();
+        var primary = await GetMovieCollectionCoreAsync(collectionId, lang, cancellationToken);
+        if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
+            (primary is null || primary.Parts.IsEmpty))
+        {
+            MovieCollectionMetadata? fallback = null;
+            try
+            {
+                fallback = await GetMovieCollectionCoreAsync(collectionId, "en-US", cancellationToken);
+            }
+            catch (MetadataServiceException) when (primary is not null)
+            {
+                return primary;
+            }
+            if (primary is null) return fallback;
+            if (fallback is not null && primary.Parts.IsEmpty)
+            {
+                return primary with { Parts = fallback.Parts };
+            }
+        }
+
+        return primary;
+    }
+
+    private async Task<MovieCollectionMetadata?> GetMovieCollectionCoreAsync(int collectionId, string languageTag, CancellationToken cancellationToken)
+    {
         try
         {
-            var path = $"3/collection/{collectionId}?language={Uri.EscapeDataString(ResolveLanguageTag())}";
+            var path = $"3/collection/{collectionId}?language={Uri.EscapeDataString(languageTag)}";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -690,9 +716,52 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         }
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
+        var lang = ResolveLanguageTag();
+        var primary = await GetTvSeasonCoreAsync(showExternalId, seasonNumber, lang, cancellationToken);
+        if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview) ||
+             primary.Episodes.Any(e => string.IsNullOrWhiteSpace(e.Overview) || string.IsNullOrWhiteSpace(e.Title))))
+        {
+            TvSeasonMetadata? fallback = null;
+            try
+            {
+                fallback = await GetTvSeasonCoreAsync(showExternalId, seasonNumber, "en-US", cancellationToken);
+            }
+            catch (MetadataServiceException) when (primary is not null)
+            {
+                return primary;
+            }
+            if (primary is null) return fallback;
+            if (fallback is not null)
+            {
+                var fallbackByEp = fallback.Episodes.ToDictionary(e => e.EpisodeNumber);
+                var mergedEpisodes = primary.Episodes.Select(ep =>
+                {
+                    if (!fallbackByEp.TryGetValue(ep.EpisodeNumber, out var fb)) return ep;
+                    return ep with
+                    {
+                        Title = string.IsNullOrWhiteSpace(ep.Title) ? fb.Title : ep.Title,
+                        Overview = string.IsNullOrWhiteSpace(ep.Overview) ? fb.Overview : ep.Overview
+                    };
+                }).ToImmutableArray();
+
+                return primary with
+                {
+                    Title = string.IsNullOrWhiteSpace(primary.Title) ? fallback.Title : primary.Title,
+                    Overview = string.IsNullOrWhiteSpace(primary.Overview) ? fallback.Overview : primary.Overview,
+                    Episodes = mergedEpisodes.IsEmpty ? fallback.Episodes : mergedEpisodes
+                };
+            }
+        }
+
+        return primary;
+    }
+
+    private async Task<TvSeasonMetadata?> GetTvSeasonCoreAsync(string showExternalId, int seasonNumber, string languageTag, CancellationToken cancellationToken)
+    {
         try
         {
-            var path = $"3/tv/{Uri.EscapeDataString(showExternalId.Trim())}/season/{seasonNumber}?language={Uri.EscapeDataString(ResolveLanguageTag())}";
+            var path = $"3/tv/{Uri.EscapeDataString(showExternalId.Trim())}/season/{seasonNumber}?language={Uri.EscapeDataString(languageTag)}";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {

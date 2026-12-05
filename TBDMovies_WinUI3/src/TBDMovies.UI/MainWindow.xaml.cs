@@ -516,7 +516,7 @@ public sealed partial class MainWindow : Window
     private void RestoreWindowBounds(int minWidth, int minHeight)
     {
         if (_appWindow is null) return;
-        var saved = AppSettingsStore.ReadWindowBounds();
+        var saved = StartupPreferences.ReadWindowBoundsFast(AppServices.DataFolder);
         if (saved is not null)
         {
             var targetRect = new Windows.Graphics.RectInt32(saved.X, saved.Y, saved.Width, saved.Height);

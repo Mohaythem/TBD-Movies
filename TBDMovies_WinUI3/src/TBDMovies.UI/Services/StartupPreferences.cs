@@ -125,4 +125,34 @@ internal static class StartupPreferences
             return (AppTheme.Dark, UiLanguage.English);
         }
     }
+
+    internal static WindowBoundsState? ReadWindowBoundsFast(string dataFolder)
+    {
+        if (string.IsNullOrWhiteSpace(dataFolder)) return null;
+        try
+        {
+            var dbPath = Path.Combine(dataFolder, "library.db");
+            if (!File.Exists(dbPath)) return null;
+
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Mode = SqliteOpenMode.ReadOnly,
+                DefaultTimeout = 1,
+                Pooling = false,
+            };
+
+            using var conn = new SqliteConnection(builder.ToString());
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT value FROM settings WHERE key = $key LIMIT 1;";
+            cmd.Parameters.AddWithValue("$key", "ui_window_bounds");
+            var raw = cmd.ExecuteScalar() as string;
+            return WindowBoundsPreference.Parse(raw);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

@@ -940,8 +940,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 ? grouped.ThenByDescending(item => item.Rating).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
                 : grouped.ThenBy(item => item.Rating).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
             "myrating" => _sortDescending
-                ? grouped.ThenByDescending(item => item.UserRatingSortValue).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
-                : grouped.ThenBy(item => item.UserRatingSortValue).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+                ? grouped.ThenBy(item => item.UserRating.HasValue ? 0 : 1)
+                         .ThenByDescending(item => item.UserRatingSortValue)
+                         .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
+                : grouped.ThenBy(item => item.UserRating.HasValue ? 0 : 1)
+                         .ThenBy(item => item.UserRatingSortValue)
+                         .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
             _ => LibraryActivityOrdering.ByRecent(items, item => item.LastOpenedAt, item => item.DateAdded, item => item.Id, _sortDescending),
         };
 
