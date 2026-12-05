@@ -32,7 +32,7 @@ All contributions and development on TBD Movies must adhere to the following bin
    - Reference implementations (e.g. Seanime, Habari) may be studied strictly for official API protocols, schemas, and WinRT conventions, but code must be authored cleanly and natively to match TBD Movies contracts without copying third-party code.
 
 2. **Local-First & Safety-First Persistence**:
-   - The primary database engine is SQLite in WAL mode (`Microsoft.Data.Sqlite`) governed by **`Schema v24`** (`DatabaseMigrator.LatestVersion = 24`, `PRAGMA foreign_keys = ON;`).
+   - The primary database engine is SQLite in WAL mode (`Microsoft.Data.Sqlite`) governed by **`Schema v31`** (`DatabaseMigrator.LatestVersion = 31`, `PRAGMA foreign_keys = ON;`).
    - Physical video files are read-only by default. Catalog metadata mutations never delete or modify physical media files without explicit user dry-run confirmation.
    - All database writes pass exclusively through `DatabaseWriteGate`.
 
