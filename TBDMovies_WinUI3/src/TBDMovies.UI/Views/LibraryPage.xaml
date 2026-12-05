@@ -105,15 +105,15 @@
                             Margin="8"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Top"
-                            Background="#D910141A"
-                            BorderBrush="#2EFFFFFF"
+                            Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             Padding="7,3"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
                             <TextBlock
-                                Foreground="#FFFFFF"
+                                Foreground="{ThemeResource ArtworkBadgeForegroundBrush}"
                                 FontWeight="SemiBold"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
@@ -164,12 +164,25 @@
                     HorizontalAlignment="Stretch" SizeChanged="PosterSurface_SizeChanged" Style="{StaticResource ShowPosterSurfaceStyle}">
                     <Grid>
                         <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                        <FontIcon
-                            FontFamily="{StaticResource SymbolThemeFontFamily}"
-                            FontSize="40"
-                            Foreground="{ThemeResource PosterGlyphForegroundBrush}"
-                            Glyph="&#xE7F4;"
-                            Visibility="{x:Bind IsPosterMissing, Mode=OneWay}" />
+                        <Border
+                            Margin="12"
+                            Background="{ThemeResource LayerFillColorAltBrush}"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Padding="12"
+                            Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                MaxLines="4"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Title}"
+                                TextAlignment="Center"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="Wrap" />
+                        </Border>
                     </Grid>
                 </Border>
                 <StackPanel Margin="6,0,6,14" Spacing="2">
@@ -205,24 +218,24 @@
                         Margin="8"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Top"
-                        Background="#D910141A"
-                        BorderBrush="#2EFFFFFF"
+                        Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="7,3"
                         Canvas.ZIndex="5"
                         Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
                         <TextBlock
-                            Foreground="#FFFFFF"
+                            Foreground="{ThemeResource ArtworkBadgeForegroundBrush}"
                             FontWeight="SemiBold"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
                     </Border>
-                    <!-- Selection Circle (26x26, CornerRadius 13) -->
+                    <!-- Selection Circle (26x26, CornerRadius 13), offset left of the 88px inset poster -->
                     <Border
                         Width="26"
                         Height="26"
-                        Margin="12"
+                        Margin="12,12,108,0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
                         CornerRadius="13"
@@ -251,7 +264,7 @@
                                    Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
                                    TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
                     </Border>
-                    <StackPanel Margin="14" VerticalAlignment="Bottom" Spacing="2">
+                    <StackPanel Margin="14,14,104,14" VerticalAlignment="Bottom" Spacing="2">
                         <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                    Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title}"
                                    MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"

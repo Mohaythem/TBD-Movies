@@ -112,12 +112,25 @@
                 Style="{StaticResource ShowPosterSurfaceStyle}">
                 <Grid>
                     <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                    <FontIcon
-                        FontFamily="{StaticResource SymbolThemeFontFamily}"
-                        FontSize="40"
-                        Foreground="{ThemeResource PosterGlyphForegroundBrush}"
-                        Glyph="&#xE7F4;"
-                        Visibility="{x:Bind IsPosterMissing, Mode=OneWay}" />
+                    <Border
+                        Margin="12"
+                        Background="{ThemeResource LayerFillColorAltBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        Padding="12"
+                        Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
+                        <TextBlock
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            MaxLines="4"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind Title}"
+                            TextAlignment="Center"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="Wrap" />
+                    </Border>
                 </Grid>
             </Border>
             <StackPanel Margin="6,0,6,14" Spacing="2">
@@ -185,7 +198,7 @@
                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
                 <Border Margin="12" Padding="6,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
-                        CornerRadius="{ThemeResource ControlCornerRadius}" FlowDirection="LeftToRight">
+                        CornerRadius="{ThemeResource ControlCornerRadius}">
                     <TextBlock Foreground="{ThemeResource ArtworkBadgeForegroundBrush}"
                                Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind LocalEpisodesLine}"
                                TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind LocalEpisodesLine}" />

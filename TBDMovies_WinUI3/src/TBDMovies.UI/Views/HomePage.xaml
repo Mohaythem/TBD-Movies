@@ -30,11 +30,15 @@
                                           Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
                                 <Image Height="196" Source="{x:Bind ArtworkSource, Mode=OneWay}"
                                        Stretch="UniformToFill" />
-                                <Image Width="96" Height="144" Margin="12,8,12,0"
-                                       HorizontalAlignment="Right" VerticalAlignment="Top"
-                                       Source="{x:Bind PosterSource, Mode=OneWay}"
-                                       Visibility="{x:Bind PosterVisibility, Mode=OneWay}"
-                                       Stretch="Uniform" />
+                                <Border Width="96" Height="144" Margin="12,8,12,0"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                        CornerRadius="4" BorderThickness="1"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        Visibility="{x:Bind PosterVisibility, Mode=OneWay}"
+                                        FlowDirection="LeftToRight">
+                                    <Image Source="{x:Bind PosterSource, Mode=OneWay}"
+                                           Stretch="UniformToFill" />
+                                </Border>
                                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
                                 <Grid Margin="16,68,16,16" ColumnSpacing="12" VerticalAlignment="Bottom">
                                     <Grid.ColumnDefinitions>
