@@ -254,13 +254,11 @@ internal static class AppServices
         var keepForeign = AppSettingsStore.KeepForeignTitlesInEnglish;
         var lang = isArabic ? "ar" : "en";
         var showView = _localizedMetadata.GetOne("show", show.Id, lang);
-        var seasonMap = _localizedMetadata.GetByType("season", lang);
         var episodeMap = _localizedMetadata.GetByType("episode", lang);
 
         var title = showView?.ResolveTitle(keepForeign, isArabic);
         var localizedSeasons = show.Seasons.Select(season =>
         {
-            seasonMap.TryGetValue(season.Id, out var sv);
             var localizedEpisodes = season.Episodes.Select(ep =>
             {
                 if (!episodeMap.TryGetValue(ep.Id, out var ev)) return ep;
@@ -271,12 +269,7 @@ internal static class AppServices
                 };
             }).ToArray();
 
-            return season with
-            {
-                Title = string.IsNullOrWhiteSpace(sv?.ActiveTitle) ? season.Title : sv.ActiveTitle,
-                Overview = string.IsNullOrWhiteSpace(sv?.Overview) ? season.Overview : sv.Overview,
-                Episodes = localizedEpisodes,
-            };
+            return season with { Episodes = localizedEpisodes };
         }).ToArray();
 
         return show with
