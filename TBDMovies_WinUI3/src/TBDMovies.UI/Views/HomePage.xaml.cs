@@ -226,7 +226,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     {
         try
         {
-            return AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray();
+            return AppServices.LocalizeMovies(AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray());
         }
         catch (Exception)
         {
@@ -239,7 +239,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     {
         try
         {
-            return AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray();
+            return AppServices.LocalizeShows(AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray());
         }
         catch (Exception)
         {

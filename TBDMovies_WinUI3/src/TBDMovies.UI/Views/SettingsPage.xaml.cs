@@ -111,6 +111,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ThemeLightItem.Content = LocalizationService.Text("Light");
         LanguageLabelText.Text = LocalizationService.Text("Language");
         LanguageHelpText.Text = LocalizationService.Text("LanguageHelp");
+        KeepForeignTitlesLabelText.Text = LocalizationService.Text("KeepForeignTitlesLabel");
+        KeepForeignTitlesHelpText.Text = LocalizationService.Text("KeepForeignTitlesHelp");
         RefreshAllMetadataLabelText.Text = LocalizationService.Text("RefreshAllMetadataLabel");
         RefreshAllMetadataHelpText.Text = LocalizationService.Text("RefreshAllMetadataHelp");
         RefreshAllMetadataButton.Content = LocalizationService.Text("RefreshAllMetadataAction");
@@ -244,6 +246,10 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             _ => 0,
         };
         LanguageSelector.SelectedIndex = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? 1 : 0;
+        if (KeepForeignTitlesToggle is not null && AppServices.IsAvailable)
+        {
+            KeepForeignTitlesToggle.IsOn = AppSettingsStore.KeepForeignTitlesInEnglish;
+        }
         if (AppServices.IsAvailable)
         {
             var playerType = AppServices.PlaybackTracking.ResolvePlayerType();
@@ -341,9 +347,57 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
         LocalizationService.SetLanguage(
             LanguageSelector.SelectedIndex == 1 ? UiLanguage.Arabic : UiLanguage.English);
+        LibraryDataChanged?.Invoke(this, EventArgs.Empty);
+        _ = RefreshMissingMetadataForActiveLanguageAsync();
+    }
+
+    private void KeepForeignTitlesToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        AppSettingsStore.SetKeepForeignTitlesInEnglish(KeepForeignTitlesToggle.IsOn);
+        AppServices.BumpCatalogRevision();
+        LibraryDataChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private bool _isRefreshingAllMetadata;
+
+    private async Task RefreshMissingMetadataForActiveLanguageAsync()
+    {
+        if (_isRefreshingAllMetadata || !AppServices.IsAvailable || ReadTmdbState() != TmdbCredentialState.Configured)
+        {
+            return;
+        }
+
+        var store = AppServices.LocalizedMetadata;
+        if (store is null)
+        {
+            return;
+        }
+
+        var targetLang = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en";
+        var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
+        var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
+
+        var missingMovies = AppServices.Library.ListMovies()
+            .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
+            .Select(m => m.Id)
+            .ToArray();
+        var missingShows = AppServices.Tv.ListShows()
+            .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
+            .Select(s => s.Id)
+            .ToArray();
+
+        if (missingMovies.Length == 0 && missingShows.Length == 0)
+        {
+            return;
+        }
+
+        await RunMetadataRefreshBatchAsync(missingMovies, missingShows, "RefreshingMissingMetadataFormat");
+    }
 
     private async void RefreshAllMetadataButton_Click(object sender, RoutedEventArgs e)
     {
@@ -361,6 +415,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
+        var movies = AppServices.Library.ListMovies()
+            .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
+            .Select(m => m.Id)
+            .ToArray();
+        var shows = AppServices.Tv.ListShows()
+            .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
+            .Select(s => s.Id)
+            .ToArray();
+
+        await RunMetadataRefreshBatchAsync(movies, shows, "RefreshAllMetadataProgressFormat");
+    }
+
+    private async Task RunMetadataRefreshBatchAsync(int[] movies, int[] shows, string progressFormatKey)
+    {
         _isRefreshingAllMetadata = true;
         RefreshAllMetadataButton.IsEnabled = false;
         RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Informational;
@@ -369,21 +437,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
         try
         {
-            var movies = AppServices.Library.ListMovies()
-                .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
-                .Select(m => m.Id)
-                .ToArray();
-            var shows = AppServices.Tv.ListShows()
-                .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
-                .Select(s => s.Id)
-                .ToArray();
             var total = movies.Length + shows.Length;
             var processed = 0;
             var succeeded = 0;
             var failed = 0;
 
             RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
-                LocalizationService.Format("RefreshAllMetadataProgressFormat", 0, total));
+                LocalizationService.Format(progressFormatKey, 0, total));
 
             await Task.Run(async () =>
             {
@@ -404,7 +464,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                     DispatcherQueue?.TryEnqueue(() =>
                     {
                         RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
-                            LocalizationService.Format("RefreshAllMetadataProgressFormat", snap, total));
+                            LocalizationService.Format(progressFormatKey, snap, total));
                     });
                 }
 
@@ -425,13 +485,14 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                     DispatcherQueue?.TryEnqueue(() =>
                     {
                         RefreshAllMetadataInfoBar.Message = LocalizationService.Digits(
-                            LocalizationService.Format("RefreshAllMetadataProgressFormat", snap, total));
+                            LocalizationService.Format(progressFormatKey, snap, total));
                     });
                 }
             });
 
             if (succeeded > 0)
             {
+                AppServices.BumpCatalogRevision();
                 LibraryDataChanged?.Invoke(this, EventArgs.Empty);
             }
 

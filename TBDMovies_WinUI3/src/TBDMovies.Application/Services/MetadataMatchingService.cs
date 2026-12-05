@@ -42,17 +42,20 @@ public sealed class MetadataMatchingService
     private readonly IMetadataProvider _metadataProvider;
     private readonly IPosterService? _posterService;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly ILocalizedMetadataStore? _localizedStore;
 
     public MetadataMatchingService(
         ICatalogUnitOfWorkFactory uowFactory,
         IMetadataProvider metadataProvider,
         IPosterService? posterService = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        ILocalizedMetadataStore? localizedStore = null)
     {
         _uowFactory = uowFactory ?? throw new ArgumentNullException(nameof(uowFactory));
         _metadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
         _posterService = posterService;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _localizedStore = localizedStore;
     }
 
     public async Task<MatchDecision> SearchMovieCandidatesAsync(string title, int? year, CancellationToken ct = default)
@@ -161,6 +164,7 @@ public sealed class MetadataMatchingService
 
         ct.ThrowIfCancellationRequested();
         uow.Commit();
+        _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(candidate.Provider, metadata.PosterReference, CancellationToken.None);
@@ -238,6 +242,7 @@ public sealed class MetadataMatchingService
 
         ct.ThrowIfCancellationRequested();
         uow.Commit();
+        _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(provider, metadata.PosterReference, CancellationToken.None);
@@ -537,6 +542,20 @@ public sealed class MetadataMatchingService
 
         var updatedShow = uow.TvShows.UpdateMetadata(showId, updatedCatalogData, now);
 
+        var localizedBatch = new List<LocalizedMetadataRecord>();
+        if (showMetadata.EnglishText is not null)
+        {
+            localizedBatch.Add(new LocalizedMetadataRecord(
+                "show", showId, "en", showMetadata.OriginalLanguage,
+                showMetadata.EnglishText.Title, showMetadata.EnglishText.Overview, showMetadata.EnglishText.Tagline));
+        }
+        if (showMetadata.ArabicText is not null)
+        {
+            localizedBatch.Add(new LocalizedMetadataRecord(
+                "show", showId, "ar", showMetadata.OriginalLanguage,
+                showMetadata.ArabicText.Title, showMetadata.ArabicText.Overview, showMetadata.ArabicText.Tagline));
+        }
+
         if (fetchEpisodes && detailedSeasons.Count > 0)
         {
             var returnedSeasonNumbers = new HashSet<int>();
@@ -555,6 +574,15 @@ public sealed class MetadataMatchingService
                     NullIfBlank(season.ExternalId),
                     now);
 
+                if (season.EnglishText is not null)
+                {
+                    localizedBatch.Add(new LocalizedMetadataRecord("season", dbSeason.Id, "en", showMetadata.OriginalLanguage, season.EnglishText.Title, season.EnglishText.Overview));
+                }
+                if (season.ArabicText is not null)
+                {
+                    localizedBatch.Add(new LocalizedMetadataRecord("season", dbSeason.Id, "ar", showMetadata.OriginalLanguage, season.ArabicText.Title, season.ArabicText.Overview));
+                }
+
                 if (!season.Episodes.IsDefaultOrEmpty)
                 {
                     foreach (var episode in season.Episodes)
@@ -572,6 +600,14 @@ public sealed class MetadataMatchingService
                                 NullIfBlank(episode.StillReference),
                                 NullIfBlank(episode.ExternalId),
                                 now);
+                            if (episode.EnglishText is not null)
+                            {
+                                localizedBatch.Add(new LocalizedMetadataRecord("episode", dbEpisode.Id, "en", showMetadata.OriginalLanguage, episode.EnglishText.Title, episode.EnglishText.Overview));
+                            }
+                            if (episode.ArabicText is not null)
+                            {
+                                localizedBatch.Add(new LocalizedMetadataRecord("episode", dbEpisode.Id, "ar", showMetadata.OriginalLanguage, episode.ArabicText.Title, episode.ArabicText.Overview));
+                            }
                         }
                     }
                 }
@@ -624,6 +660,7 @@ public sealed class MetadataMatchingService
 
         ct.ThrowIfCancellationRequested();
         uow.Commit();
+        _localizedStore?.UpsertBatch(localizedBatch);
 
         if (!string.IsNullOrWhiteSpace(showMetadata.PosterReference) && _posterService != null)
         {

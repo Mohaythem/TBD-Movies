@@ -268,7 +268,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _metadataRequests.Cancel();
         try
         {
-            var details = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId));
+            var details = AppServices.LocalizeShow(TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId)));
             SetShow(details);
             BeginSeasonEnrichment(showId);
             IsLoadedSuccessfully = true;

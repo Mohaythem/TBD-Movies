@@ -47,6 +47,12 @@ public record MovieCandidate
     }
 }
 
+public sealed record LocalizedMetadataEntry(
+    string? Title,
+    string? Overview,
+    string? Tagline = null,
+    string? CollectionName = null);
+
 public record MovieMetadata
 {
     public string Provider { get; }
@@ -63,6 +69,9 @@ public record MovieMetadata
     public string? Tagline { get; }
     public int? CollectionId { get; }
     public string? CollectionName { get; }
+    public LocalizedMetadataEntry? EnglishText { get; }
+    public LocalizedMetadataEntry? ArabicText { get; }
+    public string? OriginalLanguage { get; }
 
     public MovieMetadata(
         string provider,
@@ -78,7 +87,10 @@ public record MovieMetadata
         string? backdropReference = null,
         string? tagline = null,
         int? collectionId = null,
-        string? collectionName = null)
+        string? collectionName = null,
+        LocalizedMetadataEntry? englishText = null,
+        LocalizedMetadataEntry? arabicText = null,
+        string? originalLanguage = null)
     {
         Provider = provider;
         ExternalId = externalId;
@@ -94,6 +106,9 @@ public record MovieMetadata
         Tagline = tagline;
         CollectionId = collectionId;
         CollectionName = collectionName;
+        EnglishText = englishText;
+        ArabicText = arabicText;
+        OriginalLanguage = originalLanguage;
     }
 }
 
@@ -136,7 +151,10 @@ public record TvShowMetadata(
     string? PosterReference,
     string? BackdropReference,
     ImmutableArray<TvSeasonMetadata> Seasons,
-    string? Tagline = null);
+    string? Tagline = null,
+    LocalizedMetadataEntry? EnglishText = null,
+    LocalizedMetadataEntry? ArabicText = null,
+    string? OriginalLanguage = null);
 
 public record TvSeasonMetadata(
     int SeasonNumber,
@@ -145,7 +163,9 @@ public record TvSeasonMetadata(
     string? PosterReference,
     string? AirDate,
     ImmutableArray<TvEpisodeMetadata> Episodes,
-    string? ExternalId = null);
+    string? ExternalId = null,
+    LocalizedMetadataEntry? EnglishText = null,
+    LocalizedMetadataEntry? ArabicText = null);
 
 public record TvEpisodeMetadata(
     int EpisodeNumber,
@@ -155,4 +175,6 @@ public record TvEpisodeMetadata(
     string? AirDate,
     double? Rating,
     string? StillReference,
-    string? ExternalId = null);
+    string? ExternalId = null,
+    LocalizedMetadataEntry? EnglishText = null,
+    LocalizedMetadataEntry? ArabicText = null);

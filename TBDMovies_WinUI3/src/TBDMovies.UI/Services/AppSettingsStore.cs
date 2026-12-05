@@ -22,6 +22,7 @@ internal static class AppSettingsStore
     private const string LibraryStateKey = "ui_library_state";
     private const string WindowBoundsKey = "ui_window_bounds";
     private const string WideNavigationPaneOpenKey = "ui_navigation_wide_pane_open";
+    private const string KeepForeignTitlesInEnglishKey = "ui_keep_foreign_titles_english";
     private const string InboundFolderKey = "ui_inbound_folder";
     private const string InboundAutoScanEnabledKey = "ui_inbound_autoscan_enabled";
     private const string InboundIgnoredPathsKey = "ui_inbound_ignored_paths";
@@ -43,6 +44,18 @@ internal static class AppSettingsStore
 
     public static bool WriteWideNavigationPaneOpen(bool isOpen) =>
         Write(WideNavigationPaneOpenKey, isOpen ? "true" : "false");
+
+    public static bool KeepForeignTitlesInEnglish
+    {
+        get
+        {
+            var raw = Read(KeepForeignTitlesInEnglishKey);
+            return string.IsNullOrWhiteSpace(raw) || !bool.TryParse(raw, out var value) || value;
+        }
+    }
+
+    public static bool SetKeepForeignTitlesInEnglish(bool keepEnglish) =>
+        Write(KeepForeignTitlesInEnglishKey, keepEnglish ? "true" : "false");
 
     public static LibraryViewMode ReadLibraryViewMode() =>
         LibraryViewModePreference.Parse(Read(LibraryViewModeKey));

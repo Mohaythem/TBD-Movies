@@ -57,6 +57,7 @@ internal static class AppServices
     private static CloudMetadataHydrator? _cloudHydrator;
     private static CancellationTokenSource? _cloudHydrationCts;
     private static InboundMonitorService? _inboundWatcher;
+    private static LocalizedMetadataRepository? _localizedMetadata;
 
     /// <summary>Why the stack is unavailable, or null when it started normally.</summary>
     public static string? InitializationError { get; private set; }
@@ -190,6 +191,118 @@ internal static class AppServices
             if (!IsAvailable) return null;
             return _inboundWatcher;
         }
+    }
+
+    public static ILocalizedMetadataStore? LocalizedMetadata
+    {
+        get
+        {
+            if (!IsAvailable) return null;
+            return _localizedMetadata;
+        }
+    }
+
+    public static void BumpCatalogRevision() => _revisionTracker?.IncrementAll();
+
+    public static IReadOnlyList<TBDMovies.UI.Models.MovieRecord> LocalizeMovies(IReadOnlyList<TBDMovies.UI.Models.MovieRecord> movies)
+    {
+        if (movies.Count == 0 || !IsAvailable || _localizedMetadata is null) return movies;
+        var isArabic = LocalizationService.CurrentLanguage == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
+        var keepForeign = AppSettingsStore.KeepForeignTitlesInEnglish;
+        var lang = isArabic ? "ar" : "en";
+        var map = _localizedMetadata.GetByType("movie", lang);
+        if (map.Count == 0) return movies;
+
+        return movies.Select(m => ApplyMovieLocalization(m, map.TryGetValue(m.Id, out var v) ? v : null, keepForeign, isArabic)).ToArray();
+    }
+
+    public static TBDMovies.UI.Models.MovieRecord LocalizeMovie(TBDMovies.UI.Models.MovieRecord movie)
+    {
+        if (movie.Id <= 0 || !IsAvailable || _localizedMetadata is null) return movie;
+        var isArabic = LocalizationService.CurrentLanguage == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
+        var keepForeign = AppSettingsStore.KeepForeignTitlesInEnglish;
+        var view = _localizedMetadata.GetOne("movie", movie.Id, isArabic ? "ar" : "en");
+        return ApplyMovieLocalization(movie, view, keepForeign, isArabic);
+    }
+
+    public static IReadOnlyList<TBDMovies.UI.Models.TVShowRecord> LocalizeShows(IReadOnlyList<TBDMovies.UI.Models.TVShowRecord> shows)
+    {
+        if (shows.Count == 0 || !IsAvailable || _localizedMetadata is null) return shows;
+        var isArabic = LocalizationService.CurrentLanguage == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
+        var keepForeign = AppSettingsStore.KeepForeignTitlesInEnglish;
+        var lang = isArabic ? "ar" : "en";
+        var showMap = _localizedMetadata.GetByType("show", lang);
+        if (showMap.Count == 0) return shows;
+
+        return shows.Select(s =>
+        {
+            if (!showMap.TryGetValue(s.Id, out var v)) return s;
+            var title = v.ResolveTitle(keepForeign, isArabic);
+            return s with
+            {
+                Title = string.IsNullOrWhiteSpace(title) ? s.Title : title,
+                Overview = string.IsNullOrWhiteSpace(v.Overview) ? s.Overview : v.Overview,
+                Tagline = string.IsNullOrWhiteSpace(v.Tagline) ? s.Tagline : v.Tagline,
+            };
+        }).ToArray();
+    }
+
+    public static TBDMovies.UI.Models.TVShowRecord LocalizeShow(TBDMovies.UI.Models.TVShowRecord show)
+    {
+        if (show.Id <= 0 || !IsAvailable || _localizedMetadata is null) return show;
+        var isArabic = LocalizationService.CurrentLanguage == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
+        var keepForeign = AppSettingsStore.KeepForeignTitlesInEnglish;
+        var lang = isArabic ? "ar" : "en";
+        var showView = _localizedMetadata.GetOne("show", show.Id, lang);
+        var seasonMap = _localizedMetadata.GetByType("season", lang);
+        var episodeMap = _localizedMetadata.GetByType("episode", lang);
+
+        var title = showView?.ResolveTitle(keepForeign, isArabic);
+        var localizedSeasons = show.Seasons.Select(season =>
+        {
+            seasonMap.TryGetValue(season.Id, out var sv);
+            var localizedEpisodes = season.Episodes.Select(ep =>
+            {
+                if (!episodeMap.TryGetValue(ep.Id, out var ev)) return ep;
+                return ep with
+                {
+                    Title = string.IsNullOrWhiteSpace(ev.ActiveTitle) ? ep.Title : ev.ActiveTitle,
+                    Overview = string.IsNullOrWhiteSpace(ev.Overview) ? ep.Overview : ev.Overview,
+                };
+            }).ToArray();
+
+            return season with
+            {
+                Title = string.IsNullOrWhiteSpace(sv?.ActiveTitle) ? season.Title : sv.ActiveTitle,
+                Overview = string.IsNullOrWhiteSpace(sv?.Overview) ? season.Overview : sv.Overview,
+                Episodes = localizedEpisodes,
+            };
+        }).ToArray();
+
+        return show with
+        {
+            Title = string.IsNullOrWhiteSpace(title) ? show.Title : title,
+            Overview = string.IsNullOrWhiteSpace(showView?.Overview) ? show.Overview : showView.Overview,
+            Tagline = string.IsNullOrWhiteSpace(showView?.Tagline) ? show.Tagline : showView.Tagline,
+            Seasons = localizedSeasons,
+        };
+    }
+
+    private static TBDMovies.UI.Models.MovieRecord ApplyMovieLocalization(
+        TBDMovies.UI.Models.MovieRecord movie,
+        LocalizedMetadataView? view,
+        bool keepForeignTitlesInEnglish,
+        bool isArabicUi)
+    {
+        if (view is null) return movie;
+        var title = view.ResolveTitle(keepForeignTitlesInEnglish, isArabicUi);
+        return movie with
+        {
+            Title = string.IsNullOrWhiteSpace(title) ? movie.Title : title,
+            Overview = string.IsNullOrWhiteSpace(view.Overview) ? movie.Overview : view.Overview,
+            Tagline = string.IsNullOrWhiteSpace(view.Tagline) ? movie.Tagline : view.Tagline,
+            CollectionName = string.IsNullOrWhiteSpace(view.CollectionName) ? movie.CollectionName : view.CollectionName,
+        };
     }
 
     public static void RefreshInboundWatcher()
@@ -1025,7 +1138,8 @@ internal static class AppServices
                 var tmdbClient = new TmdbClient(() => settings.GetTmdbToken(),
                     authenticationResult: settings.RecordTmdbAuthenticationResult,
                     languageProvider: () => LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en-US");
-                var matching = new MetadataMatchingService(catalogFactory, tmdbClient, posterCache);
+                _localizedMetadata = new LocalizedMetadataRepository(connectionString);
+                var matching = new MetadataMatchingService(catalogFactory, tmdbClient, posterCache, localizedStore: _localizedMetadata);
 
                 var library = new LibraryService(movies, mediaFiles, personal);
                 var import = new ImportService(
@@ -1231,6 +1345,7 @@ internal static class AppServices
         _cloudHydrationCts = null;
         _inboundWatcher?.Dispose();
         _inboundWatcher = null;
+        _localizedMetadata = null;
         _traktSyncService?.Dispose();
         _traktSyncService = null;
         _trakt = null;

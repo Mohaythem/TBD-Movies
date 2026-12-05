@@ -262,7 +262,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                     backdropReference: primary.BackdropReference ?? fallback.BackdropReference,
                     tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline,
                     collectionId: primary.CollectionId ?? fallback.CollectionId,
-                    collectionName: string.IsNullOrWhiteSpace(primary.CollectionName) ? fallback.CollectionName : primary.CollectionName);
+                    collectionName: string.IsNullOrWhiteSpace(primary.CollectionName) ? fallback.CollectionName : primary.CollectionName,
+                    englishText: primary.EnglishText ?? fallback.EnglishText ?? new LocalizedMetadataEntry(fallback.Title, fallback.Overview, fallback.Tagline, fallback.CollectionName),
+                    arabicText: primary.ArabicText ?? new LocalizedMetadataEntry(primary.Title, primary.Overview, primary.Tagline, primary.CollectionName),
+                    originalLanguage: primary.OriginalLanguage ?? fallback.OriginalLanguage);
             }
         }
 
@@ -273,7 +276,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     {
         try
         {
-            var path = $"3/movie/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}";
+            var path = $"3/movie/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}&append_to_response=translations";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -348,6 +351,15 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 }
             }
 
+            var (origLang, enText, arText) = ExtractBilingualTranslations(
+                root,
+                isMovie: true,
+                requestLanguage: languageTag,
+                primaryTitle: title,
+                primaryOverview: overview,
+                primaryTagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline,
+                collectionName: collectionName);
+
             return new MovieMetadata(
                 provider: ProviderName,
                 externalId: id,
@@ -362,7 +374,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 backdropReference: backdrop,
                 tagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline,
                 collectionId: collectionId,
-                collectionName: collectionName);
+                collectionName: collectionName,
+                englishText: enText,
+                arabicText: arText,
+                originalLanguage: origLang);
         }
         catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
         catch (MetadataServiceException) { throw; }
@@ -596,7 +611,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                     PosterReference: primary.PosterReference ?? fallback.PosterReference,
                     BackdropReference: primary.BackdropReference ?? fallback.BackdropReference,
                     Seasons: primary.Seasons.IsEmpty ? fallback.Seasons : primary.Seasons,
-                    Tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline);
+                    Tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline,
+                    EnglishText: primary.EnglishText ?? fallback.EnglishText ?? new LocalizedMetadataEntry(fallback.Title, fallback.Overview, fallback.Tagline),
+                    ArabicText: primary.ArabicText ?? new LocalizedMetadataEntry(primary.Title, primary.Overview, primary.Tagline),
+                    OriginalLanguage: primary.OriginalLanguage ?? fallback.OriginalLanguage);
             }
         }
 
@@ -607,7 +625,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     {
         try
         {
-            var path = $"3/tv/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}";
+            var path = $"3/tv/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}&append_to_response=translations";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -688,6 +706,15 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 }
             }
 
+            var (origLang, enText, arText) = ExtractBilingualTranslations(
+                root,
+                isMovie: false,
+                requestLanguage: languageTag,
+                primaryTitle: name,
+                primaryOverview: overview,
+                primaryTagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline,
+                collectionName: null);
+
             return new TvShowMetadata(
                 Provider: ProviderName,
                 ExternalId: id,
@@ -700,7 +727,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 PosterReference: poster,
                 BackdropReference: backdrop,
                 Seasons: seasonsBuilder.ToImmutable(),
-                Tagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline);
+                Tagline: string.IsNullOrWhiteSpace(tagline) ? null : tagline,
+                EnglishText: enText,
+                ArabicText: arText,
+                OriginalLanguage: origLang);
         }
         catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
         catch (MetadataServiceException) { throw; }
@@ -738,14 +768,23 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             if (primary is null) return fallback;
             if (fallback is not null)
             {
-                var fallbackByEp = fallback.Episodes.ToDictionary(e => e.EpisodeNumber);
+                var fallbackByEp = new Dictionary<int, TvEpisodeMetadata>();
+                foreach (var ep in fallback.Episodes)
+                {
+                    fallbackByEp.TryAdd(ep.EpisodeNumber, ep);
+                }
+
                 var mergedEpisodes = primary.Episodes.Select(ep =>
                 {
-                    if (!fallbackByEp.TryGetValue(ep.EpisodeNumber, out var fb)) return ep;
+                    fallbackByEp.TryGetValue(ep.EpisodeNumber, out var fb);
+                    var arEp = new LocalizedMetadataEntry(ep.Title, ep.Overview);
+                    var enEp = fb is not null ? new LocalizedMetadataEntry(fb.Title, fb.Overview) : null;
                     return ep with
                     {
-                        Title = string.IsNullOrWhiteSpace(ep.Title) ? fb.Title : ep.Title,
-                        Overview = string.IsNullOrWhiteSpace(ep.Overview) ? fb.Overview : ep.Overview
+                        Title = string.IsNullOrWhiteSpace(ep.Title) ? fb?.Title : ep.Title,
+                        Overview = string.IsNullOrWhiteSpace(ep.Overview) ? fb?.Overview : ep.Overview,
+                        ArabicText = arEp,
+                        EnglishText = enEp
                     };
                 }).ToImmutableArray();
 
@@ -753,7 +792,9 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 {
                     Title = string.IsNullOrWhiteSpace(primary.Title) ? fallback.Title : primary.Title,
                     Overview = string.IsNullOrWhiteSpace(primary.Overview) ? fallback.Overview : primary.Overview,
-                    Episodes = mergedEpisodes.IsEmpty ? fallback.Episodes : mergedEpisodes
+                    Episodes = mergedEpisodes.IsEmpty ? fallback.Episodes : mergedEpisodes,
+                    ArabicText = new LocalizedMetadataEntry(primary.Title, primary.Overview),
+                    EnglishText = new LocalizedMetadataEntry(fallback.Title, fallback.Overview)
                 };
             }
         }
@@ -1002,6 +1043,88 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         {
             return null;
         }
+    }
+
+    private static (string? OriginalLanguage, LocalizedMetadataEntry? English, LocalizedMetadataEntry? Arabic)
+        ExtractBilingualTranslations(
+            JsonElement root,
+            bool isMovie,
+            string requestLanguage,
+            string? primaryTitle,
+            string? primaryOverview,
+            string? primaryTagline,
+            string? collectionName)
+    {
+        var originalLanguage = root.TryGetProperty("original_language", out var origLangProp) && origLangProp.ValueKind == JsonValueKind.String
+            ? origLangProp.GetString()?.Trim()
+            : null;
+
+        LocalizedMetadataEntry? english = null;
+        LocalizedMetadataEntry? arabic = null;
+        var titleField = isMovie ? "title" : "name";
+
+        if (root.TryGetProperty("translations", out var translationsObj)
+            && translationsObj.ValueKind == JsonValueKind.Object
+            && translationsObj.TryGetProperty("translations", out var items)
+            && items.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (!item.TryGetProperty("iso_639_1", out var isoProp) || isoProp.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                var iso = isoProp.GetString();
+                if (!string.Equals(iso, "en", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(iso, "ar", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!item.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var tTitle = data.TryGetProperty(titleField, out var tp) && tp.ValueKind == JsonValueKind.String ? tp.GetString()?.Trim() : null;
+                var tOverview = data.TryGetProperty("overview", out var op) && op.ValueKind == JsonValueKind.String ? op.GetString()?.Trim() : null;
+                var tTagline = data.TryGetProperty("tagline", out var tgp) && tgp.ValueKind == JsonValueKind.String ? tgp.GetString()?.Trim() : null;
+
+                if (string.IsNullOrWhiteSpace(tTitle) && string.IsNullOrWhiteSpace(tOverview) && string.IsNullOrWhiteSpace(tTagline))
+                {
+                    continue;
+                }
+
+                var entry = new LocalizedMetadataEntry(
+                    string.IsNullOrWhiteSpace(tTitle) ? null : tTitle,
+                    string.IsNullOrWhiteSpace(tOverview) ? null : tOverview,
+                    string.IsNullOrWhiteSpace(tTagline) ? null : tTagline,
+                    null);
+
+                if (string.Equals(iso, "en", StringComparison.OrdinalIgnoreCase))
+                {
+                    english ??= entry;
+                }
+                else
+                {
+                    arabic ??= entry;
+                }
+            }
+        }
+
+        var isArabicRequest = requestLanguage.StartsWith("ar", StringComparison.OrdinalIgnoreCase);
+        var primaryEntry = new LocalizedMetadataEntry(primaryTitle, primaryOverview, primaryTagline, collectionName);
+        if (isArabicRequest)
+        {
+            arabic ??= primaryEntry;
+        }
+        else
+        {
+            english ??= primaryEntry;
+        }
+
+        return (originalLanguage, english, arabic);
     }
 
     public void Dispose()

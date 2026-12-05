@@ -896,6 +896,9 @@ public static class LocalizationService
         ["RefreshAllMetadataSuccessFormat"] = "Refreshed metadata for {0} item(s).",
         ["RefreshAllMetadataPartialFormat"] = "Refreshed {0} item(s); {1} failed.",
         ["RefreshAllMetadataNoProvider"] = "Add your TMDB API key in Integrations before refreshing metadata.",
+        ["KeepForeignTitlesLabel"] = "Keep foreign titles in English",
+        ["KeepForeignTitlesHelp"] = "Keep English titles for non-Arabic movies and shows while translating overviews and genres.",
+        ["RefreshingMissingMetadataFormat"] = "Fetching missing translations locally… ({0}/{1})",
         ["AddSubtitleShort"] = "+ Sub",
         ["AutoScanLockedSkippedFormat"] = "{0} in-progress download(s) were skipped because they are still locked or incomplete.",
         ["AutoImportSummaryFormat"] = "Auto-imported {0} matched item(s) from your inbound folder.",
@@ -1810,6 +1813,9 @@ public static class LocalizationService
         ["RefreshAllMetadataSuccessFormat"] = "تم تحديث بيانات {0} عناصر بنجاح.",
         ["RefreshAllMetadataPartialFormat"] = "تم تحديث {0} عناصر؛ وفشل تحديث {1}.",
         ["RefreshAllMetadataNoProvider"] = "أضف مفتاح TMDB في تبويب التكاملات قبل تحديث البيانات.",
+        ["KeepForeignTitlesLabel"] = "إبقاء عناوين الأعمال الأجنبية بالإنجليزية",
+        ["KeepForeignTitlesHelp"] = "الاحتفاظ بالاسم الإنجليزي للأفلام والمسلسلات غير العربية مع تعريب القصة والتصنيفات ووصف الحلقات.",
+        ["RefreshingMissingMetadataFormat"] = "جارٍ جلب الترجمات الناقصة وحفظها محلياً… ({0}/{1})",
         ["AddSubtitleShort"] = "+ ترجمة",
         ["AutoScanLockedSkippedFormat"] = "تم تخطي {0} ملفات لأنها ما زالت قيد التحميل أو غير مكتملة.",
         ["AutoImportSummaryFormat"] = "تم استيراد {0} عناصر مطابقة تلقائياً من مجلد الوارد.",
@@ -1977,6 +1983,7 @@ public static class LocalizationService
 
         CurrentLanguage = language;
         AppServices.PersistLanguage(language);
+        AppServices.BumpCatalogRevision();
         LanguageChanged?.Invoke(null, EventArgs.Empty);
     }
 }

@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 31;
+    public const int LatestVersion = 32;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -832,6 +832,21 @@ public class DatabaseMigrator
                 last_watched_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_playback_progress_watched ON playback_progress(julianday(last_watched_at) DESC);
+        """,
+
+        // Migration 32: Local bilingual metadata cache (EN + AR) for instant offline language switching
+        """
+            CREATE TABLE IF NOT EXISTS localized_metadata (
+                entity_type TEXT NOT NULL CHECK(entity_type IN ('movie', 'show', 'season', 'episode')),
+                entity_id INTEGER NOT NULL,
+                lang TEXT NOT NULL CHECK(lang IN ('en', 'ar')),
+                original_language TEXT NULL,
+                title TEXT NULL,
+                overview TEXT NULL,
+                tagline TEXT NULL,
+                collection_name TEXT NULL,
+                PRIMARY KEY(entity_type, entity_id, lang)
+            );
         """
     };
 
@@ -910,7 +925,8 @@ public class DatabaseMigrator
                         includeCloudOnly: i + 1 >= 26,
                         includePerfIndexes: i + 1 >= 27,
                         includeCollections: i + 1 >= 29,
-                        includeRatings: i + 1 >= 30);
+                        includeRatings: i + 1 >= 30,
+                        includeLocalizedMetadata: i + 1 >= 32);
 
                 cmd.CommandText = $"PRAGMA user_version = {i + 1};";
                 cmd.ExecuteNonQuery();
@@ -938,7 +954,7 @@ public class DatabaseMigrator
         bool includeTrakt = true, bool includeCustomTitle = true, bool includeScaleIndexes = true,
         bool includePlaybackProgress = true, bool includeUnifiedTraktLists = true,
         bool includeRelaxedPendingActions = true, bool includeTraktPendingActions = true,
-        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool includeRatings = true, bool exhaustive = true)
+        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool includeRatings = true, bool includeLocalizedMetadata = true, bool exhaustive = true)
     {
         var requiredTables = new[]
         {
@@ -1017,6 +1033,15 @@ public class DatabaseMigrator
             {
                 RequireTableColumns(connection, "playback_progress", transaction,
                     "media_file_id", "position_seconds", "total_duration_seconds", "last_watched_at");
+            }
+        }
+        if (includeLocalizedMetadata)
+        {
+            RequireSchemaObject(connection, "table", "localized_metadata", transaction);
+            if (exhaustive)
+            {
+                RequireTableColumns(connection, "localized_metadata", transaction,
+                    "entity_type", "entity_id", "lang", "original_language", "title", "overview", "tagline", "collection_name");
             }
         }
         if (includeUnifiedTraktLists)

@@ -978,7 +978,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         try
         {
             var revision = AppServices.CatalogRevision;
-            var rows = AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray();
+            var rows = AppServices.LocalizeMovies(AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray());
             _movies = rows;
             _moviesRevision = revision;
             return rows;
@@ -1008,7 +1008,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         try
         {
             var revision = AppServices.CatalogRevision;
-            var rows = AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray();
+            var rows = AppServices.LocalizeShows(AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray());
             _shows = rows;
             _showsRevision = revision;
             return rows;
