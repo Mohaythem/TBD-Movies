@@ -57,7 +57,8 @@ public sealed class PlaybackProgressResumeTests
                 provider: "tmdb", externalId: "550", title: "Fight Club", originalTitle: null, year: 1999,
                 overview: null, genres: ["Drama"], runtimeMinutes: 139, rating: null, posterReference: null,
                 metadataStatus: MetadataStatus.Ready), now);
-            var file = fileRepo.Add(new VerifiedMediaFileFacts("/media/FightClub.mkv", 1024, ".mkv", null, null, null, now), movie.Id);
+            var mediaPath = Path.Combine(Path.GetTempPath(), "FightClub.mkv");
+            var file = fileRepo.Add(new VerifiedMediaFileFacts(mediaPath, 1024, ".mkv", null, null, null, now), movie.Id);
 
             // Seed saved resume position at 1200s out of 8340s
             personalRepo.SavePlaybackProgress(file.Id, 1200.0, 8340.0, now);
