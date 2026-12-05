@@ -41,14 +41,15 @@ public sealed class WindowAndLibraryPersistenceTests
     {
         var original = new LibraryStateSnapshot(
             MediaTypeFilter: "shows",
-            Sort: "rating",
+            Sort: "myrating",
             SortDescending: false,
             Local: LibraryTriFilter.Include,
             Watched: LibraryTriFilter.Exclude,
             Excluded: LibraryTriFilter.All,
             Genre: "Sci-Fi",
             Year: LibraryYearRange.Y2010s,
-            Match: LibraryMatchFilter.Matched);
+            Match: LibraryMatchFilter.Matched,
+            RatedOnly: true);
 
         var json = LibraryStatePreference.Serialize(original);
         var parsed = LibraryStatePreference.Parse(json);

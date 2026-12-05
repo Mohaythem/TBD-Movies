@@ -21,16 +21,18 @@ public sealed record LibraryCardItem : INotifyPropertyChanged, IDisposable
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public LibraryCardItem(MovieRecord movie)
+    public LibraryCardItem(MovieRecord movie, int? userRating = null)
     {
         Movie = movie;
+        UserRating = userRating;
         movie.PropertyChanged += OnSourceChanged;
     }
 
-    public LibraryCardItem(TVShowRecord show, ShowCardItem showCard)
+    public LibraryCardItem(TVShowRecord show, ShowCardItem showCard, int? userRating = null)
     {
         Show = show;
         ShowCard = showCard;
+        UserRating = userRating;
         showCard.PropertyChanged += OnSourceChanged;
     }
 
@@ -185,6 +187,16 @@ public sealed record LibraryCardItem : INotifyPropertyChanged, IDisposable
         : (Movie?.HorizontalSummaryLine ?? string.Empty);
 
     public double Rating => Movie?.Rating ?? Show?.Rating ?? 0.0;
+
+    public int? UserRating { get; }
+
+    public int UserRatingSortValue => UserRating ?? 0;
+
+    public Visibility UserRatingBadgeVisibility => UserRating is >= 1 and <= 10 ? Visibility.Visible : Visibility.Collapsed;
+
+    public string UserRatingBadgeText => UserRating is >= 1 and <= 10
+        ? LocalizationService.Digits($"★ {UserRating.Value}")
+        : string.Empty;
 
     public string MediaTypeBadge => IsShow
         ? LocalizationService.Text("TvShow")

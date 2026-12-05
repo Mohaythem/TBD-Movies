@@ -32,6 +32,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private LibraryTriFilter _filterLocal = LibraryTriFilter.All;
     private LibraryTriFilter _filterWatched = LibraryTriFilter.All;
     private LibraryTriFilter _filterExcluded = LibraryTriFilter.Exclude;
+    private bool _filterRatedOnly;
     private string? _filterGenre;
     private LibraryYearRange _filterYear = LibraryYearRange.All;
     private LibraryMatchFilter _filterMatch = LibraryMatchFilter.All;
@@ -408,6 +409,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SortAddedItem.Text = LocalizationService.Text("SortAdded");
         SortYearItem.Text = LocalizationService.Text("Year");
         SortRatingItem.Text = LocalizationService.Text("Rating");
+        SortMyRatingItem.Text = LocalizationService.Text("SortMyRating");
         SortAscendingItem.Text = LocalizationService.Text("SortAscending");
         SortDescendingItem.Text = LocalizationService.Text("SortDescending");
         UpdateSortSelectionUI();
@@ -764,6 +766,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             activeFilterParts.Add(LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
         if (_filterExcluded == LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text("ShowExcluded"));
+        if (_filterRatedOnly)
+            activeFilterParts.Add(LocalizationService.Text("FilterRatedOnly"));
         if (!string.IsNullOrWhiteSpace(_filterGenre))
             activeFilterParts.Add(_filterGenre);
         if (_filterYear != LibraryYearRange.All)
@@ -784,6 +788,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             "added" => LocalizationService.Text("SortAdded"),
             "year" => LocalizationService.Text("Year"),
             "rating" => LocalizationService.Text("Rating"),
+            "myrating" => LocalizationService.Text("SortMyRating"),
             _ => LocalizationService.Text("SortRecent"),
         };
         UpdateSortDirectionVisuals();
@@ -864,14 +869,22 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _blacklistedMovieIds = new HashSet<int>();
         }
 
+        var movieRatings = _mediaTypeFilter != "shows" && AppServices.IsAvailable
+            ? AppServices.GetPersonalRatingsByKind("MOVIE")
+            : new Dictionary<int, int>();
+        var showRatings = _mediaTypeFilter != "movies" && AppServices.IsAvailable
+            ? AppServices.GetPersonalRatingsByKind("SHOW")
+            : new Dictionary<int, int>();
+
         var movieCards = _mediaTypeFilter == "shows"
             ? []
             : movieList.Select(m =>
             {
-                if (!_cachedMovieCards.TryGetValue(m.Id, out var card) || card.Movie != m)
+                int? ur = movieRatings.TryGetValue(m.Id, out var r) ? r : null;
+                if (!_cachedMovieCards.TryGetValue(m.Id, out var card) || card.Movie != m || card.UserRating != ur)
                 {
                     if (card is not null) card.Dispose();
-                    card = new LibraryCardItem(m);
+                    card = new LibraryCardItem(m, ur);
                     _cachedMovieCards[m.Id] = card;
                 }
                 return card;
@@ -880,12 +893,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             ? []
             : showList.Select(s =>
             {
-                if (!_cachedShowCards.TryGetValue(s.Id, out var card) || card.Show != s)
+                int? ur = showRatings.TryGetValue(s.Id, out var r) ? r : null;
+                if (!_cachedShowCards.TryGetValue(s.Id, out var card) || card.Show != s || card.UserRating != ur)
                 {
                     if (card is not null) card.Dispose();
                     card = new LibraryCardItem(s, GetShowCard(s, s.SeasonCount == 1
                         ? LocalizationService.Format("SeasonAvailableFormat", s.LocalEpisodeCount, s.EpisodeCount)
-                        : LocalizationService.Format("SeasonsAvailableFormat", s.SeasonCount, s.LocalEpisodeCount, s.EpisodeCount)));
+                        : LocalizationService.Format("SeasonsAvailableFormat", s.SeasonCount, s.LocalEpisodeCount, s.EpisodeCount)), ur);
                     _cachedShowCards[s.Id] = card;
                 }
                 return card;
@@ -894,6 +908,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         IEnumerable<LibraryCardItem> items = movieCards.Concat(showCards);
 
         items = items.Where(item =>
+                (!_filterRatedOnly || item.UserRating.HasValue) &&
                 LibraryFilterPolicy.Matches(
                     hasLocalFile: item.HasLocalFile,
                     watched: item.Watched,
@@ -924,6 +939,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             "rating" => _sortDescending
                 ? grouped.ThenByDescending(item => item.Rating).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
                 : grouped.ThenBy(item => item.Rating).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+            "myrating" => _sortDescending
+                ? grouped.ThenByDescending(item => item.UserRatingSortValue).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
+                : grouped.ThenBy(item => item.UserRatingSortValue).ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
             _ => LibraryActivityOrdering.ByRecent(items, item => item.LastOpenedAt, item => item.DateAdded, item => item.Id, _sortDescending),
         };
 
@@ -1073,7 +1091,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterExcluded != LibraryTriFilter.Exclude ||
         !string.IsNullOrWhiteSpace(_filterGenre) ||
         _filterYear != LibraryYearRange.All ||
-        _filterMatch != LibraryMatchFilter.All;
+        _filterMatch != LibraryMatchFilter.All ||
+        _filterRatedOnly;
 
     private static string YearRangeLabel(LibraryYearRange range) => range switch
     {
@@ -1102,6 +1121,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterExcludedCheckBox is not null)
         {
             FilterExcludedCheckBox.Content = LocalizationService.Text("ShowExcluded");
+        }
+        if (FilterRatedCheckBox is not null)
+        {
+            FilterRatedCheckBox.Content = LocalizationService.Text("FilterRatedOnly");
         }
     }
 
@@ -1187,6 +1210,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterExcluded = FilterExcludedCheckBox.IsChecked == true
             ? LibraryTriFilter.All
             : LibraryTriFilter.Exclude;
+        _filterRatedOnly = FilterRatedCheckBox?.IsChecked == true;
         SyncFilterCheckBoxLabels();
         PersistLibraryState();
         Refresh();
@@ -1240,6 +1264,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = state.Genre;
         _filterYear = state.Year;
         _filterMatch = state.Match;
+        _filterRatedOnly = state.RatedOnly;
 
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = _mediaTypeFilter == "all";
         if (MediaTypeMoviesItem != null) MediaTypeMoviesItem.IsChecked = _mediaTypeFilter == "movies";
@@ -1251,6 +1276,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             FilterWatchedCheckBox.IsChecked = _filterWatched switch { LibraryTriFilter.Include => true, LibraryTriFilter.Exclude => null, _ => false };
         if (FilterExcludedCheckBox != null)
             FilterExcludedCheckBox.IsChecked = _filterExcluded == LibraryTriFilter.All;
+        if (FilterRatedCheckBox != null)
+            FilterRatedCheckBox.IsChecked = _filterRatedOnly;
 
         UpdateSortSelectionUI();
     }
@@ -1267,7 +1294,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _filterExcluded,
             _filterGenre,
             _filterYear,
-            _filterMatch));
+            _filterMatch,
+            _filterRatedOnly));
     }
 
     private void UpdateSortSelectionUI()
@@ -1277,6 +1305,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SortAddedItem.IsChecked = _sort == "added";
         SortYearItem.IsChecked = _sort == "year";
         SortRatingItem.IsChecked = _sort == "rating";
+        if (SortMyRatingItem is not null) SortMyRatingItem.IsChecked = _sort == "myrating";
         SortAscendingItem.IsChecked = !_sortDescending;
         SortDescendingItem.IsChecked = _sortDescending;
     }
@@ -1296,6 +1325,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             "added" => LocalizationService.Text("SortAdded"),
             "year" => LocalizationService.Text("Year"),
             "rating" => LocalizationService.Text("Rating"),
+            "myrating" => LocalizationService.Text("SortMyRating"),
             _ => LocalizationService.Text("SortRecent"),
         };
         var direction = LocalizationService.Text(_sortDescending ? "SortDescending" : "SortAscending");
@@ -1314,11 +1344,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = null;
         _filterYear = LibraryYearRange.All;
         _filterMatch = LibraryMatchFilter.All;
+        _filterRatedOnly = false;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
         if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
         if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
+        if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
         PopulateAdvancedFilterCombos();
         PersistLibraryState();
@@ -1347,11 +1379,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = genre;
         _filterYear = yearRange;
         _filterMatch = LibraryMatchFilter.All;
+        _filterRatedOnly = false;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
         if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
         if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
+        if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
         PopulateAdvancedFilterCombos();
         PersistLibraryState();

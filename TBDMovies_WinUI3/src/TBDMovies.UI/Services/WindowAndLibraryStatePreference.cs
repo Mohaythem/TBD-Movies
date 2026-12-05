@@ -78,7 +78,8 @@ public sealed record LibraryStateSnapshot(
     LibraryTriFilter Excluded,
     string? Genre,
     LibraryYearRange Year,
-    LibraryMatchFilter Match)
+    LibraryMatchFilter Match,
+    bool RatedOnly = false)
 {
     public static LibraryStateSnapshot Default { get; } = new(
         MediaTypeFilter: "all",
@@ -89,7 +90,8 @@ public sealed record LibraryStateSnapshot(
         Excluded: LibraryTriFilter.Exclude,
         Genre: null,
         Year: LibraryYearRange.All,
-        Match: LibraryMatchFilter.All);
+        Match: LibraryMatchFilter.All,
+        RatedOnly: false);
 }
 
 public static class LibraryStatePreference
@@ -119,6 +121,7 @@ public static class LibraryStatePreference
                     "added" => "added",
                     "year" => "year",
                     "rating" => "rating",
+                    "myrating" => "myrating",
                     _ => "recent"
                 }
                 : "recent";
@@ -148,7 +151,9 @@ public static class LibraryStatePreference
                 ? mf
                 : LibraryMatchFilter.All;
 
-            return new LibraryStateSnapshot(mediaType, sort, sortDesc, local, watched, excluded, genre, year, match);
+            var ratedOnly = root.TryGetProperty("ratedOnly", out var roProp) && roProp.ValueKind == JsonValueKind.True;
+
+            return new LibraryStateSnapshot(mediaType, sort, sortDesc, local, watched, excluded, genre, year, match, ratedOnly);
         }
         catch
         {
@@ -169,7 +174,8 @@ public static class LibraryStatePreference
             excluded = state.Excluded.ToString(),
             genre = state.Genre,
             year = state.Year.ToString(),
-            match = state.Match.ToString()
+            match = state.Match.ToString(),
+            ratedOnly = state.RatedOnly
         });
     }
 
