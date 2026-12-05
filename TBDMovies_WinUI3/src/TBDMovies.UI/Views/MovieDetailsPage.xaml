@@ -92,28 +92,6 @@
                         <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
                     </VisualState.Setters>
                 </VisualState>
-                <VisualState x:Name="DetailsNarrowState">
-                    <VisualState.Setters>
-                        <Setter Target="GalleryPanel.(Grid.Row)" Value="0" />
-                        <Setter Target="GalleryPanel.(Grid.Column)" Value="0" />
-                        <Setter Target="GalleryPanel.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="HeroCopyPanel.(Grid.Row)" Value="0" />
-                        <Setter Target="HeroCopyPanel.(Grid.Column)" Value="1" />
-                        <Setter Target="HeroCopyPanel.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="HeroGrid.ColumnSpacing" Value="24" />
-                        <Setter Target="FileActionsPanel.Orientation" Value="Vertical" />
-                        <Setter Target="HeroPosterColumn.Width" Value="220" />
-                        <Setter Target="PosterSurface.Width" Value="220" />
-                        <Setter Target="PosterSurface.Height" Value="330" />
-                        <Setter Target="WatchCard.(Grid.Row)" Value="0" />
-                        <Setter Target="WatchCard.(Grid.Column)" Value="0" />
-                        <Setter Target="WatchCard.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="FilesCard.(Grid.Row)" Value="1" />
-                        <Setter Target="FilesCard.(Grid.Column)" Value="0" />
-                        <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
-                    </VisualState.Setters>
-                </VisualState>
                 <VisualState x:Name="DetailsMediumState">
                     <VisualState.Setters>
                         <Setter Target="GalleryPanel.(Grid.Row)" Value="0" />
@@ -148,6 +126,7 @@
                         <Setter Target="HeroGrid.ColumnSpacing" Value="24" />
                         <Setter Target="FileActionsPanel.Orientation" Value="Vertical" />
                         <Setter Target="HeroPosterColumn.Width" Value="220" />
+                        <Setter Target="GalleryPanel.MaxWidth" Value="220" />
                         <Setter Target="PosterSurface.Width" Value="220" />
                         <Setter Target="PosterSurface.Height" Value="330" />
                         <Setter Target="WatchCard.(Grid.Row)" Value="0" />

@@ -321,13 +321,14 @@
                 HorizontalAlignment="Stretch"
                 ItemClick="ActivityGrid_ItemClick"
                 ContextRequested="MediaGrid_ContextRequested"
-                Style="{StaticResource MediaHorizontalGridViewStyle}"
+                Style="{StaticResource MediaGridViewStyle}"
+                ItemContainerStyle="{StaticResource MediaHorizontalGridViewItemStyle}"
                 Visibility="Collapsed"
                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                 ScrollViewer.VerticalScrollMode="Enabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="320" ItemHeight="196" Orientation="Horizontal" />
+                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="320" ItemHeight="200" Orientation="Horizontal" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
