@@ -808,8 +808,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         });
     }
 
+    public static string AddSubtitleLabel => LocalizationService.Text("AddSubtitleShort");
+
     public void ApplyLocalization()
     {
+        DownloadMovieSubtitlesText.Text = AddSubtitleLabel;
         Root.FlowDirection = LocalizationService.FlowDirection;
 
         KindText.Text = LocalizationService.Text("DetailsLibraryIdentity");
@@ -1898,7 +1901,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         // Use a constant baseline horizontal padding (32 + 32 = 64) to prevent visual state oscillation (hysteresis) across breakpoints.
         const double BaseHorizontalPadding = 64.0;
         var available = Math.Max(0, Root.ActualWidth - BaseHorizontalPadding);
-        var targetState = available >= 950 ? "DetailsWideState" : available >= 700 ? "DetailsMediumState" : "DetailsCompactState";
+        var targetState = available >= 950 ? "DetailsWideState" : available >= 820 ? "DetailsMediumState" : available >= 620 ? "DetailsNarrowState" : "DetailsCompactState";
         if (_currentVisualState != targetState)
         {
             _currentVisualState = targetState;

@@ -79,6 +79,8 @@
                         <Setter Target="HeroCopyPanel.(Grid.ColumnSpan)" Value="1" />
                         <Setter Target="FileActionsPanel.Orientation" Value="Horizontal" />
                         <Setter Target="HeroPosterColumn.Width" Value="340" />
+                        <Setter Target="GalleryPanel.MaxWidth" Value="340" />
+                        <Setter Target="HeroGrid.ColumnSpacing" Value="32" />
                         <Setter Target="PosterSurface.Width" Value="340" />
                         <Setter Target="PosterSurface.Height" Value="510" />
                         <Setter Target="WatchCard.(Grid.Row)" Value="0" />
@@ -87,6 +89,28 @@
                         <Setter Target="FilesCard.(Grid.Row)" Value="0" />
                         <Setter Target="FilesCard.(Grid.Column)" Value="1" />
                         <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="DetailsNarrowState">
+                    <VisualState.Setters>
+                        <Setter Target="GalleryPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="GalleryPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="GalleryPanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="HeroCopyPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="HeroCopyPanel.(Grid.Column)" Value="1" />
+                        <Setter Target="HeroCopyPanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="HeroGrid.ColumnSpacing" Value="24" />
+                        <Setter Target="FileActionsPanel.Orientation" Value="Vertical" />
+                        <Setter Target="HeroPosterColumn.Width" Value="220" />
+                        <Setter Target="PosterSurface.Width" Value="220" />
+                        <Setter Target="PosterSurface.Height" Value="330" />
+                        <Setter Target="WatchCard.(Grid.Row)" Value="0" />
+                        <Setter Target="WatchCard.(Grid.Column)" Value="0" />
+                        <Setter Target="WatchCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="FilesCard.(Grid.Row)" Value="1" />
+                        <Setter Target="FilesCard.(Grid.Column)" Value="0" />
+                        <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="2" />
                         <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
                     </VisualState.Setters>
                 </VisualState>
@@ -100,6 +124,8 @@
                         <Setter Target="HeroCopyPanel.(Grid.ColumnSpan)" Value="1" />
                         <Setter Target="FileActionsPanel.Orientation" Value="Vertical" />
                         <Setter Target="HeroPosterColumn.Width" Value="300" />
+                        <Setter Target="GalleryPanel.MaxWidth" Value="300" />
+                        <Setter Target="HeroGrid.ColumnSpacing" Value="32" />
                         <Setter Target="PosterSurface.Width" Value="300" />
                         <Setter Target="PosterSurface.Height" Value="450" />
                         <Setter Target="WatchCard.(Grid.Row)" Value="0" />
@@ -108,6 +134,28 @@
                         <Setter Target="FilesCard.(Grid.Row)" Value="0" />
                         <Setter Target="FilesCard.(Grid.Column)" Value="1" />
                         <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="DetailsNarrowState">
+                    <VisualState.Setters>
+                        <Setter Target="GalleryPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="GalleryPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="GalleryPanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="HeroCopyPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="HeroCopyPanel.(Grid.Column)" Value="1" />
+                        <Setter Target="HeroCopyPanel.(Grid.ColumnSpan)" Value="1" />
+                        <Setter Target="HeroGrid.ColumnSpacing" Value="24" />
+                        <Setter Target="FileActionsPanel.Orientation" Value="Vertical" />
+                        <Setter Target="HeroPosterColumn.Width" Value="220" />
+                        <Setter Target="PosterSurface.Width" Value="220" />
+                        <Setter Target="PosterSurface.Height" Value="330" />
+                        <Setter Target="WatchCard.(Grid.Row)" Value="0" />
+                        <Setter Target="WatchCard.(Grid.Column)" Value="0" />
+                        <Setter Target="WatchCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="FilesCard.(Grid.Row)" Value="1" />
+                        <Setter Target="FilesCard.(Grid.Column)" Value="0" />
+                        <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="2" />
                         <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
                     </VisualState.Setters>
                 </VisualState>
@@ -437,7 +485,7 @@
                             </Grid>
                             <StackPanel x:Name="FilePresentPanel" Spacing="4">
                                 <TextBlock x:Name="FileNameText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" />
-                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,2,0,2">
+                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="6" Margin="0,2,0,2">
                                     <ItemsRepeater x:Name="MovieSubtitlesRepeater">
                                         <ItemsRepeater.Layout>
                                             <StackLayout Orientation="Horizontal" Spacing="0" />
@@ -479,10 +527,10 @@
                                             Style="{StaticResource SubtleControlButtonStyle}">
                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                             <FontIcon Glyph="&#xE190;" FontSize="13" />
-                                            <TextBlock Text="+ Sub" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="DownloadMovieSubtitlesText" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
-                                </StackPanel>
+                                </controls:WrapPanel>
                                 <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -578,7 +626,7 @@
                                                                 Style="{StaticResource SubtleControlButtonStyle}">
                                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                                 <FontIcon Glyph="&#xE190;" FontSize="12" />
-                                                                <TextBlock Text="+ Sub" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                                <TextBlock Text="{x:Bind local:MovieDetailsPage.AddSubtitleLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                             </StackPanel>
                                                         </Button>
                                                     </StackPanel>
@@ -659,7 +707,7 @@
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="MoveToSeriesButton" Click="MoveToSeriesButton_Click" Style="{StaticResource DetailsButtonStyle}" />
-                                <Button x:Name="RemoveFromLibraryButton" Click="RemoveFromLibraryButton_Click" Style="{StaticResource DetailsButtonStyle}" />
+                                <Button x:Name="RemoveFromLibraryButton" Click="RemoveFromLibraryButton_Click" Style="{StaticResource DangerControlButtonStyle}" />
                             </controls:WrapPanel>
                         </StackPanel>
                         </Border>
