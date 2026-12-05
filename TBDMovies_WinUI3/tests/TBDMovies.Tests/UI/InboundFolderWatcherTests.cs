@@ -155,6 +155,21 @@ public sealed class InboundFolderWatcherTests : IDisposable
         Assert.False(watcher.IsWatching);
     }
 
+    [Fact]
+    public void AppServices_InitializesFlagBeforeConfiguringInboundWatcher()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "TBDMovies.UI")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+        var appServices = File.ReadAllText(Path.Combine(dir!.FullName, "src", "TBDMovies.UI", "Services", "AppServices.cs"));
+        var initIdx = appServices.LastIndexOf("_initialized = true;", StringComparison.Ordinal);
+        var configureIdx = appServices.LastIndexOf("_inboundWatcher.Configure(", StringComparison.Ordinal);
+        Assert.True(initIdx > 0 && configureIdx > initIdx, "AppServices must set _initialized = true before configuring _inboundWatcher.");
+    }
+
     private static DiscoveredMedia MakeMovieItem(string path, string title, int year) =>
         new(
             path,
