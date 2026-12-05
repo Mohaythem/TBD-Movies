@@ -21,6 +21,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     private readonly string _baseUrl;
     private readonly string _imageBaseUrl;
     private readonly Action<string, bool>? _authenticationResult;
+    private readonly Func<string> _languageProvider;
 
     public string ProviderName => "TMDB";
 
@@ -31,12 +32,14 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         HttpClient? httpClient = null,
         string baseUrl = "https://api.themoviedb.org/",
         string imageBaseUrl = "https://image.tmdb.org/t/p/",
-        Action<string, bool>? authenticationResult = null)
+        Action<string, bool>? authenticationResult = null,
+        Func<string>? languageProvider = null)
     {
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
         _baseUrl = baseUrl ?? "https://api.themoviedb.org/";
         _imageBaseUrl = imageBaseUrl ?? "https://image.tmdb.org/t/p/";
         _authenticationResult = authenticationResult;
+        _languageProvider = languageProvider ?? (() => "en-US");
 
         if (httpClient is null)
         {
@@ -61,6 +64,13 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         {
             // Ignore if timeout cannot be changed on shared client
         }
+    }
+
+    private string ResolveLanguageTag()
+    {
+        var raw = _languageProvider()?.Trim();
+        if (string.IsNullOrWhiteSpace(raw)) return "en-US";
+        return raw.StartsWith("ar", StringComparison.OrdinalIgnoreCase) ? "ar" : raw;
     }
 
     public Task<ConnectionTestResult> ValidateCredentialAsync(string credential, CancellationToken cancellationToken = default) =>
@@ -129,7 +139,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
         try
         {
-            var path = $"3/search/movie?query={Uri.EscapeDataString(query.Title.Trim())}&include_adult=false&language=en-US";
+            var path = $"3/search/movie?query={Uri.EscapeDataString(query.Title.Trim())}&include_adult=false&language={Uri.EscapeDataString(ResolveLanguageTag())}";
             if (query.Year.HasValue)
             {
                 path += $"&year={query.Year.Value}";
@@ -221,9 +231,41 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         }
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
+        var lang = ResolveLanguageTag();
+        var primary = await GetMovieDetailsCoreAsync(externalId, lang, cancellationToken);
+        if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
+        {
+            var fallback = await GetMovieDetailsCoreAsync(externalId, "en-US", cancellationToken);
+            if (primary is null) return fallback;
+            if (fallback is not null)
+            {
+                return new MovieMetadata(
+                    provider: primary.Provider,
+                    externalId: primary.ExternalId,
+                    title: primary.Title,
+                    originalTitle: primary.OriginalTitle ?? fallback.OriginalTitle,
+                    year: primary.Year ?? fallback.Year,
+                    overview: string.IsNullOrWhiteSpace(primary.Overview) ? fallback.Overview : primary.Overview,
+                    genres: primary.Genres.IsEmpty ? fallback.Genres : primary.Genres,
+                    runtimeMinutes: primary.RuntimeMinutes ?? fallback.RuntimeMinutes,
+                    rating: primary.Rating ?? fallback.Rating,
+                    posterReference: primary.PosterReference ?? fallback.PosterReference,
+                    backdropReference: primary.BackdropReference ?? fallback.BackdropReference,
+                    tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline,
+                    collectionId: primary.CollectionId ?? fallback.CollectionId,
+                    collectionName: string.IsNullOrWhiteSpace(primary.CollectionName) ? fallback.CollectionName : primary.CollectionName);
+            }
+        }
+
+        return primary;
+    }
+
+    private async Task<MovieMetadata?> GetMovieDetailsCoreAsync(string externalId, string languageTag, CancellationToken cancellationToken)
+    {
         try
         {
-            var path = $"3/movie/{Uri.EscapeDataString(externalId.Trim())}?language=en-US";
+            var path = $"3/movie/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -331,7 +373,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
         try
         {
-            var path = $"3/collection/{collectionId}?language=en-US";
+            var path = $"3/collection/{collectionId}?language={Uri.EscapeDataString(ResolveLanguageTag())}";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -401,7 +443,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
         try
         {
-            var path = $"3/search/tv?query={Uri.EscapeDataString(query.Title.Trim())}&include_adult=false&language=en-US";
+            var path = $"3/search/tv?query={Uri.EscapeDataString(query.Title.Trim())}&include_adult=false&language={Uri.EscapeDataString(ResolveLanguageTag())}";
             if (query.FirstAirYear.HasValue)
             {
                 path += $"&first_air_date_year={query.FirstAirYear.Value}";
@@ -487,9 +529,39 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         }
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
+        var lang = ResolveLanguageTag();
+        var primary = await GetTvShowDetailsCoreAsync(externalId, lang, cancellationToken);
+        if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
+        {
+            var fallback = await GetTvShowDetailsCoreAsync(externalId, "en-US", cancellationToken);
+            if (primary is null) return fallback;
+            if (fallback is not null)
+            {
+                return new TvShowMetadata(
+                    Provider: primary.Provider,
+                    ExternalId: primary.ExternalId,
+                    Title: primary.Title,
+                    OriginalTitle: primary.OriginalTitle ?? fallback.OriginalTitle,
+                    FirstAirYear: primary.FirstAirYear ?? fallback.FirstAirYear,
+                    Overview: string.IsNullOrWhiteSpace(primary.Overview) ? fallback.Overview : primary.Overview,
+                    Genres: primary.Genres.IsEmpty ? fallback.Genres : primary.Genres,
+                    Rating: primary.Rating ?? fallback.Rating,
+                    PosterReference: primary.PosterReference ?? fallback.PosterReference,
+                    BackdropReference: primary.BackdropReference ?? fallback.BackdropReference,
+                    Seasons: primary.Seasons.IsEmpty ? fallback.Seasons : primary.Seasons,
+                    Tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline);
+            }
+        }
+
+        return primary;
+    }
+
+    private async Task<TvShowMetadata?> GetTvShowDetailsCoreAsync(string externalId, string languageTag, CancellationToken cancellationToken)
+    {
         try
         {
-            var path = $"3/tv/{Uri.EscapeDataString(externalId.Trim())}?language=en-US";
+            var path = $"3/tv/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
@@ -604,7 +676,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
         try
         {
-            var path = $"3/tv/{Uri.EscapeDataString(showExternalId.Trim())}/season/{seasonNumber}?language=en-US";
+            var path = $"3/tv/{Uri.EscapeDataString(showExternalId.Trim())}/season/{seasonNumber}?language={Uri.EscapeDataString(ResolveLanguageTag())}";
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {

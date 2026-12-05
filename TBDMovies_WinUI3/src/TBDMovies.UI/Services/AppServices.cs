@@ -988,7 +988,8 @@ internal static class AppServices
                     dbExistedBeforeMigrate,
                     dpapiPurged || settings.DeletedLegacySecretRowDuringStartup);
                 var tmdbClient = new TmdbClient(() => settings.GetTmdbToken(),
-                    authenticationResult: settings.RecordTmdbAuthenticationResult);
+                    authenticationResult: settings.RecordTmdbAuthenticationResult,
+                    languageProvider: () => LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en-US");
                 var matching = new MetadataMatchingService(catalogFactory, tmdbClient, posterCache);
 
                 var library = new LibraryService(movies, mediaFiles, personal);
