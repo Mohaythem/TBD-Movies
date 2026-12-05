@@ -1,0 +1,220 @@
+using TBDMovies.Application.Contracts;
+using TBDMovies.Application.Dto;
+using TBDMovies.Domain.Media.Discovery;
+using TBDMovies.Domain.Media.Matcher;
+using TBDMovies.Domain.Media.Parser;
+using TBDMovies.Domain.Metadata.Contracts;
+using TBDMovies.UI.Services;
+using Xunit;
+
+namespace TBDMovies.Tests.UI;
+
+public sealed class InboundFolderWatcherTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public InboundFolderWatcherTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), $"tbd_inbound_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempDir))
+            {
+                Directory.Delete(_tempDir, recursive: true);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    [Fact]
+    public async Task TriggerScanAsync_defers_locked_skips_ignored_and_registered_and_imports_only_confident_matches()
+    {
+        var lockedPath = Path.Combine(_tempDir, "Downloading.Movie.2024.mkv");
+        var ignoredPath = Path.Combine(_tempDir, "Ignored.Movie.2024.mkv");
+        var registeredPath = Path.Combine(_tempDir, "Already.In.Library.2024.mkv");
+        var confidentPath = Path.Combine(_tempDir, "Inception.2010.1080p.mkv");
+        var ambiguousPath = Path.Combine(_tempDir, "Dune.2021.1080p.mkv");
+        var errorPath = Path.Combine(_tempDir, "Corrupt.mkv");
+
+        var items = new[]
+        {
+            MakeMovieItem(lockedPath, "Downloading Movie", 2024),
+            MakeMovieItem(ignoredPath, "Ignored Movie", 2024),
+            MakeMovieItem(registeredPath, "Already In Library", 2024),
+            MakeMovieItem(confidentPath, "Inception", 2010),
+            MakeMovieItem(ambiguousPath, "Dune", 2021),
+            new DiscoveredMedia(errorPath, null, null, DiscoveryClassification.Error, new DiscoveryIssue(DiscoveryErrorCode.StatFailed, "Corrupt")),
+        };
+
+        var fake = new FakeImportUiActions(
+            items,
+            registeredPaths: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { registeredPath },
+            previews: new Dictionary<string, ImportMetadataPreview>(StringComparer.OrdinalIgnoreCase)
+            {
+                [confidentPath] = new(
+                    ImportItemStatus.Matched,
+                    MatchStatus.Matched,
+                    new MovieCandidate("TMDB", "27205", "Inception", null, 2010, null, null, null)),
+                [ambiguousPath] = new(
+                    ImportItemStatus.NeedsMatch,
+                    MatchStatus.ReviewRequired),
+            });
+
+        using var watcher = new InboundFolderWatcherService(
+            fake,
+            isIncomplete: path => string.Equals(path, lockedPath, StringComparison.OrdinalIgnoreCase),
+            getIgnoredPaths: () => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(ignoredPath) },
+            debounceDelay: TimeSpan.FromMilliseconds(30),
+            retryDelay: TimeSpan.FromMilliseconds(500));
+
+        watcher.Configure(_tempDir, enabled: true, triggerInitialScan: false);
+        var result = await watcher.TriggerScanAsync();
+
+        Assert.True(result.Scanned);
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Equal(1, result.LockedSkippedCount);
+        Assert.Equal(1, result.NeedsReviewCount);
+        Assert.Null(result.ErrorMessage);
+
+        Assert.Single(fake.ImportedPaths);
+        Assert.Equal(confidentPath, fake.ImportedPaths[0]);
+        Assert.DoesNotContain(lockedPath, fake.PreviewedPaths);
+        Assert.DoesNotContain(ignoredPath, fake.PreviewedPaths);
+        Assert.DoesNotContain(registeredPath, fake.PreviewedPaths);
+        Assert.DoesNotContain(errorPath, fake.PreviewedPaths);
+    }
+
+    [Fact]
+    public async Task Watcher_retries_after_locked_download_completes_and_auto_imports_in_background()
+    {
+        var filePath = Path.Combine(_tempDir, "Arrival.2016.mkv");
+        File.WriteAllBytes(filePath, [1, 2, 3]);
+        var isStillDownloading = true;
+
+        var fake = new FakeImportUiActions(
+            [MakeMovieItem(filePath, "Arrival", 2016)],
+            registeredPaths: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            previews: new Dictionary<string, ImportMetadataPreview>(StringComparer.OrdinalIgnoreCase)
+            {
+                [filePath] = new(
+                    ImportItemStatus.Matched,
+                    MatchStatus.Matched,
+                    new MovieCandidate("TMDB", "329865", "Arrival", null, 2016, null, null, null)),
+            });
+
+        using var importedSignal = new SemaphoreSlim(0, 4);
+        using var watcher = new InboundFolderWatcherService(
+            fake,
+            isIncomplete: _ => Volatile.Read(ref isStillDownloading),
+            getIgnoredPaths: () => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            debounceDelay: TimeSpan.FromMilliseconds(30),
+            retryDelay: TimeSpan.FromMilliseconds(60));
+
+        watcher.ScanCompleted += (_, res) =>
+        {
+            if (res.ImportedCount > 0)
+            {
+                importedSignal.Release();
+            }
+        };
+
+        watcher.Configure(_tempDir, enabled: true, triggerInitialScan: false);
+        var first = await watcher.TriggerScanAsync();
+        Assert.Equal(0, first.ImportedCount);
+        Assert.Equal(1, first.LockedSkippedCount);
+
+        Volatile.Write(ref isStillDownloading, false);
+        var completed = await importedSignal.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(completed, "Background watcher should retry and auto-import after download completes.");
+        Assert.Single(fake.ImportedPaths);
+        Assert.Equal(filePath, fake.ImportedPaths[0]);
+    }
+
+    [Fact]
+    public async Task TriggerScanAsync_returns_unscanned_when_disabled_or_missing()
+    {
+        var fake = new FakeImportUiActions([], new HashSet<string>(), new Dictionary<string, ImportMetadataPreview>());
+        using var watcher = new InboundFolderWatcherService(fake);
+
+        watcher.Configure(_tempDir, enabled: false);
+        var disabledResult = await watcher.TriggerScanAsync();
+        Assert.False(disabledResult.Scanned);
+        Assert.Equal(0, disabledResult.ImportedCount);
+        Assert.False(watcher.IsWatching);
+
+        watcher.Configure(Path.Combine(_tempDir, "missing_folder"), enabled: true);
+        var missingResult = await watcher.TriggerScanAsync();
+        Assert.False(missingResult.Scanned);
+        Assert.False(watcher.IsWatching);
+    }
+
+    private static DiscoveredMedia MakeMovieItem(string path, string title, int year) =>
+        new(
+            path,
+            1024,
+            new ParsedMedia(Path.GetFileName(path), MediaType.Movie, title, year, null, null, null, ".mkv"),
+            DiscoveryClassification.MovieCandidate,
+            null);
+
+    private sealed class FakeImportUiActions(
+        IReadOnlyList<DiscoveredMedia> items,
+        HashSet<string> registeredPaths,
+        IReadOnlyDictionary<string, ImportMetadataPreview> previews) : IImportUiActions
+    {
+        public List<string> PreviewedPaths { get; } = [];
+        public List<string> ImportedPaths { get; } = [];
+
+        public bool IsMediaFileRegistered(string filePath) => registeredPaths.Contains(filePath);
+
+        public ImportReviewSession PrepareImportReview(
+            string rootPath,
+            bool recursive,
+            Action<ImportReviewProgress>? progress = null,
+            Func<bool>? isCancelled = null)
+            => new(items);
+
+        public Task<ImportMetadataPreview> PreviewMetadataAsync(DiscoveredMedia item, CancellationToken cancellationToken = default)
+        {
+            PreviewedPaths.Add(item.Path);
+            return Task.FromResult(previews[item.Path]);
+        }
+
+        public Task<ImportMetadataPreview> RetryMetadataAsync(DiscoveredMedia item, CancellationToken cancellationToken = default)
+            => PreviewMetadataAsync(item, cancellationToken);
+
+        public Task<ImportBatchResult> ImportSelectedAsync(
+            IReadOnlyList<ImportSelection> selections,
+            CancellationToken cancellationToken = default,
+            Action<ImportProgress>? progress = null)
+        {
+            var outcomes = new List<ImportItemResult>(selections.Count);
+            foreach (var selection in selections)
+            {
+                ImportedPaths.Add(selection.Item.Path);
+                registeredPaths.Add(selection.Item.Path);
+                outcomes.Add(new ImportItemResult(
+                    selection.Item.Path,
+                    selection.Item.Classification,
+                    Registered: true,
+                    AutoMatched: true,
+                    MatchStatus: MatchStatus.Matched,
+                    Status: ImportItemStatus.Matched));
+            }
+
+            return Task.FromResult(new ImportBatchResult(outcomes));
+        }
+
+        public MovieFileIngestionResult ConfirmMovieImport(ConfirmMovieImportCommand command) => throw new NotSupportedException();
+        public MovieFileIngestionResult RegisterMovieImport(ConfirmMovieImportCommand command) => throw new NotSupportedException();
+        public MovieFileIngestionResult EnrichMovieImport(ConfirmMovieImportCommand command, MovieFileIngestionResult registration) => throw new NotSupportedException();
+        public Task<ManualMovieSearchResult> ManualMovieSearchAsync(string title, string? year = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public EpisodeFileIngestionResult RegisterEpisodeImport(ConfirmEpisodeImportCommand command) => throw new NotSupportedException();
+    }
+}

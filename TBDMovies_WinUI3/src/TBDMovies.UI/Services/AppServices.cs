@@ -56,6 +56,7 @@ internal static class AppServices
     private static bool _closed;
     private static CloudMetadataHydrator? _cloudHydrator;
     private static CancellationTokenSource? _cloudHydrationCts;
+    private static InboundFolderWatcherService? _inboundWatcher;
 
     /// <summary>Why the stack is unavailable, or null when it started normally.</summary>
     public static string? InitializationError { get; private set; }
@@ -181,6 +182,37 @@ internal static class AppServices
     public static IMetadataProvider Metadata => Require(_metadataProvider);
 
     public static IPosterService Poster => Require(_posterCache);
+
+    public static InboundFolderWatcherService? InboundWatcher
+    {
+        get
+        {
+            if (!IsAvailable) return null;
+            return _inboundWatcher;
+        }
+    }
+
+    public static void RefreshInboundWatcher()
+    {
+        if (_closed || !IsAvailable) return;
+        _inboundWatcher?.Configure(
+            AppSettingsStore.InboundFolder,
+            AppSettingsStore.IsInboundAutoScanEnabled);
+    }
+
+    public static Task<InboundScanResult> RunQuickInboundScanAsync(CancellationToken cancellationToken = default)
+    {
+        if (_closed || !IsAvailable || _inboundWatcher is null)
+        {
+            return Task.FromResult(new InboundScanResult(false, 0, 0, 0));
+        }
+
+        _inboundWatcher.Configure(
+            AppSettingsStore.InboundFolder,
+            AppSettingsStore.IsInboundAutoScanEnabled,
+            triggerInitialScan: false);
+        return _inboundWatcher.TriggerScanAsync(cancellationToken);
+    }
 
     public static IPosterCacheMaintenance PosterMaintenance => Require(_posterCache);
 
@@ -1112,6 +1144,14 @@ internal static class AppServices
 
                 TryRestoreTraktOnStartup(settingsRepository, connectionString, movies, mediaFiles, tvShows, tvSeasons, tvEpisodes, availabilityInspector, personal, personal);
 
+                _inboundWatcher?.Dispose();
+                _inboundWatcher = new InboundFolderWatcherService(
+                    import,
+                    getIgnoredPaths: AppSettingsStore.GetInboundIgnoredPaths);
+                _inboundWatcher.Configure(
+                    AppSettingsStore.InboundFolder,
+                    AppSettingsStore.IsInboundAutoScanEnabled);
+
                 InitializationError = null;
                 _initialized = true;
             }
@@ -1147,6 +1187,8 @@ internal static class AppServices
             _cloudHydrator = null;
             _cloudHydrationCts?.Dispose();
             _cloudHydrationCts = null;
+            _inboundWatcher?.Dispose();
+            _inboundWatcher = null;
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -1182,6 +1224,8 @@ internal static class AppServices
         _cloudHydrator = null;
         _cloudHydrationCts?.Dispose();
         _cloudHydrationCts = null;
+        _inboundWatcher?.Dispose();
+        _inboundWatcher = null;
         _traktSyncService?.Dispose();
         _traktSyncService = null;
         _trakt = null;

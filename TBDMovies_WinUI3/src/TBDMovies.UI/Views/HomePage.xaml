@@ -180,9 +180,36 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Spacing="32">
-                <StackPanel Spacing="4">
-                    <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock x:Name="PageSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" />
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
+                            <TextBlock x:Name="PageSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" />
+                        </StackPanel>
+                        <Button
+                            x:Name="QuickScanInboundButton"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Click="QuickScanInboundButton_Click"
+                            Style="{StaticResource SubtleControlButtonStyle}"
+                            Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE72C;" VerticalAlignment="Center" />
+                                <TextBlock x:Name="QuickScanInboundText" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <InfoBar
+                        x:Name="InboundQuickScanInfoBar"
+                        IsClosable="True"
+                        IsOpen="False"
+                        Severity="Informational"
+                        Visibility="Collapsed"
+                        Closed="InboundQuickScanInfoBar_Closed" />
                 </StackPanel>
 
                 <!-- State 1: Empty Library Onboarding -->

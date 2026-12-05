@@ -528,6 +528,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
         AppSettingsStore.SetInboundAutoScanEnabled(InboundAutoScanToggle.IsOn);
         AddMediaPage.ResetInboundAutoScanCooldown();
+        AppServices.RefreshInboundWatcher();
     }
 
     private async void BrowseInboundFolderButton_Click(object sender, RoutedEventArgs e)
@@ -541,6 +542,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
             AppSettingsStore.SetInboundFolder(path);
             AddMediaPage.ResetInboundAutoScanCooldown();
+            AppServices.RefreshInboundWatcher();
             RefreshInboundSettings();
         }
         catch (Exception error)
@@ -553,6 +555,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         AppSettingsStore.SetInboundFolder(null);
         AddMediaPage.ResetInboundAutoScanCooldown();
+        AppServices.RefreshInboundWatcher();
         RefreshInboundSettings();
     }
 
@@ -560,6 +563,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         AppSettingsStore.ClearInboundIgnoredPaths();
         AddMediaPage.ResetInboundAutoScanCooldown();
+        AppServices.RefreshInboundWatcher();
         RefreshInboundSettings();
     }
 

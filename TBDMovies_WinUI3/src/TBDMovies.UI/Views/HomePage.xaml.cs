@@ -38,6 +38,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     private LibrarySnapshotToken? _lastLoadedSnapshot = null;
     private bool _activityDirty = false;
     private bool _playbackTrackingSubscribed = false;
+    private bool _inboundWatcherSubscribed = false;
+    private bool _isQuickScanningInbound = false;
     private bool _transitionsAttached = false;
 
     public HomePage()
@@ -57,6 +59,24 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     private void EnsurePlaybackTrackingSubscribed()
     {
+        if (!_inboundWatcherSubscribed && AppServices.InboundWatcher is { } watcher)
+        {
+            _inboundWatcherSubscribed = true;
+            watcher.ScanCompleted += (_, result) =>
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (!IsLoaded) return;
+                    if (result.ImportedCount > 0)
+                    {
+                        _lastLoadedSnapshot = null;
+                        Activate();
+                    }
+                    ShowInboundQuickScanSummary(result, showEmptyMessage: false);
+                });
+            };
+        }
+
         if (_playbackTrackingSubscribed || !AppServices.IsAvailable) return;
         _playbackTrackingSubscribed = true;
         AppServices.PlaybackTracking.PlaybackEnded += (_, _) =>
@@ -87,6 +107,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     public void Activate()
     {
         EnsurePlaybackTrackingSubscribed();
+        RefreshQuickScanButton();
         var currentSnapshot = AppServices.LibrarySnapshot;
 
         if (_lastLoadedSnapshot.HasValue)
@@ -179,6 +200,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         UpcomingHeadingText.Text = LocalizationService.Text("UpcomingEpisodes");
         RecentHeadingText.Text = LocalizationService.Text("RecentlyAdded");
         SeeAllButton.Content = LocalizationService.Text("SeeAll");
+        QuickScanInboundText.Text = LocalizationService.Text(_isQuickScanningInbound ? "QuickScanScanning" : "QuickScanInbound");
+        RefreshQuickScanButton();
         ContinueSeeAllButton.Content = LocalizationService.Text("SeeAll");
         WatchlistSeeAllButton.Content = LocalizationService.Text("SeeAll");
         HistorySeeAllButton.Content = LocalizationService.Text("SeeAll");
@@ -767,5 +790,107 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
                 ?? new TVShowRecord(0, card.ShowTitle, card.ShowYear ?? 0, [], string.Empty, []);
             ShowSelected?.Invoke(this, show);
         }
+    }
+
+    private void RefreshQuickScanButton()
+    {
+        if (QuickScanInboundButton is null || QuickScanInboundText is null) return;
+        var hasInboundConfig = AppServices.IsAvailable
+            && AppSettingsStore.IsInboundAutoScanEnabled
+            && !string.IsNullOrWhiteSpace(AppSettingsStore.InboundFolder);
+        QuickScanInboundButton.Visibility = hasInboundConfig ? Visibility.Visible : Visibility.Collapsed;
+        QuickScanInboundButton.IsEnabled = hasInboundConfig && !_isQuickScanningInbound;
+        QuickScanInboundText.Text = LocalizationService.Text(_isQuickScanningInbound ? "QuickScanScanning" : "QuickScanInbound");
+    }
+
+    private async void QuickScanInboundButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isQuickScanningInbound || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        _isQuickScanningInbound = true;
+        RefreshQuickScanButton();
+        InboundQuickScanInfoBar.IsOpen = false;
+        InboundQuickScanInfoBar.Visibility = Visibility.Collapsed;
+
+        try
+        {
+            var result = await AppServices.RunQuickInboundScanAsync();
+            if (result.ImportedCount > 0)
+            {
+                _lastLoadedSnapshot = null;
+                Activate();
+            }
+
+            ShowInboundQuickScanSummary(result, showEmptyMessage: true);
+        }
+        catch (Exception error)
+        {
+            InboundQuickScanInfoBar.Severity = InfoBarSeverity.Error;
+            InboundQuickScanInfoBar.Message = MetadataErrorText.For(error);
+            InboundQuickScanInfoBar.Visibility = Visibility.Visible;
+            InboundQuickScanInfoBar.IsOpen = true;
+        }
+        finally
+        {
+            _isQuickScanningInbound = false;
+            RefreshQuickScanButton();
+        }
+    }
+
+    private void InboundQuickScanInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowInboundQuickScanSummary(InboundScanResult result, bool showEmptyMessage)
+    {
+        if (InboundQuickScanInfoBar is null) return;
+
+        if (!string.IsNullOrWhiteSpace(result.ErrorMessage))
+        {
+            InboundQuickScanInfoBar.Severity = InfoBarSeverity.Error;
+            InboundQuickScanInfoBar.Message = result.ErrorMessage;
+            InboundQuickScanInfoBar.Visibility = Visibility.Visible;
+            InboundQuickScanInfoBar.IsOpen = true;
+            return;
+        }
+
+        var parts = new List<string>(3);
+        var severity = InfoBarSeverity.Informational;
+
+        if (result.ImportedCount > 0)
+        {
+            severity = InfoBarSeverity.Success;
+            parts.Add(result.NeedsReviewCount > 0
+                ? LocalizationService.Format("AutoImportPartialSummaryFormat", result.ImportedCount, result.NeedsReviewCount)
+                : LocalizationService.Format("AutoImportSummaryFormat", result.ImportedCount));
+        }
+        else if (result.NeedsReviewCount > 0)
+        {
+            parts.Add(LocalizationService.Format("QuickScanNeedsReviewFormat", result.NeedsReviewCount));
+        }
+
+        if (result.LockedSkippedCount > 0)
+        {
+            parts.Add(LocalizationService.Format("AutoScanLockedSkippedFormat", result.LockedSkippedCount));
+        }
+
+        if (parts.Count == 0)
+        {
+            if (!showEmptyMessage)
+            {
+                return;
+            }
+
+            parts.Add(LocalizationService.Text("QuickScanNothingNew"));
+        }
+
+        InboundQuickScanInfoBar.Severity = severity;
+        InboundQuickScanInfoBar.Message = string.Join(" · ", parts);
+        InboundQuickScanInfoBar.Visibility = Visibility.Visible;
+        InboundQuickScanInfoBar.IsOpen = true;
     }
 }
