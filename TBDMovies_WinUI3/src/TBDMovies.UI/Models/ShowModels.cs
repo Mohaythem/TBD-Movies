@@ -95,7 +95,7 @@ public sealed record TVShowRecord(
 
     public int MissingEpisodeCount => Counts?.Missing ?? Seasons.Sum(season => season.MissingCount);
 
-    public string GenreLine => string.Join(" · ", Genres);
+    public string GenreLine => string.Join(" · ", Genres.Select(TBDMovies.UI.Services.LocalizationService.Genre));
 
     /// <summary>Year and genres, with the parts the catalog does not know yet left out.</summary>
     public string MetaLine

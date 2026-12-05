@@ -488,7 +488,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShowTitleText, _titleController.DisplayTitle);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ShowTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         OverviewText.Text = show.Overview;
-        GenresControl.ItemsSource = show.Genres.ToArray();
+        GenresControl.ItemsSource = show.Genres.Select(LocalizationService.Genre).ToArray();
         GenresControl.Visibility = show.Genres.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TaglineText.Text = show.Tagline?.Trim() ?? string.Empty;
         TaglineText.Visibility = string.IsNullOrWhiteSpace(show.Tagline) ? Visibility.Collapsed : Visibility.Visible;

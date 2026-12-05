@@ -1919,6 +1919,9 @@ public static class LocalizationService
     /// <summary>Formats a count for display with Western digits in every language.</summary>
     public static string Number(int value) => Digits(value.ToString(CultureInfo.InvariantCulture));
 
+    /// <summary>Translates a standard TMDB movie or TV genre name to the active UI language when known.</summary>
+    public static string Genre(string? genre) => GenreLocalization.Translate(genre, CurrentLanguage);
+
     /// <summary>Formats an upcoming air date as a short localized countdown label (Today, Tomorrow, In N days, or short date).</summary>
     public static string FormatUpcomingCountdown(DateTimeOffset airDate, DateTime? referenceUtcDate = null)
     {

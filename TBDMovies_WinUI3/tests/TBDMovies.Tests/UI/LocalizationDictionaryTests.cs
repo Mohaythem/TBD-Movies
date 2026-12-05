@@ -92,6 +92,21 @@ public sealed class LocalizationDictionaryTests
         }
     }
 
+    [Fact]
+    public void GenreLocalization_translates_standard_genres_bidirectionally_and_preserves_unknown()
+    {
+        Assert.Equal("دراما", TBDMovies.UI.Services.GenreLocalization.Translate("Drama", TBDMovies.Domain.Configuration.UiLanguage.Arabic));
+        Assert.Equal("خيال علمي", TBDMovies.UI.Services.GenreLocalization.Translate("science fiction", TBDMovies.Domain.Configuration.UiLanguage.Arabic));
+        Assert.Equal("خيال علمي وفانتازيا", TBDMovies.UI.Services.GenreLocalization.Translate("Sci-Fi & Fantasy", TBDMovies.Domain.Configuration.UiLanguage.Arabic));
+        Assert.Equal("دراما", TBDMovies.UI.Services.GenreLocalization.Translate("دراما", TBDMovies.Domain.Configuration.UiLanguage.Arabic));
+        Assert.Equal("Indie", TBDMovies.UI.Services.GenreLocalization.Translate("  Indie  ", TBDMovies.Domain.Configuration.UiLanguage.Arabic));
+        Assert.Equal(string.Empty, TBDMovies.UI.Services.GenreLocalization.Translate("  ", TBDMovies.Domain.Configuration.UiLanguage.Arabic));
+
+        Assert.Equal("Science Fiction", TBDMovies.UI.Services.GenreLocalization.Translate("خيال علمي", TBDMovies.Domain.Configuration.UiLanguage.English));
+        Assert.Equal("Drama", TBDMovies.UI.Services.GenreLocalization.Translate("دراما", TBDMovies.Domain.Configuration.UiLanguage.English));
+        Assert.Equal("Drama", TBDMovies.UI.Services.GenreLocalization.Translate("Drama", TBDMovies.Domain.Configuration.UiLanguage.English));
+    }
+
     private static string FindUiRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

@@ -769,7 +769,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (_filterRatedOnly)
             activeFilterParts.Add(LocalizationService.Text("FilterRatedOnly"));
         if (!string.IsNullOrWhiteSpace(_filterGenre))
-            activeFilterParts.Add(_filterGenre);
+            activeFilterParts.Add(LocalizationService.Genre(_filterGenre));
         if (_filterYear != LibraryYearRange.All)
             activeFilterParts.Add(YearRangeLabel(_filterYear));
         if (_filterMatch != LibraryMatchFilter.All)
@@ -913,7 +913,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     hasLocalFile: item.HasLocalFile,
                     watched: item.Watched,
                     isExcluded: !item.IsShow && _blacklistedMovieIds.Contains(item.Id),
-                    genres: item.Movie?.Genres ?? item.Show?.Genres ?? Array.Empty<string>(),
+                    genres: (item.Movie?.Genres ?? item.Show?.Genres ?? Array.Empty<string>())
+                        .Select(LocalizationService.Genre)
+                        .ToArray(),
                     year: item.Year,
                     needsReviewOrPending: item.Movie is { } m
                         ? (m.ReviewMatch || m.HasPendingMetadata)
@@ -921,7 +923,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     localFilter: _filterLocal,
                     watchedFilter: _filterWatched,
                     excludedFilter: _filterExcluded,
-                    selectedGenre: _filterGenre,
+                    selectedGenre: string.IsNullOrWhiteSpace(_filterGenre) ? null : LocalizationService.Genre(_filterGenre),
                     yearRange: _filterYear,
                     matchFilter: _filterMatch))
                      .Where(MatchesItem);
@@ -1141,7 +1143,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             var genres = (_movies ?? Array.Empty<MovieRecord>()).SelectMany(m => m.Genres)
                 .Concat((_shows ?? Array.Empty<TVShowRecord>()).SelectMany(s => s.Genres))
                 .Where(g => !string.IsNullOrWhiteSpace(g))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(LocalizationService.Genre)
+                .Distinct(StringComparer.CurrentCultureIgnoreCase)
                 .OrderBy(g => g, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
 
@@ -1154,9 +1157,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 genreItems.Add(new ComboBoxItem { Content = g, Tag = g });
             }
             FilterGenreCombo.ItemsSource = genreItems.ToArray();
-            var selectedGenreIdx = string.IsNullOrWhiteSpace(_filterGenre)
+            var normalizedSelectedGenre = string.IsNullOrWhiteSpace(_filterGenre) ? null : LocalizationService.Genre(_filterGenre);
+            var selectedGenreIdx = string.IsNullOrWhiteSpace(normalizedSelectedGenre)
                 ? 0
-                : Math.Max(0, genreItems.FindIndex(i => string.Equals(i.Tag as string, _filterGenre, StringComparison.OrdinalIgnoreCase)));
+                : Math.Max(0, genreItems.FindIndex(i => string.Equals(i.Tag as string, normalizedSelectedGenre, StringComparison.OrdinalIgnoreCase)));
             FilterGenreCombo.SelectedIndex = selectedGenreIdx;
 
             var yearItems = new ComboBoxItem[]

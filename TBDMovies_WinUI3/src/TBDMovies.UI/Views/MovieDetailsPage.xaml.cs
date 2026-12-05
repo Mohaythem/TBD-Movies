@@ -445,7 +445,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         OverviewText.Text = movie.Overview;
         _overviewExpanded = false;
         UpdateOverview();
-        GenresControl.ItemsSource = movie.Genres.ToArray();
+        GenresControl.ItemsSource = movie.Genres.Select(LocalizationService.Genre).ToArray();
         GenresControl.Visibility = movie.Genres.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         TaglineText.Text = movie.Tagline?.Trim() ?? string.Empty;
         TaglineText.Visibility = string.IsNullOrWhiteSpace(movie.Tagline) ? Visibility.Collapsed : Visibility.Visible;

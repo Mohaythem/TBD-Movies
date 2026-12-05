@@ -81,7 +81,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             TopGenresList.Visibility = Visibility.Visible;
             TopGenresList.ItemsSource = _stats.TopGenres
                 .Select(g => new StatBarDisplayItem(
-                    g.Genre,
+                    LocalizationService.Genre(g.Genre),
                     LocalizationService.Number(g.Count),
                     g.PercentOfMax))
                 .ToArray();
