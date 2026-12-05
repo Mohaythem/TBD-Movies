@@ -1,6 +1,6 @@
 # TBD Movies — Official Documentation Index (`docs/README.md`)
 
-Welcome to the official developer and architecture documentation index for **TBD Movies** (`v0.12.6`).
+Welcome to the official developer and architecture documentation index for **TBD Movies** (`v0.12.7`).
 
 ---
 
@@ -13,7 +13,7 @@ docs/
 ├── README.md              # Documentation index (this file)
 ├── ROADMAP.md             # Multi-pillar product roadmap & future feature specifications
 ├── adr/                   # Architecture Decision Records (e.g. ADR-0016 Trakt Read-Only Cache)
-├── releases/              # Official release notes and manifests (v0.10.0 through v0.12.6)
+├── releases/              # Official release notes and manifests (v0.10.0 through v0.12.7)
 └── source/                # Foundational product specifications (The Idea-v3.md)
 ```
 
@@ -55,6 +55,7 @@ All contributions and development on TBD Movies must adhere to the following bin
 ## 3. Releases & Manifests
 
 Official version changelogs and release notes:
+- [`RELEASE_NOTES_0.12.7.md`](releases/RELEASE_NOTES_0.12.7.md): Trakt scrobbler lifecycle, unified 80% parity, Schema v31 evolution, and UI polish.
 - [`RELEASE_NOTES_0.12.6.md`](releases/RELEASE_NOTES_0.12.6.md): Trakt full scrobbler lifecycle, unified 80% parity, instant library loading, and batch sync pushes.
 - [`RELEASE_NOTES_0.12.5.md`](releases/RELEASE_NOTES_0.12.5.md): Unified Trakt custom lists, resume UI, and GSMTC dynamic position tracking.
 - Earlier release manifests and patch notes are available under [`docs/releases/`](releases/).

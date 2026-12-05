@@ -4,7 +4,7 @@
 > **Scope & Authority of this Document (Single Source of Truth for Future Ideas):**  
 > This document aggregates all vetted, future product proposals and strategic directions consolidated from legacy planning notes (`ALL_IDEAS_ROADMAP.md`, `CONSOLIDATED_ROADMAP_AND_IDEAS.md`, and `RELEASE_2_V2_ROADMAP.md`).
 > - This document is strictly for forward-looking architectural planning; it does not authorize any immediate implementation without an independent execution plan and explicit user approval.
-> - Active bugs, stability issues, and ongoing engineering batches (`[U9]`, `[U10]`, `[L6]`, `[L8]`, etc.) are tracked exclusively in **`/BUGS.md`**, not in this document.
+> - Active bugs, stability issues, and ongoing engineering batches are tracked internally in **`.internal_docs/PROGRESS.md`**, not in this document.
 
 ---
 
