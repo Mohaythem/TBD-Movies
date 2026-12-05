@@ -150,8 +150,12 @@ internal static class StartupPreferences
             var raw = cmd.ExecuteScalar() as string;
             return WindowBoundsPreference.Parse(raw);
         }
-        catch
+        catch (Exception ex)
         {
+            SecurityDiagnostics.Record(
+                "AppServices",
+                $"ReadWindowBoundsFast failed; falling back to default bounds: {ex.GetType().Name}: {ex.Message}",
+                dataFolder);
             return null;
         }
     }
