@@ -45,7 +45,7 @@ public static class MediaFolderConfigCodec
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var trimmed = raw.Trim();
 
-        if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+        if (trimmed.StartsWith('[') || trimmed.StartsWith('{'))
         {
             try
             {
@@ -56,13 +56,18 @@ public static class MediaFolderConfigCodec
                     {
                         ParseJsonElement(element, result, seen);
                     }
-                    return result;
+                }
+                else if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    ParseJsonElement(doc.RootElement, result, seen);
                 }
             }
             catch (JsonException ex)
             {
                 onError?.Invoke(ex);
             }
+
+            return result;
         }
 
         foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -82,7 +87,20 @@ public static class MediaFolderConfigCodec
         if (entries.Count == 0)
             return string.Empty;
 
-        return JsonSerializer.Serialize(entries, SerializerOptions);
+        var normalized = new List<MediaFolderEntry>(entries.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
+        {
+            if (entry is null)
+                continue;
+
+            TryAddEntry(normalized, seen, entry.Path, entry.Kind, entry.Enabled);
+        }
+
+        if (normalized.Count == 0)
+            return string.Empty;
+
+        return JsonSerializer.Serialize(normalized, SerializerOptions);
     }
 
     private static void ParseJsonElement(

@@ -147,6 +147,11 @@ public sealed class MediaFolderScanService
 
         var errors = new List<DiscoveredMedia>();
         var candidates = new List<DiscoveredMedia>();
+        var registeredPaths = discovered.Any(item =>
+            item.Classification != DiscoveryClassification.Error
+            && MatchesFolderKind(item.Classification, folder.Kind))
+            ? _importService.GetRegisteredMediaPathKeys()
+            : null;
         foreach (var item in discovered)
         {
             if (item.Classification == DiscoveryClassification.Error)
@@ -154,7 +159,7 @@ public sealed class MediaFolderScanService
                 errors.Add(item);
             }
             else if (MatchesFolderKind(item.Classification, folder.Kind)
-                     && !_importService.IsMediaFileRegistered(item.Path))
+                     && !ImportService.IsMediaFileRegistered(item.Path, registeredPaths!))
             {
                 candidates.Add(item);
             }
@@ -208,7 +213,12 @@ public sealed class MediaFolderScanService
     {
         var entries = GetEnabledMediaFolders();
         var results = new List<UnregisteredFileEntry>();
+        if (entries.Count == 0)
+        {
+            return results;
+        }
 
+        var registeredPaths = _importService.GetRegisteredMediaPathKeys();
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -219,7 +229,7 @@ public sealed class MediaFolderScanService
             {
                 if (item.Classification != DiscoveryClassification.Error
                     && MatchesFolderKind(item.Classification, entry.Kind)
-                    && !_importService.IsMediaFileRegistered(item.Path))
+                    && !ImportService.IsMediaFileRegistered(item.Path, registeredPaths))
                 {
                     results.Add(new UnregisteredFileEntry(item, entry));
                 }

@@ -19,50 +19,53 @@ internal static class DatabaseWriteGate
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new();
 
 #if DEBUG
-    // Developer tripwire (SEC-I2): acquisition is documented as non-reentrant and TBDMovies never
-    // nests one gated scope inside another, so a thread that acquires while already holding a gate
-    // is a latent self-deadlock or cross-gate deadlock. Debug builds fail fast on it; Release
-    // builds compile this tracking away entirely (zero overhead on the hot path).
+    // Developer tripwire (SEC-I2): acquisition is documented as non-reentrant for a given database
+    // and TBDMovies never nests one gated scope for the same DB inside another, so a thread that
+    // acquires the same gate while already holding it is a latent self-deadlock. Holding DB A while
+    // entering DB B is permitted when keyed per canonical DB key. Debug builds fail fast on same-DB
+    // re-entrancy; Release builds compile this tracking away entirely (zero overhead on the hot path).
     // Known blind spot: async re-entrancy across thread-pool threads is not observed by a
     // thread-local; the synchronous call-site contract is what this guards.
-    private static readonly ThreadLocal<int> DebugHeldScopes = new();
+    private static readonly ThreadLocal<HashSet<string>> DebugHeldKeys = new(() => new HashSet<string>(StringComparer.Ordinal));
 #endif
 
     /// <summary>
     /// Blocks until this process's writer slot for <paramref name="connectionString" />'s database is
     /// free, then returns a token that releases it on <see cref="IDisposable.Dispose" />. Acquisition
-    /// is not re-entrant: a thread that already holds the gate must not acquire it again (TBDMovies never
-    /// nests a catalog unit of work or a personal write inside another gated scope).
+    /// is not re-entrant for the same database: a thread that already holds a gate must not acquire
+    /// that same gate again.
     /// </summary>
     public static IDisposable Enter(string connectionString)
     {
-        var gate = Gates.GetOrAdd(KeyFor(connectionString), _ => new SemaphoreSlim(1, 1));
+        var key = KeyFor(connectionString);
+        var gate = Gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
 
 #if DEBUG
-        if (DebugHeldScopes.Value > 0)
+        var held = DebugHeldKeys.Value!;
+        if (!held.Add(key))
         {
             throw new InvalidOperationException(
-                "DatabaseWriteGate.Enter was acquired re-entrantly on this thread. Gated scopes are not nestable; see DatabaseWriteGate doc comment.");
+                "DatabaseWriteGate.Enter was acquired re-entrantly on this thread for the same database. Gated scopes are not nestable; see DatabaseWriteGate doc comment.");
         }
 
-        DebugHeldScopes.Value = 1;
         try
         {
             gate.Wait();
         }
         catch
         {
-            DebugHeldScopes.Value = 0;
+            held.Remove(key);
             throw;
         }
+
+        return new Releaser(gate, key);
 #else
         gate.Wait();
-#endif
-
         return new Releaser(gate);
+#endif
     }
 
-    private static string KeyFor(string connectionString)
+    internal static string KeyFor(string connectionString)
     {
         try
         {
@@ -70,7 +73,23 @@ internal static class DatabaseWriteGate
             if (string.IsNullOrWhiteSpace(dataSource)) return connectionString;
             if (dataSource == ":memory:" || dataSource.StartsWith("file::memory:", StringComparison.OrdinalIgnoreCase))
                 return connectionString;
-            return Path.GetFullPath(dataSource).ToLowerInvariant();
+
+            var pathPart = dataSource;
+            if (dataSource.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                var queryIdx = dataSource.IndexOfAny(['?', '#']);
+                var uriWithoutQuery = queryIdx >= 0 ? dataSource[..queryIdx] : dataSource;
+                if (Uri.TryCreate(uriWithoutQuery, UriKind.Absolute, out var uri) && uri.IsFile && !string.IsNullOrWhiteSpace(uri.LocalPath))
+                {
+                    pathPart = uri.LocalPath;
+                }
+                else
+                {
+                    pathPart = uriWithoutQuery["file:".Length..];
+                }
+            }
+
+            return Path.GetFullPath(pathPart).ToLowerInvariant();
         }
         catch
         {
@@ -81,15 +100,25 @@ internal static class DatabaseWriteGate
     private sealed class Releaser : IDisposable
     {
         private SemaphoreSlim? _gate;
+#if DEBUG
+        private readonly string _key;
+        public Releaser(SemaphoreSlim gate, string key)
+        {
+            _gate = gate;
+            _key = key;
+        }
+#else
         public Releaser(SemaphoreSlim gate) => _gate = gate;
+#endif
 
         public void Dispose()
         {
-#if DEBUG
-            DebugHeldScopes.Value = 0;
-#endif
             var gate = Interlocked.Exchange(ref _gate, null);
-            gate?.Release();
+            if (gate is null) return;
+#if DEBUG
+            DebugHeldKeys.Value?.Remove(_key);
+#endif
+            gate.Release();
         }
     }
 }

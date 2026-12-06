@@ -1777,38 +1777,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         await ContentDialogCoordinator.ShowAsync(dialog);
     }
 
-    private void ListItemsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (sender is ItemsWrapGrid panel && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)
-        {
-            var metrics = LibraryPosterLayout.Calculate(e.NewSize.Width);
-            if (!double.IsFinite(panel.ItemWidth) || Math.Abs(panel.ItemWidth - metrics.CellWidth) > 0.5)
-            {
-                panel.ItemWidth = metrics.CellWidth;
-            }
-            if (!double.IsFinite(panel.ItemHeight) || Math.Abs(panel.ItemHeight - metrics.MovieCellHeight) > 0.5)
-            {
-                panel.ItemHeight = metrics.MovieCellHeight;
-            }
-        }
-    }
-
-    private void HorizontalItemsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (sender is ItemsWrapGrid panel && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)
-        {
-            var cellWidth = LibraryHorizontalLayout.CalculateResponsiveCellWidth(e.NewSize.Width);
-            if (!double.IsFinite(panel.ItemWidth) || Math.Abs(panel.ItemWidth - cellWidth) > 0.5)
-            {
-                panel.ItemWidth = cellWidth;
-            }
-            if (!double.IsFinite(panel.ItemHeight) || Math.Abs(panel.ItemHeight - LibraryHorizontalLayout.CellHeight) > 0.5)
-            {
-                panel.ItemHeight = LibraryHorizontalLayout.CellHeight;
-            }
-        }
-    }
-
     private void PosterSurface_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (sender is FrameworkElement surface && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)

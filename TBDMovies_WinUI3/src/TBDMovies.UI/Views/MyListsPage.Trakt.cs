@@ -41,36 +41,6 @@ public sealed partial class MyListsPage
 
     public void FocusSearchBox() => SearchBox?.Focus(FocusState.Programmatic);
 
-    public void SelectTraktList(string key)
-    {
-        var normalized = key switch
-        {
-            "trakt" or "watchlist" or "trakt:watchlist" => TraktWatchlistKey,
-            "watched-movies" or "watched_movies" or "trakt:watched-movies" or "trakt:watched_movies" => TraktWatchedMoviesKey,
-            "watched-shows" or "watched_shows" or "trakt:watched-shows" or "trakt:watched_shows" => TraktWatchedShowsKey,
-            "history" or "trakt:history" => TraktHistoryKey,
-            _ when IsTraktKey(key) => key,
-            _ => null
-        };
-        if (normalized is null) return;
-        _selectedTraktKey = normalized;
-        _selectedKey = _selectedTraktKey;
-        _query = string.Empty;
-        SearchBox.Text = string.Empty;
-        Refresh();
-    }
-
-    private void TraktPlaylistTab_Checked(object sender, RoutedEventArgs e)
-    {
-        if (!_isReady || _rebuilding || _syncing) return;
-        if (sender is not RadioButton { Tag: string key } || key == _selectedKey) return;
-        _selectedTraktKey = key;
-        _selectedKey = key;
-        _query = string.Empty;
-        SearchBox.Text = string.Empty;
-        Refresh();
-    }
-
     private void SyncTraktSelectedTab()
     {
         _syncing = true;
@@ -548,17 +518,6 @@ public sealed partial class MyListsPage
             return LocalizationService.Text("TraktList");
         }
         catch { return LocalizationService.Text("TraktList"); }
-    }
-
-    private async void SyncTraktButton_Click(object sender, RoutedEventArgs e)
-    {
-        try { await DiscoverTraktAsync(selectedOnly: false); } catch (Exception error) { if (_traktActive) await ReportAsync(error); }
-    }
-
-    private async Task RefreshSelectedTraktAsync()
-    {
-        if (!IsTraktKey(_selectedKey)) return;
-        await DiscoverTraktAsync(true);
     }
 
     private async Task DiscoverTraktAsync(bool selectedOnly = false)

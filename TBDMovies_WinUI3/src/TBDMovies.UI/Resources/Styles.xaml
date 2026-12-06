@@ -69,16 +69,6 @@
         <Setter Property="HorizontalAlignment" Value="Left" />
         <Setter Property="CornerRadius" Value="8" />
     </Style>
-    <Style x:Key="AccentSplitButtonStyle" TargetType="SplitButton">
-        <Setter Property="Background" Value="{ThemeResource FigmaAccentButtonBrush}" />
-        <Setter Property="Foreground" Value="{ThemeResource FigmaAccentForegroundBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource FigmaAccentButtonBrush}" />
-        <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
-    </Style>
-    <Style x:Key="ActiveControlButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleControlButtonStyle}">
-        <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource AccentControlBorderBrush}" />
-    </Style>
     <Style x:Key="DangerControlButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleControlButtonStyle}">
         <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
         <Setter Property="Background" Value="{ThemeResource DangerControlBackgroundBrush}" />
@@ -171,30 +161,6 @@
         <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Left" />
-    </Style>
-    <Style x:Key="SuccessStatusPillStyle" TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
-        <Setter Property="Background" Value="{ThemeResource BadgeSuccessBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource BadgeSuccessBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style x:Key="CautionStatusPillStyle" TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
-        <Setter Property="Background" Value="{ThemeResource BadgeCautionBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource BadgeCautionBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style x:Key="CriticalStatusPillStyle" TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
-        <Setter Property="Background" Value="{ThemeResource BadgeCriticalBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource BadgeCriticalBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style x:Key="AccentStatusPillStyle" TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
-        <Setter Property="Background" Value="{ThemeResource BadgeAccentBackgroundBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource BadgeAccentBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style x:Key="GenreChipStyle" TargetType="Border" BasedOn="{StaticResource StatusPillStyle}">
-        <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorSecondaryBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style x:Key="PosterSurfaceStyle" TargetType="Border">
         <Setter Property="CornerRadius" Value="8" />
@@ -438,17 +404,6 @@
     </Style>
     <Style x:Key="FormInputTextBoxStyle" TargetType="TextBox">
         <Setter Property="Height" Value="{StaticResource ControlRowHeight}" />
-    </Style>
-    <Style x:Key="FolderPickerFieldStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-        <Setter Property="MinWidth" Value="0" />
-        <Setter Property="HorizontalAlignment" Value="Stretch" />
-        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="Padding" Value="12,4,12,4" />
-        <Setter Property="Background" Value="{ThemeResource TextControlBackground}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
-        <Setter Property="UseSystemFocusVisuals" Value="True" />
     </Style>
     <Style x:Key="FormInputPasswordBoxStyle" TargetType="PasswordBox">
         <Setter Property="Height" Value="{StaticResource ControlRowHeight}" />

@@ -121,7 +121,7 @@ public sealed class ExternalCsvListImportService
         var now = _clock();
         var (targetListId, targetListName) = ResolveTargetList(options, now);
         var index = LibraryLookupIndex.Build(_movies, _tvShows);
-        var applyState = ImportApplyState.Load(_personal, targetListId, options);
+        var applyState = ImportApplyState.Load(_personal, _showPersonal, targetListId, options);
 
         int matched = 0;
         int imported = 0;
@@ -180,7 +180,7 @@ public sealed class ExternalCsvListImportService
         var now = _clock();
         var (targetListId, targetListName) = ResolveTargetList(options, now);
         var index = LibraryLookupIndex.Build(_movies, _tvShows);
-        var applyState = ImportApplyState.Load(_personal, targetListId, options);
+        var applyState = ImportApplyState.Load(_personal, _showPersonal, targetListId, options);
 
         int matched = 0;
         int imported = 0;
@@ -261,6 +261,23 @@ public sealed class ExternalCsvListImportService
             return (source, Array.Empty<ExternalCsvEntry>(), Math.Max(0, rows.Count - 1));
         }
 
+        bool useFiveStarScale = columns.IsFiveStarScale;
+        if (useFiveStarScale && !columns.HasExplicitLetterboxdUri && columns.RatingIndex >= 0)
+        {
+            for (int i = 1; i < rows.Count; i++)
+            {
+                if (TryParseRawRating(GetCell(rows[i], columns.RatingIndex), out var rawRating) && rawRating > 5.0)
+                {
+                    useFiveStarScale = false;
+                    if (source == ExternalCsvSource.Letterboxd)
+                    {
+                        source = ExternalCsvSource.Generic;
+                    }
+                    break;
+                }
+            }
+        }
+
         var entries = new List<ExternalCsvEntry>(Math.Max(0, rows.Count - 1));
         int skipped = 0;
 
@@ -276,7 +293,7 @@ public sealed class ExternalCsvListImportService
 
             var year = ParseYear(GetCell(row, columns.YearIndex));
             var imdbId = NormalizeImdbId(GetCell(row, columns.ImdbIdIndex));
-            var rating = ParseRating(GetCell(row, columns.RatingIndex), source, columns.IsFiveStarScale);
+            var rating = ParseRating(GetCell(row, columns.RatingIndex), useFiveStarScale);
             var titleType = TrimOrNull(GetCell(row, columns.TitleTypeIndex));
             var externalUri = TrimOrNull(GetCell(row, columns.UriIndex));
 
@@ -424,7 +441,7 @@ public sealed class ExternalCsvListImportService
         if (options.TargetListId is { } explicitId && explicitId > 0)
         {
             var existingById = _personal.ListCustomLists().FirstOrDefault(l => l.Id == explicitId);
-            return (explicitId, existingById?.Name ?? options.TargetListName?.Trim());
+            return existingById is null ? (null, null) : (existingById.Id, existingById.Name);
         }
 
         var trimmedName = options.TargetListName?.Trim();
@@ -467,14 +484,10 @@ public sealed class ExternalCsvListImportService
                 applied = true;
             }
 
-            if (options.AddToWatchlist && !state.WatchlistedMovies.Contains(movie.Id))
+            if (options.AddToWatchlist && state.WatchlistedMovies.Add(movie.Id))
             {
-                if (!_personal.GetState(movie.Id).IsWatchlisted)
-                {
-                    _personal.AddToWatchlist(movie.Id, now);
-                    applied = true;
-                }
-                state.WatchlistedMovies.Add(movie.Id);
+                _personal.AddToWatchlist(movie.Id, now);
+                applied = true;
             }
 
             if (options.ImportRatings && entry.Rating is { } rating &&
@@ -493,14 +506,10 @@ public sealed class ExternalCsvListImportService
                 applied = true;
             }
 
-            if (options.AddToWatchlist && _showPersonal is not null && !state.WatchlistedShows.Contains(show.Id))
+            if (options.AddToWatchlist && _showPersonal is not null && state.WatchlistedShows.Add(show.Id))
             {
-                if (!_showPersonal.GetState(show.Id).WatchLater)
-                {
-                    _showPersonal.SetWatchLater(show.Id, true, now);
-                    applied = true;
-                }
-                state.WatchlistedShows.Add(show.Id);
+                _showPersonal.SetWatchLater(show.Id, true, now);
+                applied = true;
             }
 
             if (options.ImportRatings && entry.Rating is { } rating &&
@@ -721,6 +730,7 @@ public sealed class ExternalCsvListImportService
 
         public static ImportApplyState Load(
             IPersonalLibraryRepository personal,
+            IShowPersonalRepository? showPersonal,
             int? targetListId,
             ExternalCsvImportOptions options)
         {
@@ -737,6 +747,22 @@ public sealed class ExternalCsvListImportService
                     else if (item.Kind == CustomListMediaKind.Show)
                     {
                         state.ListShowIds.Add(item.Id);
+                    }
+                }
+            }
+
+            if (options.AddToWatchlist)
+            {
+                foreach (var item in personal.ListMovies(PersonalLibrarySection.Watchlist, int.MaxValue, 0))
+                {
+                    state.WatchlistedMovies.Add(item.Movie.Id);
+                }
+
+                if (showPersonal is not null)
+                {
+                    foreach (var showId in showPersonal.ListShowIds(PersonalLibrarySection.Watchlist))
+                    {
+                        state.WatchlistedShows.Add(showId);
                     }
                 }
             }
@@ -765,7 +791,8 @@ public sealed class ExternalCsvListImportService
         int RatingIndex,
         int TitleTypeIndex,
         int UriIndex,
-        bool IsFiveStarScale);
+        bool IsFiveStarScale,
+        bool HasExplicitLetterboxdUri);
 
     private static ColumnMap MapColumns(IReadOnlyList<string> headers)
     {
@@ -776,6 +803,7 @@ public sealed class ExternalCsvListImportService
         int titleTypeIdx = -1;
         int uriIdx = -1;
         bool isFiveStar = false;
+        bool hasExplicitLetterboxdUri = false;
 
         for (int i = 0; i < headers.Count; i++)
         {
@@ -806,13 +834,21 @@ public sealed class ExternalCsvListImportService
             {
                 titleTypeIdx = i;
             }
-            else if (uriIdx < 0 && (h.Equals("Letterboxd URI", StringComparison.OrdinalIgnoreCase) || h.Equals("URL", StringComparison.OrdinalIgnoreCase)))
+            else if (h.Equals("Letterboxd URI", StringComparison.OrdinalIgnoreCase))
+            {
+                hasExplicitLetterboxdUri = true;
+                if (uriIdx < 0)
+                {
+                    uriIdx = i;
+                }
+            }
+            else if (uriIdx < 0 && h.Equals("URL", StringComparison.OrdinalIgnoreCase))
             {
                 uriIdx = i;
             }
         }
 
-        return new ColumnMap(titleIdx, yearIdx, imdbIdx, ratingIdx, titleTypeIdx, uriIdx, isFiveStar);
+        return new ColumnMap(titleIdx, yearIdx, imdbIdx, ratingIdx, titleTypeIdx, uriIdx, isFiveStar, hasExplicitLetterboxdUri);
     }
 
     private static string? GetCell(IReadOnlyList<string> row, int index) =>
@@ -840,22 +876,28 @@ public sealed class ExternalCsvListImportService
         return trimmed is null ? null : trimmed.ToLowerInvariant();
     }
 
-    private static int? ParseRating(string? value, ExternalCsvSource source, bool isFiveStarColumn)
+    private static bool TryParseRawRating(string? value, out double raw)
     {
+        raw = 0;
         if (string.IsNullOrWhiteSpace(value))
         {
-            return null;
+            return false;
         }
 
-        if (!double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var raw) ||
-            double.IsNaN(raw) ||
-            double.IsInfinity(raw) ||
-            raw <= 0)
+        return double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out raw)
+               && !double.IsNaN(raw)
+               && !double.IsInfinity(raw)
+               && raw > 0;
+    }
+
+    private static int? ParseRating(string? value, bool useFiveStarScale)
+    {
+        if (!TryParseRawRating(value, out var raw))
         {
             return null;
         }
 
-        if (source == ExternalCsvSource.Letterboxd || (source != ExternalCsvSource.Imdb && isFiveStarColumn && raw <= 5.0))
+        if (useFiveStarScale)
         {
             if (raw > 5.0)
             {

@@ -441,6 +441,7 @@ public sealed partial class MainWindow : Window
             _checkLibraryPage.ShowReviewRequested += OpenShowForReview;
             _checkLibraryPage.MediaRegistered += (_, _) =>
             {
+                InvalidateQuickSearchCache();
                 _libraryPage?.ReconcileCatalogChanges();
                 _homePage.Activate();
             };
@@ -458,6 +459,7 @@ public sealed partial class MainWindow : Window
             _settingsPage.ScanFolderRequested += (_, path) => _ = ScanMediaFolderAsync(path);
             _settingsPage.LibraryDataChanged += (_, _) =>
             {
+                InvalidateQuickSearchCache();
                 _libraryPage?.InvalidateCatalog();
                 if (ReferenceEquals(_currentPage, _libraryPage))
                 {
@@ -495,6 +497,7 @@ public sealed partial class MainWindow : Window
             _operationsLogPage.BackRequested += (_, _) => Navigate("settings");
             _operationsLogPage.LibraryDataChanged += (_, _) =>
             {
+                InvalidateQuickSearchCache();
                 _libraryPage?.InvalidateCatalog();
                 if (ReferenceEquals(_currentPage, _libraryPage))
                 {
@@ -1259,6 +1262,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
+        InvalidateQuickSearchCache();
         if (_isClosed || _suppressShutdownOnClose) return;
         if (Microsoft.UI.Xaml.Application.Current is App app)
         {
@@ -1279,18 +1283,65 @@ public sealed partial class MainWindow : Window
         _showDetailsPage?.ApplyLocalization();
     }
 
+    private readonly record struct QuickSearchCacheKey(
+        long CatalogRevision,
+        long PersonalRevision,
+        TBDMovies.Domain.Configuration.UiLanguage Language,
+        bool KeepForeignTitlesInEnglish);
+
     internal static bool IsQuickSearchVisible { get; private set; }
+
+    private QuickSearchCacheKey? _quickSearchCacheKey;
 
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
         Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
+
+    private void InvalidateQuickSearchCache()
+    {
+        _quickSearchCacheKey = null;
+        _quickSearchEntries = Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
+    }
 
     private void OpenQuickSearch()
     {
         if (!AppServices.IsAvailable) return;
 
+        var currentKey = new QuickSearchCacheKey(
+            AppServices.CatalogRevision,
+            AppServices.PersonalRevision,
+            LocalizationService.CurrentLanguage,
+            AppSettingsStore.KeepForeignTitlesInEnglish);
+
+        if (_quickSearchCacheKey != currentKey)
+        {
+            _quickSearchEntries = BuildQuickSearchEntries(currentKey.Language, currentKey.KeepForeignTitlesInEnglish);
+            _quickSearchCacheKey = currentKey;
+        }
+
+        QuickSearchBox.PlaceholderText = LocalizationService.Text("QuickSearchPlaceholder");
+        QuickSearchEmptyText.Text = LocalizationService.Text("QuickSearchEmpty");
+        QuickSearchHintText.Text = LocalizationService.Text("QuickSearchHint");
+        QuickSearchBox.Text = string.Empty;
+        QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
+        QuickSearchEmptyText.Visibility = Visibility.Collapsed;
+        QuickSearchOverlay.Visibility = Visibility.Visible;
+        IsQuickSearchVisible = true;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (QuickSearchOverlay.Visibility == Visibility.Visible)
+            {
+                QuickSearchBox.Focus(FocusState.Programmatic);
+            }
+        });
+    }
+
+    private static List<TBDMovies.Application.Services.GlobalSearchEntry> BuildQuickSearchEntries(
+        TBDMovies.Domain.Configuration.UiLanguage language,
+        bool keepForeignTitlesInEnglish)
+    {
         var entries = new List<TBDMovies.Application.Services.GlobalSearchEntry>();
         var locStore = AppServices.LocalizedMetadata;
-        var isArabic = LocalizationService.CurrentLanguage == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
+        var isArabic = language == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
         var activeLang = isArabic ? "ar" : "en";
         var altLang = isArabic ? "en" : "ar";
 
@@ -1303,7 +1354,7 @@ public sealed partial class MainWindow : Window
             TBDMovies.Application.Repositories.LocalizedMetadataView? av = null;
             var hasActive = movieActive is not null && movieActive.TryGetValue(m.Id, out av);
             var title = hasActive && av is not null
-                ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, m.CanonicalTitle ?? m.Title) ?? m.Title)
+                ? (av.ResolveTitle(keepForeignTitlesInEnglish, isArabic, m.CanonicalTitle ?? m.Title) ?? m.Title)
                 : m.Title;
             var alt = hasActive && av is not null && !string.Equals(av.ActiveTitle, title, StringComparison.OrdinalIgnoreCase)
                 ? av.ActiveTitle
@@ -1316,7 +1367,7 @@ public sealed partial class MainWindow : Window
                 m.CanonicalTitle,
                 m.Year,
                 movieLabel,
-                GenreLocalization.ExpandBilingual(m.Genres, LocalizationService.CurrentLanguage),
+                GenreLocalization.ExpandBilingual(m.Genres, language),
                 movieFilePaths.GetValueOrDefault(m.Id)));
         }
 
@@ -1329,7 +1380,7 @@ public sealed partial class MainWindow : Window
             TBDMovies.Application.Repositories.LocalizedMetadataView? av = null;
             var hasActive = showActive is not null && showActive.TryGetValue(s.Id, out av);
             var title = hasActive && av is not null
-                ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, s.CanonicalTitle ?? s.Title) ?? s.Title)
+                ? (av.ResolveTitle(keepForeignTitlesInEnglish, isArabic, s.CanonicalTitle ?? s.Title) ?? s.Title)
                 : s.Title;
             var alt = hasActive && av is not null && !string.Equals(av.ActiveTitle, title, StringComparison.OrdinalIgnoreCase)
                 ? av.ActiveTitle
@@ -1342,7 +1393,7 @@ public sealed partial class MainWindow : Window
                 s.CanonicalTitle,
                 s.Year,
                 showLabel,
-                GenreLocalization.ExpandBilingual(s.Genres, LocalizationService.CurrentLanguage),
+                GenreLocalization.ExpandBilingual(s.Genres, language),
                 showFilePaths.GetValueOrDefault(s.Id)));
         }
 
@@ -1359,22 +1410,7 @@ public sealed partial class MainWindow : Window
                 listLabel));
         }
 
-        _quickSearchEntries = entries;
-        QuickSearchBox.PlaceholderText = LocalizationService.Text("QuickSearchPlaceholder");
-        QuickSearchEmptyText.Text = LocalizationService.Text("QuickSearchEmpty");
-        QuickSearchHintText.Text = LocalizationService.Text("QuickSearchHint");
-        QuickSearchBox.Text = string.Empty;
-        QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
-        QuickSearchEmptyText.Visibility = Visibility.Collapsed;
-        QuickSearchOverlay.Visibility = Visibility.Visible;
-        IsQuickSearchVisible = true;
-        DispatcherQueue?.TryEnqueue(() =>
-        {
-            if (QuickSearchOverlay.Visibility == Visibility.Visible)
-            {
-                QuickSearchBox.Focus(FocusState.Programmatic);
-            }
-        });
+        return entries;
     }
 
     private void CloseQuickSearch()

@@ -64,9 +64,6 @@ internal static class AppSettingsStore
     public static bool WriteLibraryViewMode(LibraryViewMode mode) =>
         Write(LibraryViewModeKey, LibraryViewModePreference.Serialize(mode));
 
-    public static WindowBoundsState? ReadWindowBounds() =>
-        WindowBoundsPreference.Parse(Read(WindowBoundsKey));
-
     public static bool WriteWindowBounds(WindowBoundsState state) =>
         Write(WindowBoundsKey, WindowBoundsPreference.Serialize(state));
 

@@ -957,8 +957,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         return result.Length;
     }
 
-    private int PopulateMovies() => PopulateLibrary();
-
     /// <summary>
     /// The catalog rows for this visit, read once and then filtered in memory.
     /// <para>
@@ -1020,8 +1018,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    private int PopulateShows() => PopulateLibrary();
-
     private ShowCardItem GetShowCard(TVShowRecord show, string secondaryLine)
     {
         if (!_showCards.TryGetValue(show.Id, out var card)
@@ -1040,21 +1036,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         || Contains(item.OriginalTitle)
         || Contains(item.Year.ToString(CultureInfo.InvariantCulture))
         || item.Genres.Any(Contains);
-
-    private bool MatchesMovie(MovieRecord movie) =>
-        _query.Length == 0
-        || Contains(movie.Title)
-        || Contains(movie.CanonicalTitle)
-        || Contains(movie.OriginalTitle)
-        || Contains(movie.Year.ToString(CultureInfo.InvariantCulture))
-        || movie.Genres.Any(Contains);
-
-    private bool MatchesShow(TVShowRecord show) =>
-        _query.Length == 0
-        || Contains(show.Title)
-        || Contains(show.CanonicalTitle)
-        || Contains(show.Year.ToString(CultureInfo.InvariantCulture))
-        || show.Genres.Any(Contains);
 
     private bool Contains(string? value) =>
         value is not null && value.Contains(_query, StringComparison.CurrentCultureIgnoreCase);

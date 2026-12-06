@@ -15,7 +15,6 @@ namespace TBDMovies.UI.Models;
 public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
 {
     private bool _isSelected;
-    private bool _isImporting;
     private ImportItemStatus _status = ImportItemStatus.ReadyToAdd;
     private ImportMetadataPreview? _metadataPreview;
 
@@ -47,21 +46,6 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
         ExistingShowId is null ? string.Empty : LocalizationService.Text("TvBatchExistingTarget"),
         string.Join(" · ", candidate.Warnings.Select(w => LocalizationService.Text("TvWarning" + w.Code)))
     }.Where(s => !string.IsNullOrWhiteSpace(s))) : string.Empty;
-
-    public void CorrectTv(TvBatchFileCandidate candidate, int? existingShowId)
-    {
-        var selectAfterCorrection = candidate.CanImport;
-        TvAnalysis = candidate;
-        Item = candidate.CurrentItem;
-        ExistingShowId = existingShowId;
-        _metadataPreview = null;
-        _status = ImportItemStatus.ReadyToAdd;
-        _isSelected = selectAfterCorrection;
-        foreach (var name in new[] { nameof(Item), nameof(Title), nameof(Details), nameof(IdentityLabel), nameof(CanSelect),
-            nameof(CanAdd), nameof(IsSelected), nameof(IsSelectionEnabled), nameof(Status), nameof(StatusLabel), nameof(EvidenceLabel), nameof(LocalEligibilityLabel), nameof(ReviewIndent) })
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
-        RaiseMetadataProperties();
-    }
 
     public bool CanSelect => TvAnalysis is not null
         ? (TvAnalysis.CanImport || (TvAnalysis.IsResolved && !TvAnalysis.Warnings.Any(w => w.Code is
@@ -104,7 +88,7 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
     }
 
     /// <summary>Whether the row can still be changed while an import is running.</summary>
-    public bool IsSelectionEnabled => CanAdd && !_isImporting;
+    public bool IsSelectionEnabled => CanAdd;
 
     public ImportItemStatus Status => _status;
 
@@ -204,26 +188,6 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
         ? LocalizationService.Text("TreatAsTv")
         : LocalizationService.Text("TreatAsMovie");
 
-    public void SetImporting(bool importing)
-    {
-        if (_isImporting == importing)
-        {
-            return;
-        }
-
-        _isImporting = importing;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelectionEnabled)));
-    }
-
-    public string? RegistrationFailure { get; private set; }
-
-    public void SetRegistrationResult(ImportItemStatus status, string? failure)
-    {
-        RegistrationFailure = failure;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RegistrationFailure)));
-        SetImportStatus(status);
-    }
-
     public void SetImportStatus(ImportItemStatus status)
     {
         if (_status == status)
@@ -247,25 +211,6 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
         IsSelected = false;
         SetImportStatus(ImportItemStatus.AlreadyInLibrary);
         RaiseMetadataProperties();
-    }
-
-    public void SetMetadataReviewing()
-    {
-        _metadataPreview = null;
-        SetImportStatus(ImportItemStatus.Matching);
-        RaiseMetadataProperties();
-    }
-
-    public void SetMetadataCancelled()
-    {
-        if (_status != ImportItemStatus.Matching)
-        {
-            return;
-        }
-
-        SetMetadataPreview(new ImportMetadataPreview(
-            ImportItemStatus.MetadataCancelled,
-            Failure: "Metadata matching was cancelled."));
     }
 
     public void SetMetadataPreview(ImportMetadataPreview preview)
@@ -296,17 +241,6 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
-    }
-
-    public void RefreshLocalization()
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CorrectionLabel)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(EvidenceLabel)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TypeLabel)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Details)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusLabel)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutomationName)));
-        RaiseMetadataProperties();
     }
 
     public string TypeLabel => Item.Classification switch

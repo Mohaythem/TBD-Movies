@@ -255,14 +255,14 @@ internal static class AppServices
         var keepForeign = AppSettingsStore.KeepForeignTitlesInEnglish;
         var lang = isArabic ? "ar" : "en";
         var showView = _localizedMetadata.GetOne("show", show.Id, lang);
-        var episodeMap = _localizedMetadata.GetByType("episode", lang);
 
         var title = showView?.ResolveTitle(keepForeign, isArabic, show.OriginalTitle);
         var localizedSeasons = show.Seasons.Select(season =>
         {
             var localizedEpisodes = season.Episodes.Select(ep =>
             {
-                if (!episodeMap.TryGetValue(ep.Id, out var ev)) return ep;
+                var ev = ep.Id > 0 ? _localizedMetadata.GetOne("episode", ep.Id, lang) : null;
+                if (ev is null) return ep;
                 return ep with
                 {
                     Title = string.IsNullOrWhiteSpace(ev.ActiveTitle) ? ep.Title : ev.ActiveTitle,
@@ -617,11 +617,9 @@ internal static class AppServices
         try
         {
             var tmdbStr = tmdbId.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            foreach (var s in _tvShows.ListAll())
-            {
-                if (string.Equals(s.Provider, "tmdb", StringComparison.OrdinalIgnoreCase) && string.Equals(s.ExternalId, tmdbStr, StringComparison.Ordinal))
-                    return s.Id;
-            }
+            var show = _tvShows.GetByExternalId("TMDB", tmdbStr)
+                ?? _tvShows.GetByExternalId("tmdb", tmdbStr);
+            if (show is not null && show.Id > 0) return show.Id;
         }
         catch { }
         return null;

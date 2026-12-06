@@ -207,7 +207,7 @@ public sealed class QuickUxFeaturesTests
         Assert.Equal("TV Show · 2020 · best_action_scene.mkv", GlobalSearchService.FormatSubtitle(results[5]));
 
         Assert.Equal(GlobalSearchMatchReason.FilePath, results[6].MatchReason);
-        Assert.Equal("Movie · 2019 · disc1.mkv", GlobalSearchService.FormatSubtitle(results[6]));
+        Assert.Equal(@"Movie · 2019 · Action\disc1.mkv", GlobalSearchService.FormatSubtitle(results[6]));
     }
 
     [Fact]
@@ -272,5 +272,41 @@ public sealed class QuickUxFeaturesTests
         var dramaArabic = GlobalSearchService.SearchWithContext("دراما", entries);
         Assert.Single(dramaArabic);
         Assert.Equal(11, dramaArabic[0].Entry.Id);
+    }
+
+    [Fact]
+    public void GlobalSearchService_ranks_deterministically_by_year_kind_and_id_on_tie()
+    {
+        var entries = new[]
+        {
+            new GlobalSearchEntry(GlobalSearchEntryKind.Show, 20, "Same", null, null, 2020, "TV Show"),
+            new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 30, "Same", null, null, 2020, "Movie"),
+            new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 10, "Same", null, null, 2020, "Movie"),
+            new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 99, "Same", null, null, 2010, "Movie"),
+        };
+
+        var results = GlobalSearchService.SearchWithContext("Same", entries);
+        Assert.Equal([99, 10, 30, 20], results.Select(r => r.Entry.Id).ToArray());
+    }
+
+    [Fact]
+    public void LibraryExportFormatter_FormatJson_ignores_out_of_range_ratings_and_FormatText_uses_generatedAt()
+    {
+        var rows = new[]
+        {
+            new LibraryExportFormatter.ExportRow("Movie", "Low", null, null, 2020, "1", true, 0, false, false, []),
+            new LibraryExportFormatter.ExportRow("Movie", "High", null, null, 2021, "2", true, 11, false, false, []),
+            new LibraryExportFormatter.ExportRow("Movie", "Valid", null, null, 2022, "3", true, 8, false, false, []),
+        };
+
+        var json = LibraryExportFormatter.FormatJson(rows, DateTimeOffset.Parse("2026-12-06T00:00:00Z"));
+        using var doc = JsonDocument.Parse(json);
+        var items = doc.RootElement.GetProperty("items");
+        Assert.Equal(JsonValueKind.Null, items[0].GetProperty("personalRating").ValueKind);
+        Assert.Equal(JsonValueKind.Null, items[1].GetProperty("personalRating").ValueKind);
+        Assert.Equal(8, items[2].GetProperty("personalRating").GetInt32());
+
+        var text = LibraryExportFormatter.FormatText(rows, [], new DateTimeOffset(2026, 12, 6, 14, 30, 45, TimeSpan.Zero));
+        Assert.Contains("Generated: 2026-12-06 14:30:45", text);
     }
 }

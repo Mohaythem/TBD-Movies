@@ -64,7 +64,7 @@ public static class LibraryExportFormatter
                 year = r.Year is > 0 ? r.Year : null,
                 tmdbId = string.IsNullOrWhiteSpace(r.TmdbId) ? null : r.TmdbId,
                 watched = r.Watched,
-                personalRating = r.PersonalRating,
+                personalRating = r.PersonalRating is >= 1 and <= 10 ? r.PersonalRating : null,
                 favorite = r.Favorite,
                 watchlist = r.Watchlist,
                 genres = r.Genres,
@@ -81,12 +81,12 @@ public static class LibraryExportFormatter
         });
     }
 
-    public static string FormatText(IReadOnlyList<ExportRow> movies, IReadOnlyList<ExportRow> shows)
+    public static string FormatText(IReadOnlyList<ExportRow> movies, IReadOnlyList<ExportRow> shows, DateTimeOffset? generatedAt = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("================================================================================");
         sb.AppendLine("TBD Movies - Library Export");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Generated: {(generatedAt ?? DateTimeOffset.Now):yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Total Movies: {movies.Count} | Total TV Shows: {shows.Count}");
         sb.AppendLine("================================================================================");
         sb.AppendLine();

@@ -48,8 +48,6 @@ public static class LibraryHorizontalLayout
         return new Metrics(cardWidth, cellWidth, columns);
     }
 
-    public static double CalculateCardWidth(double availableWidth) => Calculate(availableWidth).CardWidth;
-
     public static double CalculateResponsiveCellWidth(double availableWidth, double minCardWidth = MinResponsiveCardWidth)
     {
         var available = availableWidth;
@@ -123,16 +121,5 @@ public static class HomeActivityLayout
 
         var fullyVisible = CalculateFullyVisibleCount(availableWidth, cardWidth, gap);
         return Math.Min(totalItems, fullyVisible + 1);
-    }
-
-    public static int CalculateVisibleCount(double availableWidth, int itemCount) =>
-        CalculateItemsToRender(availableWidth, itemCount);
-
-    public static double CalculateRepeaterWidth(double availableWidth, int visibleCount)
-    {
-        if (visibleCount <= 0)
-            return 0;
-
-        return visibleCount * CardMinWidth + Math.Max(0, visibleCount - 1) * Gap;
     }
 }

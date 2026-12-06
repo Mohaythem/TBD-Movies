@@ -146,8 +146,13 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
     public IReadOnlyList<MovieListItem> ListPersonalMovies(PersonalLibrarySection section)
     {
         // The summary already carries file counts, so map from it instead of a per-movie GetByMovieId.
+        var watchedIds = _personal.ListWatchedMovieIds();
         return _personal.ListMovies(section, limit: int.MaxValue)
-            .Select(summary => ToListItem(summary.Movie, summary.MediaFileCount > summary.MissingFileCount, summary.MediaFileCount))
+            .Select(summary => ToListItem(
+                summary.Movie,
+                summary.MediaFileCount > summary.MissingFileCount,
+                summary.MediaFileCount,
+                watchedIds.Contains(summary.Movie.Id)))
             .ToList();
     }
 

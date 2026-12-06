@@ -72,6 +72,9 @@ public static class GlobalSearchService
         return scored
             .OrderBy(x => x.Rank)
             .ThenBy(x => x.Result.Entry.Title, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(x => x.Result.Entry.Year ?? 0)
+            .ThenBy(x => x.Result.Entry.Kind)
+            .ThenBy(x => x.Result.Entry.Id)
             .Take(maxResults)
             .Select(x => x.Result)
             .ToArray();
@@ -88,8 +91,10 @@ public static class GlobalSearchService
         {
             GlobalSearchMatchReason.Genre when !string.IsNullOrWhiteSpace(result.MatchedValue)
                 => $"{baseSubtitle} · {result.MatchedValue}",
-            GlobalSearchMatchReason.FileName or GlobalSearchMatchReason.FilePath when !string.IsNullOrWhiteSpace(result.MatchedValue)
+            GlobalSearchMatchReason.FileName when !string.IsNullOrWhiteSpace(result.MatchedValue)
                 => $"{baseSubtitle} · {ExtractFileName(result.MatchedValue)}",
+            GlobalSearchMatchReason.FilePath when !string.IsNullOrWhiteSpace(result.MatchedValue)
+                => $"{baseSubtitle} · {ExtractParentAndFileName(result.MatchedValue)}",
             _ => baseSubtitle,
         };
     }
@@ -218,6 +223,21 @@ public static class GlobalSearchService
         var lastSep = trimmed.LastIndexOfAny(['/', '\\']);
         return lastSep >= 0 && lastSep < trimmed.Length - 1
             ? trimmed[(lastSep + 1)..]
+            : trimmed;
+    }
+
+    private static string ExtractParentAndFileName(string path)
+    {
+        var trimmed = path.TrimEnd('/', '\\');
+        var lastSep = trimmed.LastIndexOfAny(['/', '\\']);
+        if (lastSep <= 0)
+        {
+            return ExtractFileName(trimmed);
+        }
+
+        var parentSep = trimmed.LastIndexOfAny(['/', '\\'], lastSep - 1);
+        return parentSep >= 0
+            ? trimmed[(parentSep + 1)..]
             : trimmed;
     }
 }

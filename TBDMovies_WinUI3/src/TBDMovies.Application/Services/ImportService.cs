@@ -52,13 +52,51 @@ public class ImportService : IImportUiActions
         return new ImportReviewSession(items);
     }
 
-    public bool IsMediaFileRegistered(string filePath) => IsMediaFileRegistered(filePath, null);
+    public bool IsMediaFileRegistered(string filePath) => IsMediaFileRegistered(filePath, (ICatalogUnitOfWork?)null);
 
     public bool IsMediaFileRegistered(string filePath, ICatalogUnitOfWork? uow)
     {
         if (uow != null) return uow.MediaFiles.GetByPath(filePath) is not null;
         using var readUow = _uowFactory.BeginReadOnly();
         return readUow.MediaFiles.GetByPath(filePath) is not null;
+    }
+
+    public HashSet<string> GetRegisteredMediaPathKeys(ICatalogUnitOfWork? uow = null)
+    {
+        IReadOnlyList<MediaFile> files;
+        if (uow is not null)
+        {
+            files = uow.MediaFiles.ListAll();
+        }
+        else
+        {
+            using var readUow = _uowFactory.BeginReadOnly();
+            files = readUow.MediaFiles.ListAll();
+        }
+
+        var keys = new HashSet<string>(files.Count, StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            if (!string.IsNullOrWhiteSpace(file.CurrentPath) && Path.IsPathFullyQualified(file.CurrentPath))
+            {
+                keys.Add(NormalizeMediaPathKey(file.CurrentPath));
+            }
+        }
+
+        return keys;
+    }
+
+    public static bool IsMediaFileRegistered(string filePath, IReadOnlySet<string> registeredPathKeys)
+    {
+        ArgumentNullException.ThrowIfNull(registeredPathKeys);
+        return registeredPathKeys.Contains(NormalizeMediaPathKey(filePath));
+    }
+
+    private static string NormalizeMediaPathKey(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            throw new ArgumentException("Path must be absolute.", nameof(path));
+        return Path.GetFullPath(path).ToUpperInvariant();
     }
 
     public Task<ImportMetadataPreview> RetryMetadataAsync(
@@ -1335,7 +1373,7 @@ public class ImportService : IImportUiActions
         if (command.SelectedCandidate is { } candidate)
         {
             var providerOwner = uow.TvShows.GetByExternalId(candidate.Provider, candidate.ExternalId);
-            if (providerOwner is not null && show is null && !uow.TvShows.ListAll().Any(s => s.Id == providerOwner.Id))
+            if (providerOwner is not null && show is null && !(uow.TvShows.GetById(providerOwner.Id) is not null))
             {
                 show = providerOwner;
             }

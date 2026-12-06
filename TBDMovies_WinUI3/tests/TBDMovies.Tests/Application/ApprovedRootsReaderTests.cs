@@ -232,16 +232,66 @@ public sealed class ApprovedRootsReaderTests : IDisposable
         Assert.Equal(new MediaFolderEntry("/Media/Shows", MediaFolderKind.Tv, true), entries[1]);
     }
 
-    [Fact]
-    public void Codec_Parse_Invokes_OnError_And_Falls_Back_To_Newlines_On_Malformed_Json()
+    [Theory]
+    [InlineData("[/media/one\n/media/two]")]
+    [InlineData("[{\"path\":\"/media/one\"")]
+    [InlineData("{\"path\":\"/media/one\"")]
+    public void Codec_Parse_Invokes_OnError_And_Returns_Empty_On_Malformed_Json(string malformedJson)
     {
         var errors = new List<Exception>();
-        var entries = MediaFolderConfigCodec.Parse("[/media/one\n/media/two]", ex => errors.Add(ex));
+        var entries = MediaFolderConfigCodec.Parse(malformedJson, ex => errors.Add(ex));
 
         Assert.Single(errors);
-        Assert.Equal(2, entries.Count);
-        Assert.Equal("[/media/one", entries[0].Path);
-        Assert.Equal("/media/two]", entries[1].Path);
+        Assert.Empty(entries);
+    }
+
+    [Fact]
+    public void Codec_Serialize_Trims_And_Deduplicates_CaseInsensitively_For_Idempotent_RoundTrip()
+    {
+        var entries = new[]
+        {
+            new MediaFolderEntry("  /Media/Movies  ", MediaFolderKind.Movies, true),
+            new MediaFolderEntry("/media/movies", MediaFolderKind.Tv, false),
+            new MediaFolderEntry("   ", MediaFolderKind.Auto, true),
+            new MediaFolderEntry("/Media/Shows", MediaFolderKind.Tv, true)
+        };
+
+        var json = MediaFolderConfigCodec.Serialize(entries);
+        var parsed = MediaFolderConfigCodec.Parse(json);
+
+        Assert.Equal(2, parsed.Count);
+        Assert.Equal(new MediaFolderEntry("/Media/Movies", MediaFolderKind.Movies, true), parsed[0]);
+        Assert.Equal(new MediaFolderEntry("/Media/Shows", MediaFolderKind.Tv, true), parsed[1]);
+        Assert.Equal(json, MediaFolderConfigCodec.Serialize(parsed));
+    }
+
+    [Fact]
+    public void ResolveApprovedRoots_Skips_Network_DataFolder_When_Requested()
+    {
+        var roots = ApprovedRootsReader.ResolveApprovedRoots(
+            settings: null,
+            dataFolder: @"\\nas\appdata",
+            skipNetworkPaths: true,
+            verifyDirectoryExists: false);
+
+        Assert.Empty(roots);
+    }
+
+    [Fact]
+    public void ResolveApprovedRoots_Normalizes_Trailing_Separators_Without_Duplicates()
+    {
+        var settings = new MemorySettingsRepository();
+        settings.Set("ui_media_folders", $"{_folderA}/\n{_folderA}", DateTimeOffset.UtcNow);
+        settings.Set("ui_movie_folder", $"{_folderA}{Path.DirectorySeparatorChar}", DateTimeOffset.UtcNow);
+
+        var roots = ApprovedRootsReader.ResolveApprovedRoots(
+            settings,
+            dataFolder: $"{_folderA}{Path.DirectorySeparatorChar}",
+            skipNetworkPaths: false,
+            verifyDirectoryExists: true);
+
+        Assert.Single(roots);
+        Assert.Equal(_folderA, roots[0], ignoreCase: true);
     }
 
     [Fact]

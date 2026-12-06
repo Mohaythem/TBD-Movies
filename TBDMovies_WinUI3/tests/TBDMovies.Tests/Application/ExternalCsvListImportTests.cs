@@ -413,6 +413,49 @@ public sealed class ExternalCsvListImportTests
         }
     }
 
+    [Fact]
+    public void ImportFromText_MissingTargetListId_ReturnsNullTargetListWithoutFkError()
+    {
+        var (dbPath, connection, movies, shows, personal, showPersonal, service) = CreateFixture();
+        try
+        {
+            var now = DateTimeOffset.UtcNow;
+            var movie = movies.Create(new MovieCatalogData(
+                provider: "tmdb", externalId: "27205", title: "Inception", originalTitle: null, year: 2010,
+                overview: null, genres: [], runtimeMinutes: 148, rating: null, posterReference: null), now);
+
+            const string csv = "Name,Year,Rating\nInception,2010,9\n";
+            var summary = service.ImportFromText(csv, new ExternalCsvImportOptions(
+                TargetListId: 999999,
+                AddToWatchlist: true,
+                ImportRatings: true));
+
+            Assert.Null(summary.TargetListId);
+            Assert.Null(summary.TargetListName);
+            Assert.Equal(1, summary.Matched);
+            Assert.Equal(1, summary.Imported);
+            Assert.True(personal.GetState(movie.Id).IsWatchlisted);
+            Assert.Equal(9, personal.GetPersonalRating("MOVIE", movie.Id));
+        }
+        finally
+        {
+            CleanupFixture(dbPath, connection);
+        }
+    }
+
+    [Fact]
+    public void ParseEntries_NameYearRatingWithValuesAboveFive_TreatsEntireColumnAsTenPointScale()
+    {
+        const string csv = "Name,Year,Rating\nInception,2010,9\nInterstellar,2014,4\n";
+        var (source, entries, skipped) = ExternalCsvListImportService.ParseEntries(csv);
+
+        Assert.Equal(ExternalCsvSource.Generic, source);
+        Assert.Equal(0, skipped);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(9, entries[0].Rating);
+        Assert.Equal(4, entries[1].Rating);
+    }
+
     private sealed class FakeMetadataProvider : IMetadataProvider
     {
         public string ProviderName => "TMDB";

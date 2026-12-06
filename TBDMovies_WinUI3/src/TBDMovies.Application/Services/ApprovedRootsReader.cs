@@ -18,15 +18,22 @@ public static class ApprovedRootsReader
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(dataFolder))
         {
-            try
+            var trimmedData = dataFolder.Trim();
+            if (!(skipNetworkPaths && IsNetworkPath(trimmedData)))
             {
-                var fullData = Path.GetFullPath(dataFolder.Trim());
-                if (!verifyDirectoryExists || Directory.Exists(fullData))
-                    roots.Add(fullData);
-            }
-            catch (Exception ex)
-            {
-                onError?.Invoke(ex);
+                try
+                {
+                    var fullData = NormalizeRootPath(Path.GetFullPath(trimmedData));
+                    if (!(skipNetworkPaths && IsNetworkPath(fullData))
+                        && (!verifyDirectoryExists || Directory.Exists(fullData)))
+                    {
+                        roots.Add(fullData);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    onError?.Invoke(ex);
+                }
             }
         }
 
@@ -73,7 +80,7 @@ public static class ApprovedRootsReader
 
         try
         {
-            var fullPath = Path.GetFullPath(trimmed);
+            var fullPath = NormalizeRootPath(Path.GetFullPath(trimmed));
             if (!verifyDirectoryExists || IsNetworkPath(fullPath) || Directory.Exists(fullPath))
             {
                 roots.Add(fullPath);
@@ -83,6 +90,23 @@ public static class ApprovedRootsReader
         {
             onError?.Invoke(ex);
         }
+    }
+
+    private static string NormalizeRootPath(string path)
+    {
+        while (path.Length > 1 && (path[^1] == '\\' || path[^1] == '/'))
+        {
+            // Preserve Windows drive roots such as "C:\" or "C:/" and bare "\\" prefix.
+            if (path.Length == 3 && char.IsLetter(path[0]) && path[1] == ':')
+                break;
+
+            if (path.Length == 2 && path[0] == '\\' && path[1] == '\\')
+                break;
+
+            path = path[..^1];
+        }
+
+        return path;
     }
 
     public static bool IsNetworkPath(string path) =>
