@@ -759,8 +759,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         if (sender is MenuFlyout flyout && flyout.Items.Count >= 2)
         {
-            flyout.Items[0].Text = LocalizationService.Text("OpenFolder");
-            flyout.Items[1].Text = LocalizationService.Text("RemoveSubtitle");
+            if (flyout.Items[0] is MenuFlyoutItem openItem)
+            {
+                openItem.Text = LocalizationService.Text("OpenFolder");
+            }
+
+            if (flyout.Items[1] is MenuFlyoutItem removeItem)
+            {
+                removeItem.Text = LocalizationService.Text("RemoveSubtitle");
+            }
         }
     }
 

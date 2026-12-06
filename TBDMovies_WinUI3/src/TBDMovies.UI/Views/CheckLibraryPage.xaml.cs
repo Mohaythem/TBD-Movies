@@ -1445,16 +1445,18 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         try
         {
-            var (orphans, duplicates) = await Task.Run(async () =>
-            {
-                var approvedRoots = ApprovedRootsReader.ResolveApprovedRoots(
+            var approvedRoots = await Task.Run(
+                () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
                     AppServices.DataFolder,
-                    verifyDirectoryExists: true);
+                    verifyDirectoryExists: true),
+                request.Token);
 
-                var foundOrphans = await SmartCleanupService.FindOrphanedSubtitlesAsync(approvedRoots, request.Token);
-                request.Token.ThrowIfCancellationRequested();
+            IReadOnlyList<OrphanedSubtitleInfo> orphans =
+                await SmartCleanupService.FindOrphanedSubtitlesAsync(approvedRoots, request.Token);
 
+            IReadOnlyList<DuplicateMediaItem> duplicates = await Task.Run(() =>
+            {
                 var duplicateItems = new List<DuplicateMediaItem>();
                 var movieFilePaths = AppServices.Library.ListMovieFilePaths();
                 var movieTitles = AppServices.Library.ListMovies()
@@ -1469,20 +1471,22 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     {
                         foreach (var episode in season.Episodes)
                         {
-                            var files = AppServices.Tv.ListEpisodeFiles(episode.Id);
+                            var files = episode.MediaFiles.Count > 0
+                                ? episode.MediaFiles
+                                : AppServices.Tv.ListEpisodeFiles(episode.Id);
                             if (files.Count > 1)
                             {
                                 duplicateItems.Add(new DuplicateMediaItem(
                                     "Episode",
                                     show.Id,
-                                    $"{show.Title} · S{season.SeasonNumber:D2}E{episode.EpisodeNumber:D2}",
+                                    $"{show.Title} · S{season.Number:D2}E{episode.Number:D2}",
                                     files.Select(f => f.CurrentPath).ToArray()));
                             }
                         }
                     }
                 }
 
-                return (foundOrphans, (IReadOnlyList<DuplicateMediaItem>)duplicateItems.ToArray());
+                return (IReadOnlyList<DuplicateMediaItem>)duplicateItems.ToArray();
             }, request.Token);
 
             if (!request.IsCurrent)

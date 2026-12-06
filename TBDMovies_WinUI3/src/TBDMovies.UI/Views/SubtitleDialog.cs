@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TBDMovies.Application.Subtitles;
-using TBDMovies.FileSystem.Safety;
 using TBDMovies.FileSystem.Subtitles;
 using TBDMovies.UI.Services;
 using XamlApplication = Microsoft.UI.Xaml.Application;
@@ -689,19 +688,26 @@ public sealed class SubtitleDialog : ContentDialog
             await Task.Run(() =>
             {
                 var canonicalMediaPath = Path.GetFullPath(targetMediaPath);
-                PathPolicy.AssertNoReparseComponents(canonicalMediaPath);
-
                 var targetDir = Path.GetDirectoryName(canonicalMediaPath);
                 if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
                 {
                     throw new DirectoryNotFoundException("Target media directory does not exist.");
                 }
 
-                PathPolicy.AssertNoReparseComponents(targetDir);
-
                 var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
                 var destPath = SubtitleDownloadService.GenerateSubtitlePath(canonicalMediaPath, langCode, ext);
                 var canonicalDestPath = Path.GetFullPath(destPath);
+
+                var resolvedTargetDir = Path.GetDirectoryName(canonicalDestPath);
+                var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (string.IsNullOrWhiteSpace(resolvedTargetDir) ||
+                    !string.Equals(
+                        Path.TrimEndingDirectorySeparator(resolvedTargetDir),
+                        Path.TrimEndingDirectorySeparator(targetDir),
+                        pathComparison))
+                {
+                    throw new InvalidOperationException("Subtitle destination escaped target media directory.");
+                }
 
                 if (File.Exists(canonicalDestPath))
                 {
@@ -717,7 +723,6 @@ public sealed class SubtitleDialog : ContentDialog
                     }
                 }
 
-                PathPolicy.AssertNoReparseComponents(canonicalDestPath);
                 File.Copy(sourcePath, canonicalDestPath, overwrite: false);
             });
 
