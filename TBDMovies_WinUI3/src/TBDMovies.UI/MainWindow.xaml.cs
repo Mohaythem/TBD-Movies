@@ -1272,7 +1272,6 @@ public sealed partial class MainWindow : Window
         _libraryPage?.ApplyLocalization();
         _myListsPage?.ApplyLocalization();
         _statsPage?.ApplyLocalization();
-        _addMediaPage?.ApplyLocalization();
         _checkLibraryPage?.ApplyLocalization();
         _settingsPage?.ApplyLocalization();
         _operationsLogPage?.ApplyLocalization();
