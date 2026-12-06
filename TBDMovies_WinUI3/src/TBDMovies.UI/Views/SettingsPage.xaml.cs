@@ -6,6 +6,8 @@ using TBDMovies.UI.Models;
 using TBDMovies.Application.External;
 using TBDMovies.Application.Trakt;
 using TBDMovies.Application.Configuration;
+using TBDMovies.Application.Services;
+using TBDMovies.Domain.Library.Personal;
 using TBDMovies.UI.Services;
 using UiLanguage = TBDMovies.Domain.Configuration.UiLanguage;
 using Microsoft.UI.Xaml;
@@ -833,108 +835,122 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void ExportMoviesButton_Click(object sender, RoutedEventArgs e)
     {
-        var movies = AppServices.Library.ListMoviesIncludingCloud();
-        var shows = AppServices.Tv.ListShowsIncludingCloud();
-        if (movies.Count == 0 && shows.Count == 0)
+        try
         {
-            ExportFeedbackInfoBar.Severity = InfoBarSeverity.Informational;
-            ExportFeedbackInfoBar.Message = LocalizationService.Text("ExportMoviesEmpty");
-            OpenExportedFolderButton.Visibility = Visibility.Collapsed;
-            ExportFeedbackInfoBar.IsOpen = true;
-            return;
-        }
-
-        var savePicker = new Windows.Storage.Pickers.FileSavePicker();
-        WinRT.Interop.InitializeWithWindow.Initialize(savePicker, MainWindow.WindowHandle);
-        savePicker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
-        savePicker.SuggestedFileName = "library_export";
-        savePicker.FileTypeChoices.Add("CSV (Spreadsheet)", new List<string> { ".csv" });
-        savePicker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
-        savePicker.FileTypeChoices.Add("Text Document", new List<string> { ".txt" });
-
-        var file = await savePicker.PickSaveFileAsync();
-        if (file is null) return;
-
-        var movieRows = new List<LibraryExportFormatter.ExportRow>(movies.Count);
-        var showRows = new List<LibraryExportFormatter.ExportRow>(shows.Count);
-
-        await Task.Run(() =>
-        {
-            var movieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
-            var showRatings = AppServices.GetPersonalRatingsByKind("SHOW");
-            var favMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Liked).Select(m => m.Id).ToHashSet();
-            var watchMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Watchlist).Select(m => m.Id).ToHashSet();
-            var favShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Liked).Select(s => s.Id).ToHashSet();
-            var watchShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Watchlist).Select(s => s.Id).ToHashSet();
-            var locStore = AppServices.LocalizedMetadata;
-            var movieAr = locStore?.GetByType("movie", "ar");
-            var movieEn = locStore?.GetByType("movie", "en");
-            var showAr = locStore?.GetByType("show", "ar");
-            var showEn = locStore?.GetByType("show", "en");
-
-            foreach (var movie in movies.OrderBy(m => m.Title, StringComparer.CurrentCultureIgnoreCase))
+            var movies = AppServices.Library.ListMoviesIncludingCloud();
+            var shows = AppServices.Tv.ListShowsIncludingCloud();
+            if (movies.Count == 0 && shows.Count == 0)
             {
-                movieRows.Add(new LibraryExportFormatter.ExportRow(
-                    Kind: "Movie",
-                    Title: movie.Title,
-                    EnglishTitle: movieEn is not null && movieEn.TryGetValue(movie.Id, out var ev) ? ev.EnglishTitle : movie.CanonicalTitle ?? movie.Title,
-                    ArabicTitle: movieAr is not null && movieAr.TryGetValue(movie.Id, out var av) ? av.ActiveTitle : null,
-                    Year: movie.Year,
-                    TmdbId: movie.ExternalId,
-                    Watched: movie.Watched,
-                    PersonalRating: movieRatings.TryGetValue(movie.Id, out var r) ? r : null,
-                    Favorite: favMovieIds.Contains(movie.Id),
-                    Watchlist: watchMovieIds.Contains(movie.Id),
-                    Genres: movie.Genres ?? []));
+                ExportFeedbackInfoBar.Severity = InfoBarSeverity.Informational;
+                ExportFeedbackInfoBar.Message = LocalizationService.Text("ExportMoviesEmpty");
+                OpenExportedFolderButton.Visibility = Visibility.Collapsed;
+                ExportFeedbackInfoBar.IsOpen = true;
+                return;
             }
 
-            foreach (var show in shows.OrderBy(s => s.Title, StringComparer.CurrentCultureIgnoreCase))
+            var savePicker = new Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(savePicker, MainWindow.WindowHandle);
+            savePicker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
+            savePicker.SuggestedFileName = "library_export";
+            savePicker.FileTypeChoices.Add("CSV (Spreadsheet)", new List<string> { ".csv" });
+            savePicker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
+            savePicker.FileTypeChoices.Add("Text Document", new List<string> { ".txt" });
+
+            var file = await savePicker.PickSaveFileAsync();
+            if (file is null) return;
+
+            var movieRows = new List<LibraryExportFormatter.ExportRow>(movies.Count);
+            var showRows = new List<LibraryExportFormatter.ExportRow>(shows.Count);
+
+            await Task.Run(() =>
             {
-                string? tmdbId = show.ExternalId;
-                if (string.IsNullOrWhiteSpace(tmdbId))
+                var movieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
+                var showRatings = AppServices.GetPersonalRatingsByKind("SHOW");
+                var favMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Liked).Select(m => m.Id).ToHashSet();
+                var watchMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Watchlist).Select(m => m.Id).ToHashSet();
+                var favShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Liked).Select(s => s.Id).ToHashSet();
+                var watchShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Watchlist).Select(s => s.Id).ToHashSet();
+                var locStore = AppServices.LocalizedMetadata;
+                var movieAr = locStore?.GetByType("movie", "ar");
+                var movieEn = locStore?.GetByType("movie", "en");
+                var showAr = locStore?.GetByType("show", "ar");
+                var showEn = locStore?.GetByType("show", "en");
+
+                foreach (var movie in movies.OrderBy(m => m.Title, StringComparer.CurrentCultureIgnoreCase))
                 {
-                    try { tmdbId = AppServices.Tv.GetShowDetails(show.Id)?.ExternalId; } catch { }
+                    movieRows.Add(new LibraryExportFormatter.ExportRow(
+                        Kind: "Movie",
+                        Title: movie.Title,
+                        EnglishTitle: movieEn is not null && movieEn.TryGetValue(movie.Id, out var ev) ? ev.EnglishTitle : movie.CanonicalTitle ?? movie.Title,
+                        ArabicTitle: movieAr is not null && movieAr.TryGetValue(movie.Id, out var av) ? av.ActiveTitle : null,
+                        Year: movie.Year,
+                        TmdbId: movie.ExternalId,
+                        Watched: movie.Watched,
+                        PersonalRating: movieRatings.TryGetValue(movie.Id, out var r) ? r : null,
+                        Favorite: favMovieIds.Contains(movie.Id),
+                        Watchlist: watchMovieIds.Contains(movie.Id),
+                        Genres: movie.Genres ?? []));
                 }
 
-                showRows.Add(new LibraryExportFormatter.ExportRow(
-                    Kind: "TV Show",
-                    Title: show.Title,
-                    EnglishTitle: showEn is not null && showEn.TryGetValue(show.Id, out var ev) ? ev.EnglishTitle : show.CanonicalTitle ?? show.Title,
-                    ArabicTitle: showAr is not null && showAr.TryGetValue(show.Id, out var av) ? av.ActiveTitle : null,
-                    Year: show.Year,
-                    TmdbId: tmdbId,
-                    Watched: show.EpisodeCount > 0 && show.WatchedEpisodeCount >= show.EpisodeCount,
-                    PersonalRating: showRatings.TryGetValue(show.Id, out var r) ? r : null,
-                    Favorite: favShowIds.Contains(show.Id),
-                    Watchlist: watchShowIds.Contains(show.Id),
-                    Genres: show.Genres ?? [],
-                    SeasonsCount: show.SeasonCount,
-                    EpisodesCount: show.EpisodeCount,
-                    WatchedEpisodesCount: show.WatchedEpisodeCount));
-            }
-        });
+                foreach (var show in shows.OrderBy(s => s.Title, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    string? tmdbId = show.ExternalId;
+                    if (string.IsNullOrWhiteSpace(tmdbId))
+                    {
+                        try { tmdbId = AppServices.Tv.GetShowDetails(show.Id)?.ExternalId; } catch { }
+                    }
 
-        var ext = Path.GetExtension(file.Path).ToLowerInvariant();
-        var allRows = movieRows.Concat(showRows).ToArray();
-        var content = ext switch
+                    showRows.Add(new LibraryExportFormatter.ExportRow(
+                        Kind: "TV Show",
+                        Title: show.Title,
+                        EnglishTitle: showEn is not null && showEn.TryGetValue(show.Id, out var ev) ? ev.EnglishTitle : show.CanonicalTitle ?? show.Title,
+                        ArabicTitle: showAr is not null && showAr.TryGetValue(show.Id, out var av) ? av.ActiveTitle : null,
+                        Year: show.Year,
+                        TmdbId: tmdbId,
+                        Watched: show.EpisodeCount > 0 && show.WatchedEpisodeCount >= show.EpisodeCount,
+                        PersonalRating: showRatings.TryGetValue(show.Id, out var r) ? r : null,
+                        Favorite: favShowIds.Contains(show.Id),
+                        Watchlist: watchShowIds.Contains(show.Id),
+                        Genres: show.Genres ?? [],
+                        SeasonsCount: show.SeasonCount,
+                        EpisodesCount: show.EpisodeCount,
+                        WatchedEpisodesCount: show.WatchedEpisodeCount));
+                }
+            });
+
+            var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+            var allRows = movieRows.Concat(showRows).ToArray();
+            var content = ext switch
+            {
+                ".csv" => LibraryExportFormatter.FormatCsv(allRows),
+                ".json" => LibraryExportFormatter.FormatJson(allRows),
+                _ => LibraryExportFormatter.FormatText(movieRows, showRows),
+            };
+            var encoding = ext == ".csv" ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: true) : Encoding.UTF8;
+            await File.WriteAllTextAsync(file.Path, content, encoding);
+
+            _lastExportedFilePath = file.Path;
+            var totalCount = movieRows.Count + showRows.Count;
+            ExportFeedbackInfoBar.Severity = InfoBarSeverity.Success;
+            ExportFeedbackInfoBar.Message = string.Format(
+                LocalizationService.Culture,
+                LocalizationService.Text("ExportMoviesSuccessFormat"),
+                LocalizationService.Digits(totalCount.ToString(LocalizationService.Culture)),
+                file.Name);
+            OpenExportedFolderButton.Visibility = Visibility.Visible;
+            ExportFeedbackInfoBar.IsOpen = true;
+        }
+        catch (Exception error)
         {
-            ".csv" => LibraryExportFormatter.FormatCsv(allRows),
-            ".json" => LibraryExportFormatter.FormatJson(allRows),
-            _ => LibraryExportFormatter.FormatText(movieRows, showRows),
-        };
-        var encoding = ext == ".csv" ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: true) : Encoding.UTF8;
-        await File.WriteAllTextAsync(file.Path, content, encoding);
-
-        _lastExportedFilePath = file.Path;
-        var totalCount = movieRows.Count + showRows.Count;
-        ExportFeedbackInfoBar.Severity = InfoBarSeverity.Success;
-        ExportFeedbackInfoBar.Message = string.Format(
-            LocalizationService.Culture,
-            LocalizationService.Text("ExportMoviesSuccessFormat"),
-            LocalizationService.Digits(totalCount.ToString(LocalizationService.Culture)),
-            file.Name);
-        OpenExportedFolderButton.Visibility = Visibility.Visible;
-        ExportFeedbackInfoBar.IsOpen = true;
+            SecurityDiagnostics.Record("LibraryExport", error, AppServices.DataFolder);
+            if (ExportFeedbackInfoBar is not null)
+            {
+                ExportFeedbackInfoBar.Severity = InfoBarSeverity.Error;
+                ExportFeedbackInfoBar.Message = LocalizationService.Text("Failed");
+                OpenExportedFolderButton.Visibility = Visibility.Collapsed;
+                ExportFeedbackInfoBar.IsOpen = true;
+            }
+        }
     }
 
     private async void OpenExportedFolderButton_Click(object sender, RoutedEventArgs e)

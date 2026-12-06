@@ -7,13 +7,13 @@ namespace TBDMovies.Tests.Application;
 public sealed class QuickUxFeaturesTests
 {
     [Fact]
-    public void LibraryExportFormatter_FormatCsv_escapes_fields_and_preserves_bilingual_and_personal_fields()
+    public void LibraryExportFormatter_FormatCsv_escapes_quotes_commas_newlines_and_preserves_bilingual_and_personal_fields()
     {
         var rows = new[]
         {
             new LibraryExportFormatter.ExportRow(
                 Kind: "Movie",
-                Title: "Inception, The Dream",
+                Title: "Inception, \"The Dream\"\nLine2",
                 EnglishTitle: "Inception",
                 ArabicTitle: "استهلال",
                 Year: 2010,
@@ -41,18 +41,16 @@ public sealed class QuickUxFeaturesTests
         };
 
         var csv = LibraryExportFormatter.FormatCsv(rows);
-        var lines = csv.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries);
 
-        Assert.Equal(3, lines.Length);
-        Assert.StartsWith("Kind,Title,EnglishTitle,ArabicTitle,Year,TmdbId,Watched,PersonalRating,Favorite,Watchlist,Genres", lines[0]);
-        Assert.Contains("\"Inception, The Dream\"", lines[1]);
-        Assert.Contains("استهلال", lines[1]);
-        Assert.Contains(",Yes,9,Yes,No,", lines[1]);
-        Assert.Contains("5,62,10", lines[2]);
+        Assert.StartsWith("Kind,Title,EnglishTitle,ArabicTitle,Year,TmdbId,Watched,PersonalRating,Favorite,Watchlist,Genres,SeasonsCount,EpisodesCount,WatchedEpisodesCount", csv);
+        Assert.Contains("\"Inception, \"\"The Dream\"\"\nLine2\"", csv);
+        Assert.Contains("استهلال", csv);
+        Assert.Contains(",Yes,9,Yes,No,", csv);
+        Assert.Contains("5,62,10", csv);
     }
 
     [Fact]
-    public void LibraryExportFormatter_FormatJson_produces_valid_utf8_json_with_arabic_and_ratings()
+    public void LibraryExportFormatter_FormatJson_handles_multi_item_movies_shows_and_null_normalization()
     {
         var rows = new[]
         {
@@ -68,20 +66,64 @@ public sealed class QuickUxFeaturesTests
                 Favorite: true,
                 Watchlist: false,
                 Genres: ["Mystery"]),
+            new LibraryExportFormatter.ExportRow(
+                Kind: "TV Show",
+                Title: "Local Show",
+                EnglishTitle: "Local Show",
+                ArabicTitle: null,
+                Year: 0,
+                TmdbId: "   ",
+                Watched: false,
+                PersonalRating: null,
+                Favorite: false,
+                Watchlist: true,
+                Genres: [],
+                SeasonsCount: 2,
+                EpisodesCount: 20,
+                WatchedEpisodesCount: 5),
         };
 
         var json = LibraryExportFormatter.FormatJson(rows, DateTimeOffset.Parse("2026-12-06T00:00:00Z"));
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        Assert.Equal(1, root.GetProperty("totalCount").GetInt32());
-        var item = root.GetProperty("items")[0];
-        Assert.Equal("الفيل الأزرق", item.GetProperty("arabicTitle").GetString());
-        Assert.Equal(8, item.GetProperty("personalRating").GetInt32());
-        Assert.True(item.GetProperty("favorite").GetBoolean());
+        Assert.Equal(2, root.GetProperty("totalCount").GetInt32());
+
+        var movie = root.GetProperty("items")[0];
+        Assert.Equal("الفيل الأزرق", movie.GetProperty("arabicTitle").GetString());
+        Assert.Equal(8, movie.GetProperty("personalRating").GetInt32());
+        Assert.True(movie.GetProperty("favorite").GetBoolean());
+
+        var show = root.GetProperty("items")[1];
+        Assert.Equal("TV Show", show.GetProperty("kind").GetString());
+        Assert.Equal(JsonValueKind.Null, show.GetProperty("year").ValueKind);
+        Assert.Equal(JsonValueKind.Null, show.GetProperty("tmdbId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, show.GetProperty("personalRating").ValueKind);
+        Assert.Equal(2, show.GetProperty("seasonsCount").GetInt32());
+        Assert.Equal(20, show.GetProperty("episodesCount").GetInt32());
+        Assert.Equal(5, show.GetProperty("watchedEpisodesCount").GetInt32());
     }
 
     [Fact]
-    public void GlobalSearchService_ranks_prefix_matches_and_matches_bilingual_titles_and_years()
+    public void LibraryExportFormatter_FormatText_includes_personal_rating_only_when_present()
+    {
+        var movies = new[]
+        {
+            new LibraryExportFormatter.ExportRow("Movie", "Inception", "Inception", null, 2010, "27205", true, 9, false, false, []),
+            new LibraryExportFormatter.ExportRow("Movie", "Tenet", "Tenet", null, 2020, "577922", false, null, false, false, []),
+        };
+        var shows = new[]
+        {
+            new LibraryExportFormatter.ExportRow("TV Show", "Dark", "Dark", null, 2017, "70523", true, 10, false, false, [], 3, 26, 26),
+        };
+
+        var text = LibraryExportFormatter.FormatText(movies, shows);
+        Assert.Contains("Inception (2010) | TMDB ID: 27205 | Watched: Yes | My Rating: 9/10", text);
+        Assert.Contains("Tenet (2020) | TMDB ID: 577922 | Watched: No\n", text.Replace("\r\n", "\n"));
+        Assert.Contains("Dark (2017) | TMDB ID: 70523 | 3 Seasons, 26 Episodes | Watched: 26/26 watched | My Rating: 10/10", text);
+    }
+
+    [Fact]
+    public void GlobalSearchService_ranks_prefix_before_substring_and_year_and_respects_maxResults()
     {
         var entries = new[]
         {
@@ -89,19 +131,28 @@ public sealed class QuickUxFeaturesTests
             new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 2, "Inception", "استهلال", "Inception", 2010, "Movie"),
             new GlobalSearchEntry(GlobalSearchEntryKind.Show, 3, "Breaking Bad", "اختلال ضال", "Breaking Bad", 2008, "TV Show"),
             new GlobalSearchEntry(GlobalSearchEntryKind.CustomList, 4, "Favorites 2008", null, null, null, "List"),
+            new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 5, "A Break in Time", null, "A Break in Time", 2022, "Movie"),
         };
 
         Assert.Empty(GlobalSearchService.Search("   ", entries));
 
+        // Title substring ("Favorites 2008", rank 3) must precede pure Year matches (rank 6)
+        var yearMatches = GlobalSearchService.Search("2008", entries);
+        Assert.Equal(3, yearMatches.Count);
+        Assert.Equal(4, yearMatches[0].Id);
+
+        // Prefix ("Breaking Bad", rank 0) must precede substring ("A Break in Time", rank 3)
+        var breakMatches = GlobalSearchService.Search("Break", entries);
+        Assert.Equal(2, breakMatches.Count);
+        Assert.Equal(3, breakMatches[0].Id);
+        Assert.Equal(5, breakMatches[1].Id);
+
+        // Bilingual Arabic match
         var arabicMatches = GlobalSearchService.Search("استهلال", entries);
         Assert.Single(arabicMatches);
         Assert.Equal(2, arabicMatches[0].Id);
 
-        var yearMatches = GlobalSearchService.Search("2008", entries);
-        Assert.Equal(3, yearMatches.Count);
-
-        var prefixMatches = GlobalSearchService.Search("Break", entries);
-        Assert.Single(prefixMatches);
-        Assert.Equal(GlobalSearchEntryKind.Show, prefixMatches[0].Kind);
+        // maxResults respected
+        Assert.Single(GlobalSearchService.Search("2008", entries, maxResults: 1));
     }
 }

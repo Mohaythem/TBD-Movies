@@ -526,7 +526,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     {
         if (listId <= 0) return;
         CancelTraktDisplay();
-        _selectedKey = listId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _selectedKey = CustomKey(listId);
         _query = string.Empty;
         SearchBox.Text = string.Empty;
         Refresh();

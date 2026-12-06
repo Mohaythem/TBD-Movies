@@ -54,13 +54,14 @@ public static class GlobalSearchService
 
     private static int Score(GlobalSearchEntry entry, string query)
     {
-        if (entry.Title.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 0;
+        var hasTitle = !string.IsNullOrWhiteSpace(entry.Title);
+        if (hasTitle && entry.Title.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 0;
         if (!string.IsNullOrWhiteSpace(entry.AlternateTitle) &&
             entry.AlternateTitle.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 1;
         if (!string.IsNullOrWhiteSpace(entry.CanonicalTitle) &&
             entry.CanonicalTitle.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 2;
 
-        if (entry.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return 3;
+        if (hasTitle && entry.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return 3;
         if (!string.IsNullOrWhiteSpace(entry.AlternateTitle) &&
             entry.AlternateTitle.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return 4;
         if (!string.IsNullOrWhiteSpace(entry.CanonicalTitle) &&

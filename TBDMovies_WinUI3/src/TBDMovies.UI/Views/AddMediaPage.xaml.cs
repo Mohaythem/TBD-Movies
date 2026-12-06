@@ -905,7 +905,13 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     }
 
     public Task ImportDroppedPathsAsync(IReadOnlyList<string> paths)
-        => paths.Count == 0 ? Task.CompletedTask : ImportPathsCoreAsync(paths, isMixedPaths: true);
+    {
+        if (paths.Count == 0 || _isAdding || _isReviewingMetadata || _isPickingFolder)
+        {
+            return Task.CompletedTask;
+        }
+        return ImportPathsCoreAsync(paths, isMixedPaths: true);
+    }
 
     private async Task ImportPathsCoreAsync(IReadOnlyList<string> paths, bool isMixedPaths)
     {
@@ -932,10 +938,13 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
                     if (Directory.Exists(p))
                     {
-                        var found = AppServices.Import.PrepareImportReview(p, () => cancellation.Token.IsCancellationRequested);
-                        foreach (var item in found)
+                        var found = AppServices.Import.PrepareImportReview(
+                            p,
+                            recursive: true,
+                            isCancelled: () => cancellation.Token.IsCancellationRequested);
+                        foreach (var item in found.Items)
                         {
-                            if (seenPaths.Add(item.Facts.CurrentPath))
+                            if (seenPaths.Add(item.Path))
                             {
                                 all.Add(item);
                             }
@@ -951,7 +960,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 {
                     foreach (var item in DiscoverPicked(filePaths, () => cancellation.Token.IsCancellationRequested))
                     {
-                        if (seenPaths.Add(item.Facts.CurrentPath))
+                        if (seenPaths.Add(item.Path))
                         {
                             all.Add(item);
                         }
@@ -977,6 +986,10 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             if (_detected.Count > 0)
             {
                 BeginMetadataReview();
+            }
+            else if (isMixedPaths)
+            {
+                await ShowMessageAsync(LocalizationService.Text("Failed"), LocalizationService.Text("DropFilesInvalid"));
             }
         }
         catch (OperationCanceledException)

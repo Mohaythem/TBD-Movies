@@ -86,6 +86,12 @@ public sealed partial class MainWindow : Window
                 args.Handled = true;
                 return;
             }
+            if (QuickSearchOverlay.Visibility == Visibility.Visible)
+            {
+                QuickSearchBox.Focus(FocusState.Programmatic);
+                args.Handled = true;
+                return;
+            }
             if (_currentPage is LibraryPage libPage)
             {
                 libPage.FocusSearchBox();
@@ -1259,11 +1265,6 @@ public sealed partial class MainWindow : Window
         _showDetailsPage?.ApplyLocalization();
     }
 
-    private sealed record QuickSearchRow(
-        TBDMovies.Application.Services.GlobalSearchEntry Entry,
-        string Title,
-        string Subtitle);
-
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
         Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
 
@@ -1460,6 +1461,7 @@ public sealed partial class MainWindow : Window
         if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
         if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
 
+        var deferral = e.GetDeferral();
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
@@ -1477,5 +1479,14 @@ public sealed partial class MainWindow : Window
         {
             TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("DragDropImport", ex, AppServices.DataFolder);
         }
+        finally
+        {
+            deferral.Complete();
+        }
     }
 }
+
+public sealed record QuickSearchRow(
+    TBDMovies.Application.Services.GlobalSearchEntry Entry,
+    string Title,
+    string Subtitle);
