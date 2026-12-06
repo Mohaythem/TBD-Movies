@@ -140,7 +140,7 @@ public static class MediaCardContextMenu
         if (onOpenShow is not null)
         {
             var fallback = new TVShowRecord(upcoming.ShowId, upcoming.ShowTitle, upcoming.ShowYear ?? 0,
-                Array.Empty<string>(), string.Empty, Array.Empty<string>());
+                Array.Empty<string>(), string.Empty, Array.Empty<SeasonRecord>());
             AddOpenDetailsItem(menu, () => onOpenShow(fallback));
         }
     }
