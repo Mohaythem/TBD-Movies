@@ -338,58 +338,60 @@
                 ItemClick="ActivityGrid_ItemClick"
                 ContextRequested="MediaGrid_ContextRequested"
                 Style="{StaticResource MediaGridViewStyle}"
-                ItemContainerStyle="{StaticResource MediaHorizontalGridViewItemStyle}"
                 Visibility="Collapsed"
                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                 ScrollViewer.VerticalScrollMode="Enabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="320" ItemHeight="200" Orientation="Horizontal" />
+                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="{StaticResource MediaCardItemHeight}" Orientation="Horizontal" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="models:WatchHistoryCardRecord">
-                        <Border CornerRadius="{ThemeResource ControlCornerRadius}">
-                            <Grid Background="{ThemeResource PosterMoviePlaceholderBrush}">
-                                <FontIcon Margin="0,0,0,60" FontSize="36" Glyph="&#xE8B2;" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
-                                <Image Source="{x:Bind ArtworkSource, Mode=OneWay}" Stretch="UniformToFill" FlowDirection="LeftToRight" />
-                                <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                                <Border
-                                    Margin="10"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Top"
-                                    Background="{ThemeResource LayerFillColorAltBrush}"
-                                    CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Padding="6,2"
-                                    Visibility="{x:Bind local:HomePage.UnavailableVisibility(IsAvailable)}">
-                                    <TextBlock
-                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind AvailabilityText}" />
-                                </Border>
-                                <StackPanel Margin="14" VerticalAlignment="Bottom" Spacing="2">
-                                    <TextBlock
-                                        Foreground="{ThemeResource LandscapeCardTextBrush}"
-                                        MaxLines="2"
-                                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                                        Text="{x:Bind Title}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="Wrap" />
-                                    <TextBlock
-                                        Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
-                                        Style="{StaticResource SecondaryCaptionTextStyle}"
-                                        Text="{x:Bind Context}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="NoWrap" />
-                                    <TextBlock
-                                        Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
-                                        Style="{StaticResource TertiaryCaptionTextStyle}"
-                                        Text="{x:Bind WatchedAt}"
-                                        TextTrimming="CharacterEllipsis"
-                                        TextWrapping="NoWrap" />
-                                </StackPanel>
-                            </Grid>
-                        </Border>
+                        <StackPanel Spacing="8" HorizontalAlignment="Center">
+                            <Border
+                                Width="{StaticResource MediaCardPosterWidth}"
+                                Height="{StaticResource MediaCardPosterHeight}"
+                                HorizontalAlignment="Center"
+                                Style="{StaticResource PosterSurfaceStyle}">
+                                <Grid>
+                                    <FontIcon FontSize="36" Glyph="&#xE8B2;" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
+                                    <Image Source="{x:Bind ArtworkSource, Mode=OneWay}" Stretch="UniformToFill" FlowDirection="LeftToRight" />
+                                    <Border
+                                        Margin="8"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Background="{ThemeResource LayerFillColorAltBrush}"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Padding="6,2"
+                                        Visibility="{x:Bind local:HomePage.UnavailableVisibility(IsAvailable)}">
+                                        <TextBlock
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind AvailabilityText}" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <StackPanel Margin="6,0,6,14" Spacing="2">
+                                <TextBlock
+                                    Height="{StaticResource MediaCardTitleHeight}"
+                                    MaxLines="2"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    Text="{x:Bind Title}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    Style="{StaticResource SecondaryCaptionTextStyle}"
+                                    Text="{x:Bind Context}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap" />
+                                <TextBlock
+                                    Style="{StaticResource TertiaryCaptionTextStyle}"
+                                    Text="{x:Bind WatchedAt}"
+                                    TextTrimming="CharacterEllipsis"
+                                    TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </StackPanel>
                     </DataTemplate>
                 </GridView.ItemTemplate>
             </GridView>
