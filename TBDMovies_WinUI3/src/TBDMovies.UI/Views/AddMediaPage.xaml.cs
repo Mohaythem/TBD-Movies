@@ -893,50 +893,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             }
 
             var picked = files.Select(file => file.Path).ToArray();
-            var (cancellation, scanVersion) = BeginScan();
-            try
-            {
-                var discovered = await Task.Run(() => DiscoverPicked(
-                    picked,
-                    () => cancellation.Token.IsCancellationRequested));
-
-                if (!IsCurrentScan(scanVersion, cancellation))
-                {
-                    return;
-                }
-
-                if (cancellation.IsCancellationRequested)
-                {
-                    _state = AddMediaScanState.Idle;
-                    return;
-                }
-
-                SetDetected(discovered);
-                _state = _detected.Count == 0 ? AddMediaScanState.Idle : AddMediaScanState.Results;
-                if (_detected.Count > 0)
-                {
-                    BeginMetadataReview();
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                if (IsCurrentScan(scanVersion, cancellation))
-                {
-                    _state = AddMediaScanState.Idle;
-                }
-            }
-            catch (Exception error)
-            {
-                if (IsCurrentScan(scanVersion, cancellation))
-                {
-                    _state = AddMediaScanState.Idle;
-                    await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
-                }
-            }
-            finally
-            {
-                EndScan(scanVersion, cancellation);
-            }
+            await ImportPathsCoreAsync(picked, isMixedPaths: false);
         }
         catch (OperationCanceledException)
         {
@@ -944,6 +901,102 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         catch (Exception error)
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
+    public Task ImportDroppedPathsAsync(IReadOnlyList<string> paths)
+        => paths.Count == 0 ? Task.CompletedTask : ImportPathsCoreAsync(paths, isMixedPaths: true);
+
+    private async Task ImportPathsCoreAsync(IReadOnlyList<string> paths, bool isMixedPaths)
+    {
+        var (cancellation, scanVersion) = BeginScan();
+        try
+        {
+            var discovered = await Task.Run(() =>
+            {
+                if (!isMixedPaths)
+                {
+                    return DiscoverPicked(paths, () => cancellation.Token.IsCancellationRequested);
+                }
+
+                var filePaths = new List<string>();
+                var all = new List<DiscoveredMedia>();
+                var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var p in paths)
+                {
+                    if (cancellation.Token.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException();
+                    }
+
+                    if (Directory.Exists(p))
+                    {
+                        var found = AppServices.Import.PrepareImportReview(p, () => cancellation.Token.IsCancellationRequested);
+                        foreach (var item in found)
+                        {
+                            if (seenPaths.Add(item.Facts.CurrentPath))
+                            {
+                                all.Add(item);
+                            }
+                        }
+                    }
+                    else if (File.Exists(p) && MediaExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
+                    {
+                        filePaths.Add(p);
+                    }
+                }
+
+                if (filePaths.Count > 0)
+                {
+                    foreach (var item in DiscoverPicked(filePaths, () => cancellation.Token.IsCancellationRequested))
+                    {
+                        if (seenPaths.Add(item.Facts.CurrentPath))
+                        {
+                            all.Add(item);
+                        }
+                    }
+                }
+
+                return (IReadOnlyList<DiscoveredMedia>)all;
+            });
+
+            if (!IsCurrentScan(scanVersion, cancellation))
+            {
+                return;
+            }
+
+            if (cancellation.IsCancellationRequested)
+            {
+                _state = AddMediaScanState.Idle;
+                return;
+            }
+
+            SetDetected(discovered);
+            _state = _detected.Count == 0 ? AddMediaScanState.Idle : AddMediaScanState.Results;
+            if (_detected.Count > 0)
+            {
+                BeginMetadataReview();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrentScan(scanVersion, cancellation))
+            {
+                _state = AddMediaScanState.Idle;
+            }
+        }
+        catch (Exception error)
+        {
+            if (IsCurrentScan(scanVersion, cancellation))
+            {
+                _state = AddMediaScanState.Idle;
+                await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            }
+        }
+        finally
+        {
+            EndScan(scanVersion, cancellation);
         }
     }
 

@@ -17,7 +17,13 @@
         controls when Light was selected. The Slate theme is a tint drawn on top instead (see
         SlateSurface), so it needs no code-resolved brush either.
     -->
-    <Grid x:Name="RootGrid" Background="Transparent" KeyboardAcceleratorPlacementMode="Hidden">
+    <Grid
+        x:Name="RootGrid"
+        AllowDrop="True"
+        Background="Transparent"
+        DragOver="RootGrid_DragOver"
+        Drop="RootGrid_Drop"
+        KeyboardAcceleratorPlacementMode="Hidden">
         <!--
             Esc is a shell-wide Back accelerator. It runs the same navigation as the visible Back
             action (GoBack), so keyboard and pointer stay consistent. PlacementMode is Hidden so the
@@ -195,6 +201,82 @@
                 <Grid x:Name="ContentHost" />
             </Border>
         </NavigationView>
+
+        <!--
+            Global Quick Search Overlay (Ctrl+K)
+        -->
+        <Grid
+            x:Name="QuickSearchOverlay"
+            Grid.Row="1"
+            Background="#80000000"
+            PointerPressed="QuickSearchBackdrop_PointerPressed"
+            Visibility="Collapsed">
+            <Border
+                Width="560"
+                MaxHeight="480"
+                Margin="24,56,24,24"
+                Padding="16"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                PointerPressed="QuickSearchCard_PointerPressed">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBox
+                        x:Name="QuickSearchBox"
+                        KeyDown="QuickSearchBox_KeyDown"
+                        TextChanged="QuickSearchBox_TextChanged" />
+                    <ListView
+                        x:Name="QuickSearchResultsList"
+                        Grid.Row="1"
+                        MaxHeight="340"
+                        IsItemClickEnabled="True"
+                        ItemClick="QuickSearchResultsList_ItemClick"
+                        SelectionMode="Single">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="8,6" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        VerticalAlignment="Center"
+                                        FontWeight="SemiBold"
+                                        Text="{Binding Title}"
+                                        TextTrimming="CharacterEllipsis" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Opacity="0.7"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{Binding Subtitle}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                    <TextBlock
+                        x:Name="QuickSearchEmptyText"
+                        Grid.Row="1"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Opacity="0.7"
+                        Visibility="Collapsed" />
+                    <TextBlock
+                        x:Name="QuickSearchHintText"
+                        Grid.Row="2"
+                        Opacity="0.6"
+                        Style="{StaticResource CaptionTextBlockStyle}" />
+                </Grid>
+            </Border>
+        </Grid>
 
         <!--
             Startup Splash Overlay: Displayed immediately upon window activation while

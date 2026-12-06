@@ -833,8 +833,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void ExportMoviesButton_Click(object sender, RoutedEventArgs e)
     {
-        var movies = AppServices.Library.ListMovies();
-        var shows = AppServices.Tv.ListShows();
+        var movies = AppServices.Library.ListMoviesIncludingCloud();
+        var shows = AppServices.Tv.ListShowsIncludingCloud();
         if (movies.Count == 0 && shows.Count == 0)
         {
             ExportFeedbackInfoBar.Severity = InfoBarSeverity.Informational;
@@ -847,82 +847,86 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         var savePicker = new Windows.Storage.Pickers.FileSavePicker();
         WinRT.Interop.InitializeWithWindow.Initialize(savePicker, MainWindow.WindowHandle);
         savePicker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
-        savePicker.SuggestedFileName = "library_export.txt";
+        savePicker.SuggestedFileName = "library_export";
+        savePicker.FileTypeChoices.Add("CSV (Spreadsheet)", new List<string> { ".csv" });
+        savePicker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
         savePicker.FileTypeChoices.Add("Text Document", new List<string> { ".txt" });
 
         var file = await savePicker.PickSaveFileAsync();
         if (file is null) return;
 
-        var orderedMovies = movies
-            .OrderBy(m => m.Title, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
-        var orderedShows = shows
-            .OrderBy(s => s.Title, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
+        var movieRows = new List<LibraryExportFormatter.ExportRow>(movies.Count);
+        var showRows = new List<LibraryExportFormatter.ExportRow>(shows.Count);
 
-        var sb = new StringBuilder();
-        sb.AppendLine("================================================================================");
-        sb.AppendLine("TBD Movies - Library Export");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Generated: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Total Movies: {orderedMovies.Count} | Total TV Shows: {orderedShows.Count}");
-        sb.AppendLine("================================================================================");
-        sb.AppendLine();
+        await Task.Run(() =>
+        {
+            var movieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
+            var showRatings = AppServices.GetPersonalRatingsByKind("SHOW");
+            var favMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Liked).Select(m => m.Id).ToHashSet();
+            var watchMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Watchlist).Select(m => m.Id).ToHashSet();
+            var favShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Liked).Select(s => s.Id).ToHashSet();
+            var watchShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Watchlist).Select(s => s.Id).ToHashSet();
+            var locStore = AppServices.LocalizedMetadata;
+            var movieAr = locStore?.GetByType("movie", "ar");
+            var movieEn = locStore?.GetByType("movie", "en");
+            var showAr = locStore?.GetByType("show", "ar");
+            var showEn = locStore?.GetByType("show", "en");
 
-        sb.AppendLine("--- SECTION 1: MOVIES ---");
-        sb.AppendLine();
-        if (orderedMovies.Count == 0)
-        {
-            sb.AppendLine("(No movies in library)");
-        }
-        else
-        {
-            for (int i = 0; i < orderedMovies.Count; i++)
+            foreach (var movie in movies.OrderBy(m => m.Title, StringComparer.CurrentCultureIgnoreCase))
             {
-                var movie = orderedMovies[i];
-                var yearStr = movie.Year is > 0 ? movie.Year.ToString() : "N/A";
-                var tmdbId = string.IsNullOrWhiteSpace(movie.ExternalId) ? "N/A" : movie.ExternalId;
-                var watched = movie.Watched ? "Yes" : "No";
-                sb.AppendLine(CultureInfo.InvariantCulture, $"{i + 1}. {movie.Title} ({yearStr}) | TMDB ID: {tmdbId} | Watched: {watched}");
+                movieRows.Add(new LibraryExportFormatter.ExportRow(
+                    Kind: "Movie",
+                    Title: movie.Title,
+                    EnglishTitle: movieEn is not null && movieEn.TryGetValue(movie.Id, out var ev) ? ev.EnglishTitle : movie.CanonicalTitle ?? movie.Title,
+                    ArabicTitle: movieAr is not null && movieAr.TryGetValue(movie.Id, out var av) ? av.ActiveTitle : null,
+                    Year: movie.Year,
+                    TmdbId: movie.ExternalId,
+                    Watched: movie.Watched,
+                    PersonalRating: movieRatings.TryGetValue(movie.Id, out var r) ? r : null,
+                    Favorite: favMovieIds.Contains(movie.Id),
+                    Watchlist: watchMovieIds.Contains(movie.Id),
+                    Genres: movie.Genres ?? []));
             }
-        }
-        sb.AppendLine();
 
-        sb.AppendLine("--- SECTION 2: TV SHOWS ---");
-        sb.AppendLine();
-        if (orderedShows.Count == 0)
-        {
-            sb.AppendLine("(No TV shows in library)");
-        }
-        else
-        {
-            for (int i = 0; i < orderedShows.Count; i++)
+            foreach (var show in shows.OrderBy(s => s.Title, StringComparer.CurrentCultureIgnoreCase))
             {
-                var show = orderedShows[i];
-                var yearStr = show.Year is > 0 ? show.Year.ToString() : "N/A";
-                string tmdbId = "N/A";
-                try
+                string? tmdbId = show.ExternalId;
+                if (string.IsNullOrWhiteSpace(tmdbId))
                 {
-                    var details = AppServices.Tv.GetShowDetails(show.Id);
-                    if (!string.IsNullOrWhiteSpace(details?.ExternalId))
-                    {
-                        tmdbId = details.ExternalId;
-                    }
+                    try { tmdbId = AppServices.Tv.GetShowDetails(show.Id)?.ExternalId; } catch { }
                 }
-                catch
-                {
-                    // Fallback if details lookup fails
-                }
-                var seasonText = $"{show.SeasonCount} {(show.SeasonCount == 1 ? "Season" : "Seasons")}";
-                var episodeText = $"{show.EpisodeCount} {(show.EpisodeCount == 1 ? "Episode" : "Episodes")}";
-                var watchedProgress = $"{show.WatchedEpisodeCount}/{show.EpisodeCount} watched";
-                sb.AppendLine(CultureInfo.InvariantCulture, $"{i + 1}. {show.Title} ({yearStr}) | TMDB ID: {tmdbId} | {seasonText}, {episodeText} | Watched: {watchedProgress}");
-            }
-        }
 
-        await File.WriteAllTextAsync(file.Path, sb.ToString(), Encoding.UTF8);
+                showRows.Add(new LibraryExportFormatter.ExportRow(
+                    Kind: "TV Show",
+                    Title: show.Title,
+                    EnglishTitle: showEn is not null && showEn.TryGetValue(show.Id, out var ev) ? ev.EnglishTitle : show.CanonicalTitle ?? show.Title,
+                    ArabicTitle: showAr is not null && showAr.TryGetValue(show.Id, out var av) ? av.ActiveTitle : null,
+                    Year: show.Year,
+                    TmdbId: tmdbId,
+                    Watched: show.EpisodeCount > 0 && show.WatchedEpisodeCount >= show.EpisodeCount,
+                    PersonalRating: showRatings.TryGetValue(show.Id, out var r) ? r : null,
+                    Favorite: favShowIds.Contains(show.Id),
+                    Watchlist: watchShowIds.Contains(show.Id),
+                    Genres: show.Genres ?? [],
+                    SeasonsCount: show.SeasonCount,
+                    EpisodesCount: show.EpisodeCount,
+                    WatchedEpisodesCount: show.WatchedEpisodeCount));
+            }
+        });
+
+        var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+        var allRows = movieRows.Concat(showRows).ToArray();
+        var content = ext switch
+        {
+            ".csv" => LibraryExportFormatter.FormatCsv(allRows),
+            ".json" => LibraryExportFormatter.FormatJson(allRows),
+            _ => LibraryExportFormatter.FormatText(movieRows, showRows),
+        };
+        var encoding = ext == ".csv" ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: true) : Encoding.UTF8;
+        await File.WriteAllTextAsync(file.Path, content, encoding);
 
         _lastExportedFilePath = file.Path;
-        var totalCount = orderedMovies.Count + orderedShows.Count;
+        var totalCount = movieRows.Count + showRows.Count;
         ExportFeedbackInfoBar.Severity = InfoBarSeverity.Success;
         ExportFeedbackInfoBar.Message = string.Format(
             LocalizationService.Culture,

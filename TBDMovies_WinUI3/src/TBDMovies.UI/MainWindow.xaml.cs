@@ -96,8 +96,61 @@ public sealed partial class MainWindow : Window
                 listsPage.FocusSearchBox();
                 args.Handled = true;
             }
+            else
+            {
+                OpenQuickSearch();
+                args.Handled = true;
+            }
         };
         RootGrid.KeyboardAccelerators.Add(searchShortcut);
+
+        var quickSearchShortcut = new KeyboardAccelerator
+        {
+            Key = Windows.System.VirtualKey.K,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control,
+        };
+        quickSearchShortcut.Invoked += (_, args) =>
+        {
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+            {
+                args.Handled = true;
+                return;
+            }
+            OpenQuickSearch();
+            args.Handled = true;
+        };
+        RootGrid.KeyboardAccelerators.Add(quickSearchShortcut);
+
+        var tabDestinations = new (Windows.System.VirtualKey Key, string Destination)[]
+        {
+            (Windows.System.VirtualKey.Number1, "home"),
+            (Windows.System.VirtualKey.Number2, "library"),
+            (Windows.System.VirtualKey.Number3, "lists"),
+            (Windows.System.VirtualKey.Number4, "add"),
+            (Windows.System.VirtualKey.Number5, "check"),
+            (Windows.System.VirtualKey.Number6, "settings"),
+        };
+        foreach (var (key, destination) in tabDestinations)
+        {
+            var navShortcut = new KeyboardAccelerator
+            {
+                Key = key,
+                Modifiers = Windows.System.VirtualKeyModifiers.Control,
+            };
+            var target = destination;
+            navShortcut.Invoked += (_, args) =>
+            {
+                if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+                {
+                    args.Handled = true;
+                    return;
+                }
+                CloseQuickSearch();
+                Navigate(target);
+                args.Handled = true;
+            };
+            RootGrid.KeyboardAccelerators.Add(navShortcut);
+        }
 
         var playShortcut = new KeyboardAccelerator
         {
@@ -802,6 +855,11 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private bool GoBack()
     {
+        if (QuickSearchOverlay.Visibility == Visibility.Visible)
+        {
+            CloseQuickSearch();
+            return true;
+        }
         switch (_currentPage)
         {
             case MovieDetailsPage:
@@ -1199,5 +1257,225 @@ public sealed partial class MainWindow : Window
         _operationsLogPage?.ApplyLocalization();
         _movieDetailsPage?.ApplyLocalization();
         _showDetailsPage?.ApplyLocalization();
+    }
+
+    private sealed record QuickSearchRow(
+        TBDMovies.Application.Services.GlobalSearchEntry Entry,
+        string Title,
+        string Subtitle);
+
+    private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
+        Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
+
+    private void OpenQuickSearch()
+    {
+        if (!AppServices.IsAvailable) return;
+
+        var entries = new List<TBDMovies.Application.Services.GlobalSearchEntry>();
+        var locStore = AppServices.LocalizedMetadata;
+        var isArabic = LocalizationService.CurrentLanguage == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
+        var activeLang = isArabic ? "ar" : "en";
+        var altLang = isArabic ? "en" : "ar";
+
+        var movieActive = locStore?.GetByType("movie", activeLang);
+        var movieAlt = locStore?.GetByType("movie", altLang);
+        var movieLabel = LocalizationService.Text("Movie");
+        foreach (var m in AppServices.Library.ListMoviesIncludingCloud())
+        {
+            var title = movieActive is not null && movieActive.TryGetValue(m.Id, out var av)
+                ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, m.CanonicalTitle ?? m.Title) ?? m.Title)
+                : m.Title;
+            var alt = movieAlt is not null && movieAlt.TryGetValue(m.Id, out var altV) ? altV.ActiveTitle : m.CanonicalTitle;
+            entries.Add(new TBDMovies.Application.Services.GlobalSearchEntry(
+                TBDMovies.Application.Services.GlobalSearchEntryKind.Movie,
+                m.Id,
+                title,
+                alt,
+                m.CanonicalTitle,
+                m.Year,
+                movieLabel));
+        }
+
+        var showActive = locStore?.GetByType("show", activeLang);
+        var showAlt = locStore?.GetByType("show", altLang);
+        var showLabel = LocalizationService.Text("TvShow");
+        foreach (var s in AppServices.Tv.ListShowsIncludingCloud())
+        {
+            var title = showActive is not null && showActive.TryGetValue(s.Id, out var av)
+                ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, s.CanonicalTitle ?? s.Title) ?? s.Title)
+                : s.Title;
+            var alt = showAlt is not null && showAlt.TryGetValue(s.Id, out var altV) ? altV.ActiveTitle : s.CanonicalTitle;
+            entries.Add(new TBDMovies.Application.Services.GlobalSearchEntry(
+                TBDMovies.Application.Services.GlobalSearchEntryKind.Show,
+                s.Id,
+                title,
+                alt,
+                s.CanonicalTitle,
+                s.Year,
+                showLabel));
+        }
+
+        var listLabel = LocalizationService.Text("MyLists");
+        foreach (var list in AppServices.Personal.ListCustomLists())
+        {
+            entries.Add(new TBDMovies.Application.Services.GlobalSearchEntry(
+                TBDMovies.Application.Services.GlobalSearchEntryKind.CustomList,
+                list.Id,
+                list.Name,
+                null,
+                null,
+                null,
+                listLabel));
+        }
+
+        _quickSearchEntries = entries;
+        QuickSearchBox.PlaceholderText = LocalizationService.Text("QuickSearchPlaceholder");
+        QuickSearchEmptyText.Text = LocalizationService.Text("QuickSearchEmpty");
+        QuickSearchHintText.Text = LocalizationService.Text("QuickSearchHint");
+        QuickSearchBox.Text = string.Empty;
+        QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
+        QuickSearchEmptyText.Visibility = Visibility.Collapsed;
+        QuickSearchOverlay.Visibility = Visibility.Visible;
+        QuickSearchBox.Focus(FocusState.Programmatic);
+    }
+
+    private void CloseQuickSearch()
+    {
+        if (QuickSearchOverlay.Visibility != Visibility.Visible) return;
+        QuickSearchOverlay.Visibility = Visibility.Collapsed;
+        QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
+    }
+
+    private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var matches = TBDMovies.Application.Services.GlobalSearchService.Search(QuickSearchBox.Text, _quickSearchEntries, maxResults: 15);
+        var rows = matches.Select(m =>
+        {
+            var subtitle = m.Year is > 0
+                ? $"{m.KindLabel} · {LocalizationService.Digits(m.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
+                : m.KindLabel;
+            return new QuickSearchRow(m, m.Title, subtitle);
+        }).ToArray();
+
+        QuickSearchResultsList.ItemsSource = rows;
+        if (rows.Length > 0)
+        {
+            QuickSearchResultsList.SelectedIndex = 0;
+            QuickSearchEmptyText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            QuickSearchEmptyText.Visibility = string.IsNullOrWhiteSpace(QuickSearchBox.Text) ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    private void QuickSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            CloseQuickSearch();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Windows.System.VirtualKey.Down && QuickSearchResultsList.Items.Count > 0)
+        {
+            var next = Math.Min(QuickSearchResultsList.SelectedIndex + 1, QuickSearchResultsList.Items.Count - 1);
+            QuickSearchResultsList.SelectedIndex = next < 0 ? 0 : next;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Windows.System.VirtualKey.Up && QuickSearchResultsList.Items.Count > 0)
+        {
+            var prev = Math.Max(QuickSearchResultsList.SelectedIndex - 1, 0);
+            QuickSearchResultsList.SelectedIndex = prev;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Windows.System.VirtualKey.Enter && QuickSearchResultsList.SelectedItem is QuickSearchRow row)
+        {
+            OpenQuickSearchEntry(row.Entry);
+            e.Handled = true;
+        }
+    }
+
+    private void QuickSearchResultsList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is QuickSearchRow row)
+        {
+            OpenQuickSearchEntry(row.Entry);
+        }
+    }
+
+    private void QuickSearchBackdrop_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        => CloseQuickSearch();
+
+    private void QuickSearchCard_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        => e.Handled = true;
+
+    private void OpenQuickSearchEntry(TBDMovies.Application.Services.GlobalSearchEntry entry)
+    {
+        CloseQuickSearch();
+        switch (entry.Kind)
+        {
+            case TBDMovies.Application.Services.GlobalSearchEntryKind.Movie:
+                _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+                var movieDetails = GetMovieDetailsPage();
+                movieDetails.SetReturnDestination(_detailsReturnDestination);
+                movieDetails.LoadMovie(entry.Id);
+                Navigate("details");
+                break;
+            case TBDMovies.Application.Services.GlobalSearchEntryKind.Show:
+                _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+                var showDetails = GetShowDetailsPage();
+                showDetails.SetReturnDestination(_detailsReturnDestination);
+                showDetails.LoadShow(entry.Id);
+                Navigate("show");
+                break;
+            case TBDMovies.Application.Services.GlobalSearchEntryKind.CustomList:
+                Navigate("lists");
+                GetMyListsPage().SelectCustomList(entry.Id);
+                break;
+        }
+    }
+
+    private void RootGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+        {
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+            return;
+        }
+
+        if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+        }
+    }
+
+    private async void RootGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
+        if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
+
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = items
+                .Select(item => item.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .ToArray();
+
+            if (paths.Length == 0) return;
+            CloseQuickSearch();
+            Navigate("add");
+            await GetAddMediaPage().ImportDroppedPathsAsync(paths);
+        }
+        catch (Exception ex)
+        {
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("DragDropImport", ex, AppServices.DataFolder);
+        }
     }
 }

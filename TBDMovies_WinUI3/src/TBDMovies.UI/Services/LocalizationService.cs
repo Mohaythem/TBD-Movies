@@ -921,6 +921,11 @@ public static class LocalizationService
         ["CloudOnlyDetailsNotice"] = "Online-only preview — this title is not saved in your local library.",
         ["TraktOfficialAppSummary"] = "Official Trakt App (Active · Zero-Config)",
         ["TraktOfficialClientIdActive"] = "Official Client ID Active",
+        ["QuickSearchPlaceholder"] = "Search movies, TV shows, or lists… (Ctrl+K)",
+        ["QuickSearchEmpty"] = "No matching movies, shows, or lists.",
+        ["QuickSearchHint"] = "Enter to open · Esc to close",
+        ["DropFilesInvalid"] = "No supported media files or folders were found in the dropped items.",
+        ["DropFilesReadyFormat"] = "Loaded {0} dropped item(s) into Add Media.",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -1839,6 +1844,11 @@ public static class LocalizationService
         ["CloudOnlyDetailsNotice"] = "معاينة سحابية فقط — هذا العنوان غير محفوظ في مكتبتك المحلية.",
         ["TraktOfficialAppSummary"] = "تطبيق Trakt الرسمي (نشط · بدون إعداد)",
         ["TraktOfficialClientIdActive"] = "معرّف العميل الرسمي نشط",
+        ["QuickSearchPlaceholder"] = "ابحث في الأفلام أو المسلسلات أو القوائم… (Ctrl+K)",
+        ["QuickSearchEmpty"] = "لا توجد نتائج مطابقة في الأفلام أو المسلسلات أو القوائم.",
+        ["QuickSearchHint"] = "Enter للفتح · Esc للإغلاق",
+        ["DropFilesInvalid"] = "لم يتم العثور على ملفات فيديو أو مجلدات مدعومة في العناصر المسحوبة.",
+        ["DropFilesReadyFormat"] = "تم تحميل {0} عنصر مسحوب إلى صفحة إضافة الوسائط.",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

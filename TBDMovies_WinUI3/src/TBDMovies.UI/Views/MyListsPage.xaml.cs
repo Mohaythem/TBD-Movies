@@ -522,6 +522,16 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         Refresh();
     }
 
+    public void SelectCustomList(int listId)
+    {
+        if (listId <= 0) return;
+        CancelTraktDisplay();
+        _selectedKey = listId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _query = string.Empty;
+        SearchBox.Text = string.Empty;
+        Refresh();
+    }
+
     private IReadOnlyList<HomeActivityCard> BuildContinueItems()
     {
         if (_continueItems is not null) return _continueItems;
