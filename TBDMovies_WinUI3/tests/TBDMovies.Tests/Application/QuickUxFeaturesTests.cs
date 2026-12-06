@@ -391,9 +391,9 @@ public sealed class QuickUxFeaturesTests
                 genres: ["Drama"], runtimeMinutes: 45, rating: 7.0, posterReference: null, metadataStatus: MetadataStatus.Ready), now);
 
             var file1 = mediaFileRepo.Add(new VerifiedMediaFileFacts(
-                "/movies/dune.mkv", 1_000_000, ".mkv", "1080p", "x264", "BluRay", now), movie1.Id);
+                Path.Combine(Path.GetTempPath(), "dune.mkv"), 1_000_000, ".mkv", "1080p", "x264", "BluRay", now), movie1.Id);
             var file2 = mediaFileRepo.Add(new VerifiedMediaFileFacts(
-                "/movies/short.mkv", 500_000, ".mkv", "1080p", "x264", "WEB", now), movie2.Id);
+                Path.Combine(Path.GetTempPath(), "short.mkv"), 500_000, ".mkv", "1080p", "x264", "WEB", now), movie2.Id);
 
             personalRepo.SavePlaybackProgress(file1.Id, 1200, 9300, now);
             personalRepo.SavePlaybackProgress(file2.Id, 0, 2700, now);
