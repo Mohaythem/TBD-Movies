@@ -69,10 +69,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Storyboard? _activeSeasonTransitionStoryboard;
     private string _currentVisualState = string.Empty;
+    private readonly Button[] _quickRateButtons = new Button[10];
+    private Button? _quickRateClearButton;
+    private int? _quickRateHoverPreview;
 
     public TVShowDetailsPage()
     {
         InitializeComponent();
+        InitializeQuickRateStrip();
         _titleController = new TitleInteractionController(
             new WindowsClipboardService(this.DispatcherQueue),
             uiDispatcher: action =>
@@ -527,6 +531,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowRateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        QuickRateStripPanel.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _showRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("SHOW", show.Id) : null;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
         UpdateExternalLinksVisibility();
@@ -788,6 +793,94 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateShowRateVisuals();
     }
 
+    private void InitializeQuickRateStrip()
+    {
+        if (QuickRateStripPanel is null) return;
+        QuickRateStripPanel.Children.Clear();
+
+        for (int i = 0; i < 10; i++)
+        {
+            int score = i + 1;
+            var btn = new Button
+            {
+                MinWidth = 30,
+                Height = 28,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(6),
+                FontSize = 12,
+                Tag = score
+            };
+            btn.Click += (_, _) =>
+            {
+                if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+                _quickRateHoverPreview = null;
+                ApplyShowRating(score);
+            };
+            btn.PointerEntered += (_, _) =>
+            {
+                _quickRateHoverPreview = score;
+                UpdateQuickRateStripVisuals();
+            };
+            btn.PointerExited += (_, _) =>
+            {
+                if (_quickRateHoverPreview == score)
+                {
+                    _quickRateHoverPreview = null;
+                    UpdateQuickRateStripVisuals();
+                }
+            };
+            _quickRateButtons[i] = btn;
+            QuickRateStripPanel.Children.Add(btn);
+        }
+
+        _quickRateClearButton = new Button
+        {
+            MinWidth = 28,
+            Height = 28,
+            Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
+            Visibility = Visibility.Collapsed
+        };
+        _quickRateClearButton.Click += (_, _) =>
+        {
+            if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+            _quickRateHoverPreview = null;
+            ApplyShowRating(null);
+        };
+        QuickRateStripPanel.Children.Add(_quickRateClearButton);
+        UpdateQuickRateStripVisuals();
+    }
+
+    private void UpdateQuickRateStripVisuals()
+    {
+        if (QuickRateStripPanel is null) return;
+        var accentStyle = Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("AccentButtonStyle", out var s) && s is Style style ? style : null;
+        var baseStyle = Resources.TryGetValue("TvDetailsButtonStyle", out var b) && b is Style dStyle ? dStyle : null;
+        int? activeScore = _quickRateHoverPreview ?? _showRating;
+
+        for (int i = 0; i < _quickRateButtons.Length; i++)
+        {
+            var btn = _quickRateButtons[i];
+            if (btn is null) continue;
+            int score = i + 1;
+            btn.Content = LocalizationService.Digits(score.ToString(CultureInfo.InvariantCulture));
+            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", score));
+            AutomationProperties.SetName(btn, label);
+            ToolTipService.SetToolTip(btn, label);
+            btn.Style = activeScore == score ? accentStyle : baseStyle;
+        }
+
+        if (_quickRateClearButton is not null)
+        {
+            var clearLabel = LocalizationService.Text("ClearRating");
+            AutomationProperties.SetName(_quickRateClearButton, clearLabel);
+            ToolTipService.SetToolTip(_quickRateClearButton, clearLabel);
+            _quickRateClearButton.Style = baseStyle;
+            _quickRateClearButton.Visibility = _showRating is > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     private void UpdateShowRateVisuals()
     {
         if (ShowRateGlyph is null || ShowRateText is null) return;
@@ -795,32 +888,36 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ShowRateText.Text = _showRating is > 0
             ? LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", _showRating.Value))
             : LocalizationService.Text("RateTitle");
+        UpdateQuickRateStripVisuals();
     }
 
     private void ShowRateButton_Click(object sender, RoutedEventArgs e)
     {
         if (_show.Id <= 0 || !AppServices.IsAvailable) return;
-        RatingFlyoutHelper.Show(ShowRateButton, _showRating, rating =>
-        {
-            _showRating = rating;
-            AppServices.SetPersonalRating("SHOW", _show.Id, rating);
-            UpdateShowRateVisuals();
+        RatingFlyoutHelper.Show(ShowRateButton, _showRating, ApplyShowRating);
+    }
 
-            int? showTmdbId = ResolveShowTmdbId();
-            if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+    private void ApplyShowRating(int? rating)
+    {
+        if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+        _showRating = rating;
+        AppServices.SetPersonalRating("SHOW", _show.Id, rating);
+        UpdateShowRateVisuals();
+
+        int? showTmdbId = ResolveShowTmdbId();
+        if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+        {
+            var auth = trakt.GetSyncState().AuthState;
+            if (auth.IsConnected || auth.RequiresReconnect)
             {
-                var auth = trakt.GetSyncState().AuthState;
-                if (auth.IsConnected || auth.RequiresReconnect)
+                var ratedAt = DateTimeOffset.UtcNow;
+                _ = Task.Run(async () =>
                 {
-                    var ratedAt = DateTimeOffset.UtcNow;
-                    _ = Task.Run(async () =>
-                    {
-                        try { await trakt.PushShowRatingAsync(showTmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
-                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] PushShowRatingAsync failed: {ex.Message}"); }
-                    });
-                }
+                    try { await trakt.PushShowRatingAsync(showTmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] PushShowRatingAsync failed: {ex.Message}"); }
+                });
             }
-        });
+        }
     }
 
     private void EpisodeRate_Click(object sender, RoutedEventArgs e)
@@ -1386,9 +1483,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
             LoadShow(_show.Id);
 
-            await ShowMessageAsync(
-                LocalizationService.Text("Success"),
-                LocalizationService.Text("RelinkSuccess"));
+            ShowStatusInfoBar(LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -2193,6 +2288,23 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         flyout.ShowAt(button);
     }
 
+    private void ShowStatusInfoBar(string message, InfoBarSeverity severity = InfoBarSeverity.Success)
+    {
+        if (PathCopiedInfoBar is null) return;
+        PathCopiedInfoBar.Severity = severity;
+        PathCopiedInfoBar.Message = message;
+        PathCopiedInfoBar.IsOpen = true;
+
+        _pathCopiedTimer?.Stop();
+        _pathCopiedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _pathCopiedTimer.Tick += (_, _) =>
+        {
+            PathCopiedInfoBar.IsOpen = false;
+            _pathCopiedTimer?.Stop();
+        };
+        _pathCopiedTimer.Start();
+    }
+
     private void CopyPathToClipboard(string path)
     {
         try
@@ -2201,17 +2313,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             package.SetText(path);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
 
-            PathCopiedInfoBar.Message = $"{LocalizationService.Text("PathCopied")}: {path}";
-            PathCopiedInfoBar.IsOpen = true;
-
-            _pathCopiedTimer?.Stop();
-            _pathCopiedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _pathCopiedTimer.Tick += (_, _) =>
-            {
-                PathCopiedInfoBar.IsOpen = false;
-                _pathCopiedTimer?.Stop();
-            };
-            _pathCopiedTimer.Start();
+            ShowStatusInfoBar($"{LocalizationService.Text("PathCopied")}: {path}");
         }
         catch (Exception error)
         {

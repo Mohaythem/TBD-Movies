@@ -64,10 +64,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private bool _watchingContrast;
     private string _currentVisualState = string.Empty;
+    private DispatcherTimer? _statusToastTimer;
+    private readonly Button[] _quickRateButtons = new Button[10];
+    private Button? _quickRateClearButton;
+    private int? _quickRateHoverPreview;
 
     public MovieDetailsPage()
     {
         InitializeComponent();
+        InitializeQuickRateStrip();
         _titleController = new TitleInteractionController(
             new WindowsClipboardService(this.DispatcherQueue),
             uiDispatcher: action =>
@@ -115,6 +120,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         };
         Unloaded += (_, _) =>
         {
+            _statusToastTimer?.Stop();
             UnsubscribePlaybackTracking();
             if (_watchingContrast) _uiSettings.ColorValuesChanged -= DetailsHighContrastChanged;
             _watchingContrast = false;
@@ -495,6 +501,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         FavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchlistButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         RateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        QuickRateStripPanel.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _userRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("MOVIE", movie.Id) : null;
         UpdateRateVisuals();
         MarkWatchedButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -989,9 +996,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
             LoadMovie(_movie.Id);
 
-            await ShowMessageAsync(
-                LocalizationService.Text("Success"),
-                LocalizationService.Text("RelinkSuccess"));
+            ShowStatusToast(LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -1180,7 +1185,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (!IsLoadedSuccessfully || _movie.Id != movieId) return;
             // In-place reload cancels the old lifetime. Guard focus during the success dialog with a fresh one.
             if (IsLoadedSuccessfully && _movie.Id == movieId) request = _organizationRequests.Begin();
-            await ShowMessageAsync(LocalizationService.Text("MovieFileActions"), LocalizationService.Text("OrganizationDone"));
+            ShowStatusToast(LocalizationService.Text("OrganizationDone"));
         }
         catch (Exception)
         {
@@ -1264,6 +1269,94 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private void FavoriteButton_Click(object sender, RoutedEventArgs e) =>
         WritePreference(_preference == "liked" ? null : "liked");
 
+    private void InitializeQuickRateStrip()
+    {
+        if (QuickRateStripPanel is null) return;
+        QuickRateStripPanel.Children.Clear();
+
+        for (int i = 0; i < 10; i++)
+        {
+            int score = i + 1;
+            var btn = new Button
+            {
+                MinWidth = 30,
+                Height = 28,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(6),
+                FontSize = 12,
+                Tag = score
+            };
+            btn.Click += (_, _) =>
+            {
+                if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
+                _quickRateHoverPreview = null;
+                ApplyPersonalRating(score);
+            };
+            btn.PointerEntered += (_, _) =>
+            {
+                _quickRateHoverPreview = score;
+                UpdateQuickRateStripVisuals();
+            };
+            btn.PointerExited += (_, _) =>
+            {
+                if (_quickRateHoverPreview == score)
+                {
+                    _quickRateHoverPreview = null;
+                    UpdateQuickRateStripVisuals();
+                }
+            };
+            _quickRateButtons[i] = btn;
+            QuickRateStripPanel.Children.Add(btn);
+        }
+
+        _quickRateClearButton = new Button
+        {
+            MinWidth = 28,
+            Height = 28,
+            Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
+            Visibility = Visibility.Collapsed
+        };
+        _quickRateClearButton.Click += (_, _) =>
+        {
+            if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
+            _quickRateHoverPreview = null;
+            ApplyPersonalRating(null);
+        };
+        QuickRateStripPanel.Children.Add(_quickRateClearButton);
+        UpdateQuickRateStripVisuals();
+    }
+
+    private void UpdateQuickRateStripVisuals()
+    {
+        if (QuickRateStripPanel is null) return;
+        var accentStyle = Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("AccentButtonStyle", out var s) && s is Style style ? style : null;
+        var baseStyle = Resources.TryGetValue("DetailsButtonStyle", out var b) && b is Style dStyle ? dStyle : null;
+        int? activeScore = _quickRateHoverPreview ?? _userRating;
+
+        for (int i = 0; i < _quickRateButtons.Length; i++)
+        {
+            var btn = _quickRateButtons[i];
+            if (btn is null) continue;
+            int score = i + 1;
+            btn.Content = LocalizationService.Digits(score.ToString(CultureInfo.InvariantCulture));
+            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", score));
+            AutomationProperties.SetName(btn, label);
+            ToolTipService.SetToolTip(btn, label);
+            btn.Style = activeScore == score ? accentStyle : baseStyle;
+        }
+
+        if (_quickRateClearButton is not null)
+        {
+            var clearLabel = LocalizationService.Text("ClearRating");
+            AutomationProperties.SetName(_quickRateClearButton, clearLabel);
+            ToolTipService.SetToolTip(_quickRateClearButton, clearLabel);
+            _quickRateClearButton.Style = baseStyle;
+            _quickRateClearButton.Visibility = _userRating is > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
     private void UpdateRateVisuals()
     {
         if (RateGlyph is null || RateText is null) return;
@@ -1271,32 +1364,36 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         RateText.Text = _userRating is > 0
             ? LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", _userRating.Value))
             : LocalizationService.Text("RateTitle");
+        UpdateQuickRateStripVisuals();
     }
 
     private void RateButton_Click(object sender, RoutedEventArgs e)
     {
         if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
-        RatingFlyoutHelper.Show(RateButton, _userRating, rating =>
-        {
-            _userRating = rating;
-            AppServices.SetPersonalRating("MOVIE", _movie.Id, rating);
-            UpdateRateVisuals();
+        RatingFlyoutHelper.Show(RateButton, _userRating, ApplyPersonalRating);
+    }
 
-            var tmdbId = (int.TryParse(_movie.ExternalId, out var parsed) && parsed > 0 ? (int?)parsed : null) ?? AppServices.GetMovieTmdbId(_movie.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+    private void ApplyPersonalRating(int? rating)
+    {
+        if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
+        _userRating = rating;
+        AppServices.SetPersonalRating("MOVIE", _movie.Id, rating);
+        UpdateRateVisuals();
+
+        var tmdbId = (int.TryParse(_movie.ExternalId, out var parsed) && parsed > 0 ? (int?)parsed : null) ?? AppServices.GetMovieTmdbId(_movie.Id);
+        if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+        {
+            var auth = trakt.GetSyncState().AuthState;
+            if (auth.IsConnected || auth.RequiresReconnect)
             {
-                var auth = trakt.GetSyncState().AuthState;
-                if (auth.IsConnected || auth.RequiresReconnect)
+                var ratedAt = DateTimeOffset.UtcNow;
+                _ = Task.Run(async () =>
                 {
-                    var ratedAt = DateTimeOffset.UtcNow;
-                    _ = Task.Run(async () =>
-                    {
-                        try { await trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
-                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] PushMovieRatingAsync failed: {ex.Message}"); }
-                    });
-                }
+                    try { await trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] PushMovieRatingAsync failed: {ex.Message}"); }
+                });
             }
-        });
+        }
     }
 
     /// <summary>
@@ -1364,6 +1461,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 ? AppServices.Personal.RemoveFromWatchlist(_movie.Id)
                 : AppServices.Personal.AddToWatchlist(_movie.Id);
             _inWatchlist = snapshot.Watchlisted;
+            ShowStatusToast(
+                _inWatchlist ? LocalizationService.Text("InWatchlist") : LocalizationService.Text("RemoveFromWatchlist"),
+                _inWatchlist ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -1473,7 +1573,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
     }
 
-    private void MarkWatchedButton_Click(object sender, RoutedEventArgs e) => AddWatch(DateTimeOffset.Now);
+    private void MarkWatchedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (AddWatch(DateTimeOffset.Now))
+        {
+            ShowStatusToast(LocalizationService.Text("DetailsWatched"));
+        }
+    }
 
     private void MarkOnDateButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1529,16 +1635,18 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     }
 
     /// <summary>Records a watch, then reloads so the row order and the labels come from the store.</summary>
-    private void AddWatch(DateTimeOffset date)
+    private bool AddWatch(DateTimeOffset date)
     {
         if (_movie.Id <= 0)
         {
-            return;
+            return false;
         }
 
+        bool recorded = false;
         try
         {
             AppServices.Personal.RecordWatch(_movie.Id, date);
+            recorded = true;
             UpdatePlayButtonVisuals(PlayButton.IsEnabled, _isRelinkMode);
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -1562,6 +1670,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
 
         ReloadPersonalState();
+        return recorded;
     }
 
     /// <summary>Re-reads preference, watchlist and history for the current movie.</summary>
@@ -1698,6 +1807,23 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         UpdatePathActionLabels();
     }
 
+    private void ShowStatusToast(string message, InfoBarSeverity severity = InfoBarSeverity.Success)
+    {
+        if (StatusInfoBar is null) return;
+        StatusInfoBar.Severity = severity;
+        StatusInfoBar.Message = message;
+        StatusInfoBar.IsOpen = true;
+
+        _statusToastTimer?.Stop();
+        _statusToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _statusToastTimer.Tick += (_, _) =>
+        {
+            StatusInfoBar.IsOpen = false;
+            _statusToastTimer?.Stop();
+        };
+        _statusToastTimer.Start();
+    }
+
     private void CopyPathButton_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_movie.FilePath)) return;
@@ -1706,6 +1832,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
             package.SetText(_movie.FilePath);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+            ShowStatusToast($"{LocalizationService.Text("PathCopied")}: {_movie.FilePath}");
         }
         catch (Exception error) { ReportFailure(error); }
     }

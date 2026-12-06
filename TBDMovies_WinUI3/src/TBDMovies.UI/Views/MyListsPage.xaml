@@ -19,6 +19,83 @@
     Background="Transparent">
 
 
+    <Page.Resources>
+        <DataTemplate x:Key="AdaptiveListCardTemplate" x:DataType="models:ListMediaItem">
+            <StackPanel Spacing="8">
+                <Border
+                    Height="{StaticResource MediaCardPosterHeight}"
+                    HorizontalAlignment="Stretch"
+                    SizeChanged="PosterSurface_SizeChanged"
+                    Style="{StaticResource PosterSurfaceStyle}">
+                    <Grid>
+                        <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
+                        <Border
+                            Margin="12"
+                            Background="{ThemeResource LayerFillColorAltBrush}"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Padding="12"
+                            Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
+                            <TextBlock
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                MaxLines="4"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Text="{x:Bind Title}"
+                                TextAlignment="Center"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="Wrap" />
+                        </Border>
+                        <Border
+                            MinHeight="20"
+                            Margin="8"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Bottom"
+                            Background="{ThemeResource LayerFillColorAltBrush}"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{ThemeResource ControlCornerRadius}"
+                            Padding="8,0,8,0"
+                            Visibility="{x:Bind ShowLocalBadge}">
+                            <Grid>
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind LocalBadgeText}"
+                                    Visibility="{x:Bind IsLocal}" />
+                                <TextBlock
+                                    VerticalAlignment="Center"
+                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                    Text="{x:Bind LocalBadgeText}"
+                                    Visibility="{x:Bind IsRemote}" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Border>
+                <StackPanel Margin="6,0,6,14" Spacing="2">
+                    <TextBlock
+                        Height="{StaticResource MediaCardTitleHeight}"
+                        MaxLines="2"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="{x:Bind Title}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                        Text="{x:Bind YearText}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap"
+                        ToolTipService.ToolTip="{x:Bind YearText}"
+                        Visibility="{x:Bind YearVisibility}" />
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+    </Page.Resources>
+
     <!--
         The card grid owns its own scroll so its ItemsWrapGrid virtualizes; nesting a GridView in the page
         ScrollViewer realizes every card at once. Header, tabs and the active-list action row sit in a
@@ -216,6 +293,37 @@
                     VerticalAlignment="Center"
                     Orientation="Horizontal"
                     Spacing="8">
+                    <DropDownButton
+                        x:Name="PosterDensityButton"
+                        AutomationProperties.AutomationId="MyListsPosterDensityButton"
+                        CornerRadius="8"
+                        Height="32"
+                        Padding="8,0,8,0"
+                        VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="14"
+                                Glyph="&#xE8A9;" />
+                            <TextBlock x:Name="PosterDensityButtonText" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <DropDownButton.Flyout>
+                            <MenuFlyout x:Name="PosterDensityMenuFlyout" Placement="BottomEdgeAlignedRight">
+                                <ToggleMenuFlyoutItem
+                                    x:Name="DensityCompactItem"
+                                    Click="PosterDensityItem_Click"
+                                    Tag="compact" />
+                                <ToggleMenuFlyoutItem
+                                    x:Name="DensityStandardItem"
+                                    Click="PosterDensityItem_Click"
+                                    Tag="standard" />
+                                <ToggleMenuFlyoutItem
+                                    x:Name="DensityLargeItem"
+                                    Click="PosterDensityItem_Click"
+                                    Tag="large" />
+                            </MenuFlyout>
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
                     <Button
                         x:Name="AddMoviesButton"
                         Click="AddMoviesButton_Click"
@@ -273,8 +381,9 @@
                 HorizontalAlignment="Stretch"
                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                 ScrollViewer.VerticalScrollMode="Enabled"
+                Loaded="MediaGrid_Loaded"
                 ItemClick="ListGrid_ItemClick"
-                ItemTemplate="{StaticResource ListMovieCardTemplate}"
+                ItemTemplate="{StaticResource AdaptiveListCardTemplate}"
                 ContextRequested="MediaGrid_ContextRequested"
                 Style="{StaticResource MediaGridViewStyle}">
                 <GridView.ItemsPanel>
@@ -288,6 +397,7 @@
                 x:Name="ContinueGrid"
                 Padding="32,12,32,48"
                 HorizontalAlignment="Stretch"
+                Loaded="MediaGrid_Loaded"
                 ItemClick="ActivityGrid_ItemClick"
                 ContextRequested="MediaGrid_ContextRequested"
                 Style="{StaticResource MediaGridViewStyle}"
@@ -301,11 +411,11 @@
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="models:HomeActivityCard">
-                        <StackPanel Spacing="8" HorizontalAlignment="Center">
+                        <StackPanel Spacing="8">
                             <Border
-                                Width="{StaticResource MediaCardPosterWidth}"
                                 Height="{StaticResource MediaCardPosterHeight}"
-                                HorizontalAlignment="Center"
+                                HorizontalAlignment="Stretch"
+                                SizeChanged="PosterSurface_SizeChanged"
                                 Style="{StaticResource PosterSurfaceStyle}">
                                 <Grid>
                                     <FontIcon FontSize="36" Glyph="&#xE8B2;" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
@@ -335,6 +445,7 @@
                 x:Name="HistoryGrid"
                 Padding="32,12,32,48"
                 HorizontalAlignment="Stretch"
+                Loaded="MediaGrid_Loaded"
                 ItemClick="ActivityGrid_ItemClick"
                 ContextRequested="MediaGrid_ContextRequested"
                 Style="{StaticResource MediaGridViewStyle}"
@@ -348,11 +459,11 @@
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="models:WatchHistoryCardRecord">
-                        <StackPanel Spacing="8" HorizontalAlignment="Center">
+                        <StackPanel Spacing="8">
                             <Border
-                                Width="{StaticResource MediaCardPosterWidth}"
                                 Height="{StaticResource MediaCardPosterHeight}"
-                                HorizontalAlignment="Center"
+                                HorizontalAlignment="Stretch"
+                                SizeChanged="PosterSurface_SizeChanged"
                                 Style="{StaticResource PosterSurfaceStyle}">
                                 <Grid>
                                     <FontIcon FontSize="36" Glyph="&#xE8B2;" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />

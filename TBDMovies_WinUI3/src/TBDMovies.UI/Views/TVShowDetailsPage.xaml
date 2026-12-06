@@ -289,6 +289,7 @@
                                         <Button.Flyout><MenuFlyout Placement="Bottom"><MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbItem_Click" Visibility="Collapsed"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="MarkShowWatchedItem" IsEnabled="False" Click="MarkShowWatchedItem_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="OpenShowFolderItem" IsEnabled="False"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutSeparator /><MenuFlyoutItem x:Name="RemoveShowFromLibraryItem" Click="RemoveShowFromLibrary_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
                                     </Button>
                                 </controls:WrapPanel>
+                                <controls:WrapPanel x:Name="QuickRateStripPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" Visibility="Collapsed" />
                             </StackPanel>
                         </StackPanel>
                     </Grid>

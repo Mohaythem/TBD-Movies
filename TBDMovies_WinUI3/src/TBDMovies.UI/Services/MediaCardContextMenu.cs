@@ -20,7 +20,8 @@ namespace TBDMovies.UI.Services;
 public static class MediaCardContextMenu
 {
     public static bool ShowForContext(FrameworkElement owner, ContextRequestedEventArgs e,
-        bool horizontalMovies = false, Action? onChanged = null, Action? removeFromList = null)
+        bool horizontalMovies = false, Action? onChanged = null, Action? removeFromList = null,
+        Action<MovieRecord>? onOpenMovie = null, Action<TVShowRecord>? onOpenShow = null)
     {
         var source = ResolveSource(owner, e);
         if (source is null) return false;
@@ -30,22 +31,17 @@ public static class MediaCardContextMenu
         {
             switch (source)
             {
-                case MovieRecord movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList); break;
-                case ShowCardItem show: BuildShowMenu(menu, owner, show, horizontalMovies, onChanged, removeFromList); break;
-                case LibraryCardItem card when card.Movie is { } movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList); break;
+                case MovieRecord movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
+                case ShowCardItem show: BuildShowMenu(menu, owner, show, horizontalMovies, onChanged, removeFromList, onOpenShow: onOpenShow); break;
+                case LibraryCardItem card when card.Movie is { } movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
                 case LibraryCardItem card when card.Show is { } show:
-                    AddImageItem(menu, owner, card.PosterSource, card.Title);
-                    AddExternalLinks(menu, isShow: true, ResolveTmdbId(show.Id, show.ExternalId, null, isShow: true));
-                    if (show.Id > 0) BuildShowActions(menu, owner, show, onChanged);
-                    AddRemove(menu, removeFromList); break;
-                case ListMediaItem list when list.Movie is { } movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, list.TmdbId); break;
+                    BuildShowRecordMenu(menu, owner, show, card.PosterSource, card.Title, null, onChanged, removeFromList, onOpenShow); break;
+                case ListMediaItem list when list.Movie is { } movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, list.TmdbId, onOpenMovie); break;
                 case ListMediaItem list when list.Show is { } show:
-                    AddImageItem(menu, owner, list.PosterSource, list.Title);
-                    AddExternalLinks(menu, isShow: true, ResolveTmdbId(show.Id, show.ExternalId, list.TmdbId, isShow: true));
-                    if (show.Id > 0) BuildShowActions(menu, owner, show, onChanged);
-                    AddRemove(menu, removeFromList); break;
-                case HomeActivityCard activity: BuildActivityMenu(menu, owner, activity, onChanged); break;
-                case WatchHistoryCardRecord history: BuildHistoryMenu(menu, owner, history, onChanged); break;
+                    BuildShowRecordMenu(menu, owner, show, list.PosterSource, list.Title, list.TmdbId, onChanged, removeFromList, onOpenShow); break;
+                case HomeActivityCard activity: BuildActivityMenu(menu, owner, activity, onChanged, onOpenMovie, onOpenShow); break;
+                case WatchHistoryCardRecord history: BuildHistoryMenu(menu, owner, history, onChanged, onOpenMovie, onOpenShow); break;
+                case UpcomingEpisodeCardRecord upcoming: BuildUpcomingMenu(menu, owner, upcoming, onChanged, onOpenShow); break;
                 default: return false;
             }
         }
@@ -63,7 +59,7 @@ public static class MediaCardContextMenu
         {
             if (element is FrameworkElement current)
             {
-                if (current.DataContext is MovieRecord or ShowCardItem or ListMediaItem or HomeActivityCard or WatchHistoryCardRecord or LibraryCardItem)
+                if (current.DataContext is MovieRecord or ShowCardItem or ListMediaItem or HomeActivityCard or WatchHistoryCardRecord or LibraryCardItem or UpcomingEpisodeCardRecord)
                     return current.DataContext;
                 if (current.Tag is MovieRecord taggedMovie) return taggedMovie;
                 if (current.Tag is ShowCardItem taggedShow) return taggedShow;
@@ -71,6 +67,7 @@ public static class MediaCardContextMenu
                 if (current.Tag is ListMediaItem taggedList) return taggedList;
                 if (current.Tag is HomeActivityCard taggedActivity) return taggedActivity;
                 if (current.Tag is WatchHistoryCardRecord taggedHistory) return taggedHistory;
+                if (current.Tag is UpcomingEpisodeCardRecord taggedUpcoming) return taggedUpcoming;
             }
             element = VisualTreeHelper.GetParent(element);
         }
@@ -83,9 +80,11 @@ public static class MediaCardContextMenu
     }
 
     private static void BuildMovieMenu(MenuFlyout menu, FrameworkElement owner, MovieRecord movie,
-        bool horizontal, Action? changed, Action? remove, int? explicitTmdbId = null)
+        bool horizontal, Action? changed, Action? remove, int? explicitTmdbId = null, Action<MovieRecord>? onOpenMovie = null)
     {
         AddImageItem(menu, owner, horizontal ? movie.HorizontalArtworkSource ?? movie.PosterSource : movie.PosterSource, movie.Title);
+        if (onOpenMovie is not null)
+            AddOpenDetailsItem(menu, () => onOpenMovie(movie));
         AddExternalLinks(menu, isShow: false, ResolveTmdbId(movie.Id, movie.ExternalId, explicitTmdbId, isShow: false));
         if (movie.Id <= 0)
         {
@@ -97,11 +96,20 @@ public static class MediaCardContextMenu
     }
 
     private static void BuildShowMenu(MenuFlyout menu, FrameworkElement owner, ShowCardItem card,
-        bool horizontal, Action? changed, Action? remove)
+        bool horizontal, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow = null)
     {
         var show = card.Show;
-        AddImageItem(menu, owner, horizontal ? card.HorizontalArtworkSource ?? card.PosterSource : card.PosterSource, card.Title);
-        AddExternalLinks(menu, isShow: true, ResolveTmdbId(show.Id, show.ExternalId, null, isShow: true));
+        var artwork = horizontal ? card.HorizontalArtworkSource ?? card.PosterSource : card.PosterSource;
+        BuildShowRecordMenu(menu, owner, show, artwork, card.Title, null, changed, remove, onOpenShow);
+    }
+
+    private static void BuildShowRecordMenu(MenuFlyout menu, FrameworkElement owner, TVShowRecord show,
+        ImageSource? artwork, string title, int? explicitTmdbId, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow)
+    {
+        AddImageItem(menu, owner, artwork, title);
+        if (onOpenShow is not null)
+            AddOpenDetailsItem(menu, () => onOpenShow(show));
+        AddExternalLinks(menu, isShow: true, ResolveTmdbId(show.Id, show.ExternalId, explicitTmdbId, isShow: true));
         if (show.Id <= 0)
         {
             AddRemove(menu, remove);
@@ -111,7 +119,34 @@ public static class MediaCardContextMenu
         AddRemove(menu, remove);
     }
 
-    private static void BuildActivityMenu(MenuFlyout menu, FrameworkElement owner, HomeActivityCard card, Action? changed)
+    private static void BuildUpcomingMenu(MenuFlyout menu, FrameworkElement owner, UpcomingEpisodeCardRecord upcoming,
+        Action? changed, Action<TVShowRecord>? onOpenShow)
+    {
+        AddImageItem(menu, owner, upcoming.ArtworkSource, upcoming.ShowTitle);
+        if (upcoming.ShowId > 0)
+        {
+            AddExternalLinks(menu, isShow: true, ResolveTmdbId(upcoming.ShowId, null, null, isShow: true));
+            try
+            {
+                var show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(upcoming.ShowId));
+                if (onOpenShow is not null)
+                    AddOpenDetailsItem(menu, () => onOpenShow(show));
+                BuildShowActions(menu, owner, show, changed);
+                return;
+            }
+            catch { }
+        }
+
+        if (onOpenShow is not null)
+        {
+            var fallback = new TVShowRecord(upcoming.ShowId, upcoming.ShowTitle, upcoming.ShowYear ?? 0,
+                Array.Empty<string>(), string.Empty, Array.Empty<string>());
+            AddOpenDetailsItem(menu, () => onOpenShow(fallback));
+        }
+    }
+
+    private static void BuildActivityMenu(MenuFlyout menu, FrameworkElement owner, HomeActivityCard card, Action? changed,
+        Action<MovieRecord>? onOpenMovie, Action<TVShowRecord>? onOpenShow)
     {
         AddImageItem(menu, owner, card.ArtworkSource ?? card.PosterSource, card.Title);
         if (card.MovieId is int movieId)
@@ -119,8 +154,9 @@ public static class MediaCardContextMenu
             AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
             try
             {
-                var movie = AppServices.Library.GetMovieItem(movieId);
-                BuildMovieActions(menu, owner, LibraryProjection.ToCard(movie), changed);
+                var movie = LibraryProjection.ToCard(AppServices.Library.GetMovieItem(movieId));
+                if (onOpenMovie is not null) AddOpenDetailsItem(menu, () => onOpenMovie(movie));
+                BuildMovieActions(menu, owner, movie, changed);
             }
             catch { }
         }
@@ -129,14 +165,16 @@ public static class MediaCardContextMenu
             AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
             try
             {
-                var show = AppServices.Tv.GetShowDetails(showId);
-                BuildShowActions(menu, owner, TvProjection.ToDetails(show), changed);
+                var show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId));
+                if (onOpenShow is not null) AddOpenDetailsItem(menu, () => onOpenShow(show));
+                BuildShowActions(menu, owner, show, changed);
             }
             catch { }
         }
     }
 
-    private static void BuildHistoryMenu(MenuFlyout menu, FrameworkElement owner, WatchHistoryCardRecord card, Action? changed)
+    private static void BuildHistoryMenu(MenuFlyout menu, FrameworkElement owner, WatchHistoryCardRecord card, Action? changed,
+        Action<MovieRecord>? onOpenMovie, Action<TVShowRecord>? onOpenShow)
     {
         AddImageItem(menu, owner, card.ArtworkSource, card.Title);
         if (!card.IsAvailable) return;
@@ -145,8 +183,9 @@ public static class MediaCardContextMenu
             AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
             try
             {
-                var movie = AppServices.Library.GetMovieItem(movieId);
-                BuildMovieActions(menu, owner, LibraryProjection.ToCard(movie), changed);
+                var movie = LibraryProjection.ToCard(AppServices.Library.GetMovieItem(movieId));
+                if (onOpenMovie is not null) AddOpenDetailsItem(menu, () => onOpenMovie(movie));
+                BuildMovieActions(menu, owner, movie, changed);
             }
             catch { }
         }
@@ -155,8 +194,9 @@ public static class MediaCardContextMenu
             AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
             try
             {
-                var show = AppServices.Tv.GetShowDetails(showId);
-                BuildShowActions(menu, owner, TvProjection.ToDetails(show), changed);
+                var show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId));
+                if (onOpenShow is not null) AddOpenDetailsItem(menu, () => onOpenShow(show));
+                BuildShowActions(menu, owner, show, changed);
             }
             catch { }
         }
@@ -211,6 +251,7 @@ public static class MediaCardContextMenu
             return Task.CompletedTask;
         });
         menu.Items.Add(excluded);
+        AddQuickRateSubmenu(menu, owner, "MOVIE", movie.Id, ResolveTmdbId(movie.Id, movie.ExternalId, null, isShow: false), changed);
         AddMovieLists(menu, owner, movie.Id, changed);
     }
 
@@ -246,6 +287,7 @@ public static class MediaCardContextMenu
             }
         });
         menu.Items.Add(watch);
+        AddQuickRateSubmenu(menu, owner, "SHOW", show.Id, ResolveTmdbId(show.Id, show.ExternalId, null, isShow: true), changed);
         AddShowLists(menu, owner, show.Id, changed);
     }
 
@@ -552,6 +594,77 @@ public static class MediaCardContextMenu
             FlowDirection = LocalizationService.FlowDirection,
         };
         try { await ContentDialogCoordinator.ShowAsync(dialog); } catch { }
+    }
+
+    private static void AddOpenDetailsItem(MenuFlyout menu, Action onOpen)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("OpenDetails"),
+            Icon = new FontIcon { Glyph = "\uE8A7" }
+        };
+        item.Click += (_, _) => onOpen();
+        menu.Items.Add(item);
+    }
+
+    private static void AddQuickRateSubmenu(MenuFlyout menu, FrameworkElement owner, string mediaKind,
+        int mediaId, int? tmdbId, Action? changed)
+    {
+        if (mediaId <= 0 || !AppServices.IsAvailable) return;
+
+        int? currentRating = AppServices.GetPersonalRatingsByKind(mediaKind).TryGetValue(mediaId, out var existing)
+            ? existing
+            : null;
+        var sub = new MenuFlyoutSubItem
+        {
+            Text = LocalizationService.Text("QuickRate"),
+            Icon = new FontIcon { Glyph = "\uE734" }
+        };
+
+        for (int score = 1; score <= 10; score++)
+        {
+            int captured = score;
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = LocalizationService.Digits(captured.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                IsChecked = currentRating == captured
+            };
+            item.Click += (_, _) => PersistQuickRating(owner, mediaKind, mediaId, tmdbId, captured, changed);
+            sub.Items.Add(item);
+        }
+
+        if (currentRating.HasValue)
+        {
+            sub.Items.Add(new MenuFlyoutSeparator());
+            var clear = new MenuFlyoutItem { Text = LocalizationService.Text("ClearRating") };
+            clear.Click += (_, _) => PersistQuickRating(owner, mediaKind, mediaId, tmdbId, null, changed);
+            sub.Items.Add(clear);
+        }
+
+        menu.Items.Add(sub);
+    }
+
+    private static void PersistQuickRating(FrameworkElement owner, string mediaKind, int mediaId,
+        int? tmdbId, int? rating, Action? changed)
+    {
+        RunSafe(owner, async () =>
+        {
+            AppServices.SetPersonalRating(mediaKind, mediaId, rating);
+            changed?.Invoke();
+
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                var auth = trakt.GetSyncState().AuthState;
+                if (auth.IsConnected || auth.RequiresReconnect)
+                {
+                    var ratedAt = DateTimeOffset.UtcNow;
+                    if (string.Equals(mediaKind, "MOVIE", StringComparison.Ordinal))
+                        await trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false);
+                    else if (string.Equals(mediaKind, "SHOW", StringComparison.Ordinal))
+                        await trakt.PushShowRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false);
+                }
+            }
+        });
     }
 
     private static int? ResolveTmdbId(int id, string? externalId, int? explicitTmdbId, bool isShow)

@@ -456,14 +456,17 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     }
 
     private void Home_ContextRequested(UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs e)
-        => MediaCardContextMenu.ShowForContext(this, e, onChanged: () =>
-        {
-            _activityDirty = true;
-            if (IsLoaded)
+        => MediaCardContextMenu.ShowForContext(this, e,
+            onChanged: () =>
             {
-                RefreshActivityShelvesOnly();
-            }
-        });
+                _activityDirty = true;
+                if (IsLoaded)
+                {
+                    RefreshActivityShelvesOnly();
+                }
+            },
+            onOpenMovie: movie => MovieSelected?.Invoke(this, movie),
+            onOpenShow: show => ShowSelected?.Invoke(this, show));
 
     private void HomePage_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateActivityShelves();
 

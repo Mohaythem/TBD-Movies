@@ -24,6 +24,12 @@
                     <SelectorBarItem x:Name="TabDataItem" Tag="data" />
                 </SelectorBar>
 
+                <InfoBar
+                    x:Name="SettingsStatusInfoBar"
+                    IsClosable="True"
+                    IsOpen="False"
+                    Severity="Success" />
+
                 <StackPanel x:Name="GeneralSectionPanel" Spacing="24">
                 <!--  Appearance: the section heading sits above its card, like the design source.  -->
                 <StackPanel Spacing="12">

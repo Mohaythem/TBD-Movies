@@ -56,10 +56,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// <summary>Guards so rebuilding tabs and syncing the selection do not re-enter the Checked handler.</summary>
     private bool _rebuilding;
     private bool _syncing;
+    private PosterDensity _posterDensity;
 
     public MyListsPage()
     {
         this.InitializeComponent();
+        _posterDensity = AppSettingsStore.ReadPosterDensity();
         _isReady = true;
         Invalidate();
         ApplyLocalization();
@@ -126,6 +128,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     public void Activate()
     {
         _isActivated = true;
+        var persistedDensity = AppSettingsStore.ReadPosterDensity();
+        if (persistedDensity != _posterDensity)
+        {
+            _posterDensity = persistedDensity;
+            UpdatePosterDensityVisuals();
+            ApplyPosterDensityToAllGrids();
+        }
         _traktActive = true;
         AppServices.TraktSyncCompleted -= OnTraktSyncCompleted;
         AppServices.TraktSyncCompleted += OnTraktSyncCompleted;
@@ -273,6 +282,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
             : FlyoutPlacementMode.BottomEdgeAlignedRight;
+        PosterDensityMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
+        DensityCompactItem.Text = LocalizationService.Text("DensityCompact");
+        DensityStandardItem.Text = LocalizationService.Text("DensityStandard");
+        DensityLargeItem.Text = LocalizationService.Text("DensityLarge");
+        ToolTipService.SetToolTip(PosterDensityButton, LocalizationService.Text("PosterDensity"));
+        UpdatePosterDensityVisuals();
         SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+K)";
         LocalizeSystemTabs();
         RebuildTabs();
@@ -1082,7 +1097,82 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         RemoveItemInPlace(resolved);
                     }
                 }
-            }, removeFromList: remove);
+            },
+            removeFromList: remove,
+            onOpenMovie: movie => MovieSelected?.Invoke(this, movie),
+            onOpenShow: show => ShowSelected?.Invoke(this, show));
+    }
+
+    private void MediaGrid_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is GridView grid)
+        {
+            ApplyPosterDensityToGrid(grid);
+        }
+    }
+
+    private void PosterSurface_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is FrameworkElement surface && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)
+        {
+            var height = e.NewSize.Width * LibraryPosterLayout.AspectRatio;
+            if (!double.IsFinite(surface.Height) || Math.Abs(surface.Height - height) > 0.5)
+            {
+                surface.Height = height;
+            }
+        }
+    }
+
+    private void PosterDensityItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleMenuFlyoutItem { Tag: string tag }) return;
+        _posterDensity = tag switch
+        {
+            "compact" => PosterDensity.Compact,
+            "large" => PosterDensity.Large,
+            _ => PosterDensity.Standard,
+        };
+        AppSettingsStore.WritePosterDensity(_posterDensity);
+        UpdatePosterDensityVisuals();
+        ApplyPosterDensityToAllGrids();
+    }
+
+    private void UpdatePosterDensityVisuals()
+    {
+        if (DensityCompactItem is not null) DensityCompactItem.IsChecked = _posterDensity == PosterDensity.Compact;
+        if (DensityStandardItem is not null) DensityStandardItem.IsChecked = _posterDensity == PosterDensity.Standard;
+        if (DensityLargeItem is not null) DensityLargeItem.IsChecked = _posterDensity == PosterDensity.Large;
+        if (PosterDensityButtonText is not null)
+        {
+            PosterDensityButtonText.Text = _posterDensity switch
+            {
+                PosterDensity.Compact => LocalizationService.Text("DensityCompact"),
+                PosterDensity.Large => LocalizationService.Text("DensityLarge"),
+                _ => LocalizationService.Text("DensityStandard"),
+            };
+        }
+    }
+
+    private void ApplyPosterDensityToAllGrids()
+    {
+        ApplyPosterDensityToGrid(ListGrid);
+        ApplyPosterDensityToGrid(ContinueGrid);
+        ApplyPosterDensityToGrid(HistoryGrid);
+    }
+
+    private void ApplyPosterDensityToGrid(GridView? grid)
+    {
+        if (grid?.ItemsPanelRoot is not ItemsWrapGrid panel) return;
+        var (itemWidth, itemHeight) = _posterDensity switch
+        {
+            PosterDensity.Compact => (160.0, 284.0),
+            PosterDensity.Large => (236.0, 398.0),
+            _ => (192.0, 332.0),
+        };
+        if (!double.IsFinite(panel.ItemWidth) || Math.Abs(panel.ItemWidth - itemWidth) > 0.5)
+            panel.ItemWidth = itemWidth;
+        if (!double.IsFinite(panel.ItemHeight) || Math.Abs(panel.ItemHeight - itemHeight) > 0.5)
+            panel.ItemHeight = itemHeight;
     }
 
     private static ListMediaItem? ResolveCard(ContextRequestedEventArgs e, FrameworkElement owner)

@@ -666,8 +666,14 @@
                         BorderBrush="Transparent"
                         BorderThickness="1"
                         CornerRadius="8">
+                        <Border.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.15" />
+                        </Border.BackgroundTransition>
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
+                                <VisualStateGroup.Transitions>
+                                    <VisualTransition GeneratedDuration="0:0:0.15" />
+                                </VisualStateGroup.Transitions>
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="PointerOver">
                                     <VisualState.Setters>
@@ -735,7 +741,11 @@
                                 Margin="{TemplateBinding Padding}"
                                 Background="Transparent"
                                 CornerRadius="8"
-                                IsHitTestVisible="False" />
+                                IsHitTestVisible="False">
+                                <Border.BackgroundTransition>
+                                    <BrushTransition Duration="0:0:0.15" />
+                                </Border.BackgroundTransition>
+                            </Border>
                         </Grid>
                     </Border>
                 </ControlTemplate>

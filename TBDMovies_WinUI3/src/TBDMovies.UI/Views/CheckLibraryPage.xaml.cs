@@ -63,6 +63,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private readonly List<UnregisteredReviewRow> _unregisteredRows = [];
     private readonly PostHandoffRequestLifetime _relinkRequests = new();
     private readonly PostHandoffRequestLifetime _actionRequests = new();
+    private DispatcherTimer? _scanStatusTimer;
 
     public CheckLibraryPage()
     {
@@ -89,6 +90,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         _cancellation?.Cancel();
         _relinkRequests.Cancel();
         _actionRequests.Cancel();
+        _scanStatusTimer?.Stop();
         if (_state == LibraryCheckState.Checking) _state = LibraryCheckState.Cancelled;
         CheckProgressBar.IsIndeterminate = false;
     }
@@ -484,6 +486,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
             else
             {
+                _scanStatusTimer?.Stop();
                 ScanStatusInfoBar.IsOpen = false;
             }
         }
@@ -838,11 +841,25 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         UnregisteredSection.Visibility = _unregisteredRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void ShowScanStatus(InfoBarSeverity severity, string message)
+    private void ShowScanStatus(InfoBarSeverity severity, string message, bool autoDismiss = false)
     {
+        _scanStatusTimer?.Stop();
         ScanStatusInfoBar.Severity = severity;
         ScanStatusInfoBar.Message = message;
         ScanStatusInfoBar.IsOpen = true;
+
+        if (!autoDismiss)
+        {
+            return;
+        }
+
+        _scanStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _scanStatusTimer.Tick += (_, _) =>
+        {
+            ScanStatusInfoBar.IsOpen = false;
+            _scanStatusTimer?.Stop();
+        };
+        _scanStatusTimer.Start();
     }
 
     private static (List<string> Files, List<string> Folders) PartitionDroppedPaths(IReadOnlyList<string> paths)
@@ -1052,9 +1069,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
             Refresh();
 
-            await ShowMessageAsync(
-                LocalizationService.Text("Success"),
-                LocalizationService.Text("RelinkSuccess"));
+            ShowScanStatus(
+                InfoBarSeverity.Success,
+                LocalizationService.Text("RelinkSuccess"),
+                autoDismiss: true);
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -1111,9 +1129,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
             if (preview.Matches.Count == 0)
             {
-                await ShowMessageAsync(
-                    LocalizationService.Text("BatchRelinkTitle"),
-                    LocalizationService.Text("BatchRelinkNoMatches"));
+                ShowScanStatus(
+                    InfoBarSeverity.Informational,
+                    LocalizationService.Text("BatchRelinkNoMatches"),
+                    autoDismiss: true);
                 return;
             }
 
@@ -1168,9 +1187,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 Refresh();
             }
 
-            await ShowMessageAsync(
-                LocalizationService.Text("Success"),
-                LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount));
+            ShowScanStatus(
+                InfoBarSeverity.Success,
+                LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount),
+                autoDismiss: true);
         }
         catch (OperationCanceledException) { }
         catch (Exception)

@@ -29,6 +29,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private bool _editingTraktConfig;
     private (string ClientId, string RedirectUri)? _lastLoadedTraktConfig;
     private string? _lastExportedFilePath;
+    private DispatcherTimer? _settingsStatusTimer;
 
     public void Deactivate()
     {
@@ -52,6 +53,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         SubDlApiKeyBox.Password = string.Empty;
         SubDlFeedback.IsOpen = false;
         ExportFeedbackInfoBar.IsOpen = false;
+        _settingsStatusTimer?.Stop();
+        SettingsStatusInfoBar.IsOpen = false;
     }
 
     /// <summary>
@@ -1173,12 +1176,16 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             var result = await AppServices.Settings.TestTmdbConnectionAsync(AppServices.Metadata, _credentialRequest.Token);
             var message = MetadataErrorText.For(result);
-            await ShowMessageAsync(LocalizationService.Text("TestConnection"), message);
+            TmdbFeedback.Severity = result.Success ? InfoBarSeverity.Success : InfoBarSeverity.Error;
+            TmdbFeedback.Message = message;
+            TmdbFeedback.IsOpen = _hasBeenShown && Visibility == Visibility.Visible;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            await ShowMessageAsync(LocalizationService.Text("TestConnection"), MetadataErrorText.For(ex));
+            TmdbFeedback.Severity = InfoBarSeverity.Error;
+            TmdbFeedback.Message = MetadataErrorText.For(ex);
+            TmdbFeedback.IsOpen = _hasBeenShown && Visibility == Visibility.Visible;
         }
         finally
         {
@@ -1191,6 +1198,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private void ShowCredentialFeedback(string key)
     {
+        TmdbFeedback.Severity = InfoBarSeverity.Warning;
         TmdbFeedback.Message = LocalizationService.Text(key);
         TmdbFeedback.IsOpen = _hasBeenShown && Visibility == Visibility.Visible;
     }
@@ -1235,8 +1243,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
 
         LibraryDataChanged?.Invoke(this, EventArgs.Empty);
-        await ShowMessageAsync(
-            LocalizationService.Text("ClearHistory"),
+        ShowSettingsStatus(
+            InfoBarSeverity.Success,
             LocalizationService.Format("WatchEventsRemovedFormat", removed));
     }
 
@@ -1256,11 +1264,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             var result = AppServices.Settings.ClearLibraryData();
             LibraryDataChanged?.Invoke(this, EventArgs.Empty);
             var message = LocalizationService.Format("LibraryClearedFormat", result.MoviesRemoved, result.MediaFilesRemoved);
+            var severity = InfoBarSeverity.Success;
             if (string.Equals(result.Warning, "POSTER_CACHE_CLEANUP_FAILED", StringComparison.Ordinal))
             {
                 message += Environment.NewLine + Environment.NewLine + LocalizationService.Text("PosterCacheCleanupFailed");
+                severity = InfoBarSeverity.Warning;
             }
-            await ShowMessageAsync(LocalizationService.Text("ClearLibraryData"), message);
+            ShowSettingsStatus(severity, message);
         }
         catch (Exception error)
         {
@@ -1275,8 +1285,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             var backupPath = await Task.Run(() => AppServices.CreateDatabaseBackup());
             var fileName = Path.GetFileName(backupPath);
-            await ShowMessageAsync(
-                LocalizationService.Text("CreateBackup"),
+            ShowSettingsStatus(
+                InfoBarSeverity.Success,
                 LocalizationService.Format("BackupCreatedFormat", fileName));
         }
         catch (Exception error)
@@ -1390,8 +1400,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             RefreshTmdbStatus();
             RefreshTraktStatus();
             RefreshSubDlStatus();
-            await ShowMessageAsync(
-                LocalizationService.Text("RestoreBackup"),
+            ShowSettingsStatus(
+                InfoBarSeverity.Success,
                 LocalizationService.Text("BackupRestoreSuccess"));
         }
         catch (Exception error)
@@ -1403,6 +1413,27 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             RestoreBackupButton.IsEnabled = true;
         }
+    }
+
+    private void ShowSettingsStatus(InfoBarSeverity severity, string message)
+    {
+        _settingsStatusTimer?.Stop();
+        SettingsStatusInfoBar.Severity = severity;
+        SettingsStatusInfoBar.Message = message;
+        SettingsStatusInfoBar.IsOpen = _hasBeenShown && Visibility == Visibility.Visible;
+
+        if (!SettingsStatusInfoBar.IsOpen)
+        {
+            return;
+        }
+
+        _settingsStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _settingsStatusTimer.Tick += (_, _) =>
+        {
+            SettingsStatusInfoBar.IsOpen = false;
+            _settingsStatusTimer?.Stop();
+        };
+        _settingsStatusTimer.Start();
     }
 
     /// <summary>The destructive confirmations are real, native and correctly themed.</summary>

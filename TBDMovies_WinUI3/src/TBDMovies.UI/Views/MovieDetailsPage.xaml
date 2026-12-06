@@ -163,7 +163,18 @@
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
-        <StackPanel Spacing="16" x:Name="PageContent">
+        <Grid x:Name="PageContent">
+            <InfoBar
+                x:Name="StatusInfoBar"
+                IsOpen="False"
+                Severity="Success"
+                IsClosable="True"
+                VerticalAlignment="Top"
+                HorizontalAlignment="Center"
+                MaxWidth="650"
+                Canvas.ZIndex="100"
+                Margin="0,8,0,0" />
+            <StackPanel Spacing="16">
             <Grid ColumnSpacing="32" RowSpacing="16" x:Name="HeroGrid">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="340" x:Name="HeroPosterColumn" />
@@ -351,6 +362,7 @@
                                 </StackPanel>
                             </Button>
                         </controls:WrapPanel>
+                        <controls:WrapPanel x:Name="QuickRateStripPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" Visibility="Collapsed" />
                     </StackPanel>
                 </Grid>
                 <Border x:Name="CloudOnlyBanner"
@@ -748,6 +760,7 @@
                         </controls:WrapPanel>
                     </Border>
                 </StackPanel>
+        </Grid>
             </ScrollViewer>
         </Page>
 
