@@ -1599,9 +1599,103 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
             if (success)
             {
-                var subs = AppServices.Subtitles.DetectSubtitles(ep.FilePath, ep.SeasonNumber, ep.EpisodeNumber);
+                var subs = await Task.Run(() => AppServices.Subtitles.DetectSubtitles(ep.FilePath, ep.SeasonNumber, ep.EpisodeNumber));
                 ep.Subtitles = subs;
             }
+        }
+    }
+
+    private void SubtitleContextFlyout_Opening(object sender, object e)
+    {
+        if (sender is MenuFlyout flyout && flyout.Items.Count >= 2)
+        {
+            flyout.Items[0].Text = LocalizationService.Text("OpenFolder");
+            flyout.Items[1].Text = LocalizationService.Text("RemoveSubtitle");
+        }
+    }
+
+    private async void SubtitleOpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: SubtitleBadgeModel badge } || string.IsNullOrWhiteSpace(badge.FilePath))
+        {
+            return;
+        }
+
+        var request = _actionRequests.Begin();
+        try
+        {
+            var result = await AppServices.MediaFileActions.OpenContainingFolderAsync(badge.FilePath, request.Token);
+            if (!request.IsCurrent) return;
+            await PresentActionResultAsync(result.Status);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            }
+        }
+    }
+
+    private async void SubtitleRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: SubtitleBadgeModel badge } || string.IsNullOrWhiteSpace(badge.FilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var confirmDialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("RemoveSubtitle"),
+                Content = new TextBlock
+                {
+                    Text = LocalizationService.Format("RemoveSubtitleConfirm", badge.FileName),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = LocalizationService.Text("RemoveSubtitle"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close
+            };
+
+            var choice = await ContentDialogCoordinator.ShowAsync(confirmDialog);
+            if (choice != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var pathToDelete = badge.FilePath;
+            await Task.Run(() =>
+            {
+                if (File.Exists(pathToDelete))
+                {
+                    File.Delete(pathToDelete);
+                }
+            });
+
+            var matchingEpisode = _seasons
+                .SelectMany(s => s.Episodes)
+                .FirstOrDefault(ep => ep.Subtitles.Any(s => string.Equals(s.FilePath, pathToDelete, StringComparison.OrdinalIgnoreCase)));
+
+            if (matchingEpisode is not null && !string.IsNullOrWhiteSpace(matchingEpisode.FilePath))
+            {
+                var updatedSubs = await Task.Run(() =>
+                    AppServices.Subtitles.DetectSubtitles(matchingEpisode.FilePath, matchingEpisode.SeasonNumber, matchingEpisode.EpisodeNumber));
+                matchingEpisode.Subtitles = updatedSubs;
+            }
+            else
+            {
+                PopulateEpisodesSubtitlesAsync(_seasons);
+            }
+        }
+        catch (Exception error)
+        {
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 

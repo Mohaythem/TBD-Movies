@@ -512,6 +512,20 @@
                                                     <ItemsRepeater.ItemTemplate>
                                                         <DataTemplate x:DataType="models:SubtitleBadgeModel">
                                                             <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
+                                                                <Grid.ContextFlyout>
+                                                                    <MenuFlyout Opening="SubtitleContextFlyout_Opening">
+                                                                        <MenuFlyoutItem Tag="{x:Bind}" Click="SubtitleOpenFolder_Click">
+                                                                            <MenuFlyoutItem.Icon>
+                                                                                <FontIcon Glyph="&#xE838;" />
+                                                                            </MenuFlyoutItem.Icon>
+                                                                        </MenuFlyoutItem>
+                                                                        <MenuFlyoutItem Tag="{x:Bind}" Click="SubtitleRemove_Click">
+                                                                            <MenuFlyoutItem.Icon>
+                                                                                <FontIcon Glyph="&#xE74D;" />
+                                                                            </MenuFlyoutItem.Icon>
+                                                                        </MenuFlyoutItem>
+                                                                    </MenuFlyout>
+                                                                </Grid.ContextFlyout>
                                                                 <Border Visibility="{x:Bind ArabicVisibility}"
                                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
                                                                         Padding="6,2"

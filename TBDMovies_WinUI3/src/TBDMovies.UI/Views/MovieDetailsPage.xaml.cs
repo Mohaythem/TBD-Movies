@@ -755,6 +755,84 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
     }
 
+    private void SubtitleContextFlyout_Opening(object sender, object e)
+    {
+        if (sender is MenuFlyout flyout && flyout.Items.Count >= 2)
+        {
+            flyout.Items[0].Text = LocalizationService.Text("OpenFolder");
+            flyout.Items[1].Text = LocalizationService.Text("RemoveSubtitle");
+        }
+    }
+
+    private async void SubtitleOpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: SubtitleBadgeModel badge } || string.IsNullOrWhiteSpace(badge.FilePath))
+        {
+            return;
+        }
+
+        var request = _actionRequests.Begin();
+        try
+        {
+            var result = await AppServices.MediaFileActions.OpenContainingFolderAsync(badge.FilePath, request.Token);
+            if (!request.IsCurrent) return;
+            await PresentActionResultAsync(result.Status);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent) ReportFailure(error);
+        }
+    }
+
+    private async void SubtitleRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuFlyoutItem { Tag: SubtitleBadgeModel badge } || string.IsNullOrWhiteSpace(badge.FilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var confirmDialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("RemoveSubtitle"),
+                Content = new TextBlock
+                {
+                    Text = LocalizationService.Format("RemoveSubtitleConfirm", badge.FileName),
+                    TextWrapping = TextWrapping.Wrap
+                },
+                PrimaryButtonText = LocalizationService.Text("RemoveSubtitle"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close
+            };
+
+            var choice = await ContentDialogCoordinator.ShowAsync(confirmDialog);
+            if (choice != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var pathToDelete = badge.FilePath;
+            await Task.Run(() =>
+            {
+                if (File.Exists(pathToDelete))
+                {
+                    File.Delete(pathToDelete);
+                }
+            });
+
+            DiscoverSubtitlesAsync(_movie);
+        }
+        catch (Exception error)
+        {
+            ReportFailure(error);
+        }
+    }
+
     /// <summary>
     /// Confirms off the UI thread whether the file's storage is reachable. When it is not, the page shows
     /// "storage unavailable" and disables the actions that imply an openable file, rather than presenting

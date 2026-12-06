@@ -10,6 +10,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TBDMovies.Application.Subtitles;
+using TBDMovies.FileSystem.Safety;
+using TBDMovies.FileSystem.Subtitles;
 using TBDMovies.UI.Services;
 using XamlApplication = Microsoft.UI.Xaml.Application;
 
@@ -30,6 +32,7 @@ public sealed class SubtitleDialog : ContentDialog
     private readonly Button _filterAllBtn;
     private readonly Button _filterArBtn;
     private readonly Button _filterEnBtn;
+    private readonly Button _browseLocalBtn;
     private readonly StackPanel _loadingPanel;
     private readonly StackPanel _emptyPanel;
     private readonly InfoBar _infoBar;
@@ -99,7 +102,14 @@ public sealed class SubtitleDialog : ContentDialog
         headerPanel.Children.Add(fileBlock);
         rootStack.Children.Add(headerPanel);
 
-        // Filter tabs row: [ All ] [ Arabic ] [ English ]
+        // Filter tabs row: [ All ] [ Arabic ] [ English ]  ...  [ Browse local subtitle... ]
+        var topBarGrid = new Grid
+        {
+            ColumnSpacing = 8
+        };
+        topBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         var filterBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -118,7 +128,34 @@ public sealed class SubtitleDialog : ContentDialog
         filterBar.Children.Add(_filterAllBtn);
         filterBar.Children.Add(_filterArBtn);
         filterBar.Children.Add(_filterEnBtn);
-        rootStack.Children.Add(filterBar);
+        Grid.SetColumn(filterBar, 0);
+        topBarGrid.Children.Add(filterBar);
+
+        _browseLocalBtn = new Button
+        {
+            Height = 28,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 0, 10, 0),
+            Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
+        };
+        var browseContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6
+        };
+        browseContent.Children.Add(new FontIcon { Glyph = "\uE8E5", FontSize = 12 });
+        browseContent.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("BrowseLocalSubtitle"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        _browseLocalBtn.Content = browseContent;
+        _browseLocalBtn.Click += BrowseLocalButton_Click;
+        Grid.SetColumn(_browseLocalBtn, 1);
+        topBarGrid.Children.Add(_browseLocalBtn);
+
+        rootStack.Children.Add(topBarGrid);
 
         // Feedback / InfoBar
         _infoBar = new InfoBar
@@ -615,6 +652,120 @@ public sealed class SubtitleDialog : ContentDialog
 
         border.Child = grid;
         return border;
+    }
+
+    private async void BrowseLocalButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isDownloading || _isClosing || string.IsNullOrWhiteSpace(_targetMediaFilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".srt");
+            picker.FileTypeFilter.Add(".ass");
+            picker.FileTypeFilter.Add(".vtt");
+            picker.FileTypeFilter.Add(".sub");
+            picker.FileTypeFilter.Add(".ssa");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+
+            var picked = await picker.PickSingleFileAsync();
+            if (picked is null || _isClosing || string.IsNullOrWhiteSpace(picked.Path))
+            {
+                return;
+            }
+
+            _isDownloading = true;
+            _browseLocalBtn.IsEnabled = false;
+            _candidateList.IsEnabled = false;
+            _infoBar.IsOpen = false;
+
+            var sourcePath = picked.Path;
+            var langCode = InferLanguageCode(sourcePath, _currentFilter);
+            var targetMediaPath = _targetMediaFilePath;
+
+            await Task.Run(() =>
+            {
+                var canonicalMediaPath = Path.GetFullPath(targetMediaPath);
+                PathPolicy.AssertNoReparseComponents(canonicalMediaPath);
+
+                var targetDir = Path.GetDirectoryName(canonicalMediaPath);
+                if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
+                {
+                    throw new DirectoryNotFoundException("Target media directory does not exist.");
+                }
+
+                PathPolicy.AssertNoReparseComponents(targetDir);
+
+                var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+                var destPath = SubtitleDownloadService.GenerateSubtitlePath(canonicalMediaPath, langCode, ext);
+                var canonicalDestPath = Path.GetFullPath(destPath);
+
+                if (File.Exists(canonicalDestPath))
+                {
+                    var baseName = Path.GetFileNameWithoutExtension(canonicalDestPath);
+                    for (var i = 2; i <= 100; i++)
+                    {
+                        var candidate = Path.Combine(targetDir, $"{baseName}.{i}{ext}");
+                        if (!File.Exists(candidate))
+                        {
+                            canonicalDestPath = candidate;
+                            break;
+                        }
+                    }
+                }
+
+                PathPolicy.AssertNoReparseComponents(canonicalDestPath);
+                File.Copy(sourcePath, canonicalDestPath, overwrite: false);
+            });
+
+            if (_isClosing)
+            {
+                return;
+            }
+
+            DownloadedSuccess = true;
+            Hide();
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosing)
+            {
+                _infoBar.Severity = InfoBarSeverity.Error;
+                _infoBar.Message = MetadataErrorText.For(ex);
+                _infoBar.IsOpen = true;
+            }
+        }
+        finally
+        {
+            _isDownloading = false;
+            if (!_isClosing && !DownloadedSuccess)
+            {
+                _browseLocalBtn.IsEnabled = true;
+                _candidateList.IsEnabled = true;
+            }
+        }
+    }
+
+    private static string InferLanguageCode(string sourcePath, string currentFilter)
+    {
+        var stem = Path.GetFileNameWithoutExtension(sourcePath);
+        if (!string.IsNullOrWhiteSpace(stem))
+        {
+            var parts = stem.Split(['.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 1)
+            {
+                var normalized = SubtitleDownloadService.NormalizeLanguageCode(parts[^1]);
+                if (!string.Equals(normalized, "sub", StringComparison.OrdinalIgnoreCase))
+                {
+                    return normalized;
+                }
+            }
+        }
+
+        return currentFilter is "ar" or "en" ? currentFilter : "sub";
     }
 
     private static string NormalizeSearchTitle(string displayTitle, string mediaType)

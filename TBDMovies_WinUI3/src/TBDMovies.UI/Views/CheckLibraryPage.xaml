@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:TBDMovies.UI.Controls"
+    xmlns:local="using:TBDMovies.UI.Views"
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
@@ -117,10 +118,183 @@
                     Severity="Informational" />
 
                 <InfoBar x:Name="CrashTempInfo" IsOpen="False" IsClosable="False" Severity="Warning">
+                    <InfoBar.ActionButton>
+                        <Button
+                            x:Name="DeleteTempFilesButton"
+                            Click="DeleteTempFilesButton_Click"
+                            Style="{StaticResource SubtleControlButtonStyle}" />
+                    </InfoBar.ActionButton>
                     <InfoBar.Content>
                         <TextBlock x:Name="CrashTempPaths" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     </InfoBar.Content>
                 </InfoBar>
+
+                <Border Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border
+                                Width="48"
+                                Height="48"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource TileSurfaceStyle}">
+                                <FontIcon
+                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                    FontSize="20"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    Glyph="&#xE74D;" />
+                            </Border>
+                            <StackPanel
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Spacing="4">
+                                <TextBlock x:Name="SmartCleanupHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    x:Name="SmartCleanupHelpText"
+                                    Style="{StaticResource SecondaryCaptionTextStyle}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button
+                                x:Name="ScanCleanupButton"
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Click="ScanCleanupButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                        </Grid>
+
+                        <ProgressBar
+                            x:Name="SmartCleanupProgressBar"
+                            Height="4"
+                            IsIndeterminate="True"
+                            Visibility="Collapsed" />
+
+                        <StackPanel x:Name="SmartCleanupResultsPanel" Spacing="16" Visibility="Collapsed">
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <StackPanel Spacing="8">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        x:Name="OrphanedSubtitlesHeadingText"
+                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                        VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="DeleteOrphanedSubtitlesButton"
+                                        Grid.Column="1"
+                                        Click="DeleteOrphanedSubtitlesButton_Click"
+                                        Style="{StaticResource SubtleControlButtonStyle}"
+                                        Visibility="Collapsed" />
+                                </Grid>
+                                <TextBlock
+                                    x:Name="OrphanedSubtitlesEmptyText"
+                                    Style="{StaticResource SecondaryCaptionTextStyle}"
+                                    Visibility="Collapsed" />
+                                <Border
+                                    x:Name="OrphanedSubtitlesSurface"
+                                    Style="{StaticResource ListSurfaceBorderStyle}"
+                                    Visibility="Collapsed">
+                                    <ItemsRepeater x:Name="OrphanedSubtitlesRepeater">
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="local:OrphanedSubtitleRow">
+                                                <Border Style="{StaticResource RowDividerStyle}">
+                                                    <Grid ColumnSpacing="12" MinHeight="52">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock
+                                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                Text="{x:Bind FileName, Mode=OneTime}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                                Text="{x:Bind FilePath, Mode=OneTime}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                        <Button
+                                                            Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Click="CleanupOpenFolder_Click"
+                                                            Content="{x:Bind OpenFolderLabel, Mode=OneTime}"
+                                                            Tag="{x:Bind FilePath, Mode=OneTime}"
+                                                            Style="{StaticResource SubtleControlButtonStyle}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Spacing="8">
+                                <TextBlock
+                                    x:Name="DuplicateMediaHeadingText"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    x:Name="DuplicateMediaEmptyText"
+                                    Style="{StaticResource SecondaryCaptionTextStyle}"
+                                    Visibility="Collapsed" />
+                                <Border
+                                    x:Name="DuplicateMediaSurface"
+                                    Style="{StaticResource ListSurfaceBorderStyle}"
+                                    Visibility="Collapsed">
+                                    <ItemsRepeater x:Name="DuplicateMediaRepeater">
+                                        <ItemsRepeater.ItemTemplate>
+                                            <DataTemplate x:DataType="local:DuplicateMediaRow">
+                                                <Border Style="{StaticResource RowDividerStyle}">
+                                                    <Grid ColumnSpacing="12" MinHeight="56">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                            <TextBlock
+                                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                                Text="{x:Bind Title, Mode=OneTime}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                                Text="{x:Bind CountLabel, Mode=OneTime}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                                Text="{x:Bind PathsSummary, Mode=OneTime}"
+                                                                TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                        <StackPanel
+                                                            Grid.Column="1"
+                                                            Orientation="Horizontal"
+                                                            Spacing="8"
+                                                            VerticalAlignment="Center">
+                                                            <Button
+                                                                Click="DuplicateOpenDetails_Click"
+                                                                Content="{x:Bind OpenDetailsLabel, Mode=OneTime}"
+                                                                Tag="{x:Bind}"
+                                                                Style="{StaticResource SubtleControlButtonStyle}" />
+                                                            <Button
+                                                                Click="CleanupOpenFolder_Click"
+                                                                Content="{x:Bind OpenFolderLabel, Mode=OneTime}"
+                                                                Tag="{x:Bind PrimaryFilePath, Mode=OneTime}"
+                                                                Style="{StaticResource SubtleControlButtonStyle}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsRepeater.ItemTemplate>
+                                    </ItemsRepeater>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
 
                 <StackPanel x:Name="IssuesSection" Spacing="12" Visibility="Collapsed">
                     <Grid ColumnSpacing="12">

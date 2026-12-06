@@ -63,7 +63,12 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private readonly List<UnregisteredReviewRow> _unregisteredRows = [];
     private readonly PostHandoffRequestLifetime _relinkRequests = new();
     private readonly PostHandoffRequestLifetime _actionRequests = new();
+    private readonly PostHandoffRequestLifetime _cleanupRequests = new();
     private DispatcherTimer? _scanStatusTimer;
+    private bool _hasCleanupScan;
+    private bool _isScanningCleanup;
+    private IReadOnlyList<OrphanedSubtitleInfo> _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
+    private IReadOnlyList<DuplicateMediaItem> _duplicateMedia = Array.Empty<DuplicateMediaItem>();
 
     public CheckLibraryPage()
     {
@@ -90,6 +95,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         _cancellation?.Cancel();
         _relinkRequests.Cancel();
         _actionRequests.Cancel();
+        _cleanupRequests.Cancel();
         _scanStatusTimer?.Stop();
         if (_state == LibraryCheckState.Checking) _state = LibraryCheckState.Cancelled;
         CheckProgressBar.IsIndeterminate = false;
@@ -111,6 +117,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         RelinkFolderButtonText.Text = LocalizationService.Text("RelinkFromFolder");
         NoIssuesState.Title = LocalizationService.Text("NoIssues");
         NoIssuesState.Message = LocalizationService.Text("NoIssuesHelp");
+        DeleteTempFilesButton.Content = LocalizationService.Text("DeleteTempFiles");
+        SmartCleanupHeadingText.Text = LocalizationService.Text("SmartCleanup");
+        SmartCleanupHelpText.Text = LocalizationService.Text("SmartCleanupHelp");
+        OrphanedSubtitlesHeadingText.Text = LocalizationService.Text("OrphanedSubtitles");
+        OrphanedSubtitlesEmptyText.Text = LocalizationService.Text("NoOrphanedSubtitles");
+        DeleteOrphanedSubtitlesButton.Content = LocalizationService.Text("DeleteOrphanedSubtitles");
+        DuplicateMediaHeadingText.Text = LocalizationService.Text("DuplicateMediaFiles");
+        DuplicateMediaEmptyText.Text = LocalizationService.Text("NoDuplicateMediaFiles");
         Refresh();
     }
 
@@ -140,6 +154,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         CheckProgressPanel.Visibility = isChecking ? Visibility.Visible : Visibility.Collapsed;
 
         RefreshUnregisteredSection();
+        RefreshSmartCleanupSection();
 
         var hasResult = _state == LibraryCheckState.Complete && _result is not null;
         CheckSummaryPanel.Visibility = hasResult ? Visibility.Visible : Visibility.Collapsed;
@@ -147,6 +162,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         CrashTempInfo.Title = LocalizationService.Text("CrashTempTitle");
         CrashTempInfo.Message = LocalizationService.Format("CrashTempHelp", _staleTemps.Count);
         CrashTempPaths.Text = string.Join(Environment.NewLine, _staleTemps.Select(file => file.FilePath));
+        DeleteTempFilesButton.IsEnabled = _staleTemps.Count > 0;
 
         if (!hasResult)
         {
@@ -1301,4 +1317,319 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         await ContentDialogCoordinator.ShowAsync(dialog);
     }
+
+    private void RefreshSmartCleanupSection()
+    {
+        ScanCleanupButton.IsEnabled = !_isScanningCleanup;
+        ScanCleanupButton.Content = LocalizationService.Text(_isScanningCleanup ? "ScanningCleanup" : "ScanCleanup");
+        SmartCleanupProgressBar.Visibility = _isScanningCleanup ? Visibility.Visible : Visibility.Collapsed;
+        SmartCleanupResultsPanel.Visibility = _hasCleanupScan ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_hasCleanupScan)
+        {
+            OrphanedSubtitlesRepeater.ItemsSource = Array.Empty<OrphanedSubtitleRow>();
+            DuplicateMediaRepeater.ItemsSource = Array.Empty<DuplicateMediaRow>();
+            OrphanedSubtitlesSurface.Visibility = Visibility.Collapsed;
+            OrphanedSubtitlesEmptyText.Visibility = Visibility.Collapsed;
+            DeleteOrphanedSubtitlesButton.Visibility = Visibility.Collapsed;
+            DuplicateMediaSurface.Visibility = Visibility.Collapsed;
+            DuplicateMediaEmptyText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var openFolderLabel = LocalizationService.Text("OpenFolder");
+        var openDetailsLabel = LocalizationService.Text("OpenDetails");
+
+        var orphanRows = _orphanedSubtitles
+            .Select(item => new OrphanedSubtitleRow(item.FileName, item.FilePath, openFolderLabel))
+            .ToArray();
+        OrphanedSubtitlesRepeater.ItemsSource = orphanRows;
+        OrphanedSubtitlesSurface.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OrphanedSubtitlesEmptyText.Visibility = orphanRows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DeleteOrphanedSubtitlesButton.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DeleteOrphanedSubtitlesButton.IsEnabled = orphanRows.Length > 0 && !_isScanningCleanup;
+
+        var duplicateRows = _duplicateMedia
+            .Select(item => new DuplicateMediaRow(
+                item.Kind,
+                item.ItemId,
+                item.Title,
+                LocalizationService.Format("DuplicateFilesCount", item.FilePaths.Count),
+                string.Join(Environment.NewLine, item.FilePaths),
+                item.FilePaths.FirstOrDefault() ?? string.Empty,
+                openDetailsLabel,
+                openFolderLabel))
+            .ToArray();
+        DuplicateMediaRepeater.ItemsSource = duplicateRows;
+        DuplicateMediaSurface.Visibility = duplicateRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DuplicateMediaEmptyText.Visibility = duplicateRows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void DeleteTempFilesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_staleTemps.Count == 0)
+        {
+            return;
+        }
+
+        var request = _cleanupRequests.Begin();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("DeleteTempFiles"),
+                Content = LocalizationService.Format("DeleteTempFilesConfirm", _staleTemps.Count),
+                PrimaryButtonText = LocalizationService.Text("Delete"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent)
+            {
+                return;
+            }
+
+            DeleteTempFilesButton.IsEnabled = false;
+            var targets = _staleTemps.Select(t => t.FilePath).ToArray();
+            var approvedRoots = await Task.Run(
+                () => ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    AppServices.DataFolder,
+                    verifyDirectoryExists: true),
+                request.Token);
+
+            var result = await SmartCleanupService.DeleteFilesSafelyAsync(targets, approvedRoots, request.Token);
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
+            _staleTemps = _staleTemps.Where(t => !deletedSet.Contains(t.FilePath)).ToArray();
+            Refresh();
+
+            var status = LocalizationService.Format("TempFilesDeleted", result.DeletedCount);
+            if (result.Errors.Count > 0)
+            {
+                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
+            }
+
+            ShowScanStatus(
+                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                status);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+    }
+
+    private async void ScanCleanupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanningCleanup)
+        {
+            return;
+        }
+
+        var request = _cleanupRequests.Begin();
+        _isScanningCleanup = true;
+        RefreshSmartCleanupSection();
+
+        try
+        {
+            var (orphans, duplicates) = await Task.Run(async () =>
+            {
+                var approvedRoots = ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    AppServices.DataFolder,
+                    verifyDirectoryExists: true);
+
+                var foundOrphans = await SmartCleanupService.FindOrphanedSubtitlesAsync(approvedRoots, request.Token);
+                request.Token.ThrowIfCancellationRequested();
+
+                var duplicateItems = new List<DuplicateMediaItem>();
+                var movieFilePaths = AppServices.Library.ListMovieFilePaths();
+                var movieTitles = AppServices.Library.ListMovies()
+                    .ToDictionary(m => m.Id, m => m.Title);
+                duplicateItems.AddRange(SmartCleanupService.FindDuplicateMovies(movieFilePaths, movieTitles));
+
+                foreach (var show in AppServices.Tv.ListShows())
+                {
+                    request.Token.ThrowIfCancellationRequested();
+                    var details = AppServices.Tv.GetShowDetails(show.Id);
+                    foreach (var season in details.Seasons)
+                    {
+                        foreach (var episode in season.Episodes)
+                        {
+                            var files = AppServices.Tv.ListEpisodeFiles(episode.Id);
+                            if (files.Count > 1)
+                            {
+                                duplicateItems.Add(new DuplicateMediaItem(
+                                    "Episode",
+                                    show.Id,
+                                    $"{show.Title} · S{season.SeasonNumber:D2}E{episode.EpisodeNumber:D2}",
+                                    files.Select(f => f.CurrentPath).ToArray()));
+                            }
+                        }
+                    }
+                }
+
+                return (foundOrphans, (IReadOnlyList<DuplicateMediaItem>)duplicateItems.ToArray());
+            }, request.Token);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            _orphanedSubtitles = orphans;
+            _duplicateMedia = duplicates;
+            _hasCleanupScan = true;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+        finally
+        {
+            if (request.IsCurrent)
+            {
+                _isScanningCleanup = false;
+                RefreshSmartCleanupSection();
+            }
+        }
+    }
+
+    private async void DeleteOrphanedSubtitlesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_orphanedSubtitles.Count == 0)
+        {
+            return;
+        }
+
+        var request = _cleanupRequests.Begin();
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("DeleteOrphanedSubtitles"),
+                Content = LocalizationService.Format("DeleteOrphanedSubtitlesConfirm", _orphanedSubtitles.Count),
+                PrimaryButtonText = LocalizationService.Text("Delete"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent)
+            {
+                return;
+            }
+
+            DeleteOrphanedSubtitlesButton.IsEnabled = false;
+            var targets = _orphanedSubtitles.Select(s => s.FilePath).ToArray();
+            var approvedRoots = await Task.Run(
+                () => ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    AppServices.DataFolder,
+                    verifyDirectoryExists: true),
+                request.Token);
+
+            var result = await SmartCleanupService.DeleteFilesSafelyAsync(targets, approvedRoots, request.Token);
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
+            _orphanedSubtitles = _orphanedSubtitles.Where(s => !deletedSet.Contains(s.FilePath)).ToArray();
+            RefreshSmartCleanupSection();
+
+            var status = LocalizationService.Format("OrphanedSubtitlesDeleted", result.DeletedCount);
+            if (result.Errors.Count > 0)
+            {
+                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
+            }
+
+            ShowScanStatus(
+                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                status);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+    }
+
+    private async void CleanupOpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string filePath } || string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        var request = _actionRequests.Begin();
+        try
+        {
+            await AppServices.MediaFileActions.OpenContainingFolderAsync(filePath, request.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+    }
+
+    private void DuplicateOpenDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DuplicateMediaRow row })
+        {
+            return;
+        }
+
+        if (string.Equals(row.Kind, "Episode", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowReviewRequested?.Invoke(this, row.ItemId);
+        }
+        else
+        {
+            MovieReviewRequested?.Invoke(this, row.ItemId);
+        }
+    }
 }
+
+public sealed record OrphanedSubtitleRow(
+    string FileName,
+    string FilePath,
+    string OpenFolderLabel);
+
+public sealed record DuplicateMediaRow(
+    string Kind,
+    int ItemId,
+    string Title,
+    string CountLabel,
+    string PathsSummary,
+    string PrimaryFilePath,
+    string OpenDetailsLabel,
+    string OpenFolderLabel);
