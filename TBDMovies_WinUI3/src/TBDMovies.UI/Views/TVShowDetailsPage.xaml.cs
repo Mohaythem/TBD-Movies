@@ -432,6 +432,15 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 };
 
                 var materializedId = AppServices.EnsureCloudShow(updated);
+                if (materializedId is > 0)
+                {
+                    AppServices.LocalizedMetadata?.UpsertBilingual(
+                        "show",
+                        materializedId.Value,
+                        metadata.OriginalLanguage,
+                        metadata.EnglishText,
+                        metadata.ArabicText);
+                }
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!request.IsCurrent)

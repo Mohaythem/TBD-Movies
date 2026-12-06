@@ -259,6 +259,12 @@ public sealed class MovieRepository : IMovieRepository
         return ReadMany(command);
     }
 
+    public IReadOnlyList<Movie> ListAllIncludingCloud()
+    {
+        using var command = Command($"SELECT {Columns} FROM movies ORDER BY date_added DESC, id DESC;");
+        return ReadMany(command);
+    }
+
     public IReadOnlyList<Movie> ListPage(int afterId, int limit)
     {
         if (afterId < 0) throw new ArgumentOutOfRangeException(nameof(afterId));

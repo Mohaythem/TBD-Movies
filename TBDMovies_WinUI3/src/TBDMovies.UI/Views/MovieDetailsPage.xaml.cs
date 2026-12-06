@@ -383,6 +383,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 }
 
                 var materializedId = AppServices.EnsureCloudMovie(updated);
+                if (materializedId is > 0)
+                {
+                    AppServices.LocalizedMetadata?.UpsertBilingual(
+                        "movie",
+                        materializedId.Value,
+                        metadata.OriginalLanguage,
+                        metadata.EnglishText,
+                        metadata.ArabicText);
+                }
                 DispatcherQueue?.TryEnqueue(() =>
                 {
                     if (!request.IsCurrent || _movie.Id > 0)

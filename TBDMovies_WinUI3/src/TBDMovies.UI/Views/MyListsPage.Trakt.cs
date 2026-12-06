@@ -244,7 +244,7 @@ public sealed partial class MyListsPage
             try
             {
                 var show = AppServices.Tv.GetShowDetails(localId);
-                var card = TvProjection.ToDetails(show);
+                var card = AppServices.LocalizeShow(TvProjection.ToDetails(show));
                 var isLocal = card.LocalEpisodeCount > 0;
                 var badge = LocalizationService.Text(isLocal ? "Local" : "Unavailable");
                 return new ListMediaItem(card, showLocalBadge: true, isLocal: isLocal, localBadgeText: badge);
@@ -256,7 +256,7 @@ public sealed partial class MyListsPage
             try
             {
                 var movie = AppServices.Library.GetMovieItem(localId);
-                var card = LibraryProjection.ToCard(movie);
+                var card = AppServices.LocalizeMovie(LibraryProjection.ToCard(movie));
                 var isLocal = card.HasLocalFile;
                 var badge = LocalizationService.Text(isLocal ? "Local" : "Unavailable");
                 return new ListMediaItem(card, showLocalBadge: true, isLocal: isLocal, localBadgeText: badge);

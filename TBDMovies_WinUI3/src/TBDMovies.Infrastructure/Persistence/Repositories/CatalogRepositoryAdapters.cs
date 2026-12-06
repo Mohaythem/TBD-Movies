@@ -46,6 +46,8 @@ public sealed class UnitOfWorkMovieRepository(ICatalogUnitOfWorkFactory factory)
 
     public IReadOnlyList<Movie> ListAll() => Read(movies => movies.ListAll());
 
+    public IReadOnlyList<Movie> ListAllIncludingCloud() => Read(movies => movies.ListAllIncludingCloud());
+
     public IReadOnlyList<Movie> ListPage(int afterId, int limit) =>
         Read(movies => movies.ListPage(afterId, limit));
 

@@ -390,11 +390,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
                 var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
 
-                var mIds = AppServices.Library.ListMovies()
+                var mIds = AppServices.Library.ListMoviesIncludingCloud()
                     .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
                     .Select(m => m.Id)
                     .ToArray();
-                var sIds = AppServices.Tv.ListShows()
+                var sIds = AppServices.Tv.ListShowsIncludingCloud()
                     .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
                     .Select(s => s.Id)
                     .ToArray();
@@ -440,11 +440,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
             var (movies, shows) = await Task.Run(() =>
             {
-                var mIds = AppServices.Library.ListMovies()
+                var mIds = AppServices.Library.ListMoviesIncludingCloud()
                     .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
                     .Select(m => m.Id)
                     .ToArray();
-                var sIds = AppServices.Tv.ListShows()
+                var sIds = AppServices.Tv.ListShowsIncludingCloud()
                     .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
                     .Select(s => s.Id)
                     .ToArray();

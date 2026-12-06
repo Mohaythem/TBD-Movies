@@ -12,6 +12,7 @@ public interface IMovieRepository
     Movie? GetById(int id);
     Movie? GetByExternalId(string provider, string externalId);
     IReadOnlyList<Movie> ListAll();
+    IReadOnlyList<Movie> ListAllIncludingCloud() => ListAll();
     IReadOnlyList<Movie> ListPage(int afterId, int limit);
     int CountAll();
     Movie Create(MovieCatalogData data, DateTimeOffset now);

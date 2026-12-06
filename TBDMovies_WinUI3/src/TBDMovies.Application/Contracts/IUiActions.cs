@@ -13,6 +13,7 @@ namespace TBDMovies.Application.Contracts;
 public interface ILibraryUiActions
 {
     IReadOnlyList<MovieListItem> ListMovies();
+    IReadOnlyList<MovieListItem> ListMoviesIncludingCloud() => ListMovies();
     MovieListItem GetMovieItem(int movieId);
     MovieDetails GetMovieDetails(int movieId);
     DateTimeOffset RecordMovieOpened(int movieId);

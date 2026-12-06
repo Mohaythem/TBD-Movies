@@ -29,14 +29,19 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
-    public IReadOnlyList<MovieListItem> ListMovies()
+    public IReadOnlyList<MovieListItem> ListMovies() => ListMoviesCore(includeCloudOnly: false);
+
+    public IReadOnlyList<MovieListItem> ListMoviesIncludingCloud() => ListMoviesCore(includeCloudOnly: true);
+
+    private IReadOnlyList<MovieListItem> ListMoviesCore(bool includeCloudOnly)
     {
         // One presence query for the whole grid instead of a per-movie GetByMovieId (the ListMovies N+1
         // that blocked the UI thread for ~38s at 10K). One file-count query serves the multi-file badge.
         var moviesWithFile = _mediaFiles.ListMovieIdsWithPresentFile();
         var fileCounts = _mediaFiles.CountFilesByMovie();
         var watchedMovieIds = _personal?.ListWatchedMovieIds() ?? (IReadOnlySet<int>)ImmutableHashSet<int>.Empty;
-        return _movies.ListAll()
+        var rows = includeCloudOnly ? _movies.ListAllIncludingCloud() : _movies.ListAll();
+        return rows
             .Select(movie => ToListItem(movie, moviesWithFile.Contains(movie.Id), fileCounts.GetValueOrDefault(movie.Id, 0), watchedMovieIds.Contains(movie.Id)))
             .ToList();
     }

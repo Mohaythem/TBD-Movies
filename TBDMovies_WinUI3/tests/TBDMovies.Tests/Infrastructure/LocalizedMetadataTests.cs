@@ -190,6 +190,41 @@ public sealed class LocalizedMetadataTests : IDisposable
         Assert.Equal("Breaking Bad", enShow!.ResolveTitle(keepForeignTitlesInEnglish: true, isArabicUi: false));
     }
 
+    [Fact]
+    public void LibraryService_ListMoviesIncludingCloud_returns_local_and_cloud_movies()
+    {
+        var uowFactory = new CatalogUnitOfWorkFactory(_connectionString);
+        int localId;
+        int cloudId;
+        using (var uow = uowFactory.Begin())
+        {
+            var local = uow.Movies.Create(
+                new MovieCatalogData("TMDB", "27205", "Inception", null, 2010, null, [], null, null, null, MetadataStatus.Ready),
+                DateTimeOffset.UtcNow);
+            localId = local.Id;
+
+            var cloud = uow.Movies.Create(
+                new MovieCatalogData("TMDB", "157336", "Interstellar", null, 2014, null, [], null, null, null, MetadataStatus.Ready),
+                DateTimeOffset.UtcNow);
+            uow.Movies.SetCloudOnly(cloud.Id, true);
+            cloudId = cloud.Id;
+            uow.Commit();
+        }
+
+        var moviesAdapter = new UnitOfWorkMovieRepository(uowFactory);
+        var filesAdapter = new UnitOfWorkMediaFileRepository(uowFactory);
+        var personalAdapter = new PersonalLibraryRepository(_connectionString);
+        var library = new LibraryService(moviesAdapter, filesAdapter, personalAdapter);
+
+        var localOnly = library.ListMovies();
+        Assert.Contains(localOnly, m => m.Id == localId);
+        Assert.DoesNotContain(localOnly, m => m.Id == cloudId);
+
+        var all = library.ListMoviesIncludingCloud();
+        Assert.Contains(all, m => m.Id == localId);
+        Assert.Contains(all, m => m.Id == cloudId);
+    }
+
     private sealed class BilingualStubMetadataProvider : IMetadataProvider
     {
         public string ProviderName => "TMDB";
