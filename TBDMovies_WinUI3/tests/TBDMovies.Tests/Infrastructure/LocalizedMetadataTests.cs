@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using Microsoft.Data.Sqlite;
 using TBDMovies.Application.External;
+using TBDMovies.Application.Repositories;
 using TBDMovies.Application.Services;
 using TBDMovies.Domain.Configuration;
 using TBDMovies.Domain.Library.Movies;
@@ -223,6 +224,47 @@ public sealed class LocalizedMetadataTests : IDisposable
         var all = library.ListMoviesIncludingCloud();
         Assert.Contains(all, m => m.Id == localId);
         Assert.Contains(all, m => m.Id == cloudId);
+    }
+
+    [Fact]
+    public async Task TmdbClient_fills_missing_english_title_from_original_title_when_translation_title_is_blank()
+    {
+        var handler = new StubHandler(_ =>
+        {
+            var json = """
+            {
+              "id": 27205,
+              "original_language": "en",
+              "title": "استهلال",
+              "original_title": "Inception",
+              "overview": "لص يسرق الأسرار.",
+              "translations": {
+                "translations": [
+                  { "iso_639_1": "en", "data": { "title": "", "overview": "A skilled thief." } },
+                  { "iso_639_1": "ar", "data": { "title": "استهلال", "overview": "لص يسرق الأسرار." } }
+                ]
+              }
+            }
+            """;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var http = new HttpClient(handler);
+        using var client = new TmdbClient(() => "test-key", http, languageProvider: () => "ar");
+        var movie = await client.GetMovieAsync("27205");
+
+        Assert.NotNull(movie);
+        Assert.Equal("Inception", movie!.EnglishText?.Title);
+        Assert.Equal("استهلال", movie.ArabicText?.Title);
+
+        var viewWithBlankEn = new LocalizedMetadataView(1, "en", "استهلال", null, "لص يسرق الأسرار.", null, null);
+        Assert.Equal("Inception", viewWithBlankEn.ResolveTitle(keepForeignTitlesInEnglish: true, isArabicUi: true, fallbackEnglishTitle: "Inception"));
+
+        var nativeArabicView = new LocalizedMetadataView(2, "ar", "الفيل الأزرق", null, "طبيب نفسي.", null, null);
+        Assert.Equal("الفيل الأزرق", nativeArabicView.ResolveTitle(keepForeignTitlesInEnglish: true, isArabicUi: true, fallbackEnglishTitle: "The Blue Elephant"));
     }
 
     private sealed class BilingualStubMetadataProvider : IMetadataProvider

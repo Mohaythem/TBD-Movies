@@ -21,14 +21,21 @@ public sealed record LocalizedMetadataView(
     string? Tagline,
     string? CollectionName)
 {
-    public string? ResolveTitle(bool keepForeignTitlesInEnglish, bool isArabicUi)
+    public string? ResolveTitle(bool keepForeignTitlesInEnglish, bool isArabicUi, string? fallbackEnglishTitle = null)
     {
         if (isArabicUi
             && keepForeignTitlesInEnglish
-            && !string.Equals(OriginalLanguage, "ar", StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(EnglishTitle))
+            && !string.Equals(OriginalLanguage, "ar", StringComparison.OrdinalIgnoreCase))
         {
-            return EnglishTitle;
+            if (!string.IsNullOrWhiteSpace(EnglishTitle))
+            {
+                return EnglishTitle;
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackEnglishTitle))
+            {
+                return fallbackEnglishTitle;
+            }
         }
 
         return ActiveTitle;

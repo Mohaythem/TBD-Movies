@@ -237,7 +237,7 @@ internal static class AppServices
         return shows.Select(s =>
         {
             if (!showMap.TryGetValue(s.Id, out var v)) return s;
-            var title = v.ResolveTitle(keepForeign, isArabic);
+            var title = v.ResolveTitle(keepForeign, isArabic, s.OriginalTitle);
             return s with
             {
                 Title = string.IsNullOrWhiteSpace(title) ? s.Title : title,
@@ -256,7 +256,7 @@ internal static class AppServices
         var showView = _localizedMetadata.GetOne("show", show.Id, lang);
         var episodeMap = _localizedMetadata.GetByType("episode", lang);
 
-        var title = showView?.ResolveTitle(keepForeign, isArabic);
+        var title = showView?.ResolveTitle(keepForeign, isArabic, show.OriginalTitle);
         var localizedSeasons = show.Seasons.Select(season =>
         {
             var localizedEpisodes = season.Episodes.Select(ep =>
@@ -288,7 +288,7 @@ internal static class AppServices
         bool isArabicUi)
     {
         if (view is null) return movie;
-        var title = view.ResolveTitle(keepForeignTitlesInEnglish, isArabicUi);
+        var title = view.ResolveTitle(keepForeignTitlesInEnglish, isArabicUi, movie.OriginalTitle);
         return movie with
         {
             Title = string.IsNullOrWhiteSpace(title) ? movie.Title : title,

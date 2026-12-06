@@ -234,7 +234,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         var lang = ResolveLanguageTag();
         var primary = await GetMovieDetailsCoreAsync(externalId, lang, cancellationToken);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
-            (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview) || string.IsNullOrWhiteSpace(primary.EnglishText?.Title)))
         {
             MovieMetadata? fallback = null;
             try
@@ -263,7 +263,9 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                     tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline,
                     collectionId: primary.CollectionId ?? fallback.CollectionId,
                     collectionName: string.IsNullOrWhiteSpace(primary.CollectionName) ? fallback.CollectionName : primary.CollectionName,
-                    englishText: primary.EnglishText ?? fallback.EnglishText ?? new LocalizedMetadataEntry(fallback.Title, fallback.Overview, fallback.Tagline, fallback.CollectionName),
+                    englishText: MergeLocalizedEntry(
+                        primary.EnglishText ?? new LocalizedMetadataEntry(null, null),
+                        fallback.EnglishText ?? new LocalizedMetadataEntry(fallback.Title, fallback.Overview, fallback.Tagline, fallback.CollectionName)),
                     arabicText: primary.ArabicText ?? new LocalizedMetadataEntry(primary.Title, primary.Overview, primary.Tagline, primary.CollectionName),
                     originalLanguage: primary.OriginalLanguage ?? fallback.OriginalLanguage);
             }
@@ -585,7 +587,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         var lang = ResolveLanguageTag();
         var primary = await GetTvShowDetailsCoreAsync(externalId, lang, cancellationToken);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
-            (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview) || string.IsNullOrWhiteSpace(primary.EnglishText?.Title)))
         {
             TvShowMetadata? fallback = null;
             try
@@ -612,7 +614,9 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                     BackdropReference: primary.BackdropReference ?? fallback.BackdropReference,
                     Seasons: primary.Seasons.IsEmpty ? fallback.Seasons : primary.Seasons,
                     Tagline: string.IsNullOrWhiteSpace(primary.Tagline) ? fallback.Tagline : primary.Tagline,
-                    EnglishText: primary.EnglishText ?? fallback.EnglishText ?? new LocalizedMetadataEntry(fallback.Title, fallback.Overview, fallback.Tagline),
+                    EnglishText: MergeLocalizedEntry(
+                        primary.EnglishText ?? new LocalizedMetadataEntry(null, null),
+                        fallback.EnglishText ?? new LocalizedMetadataEntry(fallback.Title, fallback.Overview, fallback.Tagline)),
                     ArabicText: primary.ArabicText ?? new LocalizedMetadataEntry(primary.Title, primary.Overview, primary.Tagline),
                     OriginalLanguage: primary.OriginalLanguage ?? fallback.OriginalLanguage);
             }
@@ -1132,6 +1136,23 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         else
         {
             english = MergeLocalizedEntry(primaryEntry, english);
+        }
+
+        // TMDB's translations array frequently leaves data.title/name blank for original_language == "en"
+        // because the English title lives in original_title/original_name.
+        if (string.Equals(originalLanguage, "en", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(english?.Title))
+        {
+            var origTitleField = isMovie ? "original_title" : "original_name";
+            var origTitle = root.TryGetProperty(origTitleField, out var origTitleProp) && origTitleProp.ValueKind == JsonValueKind.String
+                ? origTitleProp.GetString()?.Trim()
+                : null;
+            if (!string.IsNullOrWhiteSpace(origTitle))
+            {
+                english = MergeLocalizedEntry(
+                    english ?? new LocalizedMetadataEntry(origTitle, null),
+                    new LocalizedMetadataEntry(origTitle, null));
+            }
         }
 
         return (originalLanguage, english, arabic);
