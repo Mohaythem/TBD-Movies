@@ -159,6 +159,22 @@
                         <TextBlock x:Name="NewListButtonText" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
+                <Button
+                    x:Name="ImportCsvButton"
+                    Click="ImportCsvButton_Click"
+                    Style="{StaticResource DefaultButtonStyle}"
+                    CornerRadius="8"
+                    Height="36"
+                    Padding="14,0,14,0"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="12"
+                            Glyph="&#xE8B5;" />
+                        <TextBlock x:Name="ImportCsvButtonText" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
             </controls:WrapPanel>
 
             <InfoBar

@@ -165,6 +165,7 @@ internal static class AppServices
 
     public static ViewingActivityService ViewingActivity => Require(_viewingActivity);
     public static ShowPersonalLibraryService ShowPersonal => Require(_showPersonal);
+    public static ExternalCsvListImportService CsvImport => Require(_csvImport);
     public static PlaybackTrackingService PlaybackTracking => Require(_playbackTrackingService);
 
     public static Task<FileActionResult> PlayMediaFileAsync(string path, CancellationToken token = default) =>
@@ -965,6 +966,7 @@ internal static class AppServices
     private static WatchHistoryService? _watchHistory;
     private static ViewingActivityService? _viewingActivity;
     private static ShowPersonalLibraryService? _showPersonal;
+    private static ExternalCsvListImportService? _csvImport;
     private static IShowPersonalRepository? _showPersonalRepo;
     private static PlaybackTrackingService? _playbackTrackingService;
     private static ImportService? _import;
@@ -1199,6 +1201,7 @@ internal static class AppServices
                 var showPersonalRepo = new ShowPersonalLibraryRepository(connectionString, tracker: revisionTracker);
                 _showPersonalRepo = showPersonalRepo;
                 _showPersonal = new ShowPersonalLibraryService(showPersonalRepo, tv);
+                _csvImport = new ExternalCsvListImportService(movies, tvShows, personal, showPersonalRepo);
                 _playbackTrackingService = new PlaybackTrackingService(
                     PlayerProcessLauncher.Shared,
                     settingsRepository,

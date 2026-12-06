@@ -943,6 +943,15 @@ public static class LocalizationService
         ["QuickSearchEmpty"] = "No matching movies, shows, or lists.",
         ["QuickSearchHint"] = "Enter to open · Esc to close",
         ["DropFilesInvalid"] = "No supported media files or folders were found in the dropped items.",
+        ["ImportCsv"] = "Import CSV",
+        ["ImportCsvDialogTitle"] = "Import CSV List & Ratings",
+        ["ImportCsvListNameLabel"] = "Target custom list (leave blank to skip list)",
+        ["ImportCsvIncludeRatings"] = "Import ratings",
+        ["ImportCsvAddToWatchlist"] = "Add matched items to Watchlist",
+        ["ImportCsvSummaryTitle"] = "CSV Import Complete",
+        ["ImportCsvSummaryFormat"] = "Source: {0}\nMatched: {1} / {2}\nImported: {3}\nUnmatched: {4}\nSkipped: {5}",
+        ["ImportCsvUnmatchedHeader"] = "Unmatched titles:",
+        ["ImportCsvAction"] = "Import",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -1883,6 +1892,15 @@ public static class LocalizationService
         ["QuickSearchEmpty"] = "لا توجد نتائج مطابقة في الأفلام أو المسلسلات أو القوائم.",
         ["QuickSearchHint"] = "Enter للفتح · Esc للإغلاق",
         ["DropFilesInvalid"] = "لم يتم العثور على ملفات فيديو أو مجلدات مدعومة في العناصر المسحوبة.",
+        ["ImportCsv"] = "استيراد CSV",
+        ["ImportCsvDialogTitle"] = "استيراد قائمة وتقييمات CSV",
+        ["ImportCsvListNameLabel"] = "القائمة المخصصة المستهدفة (اتركه فارغاً لتخطي القائمة)",
+        ["ImportCsvIncludeRatings"] = "استيراد التقييمات",
+        ["ImportCsvAddToWatchlist"] = "إضافة العناصر المطابقة إلى قائمة المشاهدة",
+        ["ImportCsvSummaryTitle"] = "اكتمل استيراد CSV",
+        ["ImportCsvSummaryFormat"] = "المصدر: {0}\nالمطابقة: {1} / {2}\nتم الاستيراد: {3}\nغير مطابق: {4}\nتم التخطي: {5}",
+        ["ImportCsvUnmatchedHeader"] = "عناوين غير مطابقة:",
+        ["ImportCsvAction"] = "استيراد",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

@@ -1297,6 +1297,7 @@ public sealed partial class MainWindow : Window
         var movieActive = locStore?.GetByType("movie", activeLang);
         var movieAlt = locStore?.GetByType("movie", altLang);
         var movieLabel = LocalizationService.Text("Movie");
+        var movieFilePaths = AppServices.Library.ListMovieFilePaths();
         foreach (var m in AppServices.Library.ListMoviesIncludingCloud())
         {
             TBDMovies.Application.Repositories.LocalizedMetadataView? av = null;
@@ -1314,12 +1315,15 @@ public sealed partial class MainWindow : Window
                 alt,
                 m.CanonicalTitle,
                 m.Year,
-                movieLabel));
+                movieLabel,
+                m.Genres,
+                movieFilePaths.GetValueOrDefault(m.Id)));
         }
 
         var showActive = locStore?.GetByType("show", activeLang);
         var showAlt = locStore?.GetByType("show", altLang);
         var showLabel = LocalizationService.Text("TvShow");
+        var showFilePaths = AppServices.Tv.ListShowFilePaths();
         foreach (var s in AppServices.Tv.ListShowsIncludingCloud())
         {
             TBDMovies.Application.Repositories.LocalizedMetadataView? av = null;
@@ -1337,7 +1341,9 @@ public sealed partial class MainWindow : Window
                 alt,
                 s.CanonicalTitle,
                 s.Year,
-                showLabel));
+                showLabel,
+                s.Genres,
+                showFilePaths.GetValueOrDefault(s.Id)));
         }
 
         var listLabel = LocalizationService.Text("MyLists");
@@ -1381,13 +1387,14 @@ public sealed partial class MainWindow : Window
 
     private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        var matches = TBDMovies.Application.Services.GlobalSearchService.Search(QuickSearchBox.Text, _quickSearchEntries, maxResults: 15);
+        var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(QuickSearchBox.Text, _quickSearchEntries, maxResults: 15);
         var rows = matches.Select(m =>
         {
-            var subtitle = m.Year is > 0
-                ? $"{m.KindLabel} · {LocalizationService.Digits(m.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))}"
-                : m.KindLabel;
-            return new QuickSearchRow(m, m.Title, subtitle);
+            var formattedYear = m.Entry.Year is > 0
+                ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : null;
+            var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
+            return new QuickSearchRow(m.Entry, m.Entry.Title, subtitle);
         }).ToArray();
 
         QuickSearchResultsList.ItemsSource = rows;

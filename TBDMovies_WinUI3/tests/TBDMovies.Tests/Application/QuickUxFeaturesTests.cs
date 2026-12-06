@@ -161,4 +161,88 @@ public sealed class QuickUxFeaturesTests
         // maxResults respected
         Assert.Single(GlobalSearchService.Search("2008", entries, maxResults: 1));
     }
+
+    [Fact]
+    public void GlobalSearchService_matches_genres_and_file_paths_with_clean_ranking_and_subtitles()
+    {
+        var entries = new[]
+        {
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 1, "Action Jackson", null, null, 1988, "Movie",
+                Genres: ["Comedy"], FilePaths: [@"D:\Movies\action_jackson.mkv"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 2, "Last Action Hero", null, null, 1993, "Movie",
+                Genres: ["Adventure"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 3, "Mad Max", null, null, 2015, "Movie",
+                Genres: ["Action", "Sci-Fi"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Show, 4, "24", null, null, 2001, "TV Show",
+                Genres: ["Live Action Drama"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 5, "Untitled Clip", null, null, 2021, "Movie",
+                FilePaths: [@"D:\Clips\action_trailer_4k.mp4"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Show, 6, "Mystery Tape", null, null, 2020, "TV Show",
+                FilePaths: ["/mnt/media/archive/best_action_scene.mkv"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 7, "Folder Match Only", null, null, 2019, "Movie",
+                FilePaths: [@"D:\Archive\Action\disc1.mkv"]),
+        };
+
+        var results = GlobalSearchService.SearchWithContext("action", entries);
+
+        Assert.Equal([1, 2, 3, 4, 5, 6, 7], results.Select(r => r.Entry.Id).ToArray());
+
+        Assert.Equal(GlobalSearchMatchReason.Title, results[0].MatchReason);
+        Assert.Equal("Movie · 1988", GlobalSearchService.FormatSubtitle(results[0]));
+
+        Assert.Equal(GlobalSearchMatchReason.Genre, results[2].MatchReason);
+        Assert.Equal("Movie · 2015 · Action", GlobalSearchService.FormatSubtitle(results[2]));
+
+        Assert.Equal(GlobalSearchMatchReason.FileName, results[4].MatchReason);
+        Assert.Equal("Movie · 2021 · action_trailer_4k.mp4", GlobalSearchService.FormatSubtitle(results[4]));
+
+        Assert.Equal(GlobalSearchMatchReason.FileName, results[5].MatchReason);
+        Assert.Equal("TV Show · 2020 · best_action_scene.mkv", GlobalSearchService.FormatSubtitle(results[5]));
+
+        Assert.Equal(GlobalSearchMatchReason.FilePath, results[6].MatchReason);
+        Assert.Equal("Movie · 2019 · disc1.mkv", GlobalSearchService.FormatSubtitle(results[6]));
+    }
+
+    [Fact]
+    public void GlobalSearchService_handles_edge_cases_for_genres_and_file_paths()
+    {
+        var entries = new[]
+        {
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 1, "Noir Film", null, null, 2020, "Movie",
+                Genres: [null!, "   ", "Film-Noir"],
+                FilePaths: [null!, "   ", @"D:\Movies\2020_rip.mkv"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.CustomList, 2, "Weekend Watch", null, null, null, "List",
+                Genres: null,
+                FilePaths: null),
+        };
+
+        // Year (rank 6) outranks filename substring (rank 10)
+        var yearMatch = GlobalSearchService.SearchWithContext("2020", entries);
+        Assert.Single(yearMatch);
+        Assert.Equal(GlobalSearchMatchReason.Year, yearMatch[0].MatchReason);
+
+        // Genre substring match when no title/year matches
+        var genreMatch = GlobalSearchService.SearchWithContext("noir", entries);
+        Assert.Single(genreMatch);
+        Assert.Equal(GlobalSearchMatchReason.Title, genreMatch[0].MatchReason);
+
+        var subGenreMatch = GlobalSearchService.SearchWithContext("Film-Noir", entries);
+        Assert.Single(subGenreMatch);
+        Assert.Equal(GlobalSearchMatchReason.Genre, subGenreMatch[0].MatchReason);
+        Assert.Equal("Movie · 2020 · Film-Noir", GlobalSearchService.FormatSubtitle(subGenreMatch[0]));
+
+        // Discriminating negative cases
+        Assert.Empty(GlobalSearchService.SearchWithContext("Horror", entries));
+        Assert.Empty(GlobalSearchService.SearchWithContext("noir", entries, maxResults: 0));
+        Assert.Empty(GlobalSearchService.SearchWithContext("rip", Array.Empty<GlobalSearchEntry>()));
+    }
 }

@@ -336,6 +336,9 @@ public sealed class UnitOfWorkTvEpisodeRepository(ICatalogUnitOfWorkFactory fact
     public IReadOnlyDictionary<int, IReadOnlyList<MediaFile>> ListMediaFilesByShow(int showId) =>
         Read(episodes => episodes.ListMediaFilesByShow(showId));
 
+    public IReadOnlyDictionary<int, IReadOnlyList<string>> ListMediaFilePathsByShow() =>
+        Read(episodes => episodes.ListMediaFilePathsByShow());
+
     public IReadOnlyList<UpcomingEpisodeInfo> ListUpcoming(DateTimeOffset fromUtcDate, DateTimeOffset toUtcDate, int limit = 30) =>
         Read(episodes => episodes.ListUpcoming(fromUtcDate, toUtcDate, limit));
 }

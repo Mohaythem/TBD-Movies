@@ -16,6 +16,8 @@ public interface ILibraryUiActions
     IReadOnlyList<MovieListItem> ListMoviesIncludingCloud() => ListMovies();
     MovieListItem GetMovieItem(int movieId);
     MovieDetails GetMovieDetails(int movieId);
+    IReadOnlyDictionary<int, IReadOnlyList<string>> ListMovieFilePaths() =>
+        new Dictionary<int, IReadOnlyList<string>>();
     DateTimeOffset RecordMovieOpened(int movieId);
     void SetCustomDisplayTitle(int movieId, string? customDisplayTitle);
 }
@@ -209,6 +211,9 @@ public interface ITvLibraryUiActions
     /// </summary>
     IReadOnlyDictionary<int, MissingEpisodeRelinkContext> GetMissingEpisodeRelinkContexts(IEnumerable<int> mediaFileIds)
         => new Dictionary<int, MissingEpisodeRelinkContext>();
+
+    IReadOnlyDictionary<int, IReadOnlyList<string>> ListShowFilePaths()
+        => new Dictionary<int, IReadOnlyList<string>>();
 }
 
 public interface ISettingsUiActions

@@ -33,6 +33,14 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
 
     public IReadOnlyList<MovieListItem> ListMoviesIncludingCloud() => ListMoviesCore(includeCloudOnly: true);
 
+    public IReadOnlyDictionary<int, IReadOnlyList<string>> ListMovieFilePaths() =>
+        _mediaFiles.ListAll()
+            .Where(f => f.MovieId.HasValue && !string.IsNullOrWhiteSpace(f.CurrentPath))
+            .GroupBy(f => f.MovieId!.Value)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<string>)g.Select(f => f.CurrentPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+
     private IReadOnlyList<MovieListItem> ListMoviesCore(bool includeCloudOnly)
     {
         // One presence query for the whole grid instead of a per-movie GetByMovieId (the ListMovies N+1

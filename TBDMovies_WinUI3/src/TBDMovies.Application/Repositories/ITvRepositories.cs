@@ -132,6 +132,12 @@ public interface ITvEpisodeRepository
     /// </summary>
     IReadOnlyDictionary<int, IReadOnlyList<MediaFile>> ListMediaFilesByShow(int showId);
 
+    /// <summary>
+    /// Every registered episode file path grouped by show id, in one query for global quick-search indexing.
+    /// </summary>
+    IReadOnlyDictionary<int, IReadOnlyList<string>> ListMediaFilePathsByShow() =>
+        new Dictionary<int, IReadOnlyList<string>>();
+
     /// <summary>Lists upcoming episodes whose air date falls within the inclusive UTC date window, ordered soonest first.</summary>
     IReadOnlyList<UpcomingEpisodeInfo> ListUpcoming(DateTimeOffset fromUtcDate, DateTimeOffset toUtcDate, int limit = 30) =>
         Array.Empty<UpcomingEpisodeInfo>();

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using TBDMovies.Application.Dto;
 using TBDMovies.Application.Repositories;
+using TBDMovies.Application.Services;
 using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.Domain.Playback;
@@ -207,6 +208,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("MyLists");
         NewListButtonText.Text = LocalizationService.Text("NewList");
+        ImportCsvButtonText.Text = LocalizationService.Text("ImportCsv");
         TraktSync.ApplyLocalization();
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         RenameListMenuItem.Text = LocalizationService.Text("Rename") ?? "Rename";
@@ -1255,6 +1257,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void NewListButton_Click(object sender, RoutedEventArgs e) => _ = ShowCreateListDialogAsync();
 
+    private void ImportCsvButton_Click(object sender, RoutedEventArgs e) => _ = ImportCsvAsync();
+
     private void RenameListButton_Click(object sender, RoutedEventArgs e) => _ = ShowRenameListDialogAsync();
 
     private void DeleteListButton_Click(object sender, RoutedEventArgs e) => _ = ShowDeleteListDialogAsync();
@@ -1289,6 +1293,142 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         Invalidate();
         RebuildTabs();
         Refresh();
+    }
+
+    private async Task ImportCsvAsync()
+    {
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".csv");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+            var file = await picker.PickSingleFileAsync();
+            if (file is null)
+            {
+                return;
+            }
+
+            var defaultListName = Path.GetFileNameWithoutExtension(file.Name)?.Trim() ?? string.Empty;
+            var listNameBox = new TextBox
+            {
+                Text = defaultListName,
+                Header = LocalizationService.Text("ImportCsvListNameLabel"),
+                PlaceholderText = LocalizationService.Text("ListNamePlaceholder"),
+                Style = (Style)App.Current.Resources["FormInputTextBoxStyle"],
+            };
+            var importRatingsBox = new CheckBox
+            {
+                Content = LocalizationService.Text("ImportCsvIncludeRatings"),
+                IsChecked = true,
+            };
+            var addToWatchlistBox = new CheckBox
+            {
+                Content = LocalizationService.Text("ImportCsvAddToWatchlist"),
+                IsChecked = false,
+            };
+
+            var content = new StackPanel { Spacing = 12 };
+            content.Children.Add(listNameBox);
+            content.Children.Add(importRatingsBox);
+            content.Children.Add(addToWatchlistBox);
+
+            var optionsDialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                FlowDirection = LocalizationService.FlowDirection,
+                RequestedTheme = ThemeService.ElementTheme,
+                Title = LocalizationService.Text("ImportCsvDialogTitle"),
+                Content = content,
+                PrimaryButtonText = LocalizationService.Text("ImportCsvAction"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+
+            if (await ContentDialogCoordinator.ShowAsync(optionsDialog) != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            var targetListName = string.IsNullOrWhiteSpace(listNameBox.Text) ? null : listNameBox.Text.Trim();
+            var options = new ExternalCsvImportOptions(
+                TargetListName: targetListName,
+                CreateListIfMissing: targetListName is not null,
+                AddToWatchlist: addToWatchlistBox.IsChecked == true,
+                ImportRatings: importRatingsBox.IsChecked != false);
+
+            ImportCsvButton.IsEnabled = false;
+            try
+            {
+                var csvText = await Windows.Storage.FileIO.ReadTextAsync(file);
+                var summary = await Task.Run(() => AppServices.CsvImport.ImportFromText(csvText, options));
+
+                if (summary.TargetListId is { } createdListId)
+                {
+                    _selectedKey = CustomKey(createdListId);
+                }
+
+                Invalidate();
+                RebuildTabs();
+                Refresh();
+
+                await ShowImportCsvSummaryAsync(summary);
+            }
+            finally
+            {
+                ImportCsvButton.IsEnabled = true;
+            }
+        }
+        catch (Exception error)
+        {
+            await ReportAsync(error);
+        }
+    }
+
+    private async Task ShowImportCsvSummaryAsync(ExternalCsvImportSummary summary)
+    {
+        var body = new StackPanel { Spacing = 10 };
+        var summaryText = string.Format(
+            CultureInfo.CurrentCulture,
+            LocalizationService.Text("ImportCsvSummaryFormat"),
+            summary.DetectedSource,
+            summary.Matched,
+            summary.TotalRows,
+            summary.Imported,
+            summary.Unmatched,
+            summary.Skipped);
+
+        body.Children.Add(new TextBlock
+        {
+            Text = summaryText,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        if (summary.UnmatchedTitles.Count > 0)
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.Text("ImportCsvUnmatchedHeader"),
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            });
+            body.Children.Add(new ListView
+            {
+                MaxHeight = 160,
+                SelectionMode = ListViewSelectionMode.None,
+                ItemsSource = summary.UnmatchedTitles.Take(25).ToArray(),
+            });
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            FlowDirection = LocalizationService.FlowDirection,
+            RequestedTheme = ThemeService.ElementTheme,
+            Title = LocalizationService.Text("ImportCsvSummaryTitle"),
+            Content = body,
+            CloseButtonText = LocalizationService.Text("Close"),
+        };
+
+        await ContentDialogCoordinator.ShowAsync(dialog);
     }
 
     /// <summary>Renames the selected custom list. Its id and its members are unchanged.</summary>

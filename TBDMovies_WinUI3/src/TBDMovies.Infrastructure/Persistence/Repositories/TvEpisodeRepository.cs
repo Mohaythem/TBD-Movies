@@ -266,6 +266,38 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
         return result.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<MediaFile>)pair.Value);
     }
 
+    public IReadOnlyDictionary<int, IReadOnlyList<string>> ListMediaFilePathsByShow()
+    {
+        using var command = Command("""
+            SELECT s.show_id, f.current_path
+              FROM media_files f
+              JOIN episode_media_files l ON l.media_file_id = f.id
+              JOIN tv_episodes e ON e.id = l.episode_id
+              JOIN tv_seasons s ON s.id = e.season_id
+             WHERE f.current_path IS NOT NULL AND length(trim(f.current_path)) > 0
+             ORDER BY s.show_id, f.id;
+            """);
+
+        var result = new Dictionary<int, List<string>>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var showId = reader.GetInt32(0);
+            var path = reader.GetString(1);
+            if (!result.TryGetValue(showId, out var paths))
+            {
+                paths = [];
+                result[showId] = paths;
+            }
+
+            paths.Add(path);
+        }
+
+        return result.ToDictionary(
+            pair => pair.Key,
+            pair => (IReadOnlyList<string>)pair.Value.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+    }
+
     /// <summary>The media-file columns in the order <see cref="MediaFileRepository.Map" /> expects.</summary>
     private const string MediaFileColumns =
         "f.id, f.movie_id, f.current_path, f.file_size, f.extension, f.resolution, f.codec, f.source, "

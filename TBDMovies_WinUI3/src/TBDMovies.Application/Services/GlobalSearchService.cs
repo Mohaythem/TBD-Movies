@@ -9,6 +9,15 @@ public enum GlobalSearchEntryKind
     CustomList,
 }
 
+public enum GlobalSearchMatchReason
+{
+    Title,
+    Year,
+    Genre,
+    FileName,
+    FilePath,
+}
+
 public sealed record GlobalSearchEntry(
     GlobalSearchEntryKind Kind,
     int Id,
@@ -16,7 +25,14 @@ public sealed record GlobalSearchEntry(
     string? AlternateTitle,
     string? CanonicalTitle,
     int? Year,
-    string KindLabel);
+    string KindLabel,
+    IReadOnlyList<string>? Genres = null,
+    IReadOnlyList<string>? FilePaths = null);
+
+public sealed record GlobalSearchResult(
+    GlobalSearchEntry Entry,
+    GlobalSearchMatchReason MatchReason,
+    string? MatchedValue);
 
 /// <summary>
 /// Ranks local movies, TV shows, and custom lists for the Ctrl+K quick-search overlay.
@@ -24,6 +40,14 @@ public sealed record GlobalSearchEntry(
 public static class GlobalSearchService
 {
     public static IReadOnlyList<GlobalSearchEntry> Search(
+        string? query,
+        IReadOnlyList<GlobalSearchEntry> entries,
+        int maxResults = 15) =>
+        SearchWithContext(query, entries, maxResults)
+            .Select(r => r.Entry)
+            .ToArray();
+
+    public static IReadOnlyList<GlobalSearchResult> SearchWithContext(
         string? query,
         IReadOnlyList<GlobalSearchEntry> entries,
         int maxResults = 15)
@@ -34,45 +58,152 @@ public static class GlobalSearchService
             return [];
         }
 
-        var scored = new List<(GlobalSearchEntry Entry, int Rank)>();
+        var scored = new List<(GlobalSearchResult Result, int Rank)>();
         foreach (var entry in entries)
         {
-            var rank = Score(entry, trimmed);
+            var (rank, reason, matchedValue) = Score(entry, trimmed);
             if (rank < int.MaxValue)
             {
-                scored.Add((entry, rank));
+                scored.Add((new GlobalSearchResult(entry, reason, matchedValue), rank));
             }
         }
 
         return scored
             .OrderBy(x => x.Rank)
-            .ThenBy(x => x.Entry.Title, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(x => x.Result.Entry.Title, StringComparer.CurrentCultureIgnoreCase)
             .Take(maxResults)
-            .Select(x => x.Entry)
+            .Select(x => x.Result)
             .ToArray();
     }
 
-    private static int Score(GlobalSearchEntry entry, string query)
+    public static string FormatSubtitle(GlobalSearchResult result, string? formattedYear = null)
     {
-        var hasTitle = !string.IsNullOrWhiteSpace(entry.Title);
-        if (hasTitle && entry.Title.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 0;
-        if (!string.IsNullOrWhiteSpace(entry.AlternateTitle) &&
-            entry.AlternateTitle.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 1;
-        if (!string.IsNullOrWhiteSpace(entry.CanonicalTitle) &&
-            entry.CanonicalTitle.StartsWith(query, StringComparison.CurrentCultureIgnoreCase)) return 2;
+        var entry = result.Entry;
+        var baseSubtitle = entry.Year is > 0
+            ? $"{entry.KindLabel} · {formattedYear ?? entry.Year.Value.ToString(CultureInfo.InvariantCulture)}"
+            : entry.KindLabel;
 
-        if (hasTitle && entry.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return 3;
-        if (!string.IsNullOrWhiteSpace(entry.AlternateTitle) &&
-            entry.AlternateTitle.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return 4;
-        if (!string.IsNullOrWhiteSpace(entry.CanonicalTitle) &&
-            entry.CanonicalTitle.Contains(query, StringComparison.CurrentCultureIgnoreCase)) return 5;
+        return result.MatchReason switch
+        {
+            GlobalSearchMatchReason.Genre when !string.IsNullOrWhiteSpace(result.MatchedValue)
+                => $"{baseSubtitle} · {result.MatchedValue}",
+            GlobalSearchMatchReason.FileName or GlobalSearchMatchReason.FilePath when !string.IsNullOrWhiteSpace(result.MatchedValue)
+                => $"{baseSubtitle} · {ExtractFileName(result.MatchedValue)}",
+            _ => baseSubtitle,
+        };
+    }
+
+    private static (int Rank, GlobalSearchMatchReason Reason, string? MatchedValue) Score(GlobalSearchEntry entry, string query)
+    {
+        if (StartsWith(entry.Title, query)) return (0, GlobalSearchMatchReason.Title, entry.Title);
+        if (StartsWith(entry.AlternateTitle, query)) return (1, GlobalSearchMatchReason.Title, entry.AlternateTitle);
+        if (StartsWith(entry.CanonicalTitle, query)) return (2, GlobalSearchMatchReason.Title, entry.CanonicalTitle);
+
+        if (Contains(entry.Title, query)) return (3, GlobalSearchMatchReason.Title, entry.Title);
+        if (Contains(entry.AlternateTitle, query)) return (4, GlobalSearchMatchReason.Title, entry.AlternateTitle);
+        if (Contains(entry.CanonicalTitle, query)) return (5, GlobalSearchMatchReason.Title, entry.CanonicalTitle);
 
         if (entry.Year is > 0 &&
             entry.Year.Value.ToString(CultureInfo.InvariantCulture).Contains(query, StringComparison.Ordinal))
         {
-            return 6;
+            return (6, GlobalSearchMatchReason.Year, entry.Year.Value.ToString(CultureInfo.InvariantCulture));
         }
 
-        return int.MaxValue;
+        var (genreRank, matchedGenre) = MatchList(entry.Genres, query, prefixRank: 7, containsRank: 8);
+        if (genreRank < int.MaxValue)
+        {
+            return (genreRank, GlobalSearchMatchReason.Genre, matchedGenre);
+        }
+
+        var (fileRank, fileReason, matchedFile) = MatchFilePaths(entry.FilePaths, query);
+        if (fileRank < int.MaxValue)
+        {
+            return (fileRank, fileReason, matchedFile);
+        }
+
+        return (int.MaxValue, GlobalSearchMatchReason.Title, null);
+    }
+
+    private static (int Rank, string? MatchedValue) MatchList(
+        IReadOnlyList<string>? values,
+        string query,
+        int prefixRank,
+        int containsRank)
+    {
+        if (values is null || values.Count == 0)
+        {
+            return (int.MaxValue, null);
+        }
+
+        string? containsMatch = null;
+        foreach (var value in values)
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            if (value.StartsWith(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                return (prefixRank, value);
+            }
+
+            if (containsMatch is null && value.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                containsMatch = value;
+            }
+        }
+
+        return containsMatch is not null ? (containsRank, containsMatch) : (int.MaxValue, null);
+    }
+
+    private static (int Rank, GlobalSearchMatchReason Reason, string? MatchedValue) MatchFilePaths(
+        IReadOnlyList<string>? filePaths,
+        string query)
+    {
+        if (filePaths is null || filePaths.Count == 0)
+        {
+            return (int.MaxValue, GlobalSearchMatchReason.FileName, null);
+        }
+
+        string? fileNameContains = null;
+        string? fullPathContains = null;
+
+        foreach (var path in filePaths)
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            var fileName = ExtractFileName(path);
+
+            if (fileName.StartsWith(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                return (9, GlobalSearchMatchReason.FileName, path);
+            }
+
+            if (fileNameContains is null && fileName.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                fileNameContains = path;
+            }
+            else if (fullPathContains is null && path.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            {
+                fullPathContains = path;
+            }
+        }
+
+        if (fileNameContains is not null) return (10, GlobalSearchMatchReason.FileName, fileNameContains);
+        if (fullPathContains is not null) return (11, GlobalSearchMatchReason.FilePath, fullPathContains);
+        return (int.MaxValue, GlobalSearchMatchReason.FileName, null);
+    }
+
+    private static bool StartsWith(string? candidate, string query) =>
+        !string.IsNullOrWhiteSpace(candidate) &&
+        candidate.StartsWith(query, StringComparison.CurrentCultureIgnoreCase);
+
+    private static bool Contains(string? candidate, string query) =>
+        !string.IsNullOrWhiteSpace(candidate) &&
+        candidate.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+
+    private static string ExtractFileName(string path)
+    {
+        var trimmed = path.TrimEnd('/', '\\');
+        var lastSep = trimmed.LastIndexOfAny(['/', '\\']);
+        return lastSep >= 0 && lastSep < trimmed.Length - 1
+            ? trimmed[(lastSep + 1)..]
+            : trimmed;
     }
 }
