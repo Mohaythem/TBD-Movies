@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
+using TBDMovies.Application.Services;
+using TBDMovies.Domain.Media.Discovery;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -35,11 +37,18 @@ public sealed record MovieFileRecord(
     public string CopyPathLabel => LocalizationService.Text("CopyThisPath");
 }
 
-/// <summary>One configured media root in Settings, with its per-row Replace / Remove actions.</summary>
-public sealed record MediaFolderRow(string Path)
+/// <summary>One configured media root in Settings, with its per-row Kind, Enabled, Scan, Replace, and Remove actions.</summary>
+public sealed record MediaFolderRow(string Path, MediaFolderKind Kind, bool Enabled)
 {
+    public int KindIndex => (int)Kind;
     public string ReplaceLabel => LocalizationService.Text("ReplaceFolder");
     public string RemoveLabel => LocalizationService.Text("RemoveFolder");
+    public string ScanNowLabel => LocalizationService.Text("ScanNow");
+    public string EnabledLabel => LocalizationService.Text("FolderEnabled");
+    public string KindAutoLabel => LocalizationService.Text("FolderKindAuto");
+    public string KindMoviesLabel => LocalizationService.Text("FolderKindMovies");
+    public string KindTvLabel => LocalizationService.Text("FolderKindTv");
+    public string KindMixedLabel => LocalizationService.Text("FolderKindMixed");
 }
 
 public sealed record MovieRecord(
@@ -405,8 +414,19 @@ public sealed record LibraryIssueDisplayRecord(
 {
     public bool HasMediaFile => MediaFileId.HasValue;
     public Visibility HasMediaFileVisibility => MediaFileId.HasValue ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility HasMovieIdVisibility => MovieId.HasValue ? Visibility.Visible : Visibility.Collapsed;
     public string EffectiveRelinkLabel => RelinkLabel ?? LocalizationService.Text("Relink");
+    public string FixMatchLabel => LocalizationService.Text("FixMatch");
 }
+
+/// <summary>One unregistered or needs-review media item shown in Check Library's review queue.</summary>
+public sealed record UnregisteredReviewRow(
+    DiscoveredMedia Item,
+    string DisplayTitle,
+    string FilePath,
+    string StatusText,
+    string FixMatchLabel,
+    string SkipLabel);
 
 public sealed record OperationLogRecord(
     string Id,

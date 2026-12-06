@@ -163,11 +163,6 @@
                         <FontIcon Glyph="&#xE9D2;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="AddMediaNavItem" Tag="add">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE710;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
                 <NavigationViewItem x:Name="CheckLibraryNavItem" Tag="check">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE73E;" />

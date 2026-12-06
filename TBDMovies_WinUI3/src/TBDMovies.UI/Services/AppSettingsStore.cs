@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using TBDMovies.Application.Diagnostics;
+using TBDMovies.Application.Services;
 
 namespace TBDMovies.UI.Services;
 
@@ -94,7 +95,7 @@ internal static class AppSettingsStore
         return Write(InboundFolderKey, normalized);
     }
 
-    /// <summary>Opt-in flag for inbound auto-scan on AddMediaPage. Defaults to false.</summary>
+    /// <summary>Opt-in flag for automatic inbound and configured media folder scanning. Defaults to false.</summary>
     public static bool IsInboundAutoScanEnabled =>
         bool.TryParse(Read(InboundAutoScanEnabledKey), out var enabled) && enabled;
 
@@ -273,11 +274,18 @@ internal static class AppSettingsStore
     /// <summary>The second configured root, kept only as an Add Media prefill fallback.</summary>
     public static string? ShowFolder => ConfiguredMediaFolders.Skip(1).FirstOrDefault();
 
-    /// <summary>All configured media roots in order; the first is primary.</summary>
-    public static IReadOnlyList<string> ConfiguredMediaFolders => LoadFolders();
+    /// <summary>All configured media roots in order; the first enabled entry is primary.</summary>
+    public static IReadOnlyList<MediaFolderEntry> ConfiguredMediaFolderEntries => LoadFolderEntries();
+
+    /// <summary>All enabled media roots in order; the first is primary.</summary>
+    public static IReadOnlyList<string> ConfiguredMediaFolders =>
+        ConfiguredMediaFolderEntries
+            .Where(entry => entry.Enabled)
+            .Select(entry => entry.Path)
+            .ToArray();
 
     /// <summary>Adds a root. Returns false when the path is blank or already configured (case-insensitive).</summary>
-    public static bool AddMediaFolder(string path)
+    public static bool AddMediaFolder(string path, MediaFolderKind kind = MediaFolderKind.Auto, bool enabled = true)
     {
         var normalized = path?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(normalized))
@@ -285,21 +293,41 @@ internal static class AppSettingsStore
             return false;
         }
 
-        var folders = LoadFoldersOrThrow();
-        if (folders.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+        var entries = LoadFolderEntriesOrThrow();
+        if (entries.Any(entry => string.Equals(entry.Path, normalized, StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
 
-        folders.Add(normalized);
-        SaveFoldersOrThrow(folders);
+        entries.Add(new MediaFolderEntry(normalized, kind, enabled));
+        SaveFolderEntriesOrThrow(entries);
+        return true;
+    }
+
+    /// <summary>Updates the kind and enabled state of an existing configured root.</summary>
+    public static bool UpdateMediaFolder(string path, MediaFolderKind kind, bool enabled)
+    {
+        var normalized = path?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return false;
+        }
+
+        var entries = LoadFolderEntriesOrThrow();
+        var index = entries.FindIndex(entry => string.Equals(entry.Path, normalized, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        entries[index] = entries[index] with { Kind = kind, Enabled = enabled };
+        SaveFolderEntriesOrThrow(entries);
         return true;
     }
 
     /// <summary>
-    /// Replaces one configured root with another, preserving its position. Returns false when the old root
-    /// is not configured, the new path is blank, or the new path already exists elsewhere in the list. A
-    /// replace is never treated as an add: the list count does not grow.
+    /// Replaces one configured root with another, preserving its position, kind, and enabled state.
+    /// Returns false when the old root is not configured, the new path is blank, or the new path already exists elsewhere in the list.
     /// </summary>
     public static bool ReplaceMediaFolder(string oldPath, string newPath)
     {
@@ -310,8 +338,8 @@ internal static class AppSettingsStore
             return false;
         }
 
-        var folders = LoadFoldersOrThrow();
-        var index = folders.FindIndex(f => string.Equals(f, oldNormalized, StringComparison.OrdinalIgnoreCase));
+        var entries = LoadFolderEntriesOrThrow();
+        var index = entries.FindIndex(entry => string.Equals(entry.Path, oldNormalized, StringComparison.OrdinalIgnoreCase));
         if (index < 0)
         {
             return false;
@@ -319,14 +347,14 @@ internal static class AppSettingsStore
 
         // A no-op replace (same path) is allowed; a replace onto a different existing root is rejected so
         // the list cannot silently collapse two entries into one.
-        if (folders.Any(f => string.Equals(f, newNormalized, StringComparison.OrdinalIgnoreCase))
-            && !string.Equals(folders[index], newNormalized, StringComparison.OrdinalIgnoreCase))
+        if (entries.Any(entry => string.Equals(entry.Path, newNormalized, StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(entries[index].Path, newNormalized, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
 
-        folders[index] = newNormalized;
-        SaveFoldersOrThrow(folders);
+        entries[index] = entries[index] with { Path = newNormalized };
+        SaveFolderEntriesOrThrow(entries);
         return true;
     }
 
@@ -334,45 +362,40 @@ internal static class AppSettingsStore
     public static bool RemoveMediaFolder(string path)
     {
         var normalized = path?.Trim() ?? string.Empty;
-        var folders = LoadFoldersOrThrow();
-        var removed = folders.RemoveAll(f => string.Equals(f, normalized, StringComparison.OrdinalIgnoreCase)) > 0;
+        var entries = LoadFolderEntriesOrThrow();
+        var removed = entries.RemoveAll(entry => string.Equals(entry.Path, normalized, StringComparison.OrdinalIgnoreCase)) > 0;
         if (removed)
         {
-            SaveFoldersOrThrow(folders);
+            SaveFolderEntriesOrThrow(entries);
         }
         return removed;
     }
 
-    private static List<string> LoadFolders()
+    private static List<MediaFolderEntry> LoadFolderEntries() =>
+        ParseOrImportLegacy(Read(MediaFoldersKey), Read);
+
+    private static List<MediaFolderEntry> LoadFolderEntriesOrThrow() =>
+        ParseOrImportLegacy(ReadOrThrow(MediaFoldersKey), ReadOrThrow);
+
+    private static List<MediaFolderEntry> ParseOrImportLegacy(string? raw, Func<string, string?> readKey)
     {
-        var raw = Read(MediaFoldersKey);
         if (raw is not null)
         {
-            return Normalize(raw.Split('\n'));
+            return MediaFolderConfigCodec.Parse(raw);
         }
 
         // One-time in-memory import of the legacy movie/show folder settings; persisted on first mutation.
-        return Normalize(new[] { Read(MovieFolderKey), Read(ShowFolderKey) });
+        return NormalizeLegacy(new[] { readKey(MovieFolderKey), readKey(ShowFolderKey) });
     }
 
-    private static List<string> LoadFoldersOrThrow()
-    {
-        var raw = ReadOrThrow(MediaFoldersKey);
-        if (raw is not null)
-        {
-            return Normalize(raw.Split('\n'));
-        }
-
-        return Normalize(new[] { ReadOrThrow(MovieFolderKey), ReadOrThrow(ShowFolderKey) });
-    }
-
-    private static List<string> Normalize(IEnumerable<string?> paths) =>
+    private static List<MediaFolderEntry> NormalizeLegacy(IEnumerable<string?> paths) =>
         paths.Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(path => path!.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(path => new MediaFolderEntry(path, MediaFolderKind.Auto, Enabled: true))
             .ToList();
 
-    private static void SaveFoldersOrThrow(IReadOnlyList<string> folders)
+    private static void SaveFolderEntriesOrThrow(IReadOnlyList<MediaFolderEntry> entries)
     {
         if (!AppServices.IsAvailable)
         {
@@ -381,16 +404,16 @@ internal static class AppSettingsStore
 
         try
         {
-            // Persist string.Empty when folders.Count == 0 so Read(MediaFoldersKey) returns non-null ""
+            // Persist string.Empty when entries.Count == 0 so Read(MediaFoldersKey) returns non-null ""
             // and never resurrects legacy MovieFolderKey / ShowFolderKey, and retire legacy keys strictly.
-            var serialized = folders.Count == 0 ? string.Empty : string.Join("\n", folders);
+            var serialized = MediaFolderConfigCodec.Serialize(entries);
             AppServices.SettingsStore.Set(MediaFoldersKey, serialized, DateTimeOffset.UtcNow);
             AppServices.SettingsStore.Delete(MovieFolderKey);
             AppServices.SettingsStore.Delete(ShowFolderKey);
         }
         catch (Exception ex)
         {
-            SecurityDiagnostics.Record("AppSettingsStore.SaveFoldersOrThrow", ex, AppServices.DataFolder);
+            SecurityDiagnostics.Record("AppSettingsStore.SaveFolderEntriesOrThrow", ex, AppServices.DataFolder);
             if (ex is IOException)
             {
                 throw;

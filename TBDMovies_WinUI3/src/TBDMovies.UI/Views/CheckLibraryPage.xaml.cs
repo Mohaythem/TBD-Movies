@@ -1,7 +1,10 @@
 using System.IO;
 using TBDMovies.Application.Dto;
+using TBDMovies.Application.Services;
 using TBDMovies.Domain.Library.Movies;
 using TBDMovies.Domain.Media;
+using TBDMovies.Domain.Media.Discovery;
+using TBDMovies.Domain.Media.Matcher;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
@@ -57,6 +60,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     /// </summary>
     private CancellationTokenSource? _cancellation;
     private long _checkGeneration;
+    private readonly List<UnregisteredReviewRow> _unregisteredRows = [];
     private readonly PostHandoffRequestLifetime _relinkRequests = new();
     private readonly PostHandoffRequestLifetime _actionRequests = new();
 
@@ -74,6 +78,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     /// </summary>
     public event EventHandler<int>? MovieReviewRequested;
     public event EventHandler<int>? ShowReviewRequested;
+    public event EventHandler? MediaRegistered;
 
     /// <summary>Navigating here must not start a check; only the button does.</summary>
     public void Activate() => Refresh();
@@ -93,11 +98,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("CheckLibrary");
         DescriptionText.Text = LocalizationService.Text("CheckDescription");
+        AddFileButton.Content = LocalizationService.Text("AddFile");
+        ScanUnregisteredButton.Content = LocalizationService.Text("ScanUnregistered");
         CancelCheckButton.Content = LocalizationService.Text("Cancel");
         PassedLabelText.Text = LocalizationService.Text("Passed");
         AttentionLabelText.Text = LocalizationService.Text("NeedsAttention");
         TotalLabelText.Text = LocalizationService.Text("Items");
         IssuesHeadingText.Text = LocalizationService.Text("IssuesHeading");
+        UnregisteredHeadingText.Text = LocalizationService.Text("UnregisteredFilesHeading");
         RelinkFolderButtonText.Text = LocalizationService.Text("RelinkFromFolder");
         NoIssuesState.Title = LocalizationService.Text("NoIssues");
         NoIssuesState.Message = LocalizationService.Text("NoIssuesHelp");
@@ -122,10 +130,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 ? "RunAgain"
                 : "StartCheck");
         RunCheckButton.IsEnabled = !isChecking;
+        AddFileButton.IsEnabled = !isChecking;
+        ScanUnregisteredButton.IsEnabled = !isChecking;
         RunCheckButton.Visibility = isChecking ? Visibility.Collapsed : Visibility.Visible;
         CancelCheckButton.Visibility = isChecking ? Visibility.Visible : Visibility.Collapsed;
         CancelCheckButton.IsEnabled = isChecking && _cancellation is { IsCancellationRequested: false };
         CheckProgressPanel.Visibility = isChecking ? Visibility.Visible : Visibility.Collapsed;
+
+        RefreshUnregisteredSection();
 
         var hasResult = _state == LibraryCheckState.Complete && _result is not null;
         CheckSummaryPanel.Visibility = hasResult ? Visibility.Visible : Visibility.Collapsed;
@@ -372,6 +384,485 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         {
             return [];
         }
+    }
+
+    /// <summary>Scans a configured media folder path and surfaces confident/needs-review results.</summary>
+    public async Task ScanFolderPathAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        var trimmed = path.Trim();
+        var entry = AppSettingsStore.ConfiguredMediaFolderEntries
+            .FirstOrDefault(e => string.Equals(e.Path, trimmed, StringComparison.OrdinalIgnoreCase))
+            ?? new MediaFolderEntry(trimmed, MediaFolderKind.Auto, Enabled: true);
+
+        await RunFolderScanAsync(entry);
+    }
+
+    /// <summary>Handles dropped files (via manual file validation) and dropped folders (via folder scan).</summary>
+    public async Task ImportDroppedPathsAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0 || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        var (filePaths, folderPaths) = await Task.Run(() => PartitionDroppedPaths(paths));
+        if (filePaths.Count > 0)
+        {
+            await ProcessManualFilesAsync(filePaths);
+        }
+
+        foreach (var folder in folderPaths)
+        {
+            await ScanFolderPathAsync(folder);
+        }
+    }
+
+    private async void AddFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is null || files.Count == 0)
+            {
+                return;
+            }
+
+            var paths = files
+                .Select(file => file.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .ToArray();
+
+            if (paths.Length > 0)
+            {
+                await ProcessManualFilesAsync(paths);
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
+    private async void ScanUnregisteredButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        var (generation, token) = BeginBackgroundOperation();
+        try
+        {
+            var progress = CreateFolderScanProgress(generation, token);
+            var entries = await AppServices.MediaFolderScanner
+                .ListUnregisteredFilesAsync(recursive: true, progress: progress, cancellationToken: token);
+
+            token.ThrowIfCancellationRequested();
+            _unregisteredRows.Clear();
+            foreach (var entry in entries)
+            {
+                _unregisteredRows.Add(CreateUnregisteredRow(entry.Item, LocalizationService.Text("NeedsMatch")));
+            }
+
+            _state = LibraryCheckState.Idle;
+            if (_unregisteredRows.Count == 0)
+            {
+                ShowScanStatus(InfoBarSeverity.Informational, LocalizationService.Text("FolderScanNothingNew"));
+            }
+            else
+            {
+                ScanStatusInfoBar.IsOpen = false;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrentRun(generation, token))
+            {
+                _state = LibraryCheckState.Cancelled;
+            }
+        }
+        catch (Exception error)
+        {
+            if (IsCurrentRun(generation, token))
+            {
+                _failure = MetadataErrorText.For(error);
+                _state = LibraryCheckState.Failed;
+            }
+        }
+        finally
+        {
+            EndBackgroundOperation(generation, token);
+        }
+    }
+
+    private async void FixUnregisteredMatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: UnregisteredReviewRow row } || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        try
+        {
+            var preview = await ShowMatchDialogForItemAsync(row.Item);
+            if (preview is null)
+            {
+                return;
+            }
+
+            var selection = new ImportSelection(
+                row.Item,
+                preview,
+                ExistingShowId: null,
+                OriginalLocalTitle: null,
+                IsExcluded: false,
+                LocalOnly: false);
+
+            var batch = await AppServices.Import.ImportSelectedAsync(new[] { selection }, CancellationToken.None);
+            if (batch.AddedCount > 0)
+            {
+                _unregisteredRows.Remove(row);
+                RefreshUnregisteredSection();
+                MediaRegistered?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
+    private void SkipUnregistered_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: UnregisteredReviewRow row })
+        {
+            _unregisteredRows.Remove(row);
+            RefreshUnregisteredSection();
+        }
+    }
+
+    private async void FixIssueMatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: LibraryIssueDisplayRecord { MovieId: int movieId } record } || !AppServices.IsAvailable)
+        {
+            return;
+        }
+
+        try
+        {
+            var candidate = await MatchMediaDialog.ShowForMovieAsync(this, record.Item, initialYear: null);
+            if (candidate is null)
+            {
+                return;
+            }
+
+            await AppServices.MediaFolderScanner.FixMatchAsync(movieId, candidate, reviewMatch: false, CancellationToken.None);
+            ShowScanStatus(InfoBarSeverity.Success, LocalizationService.Text("FixMatchUpdated"));
+            MediaRegistered?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
+    private async Task RunFolderScanAsync(MediaFolderEntry entry)
+    {
+        var (generation, token) = BeginBackgroundOperation();
+        try
+        {
+            var progress = CreateFolderScanProgress(generation, token);
+            var scanResult = await AppServices.MediaFolderScanner
+                .ScanFolderAsync(entry, recursive: true, progress: progress, cancellationToken: token);
+
+            token.ThrowIfCancellationRequested();
+
+            var registeredCount = 0;
+            if (scanResult.ConfidentMatches.Count > 0)
+            {
+                var selections = scanResult.ConfidentMatches
+                    .Select(item => new ImportSelection(
+                        item.Item,
+                        item.Preview,
+                        ExistingShowId: null,
+                        OriginalLocalTitle: null,
+                        IsExcluded: false,
+                        LocalOnly: false))
+                    .ToArray();
+
+                var batch = await AppServices.Import.ImportSelectedAsync(selections, token);
+                registeredCount = batch.AddedCount;
+                if (registeredCount > 0)
+                {
+                    MediaRegistered?.Invoke(this, EventArgs.Empty);
+                }
+            }
+
+            _unregisteredRows.Clear();
+            foreach (var item in scanResult.NeedsReview)
+            {
+                var reason = string.IsNullOrWhiteSpace(item.ValidationError)
+                    ? LocalizationService.Text("NeedsMatch")
+                    : item.ValidationError;
+                _unregisteredRows.Add(CreateUnregisteredRow(item.Item, reason));
+            }
+
+            _state = LibraryCheckState.Idle;
+            if (registeredCount == 0 && _unregisteredRows.Count == 0 && scanResult.DiscoveryErrors.Count == 0)
+            {
+                ShowScanStatus(InfoBarSeverity.Informational, LocalizationService.Text("FolderScanNothingNew"));
+            }
+            else
+            {
+                ShowScanStatus(
+                    _unregisteredRows.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                    LocalizationService.Format(
+                        "FolderScanSummaryFormat",
+                        registeredCount,
+                        _unregisteredRows.Count,
+                        scanResult.DiscoveryErrors.Count));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrentRun(generation, token))
+            {
+                _state = LibraryCheckState.Cancelled;
+            }
+        }
+        catch (Exception error)
+        {
+            if (IsCurrentRun(generation, token))
+            {
+                _failure = MetadataErrorText.For(error);
+                _state = LibraryCheckState.Failed;
+            }
+        }
+        finally
+        {
+            EndBackgroundOperation(generation, token);
+        }
+    }
+
+    private async Task ProcessManualFilesAsync(IReadOnlyList<string> filePaths)
+    {
+        var (generation, token) = BeginBackgroundOperation();
+        try
+        {
+            var prepared = await AppServices.MediaFolderScanner
+                .AddFilesManuallyAsync(filePaths, approvedRootsOverride: null, cancellationToken: token);
+
+            var outsideRootsCount = prepared.Count(item => !item.IsApproved);
+            var alreadyRegisteredCount = prepared.Count(item => item.IsAlreadyRegistered);
+            var rejectedCount = prepared.Count(item => item.IsApproved && !item.IsAlreadyRegistered && !item.IsValid);
+            var validItems = prepared.Where(item => item.IsValid && item.Item is not null).Select(item => item.Item!).ToArray();
+
+            var confidentSelections = new List<ImportSelection>();
+            var needsMatchRows = new List<UnregisteredReviewRow>();
+
+            foreach (var item in validItems)
+            {
+                token.ThrowIfCancellationRequested();
+                var preview = await AppServices.Import.PreviewMetadataAsync(item, token);
+                if (preview.Status == ImportItemStatus.AlreadyInLibrary)
+                {
+                    alreadyRegisteredCount++;
+                }
+                else if (preview.Status == ImportItemStatus.Matched && preview.MatchStatus == MatchStatus.Matched)
+                {
+                    confidentSelections.Add(new ImportSelection(item, preview, null, null, false, false));
+                }
+                else
+                {
+                    needsMatchRows.Add(CreateUnregisteredRow(item, LocalizationService.Text("NeedsMatch")));
+                }
+            }
+
+            var addedCount = 0;
+            if (confidentSelections.Count > 0)
+            {
+                var batch = await AppServices.Import.ImportSelectedAsync(confidentSelections, token);
+                addedCount = batch.AddedCount;
+                if (addedCount > 0)
+                {
+                    MediaRegistered?.Invoke(this, EventArgs.Empty);
+                }
+            }
+
+            foreach (var row in needsMatchRows)
+            {
+                if (_unregisteredRows.All(existing => !string.Equals(existing.FilePath, row.FilePath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _unregisteredRows.Add(row);
+                }
+            }
+
+            _state = LibraryCheckState.Idle;
+            if (outsideRootsCount > 0 && addedCount == 0 && needsMatchRows.Count == 0 && alreadyRegisteredCount == 0)
+            {
+                ShowScanStatus(
+                    InfoBarSeverity.Warning,
+                    LocalizationService.Format("AddFilesOutsideRootsFormat", outsideRootsCount));
+            }
+            else
+            {
+                ShowScanStatus(
+                    outsideRootsCount > 0 || rejectedCount > 0 || needsMatchRows.Count > 0
+                        ? InfoBarSeverity.Warning
+                        : InfoBarSeverity.Success,
+                    LocalizationService.Format(
+                        "AddFilesResultFormat",
+                        addedCount,
+                        needsMatchRows.Count,
+                        alreadyRegisteredCount,
+                        outsideRootsCount + rejectedCount));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (IsCurrentRun(generation, token))
+            {
+                _state = LibraryCheckState.Cancelled;
+            }
+        }
+        catch (Exception error)
+        {
+            if (IsCurrentRun(generation, token))
+            {
+                _failure = MetadataErrorText.For(error);
+                _state = LibraryCheckState.Failed;
+            }
+        }
+        finally
+        {
+            EndBackgroundOperation(generation, token);
+        }
+    }
+
+    private (long Generation, CancellationToken Token) BeginBackgroundOperation()
+    {
+        _checkGeneration++;
+        var generation = _checkGeneration;
+        _relinkRequests.Cancel();
+        _cancellation?.Cancel();
+        _cancellation?.Dispose();
+        _cancellation = new CancellationTokenSource();
+        var token = _cancellation.Token;
+
+        _state = LibraryCheckState.Checking;
+        _failure = null;
+        CheckProgressBar.IsIndeterminate = true;
+        CheckProgressText.Text = LocalizationService.Format("CheckedCountFormat", 0);
+        Refresh();
+        return (generation, token);
+    }
+
+    private void EndBackgroundOperation(long generation, CancellationToken token)
+    {
+        if (IsCurrentRun(generation, token))
+        {
+            CheckProgressBar.IsIndeterminate = false;
+            Refresh();
+        }
+    }
+
+    private IProgress<FolderScanProgress> CreateFolderScanProgress(long generation, CancellationToken token) =>
+        new Progress<FolderScanProgress>(update =>
+        {
+            if (!IsCurrentCheck(generation, token))
+            {
+                return;
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsCurrentCheck(generation, token))
+                {
+                    CheckProgressText.Text = LocalizationService.Format(
+                        "ScanningFolderProgressFormat",
+                        update.FolderPath,
+                        update.Processed,
+                        update.Total);
+                }
+            });
+        });
+
+    private async Task<ImportMetadataPreview?> ShowMatchDialogForItemAsync(DiscoveredMedia item)
+    {
+        var title = item.ParsedMedia?.Title ?? Path.GetFileNameWithoutExtension(item.Path);
+        var year = item.ParsedMedia?.Year;
+        if (item.Classification == DiscoveryClassification.TvEpisodeCandidate)
+        {
+            var show = await MatchMediaDialog.ShowForTvShowAsync(this, title, year);
+            return show is null
+                ? null
+                : new ImportMetadataPreview(ImportItemStatus.Matched, MatchStatus.Matched, TvCandidate: show, IsManual: true);
+        }
+
+        var movie = await MatchMediaDialog.ShowForMovieAsync(this, title, year);
+        return movie is null
+            ? null
+            : new ImportMetadataPreview(ImportItemStatus.Matched, MatchStatus.Matched, MovieCandidate: movie, IsManual: true);
+    }
+
+    private static UnregisteredReviewRow CreateUnregisteredRow(DiscoveredMedia item, string statusText)
+    {
+        var displayTitle = item.ParsedMedia?.Title ?? Path.GetFileNameWithoutExtension(item.Path);
+        return new UnregisteredReviewRow(
+            item,
+            displayTitle,
+            item.Path,
+            statusText,
+            LocalizationService.Text("FixMatch"),
+            LocalizationService.Text("SkipItem"));
+    }
+
+    private void RefreshUnregisteredSection()
+    {
+        UnregisteredRepeater.ItemsSource = _unregisteredRows.Count == 0
+            ? Array.Empty<UnregisteredReviewRow>()
+            : _unregisteredRows.ToArray();
+        UnregisteredSection.Visibility = _unregisteredRows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowScanStatus(InfoBarSeverity severity, string message)
+    {
+        ScanStatusInfoBar.Severity = severity;
+        ScanStatusInfoBar.Message = message;
+        ScanStatusInfoBar.IsOpen = true;
+    }
+
+    private static (List<string> Files, List<string> Folders) PartitionDroppedPaths(IReadOnlyList<string> paths)
+    {
+        var files = new List<string>();
+        var folders = new List<string>();
+        foreach (var raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var trimmed = raw.Trim();
+            if (Directory.Exists(trimmed))
+            {
+                folders.Add(trimmed);
+            }
+            else if (File.Exists(trimmed))
+            {
+                files.Add(trimmed);
+            }
+        }
+        return (files, folders);
     }
 
     /// <summary>Runs the pass on a worker thread; the UI thread only draws progress.</summary>

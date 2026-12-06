@@ -79,8 +79,8 @@ public sealed class PostHandoffPresentationTests
         Assert.DoesNotContain("ReadSubDlApiKey", appSettingsStore, StringComparison.Ordinal);
         Assert.DoesNotContain("GetSubDlApiKey", appSettingsStore, StringComparison.Ordinal);
         Assert.Contains("LibraryViewModePreference.Parse(Read(LibraryViewModeKey))", appSettingsStore, StringComparison.Ordinal);
-        Assert.Equal(4, Regex.Matches(appSettingsStore, @"\bLoadFoldersOrThrow\(\)").Count); // 3 mutations + 1 definition
-        Assert.Contains("var serialized = folders.Count == 0 ? string.Empty : string.Join(\"\\n\", folders);", appSettingsStore, StringComparison.Ordinal);
+        Assert.Equal(5, Regex.Matches(appSettingsStore, @"\bLoadFolderEntriesOrThrow\(\)").Count); // 4 mutations + 1 definition
+        Assert.Contains("var serialized = MediaFolderConfigCodec.Serialize(entries);", appSettingsStore, StringComparison.Ordinal);
         Assert.Contains("AppServices.SettingsStore.Set(MediaFoldersKey, serialized,", appSettingsStore, StringComparison.Ordinal);
         Assert.Contains("AppServices.SettingsStore.Delete(MovieFolderKey);", appSettingsStore, StringComparison.Ordinal);
         Assert.Contains("AppServices.SettingsStore.Delete(ShowFolderKey);", appSettingsStore, StringComparison.Ordinal);

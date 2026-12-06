@@ -303,7 +303,8 @@ internal static class AppServices
         if (_closed || !IsAvailable) return;
         _inboundWatcher?.Configure(
             AppSettingsStore.InboundFolder,
-            AppSettingsStore.IsInboundAutoScanEnabled);
+            AppSettingsStore.IsInboundAutoScanEnabled,
+            additionalFolders: AppSettingsStore.ConfiguredMediaFolders);
     }
 
     public static Task<InboundScanResult> RunQuickInboundScanAsync(CancellationToken cancellationToken = default)
@@ -316,13 +317,16 @@ internal static class AppServices
         _inboundWatcher.Configure(
             AppSettingsStore.InboundFolder,
             AppSettingsStore.IsInboundAutoScanEnabled,
-            triggerInitialScan: false);
+            triggerInitialScan: false,
+            additionalFolders: AppSettingsStore.ConfiguredMediaFolders);
         return _inboundWatcher.TriggerScanAsync(cancellationToken, raiseEvent: false);
     }
 
     public static IPosterCacheMaintenance PosterMaintenance => Require(_posterCache);
 
     public static MetadataMatchingService Matching => Require(_matching);
+
+    public static MediaFolderScanService MediaFolderScanner => Require(_mediaFolderScanner);
 
     public static TmdbClient TmdbClient => Require(_tmdbClient);
 
@@ -964,6 +968,7 @@ internal static class AppServices
     private static IShowPersonalRepository? _showPersonalRepo;
     private static PlaybackTrackingService? _playbackTrackingService;
     private static ImportService? _import;
+    private static MediaFolderScanService? _mediaFolderScanner;
     private static ReconciliationService? _reconciliation;
     private static OperationHistoryService? _history;
     private static SettingsService? _settings;
@@ -1135,12 +1140,21 @@ internal static class AppServices
                 var matching = new MetadataMatchingService(catalogFactory, tmdbClient, posterCache, localizedStore: _localizedMetadata);
 
                 var library = new LibraryService(movies, mediaFiles, personal);
+                var discovery = new MediaDiscoveryService();
+                var fileValidator = new ImportFileValidator();
                 var import = new ImportService(
                     catalogFactory,
                     tmdbClient,
-                    new MediaDiscoveryService(),
+                    discovery,
                     matching: matching,
-                    fileValidator: new ImportFileValidator());
+                    fileValidator: fileValidator);
+                var mediaFolderScanner = new MediaFolderScanService(
+                    discovery,
+                    fileValidator,
+                    import,
+                    matchingService: matching,
+                    settings: settingsRepository);
+                _mediaFolderScanner = mediaFolderScanner;
                 var availabilityInspector = new AvailabilityInspector();
                 var tvShows = new UnitOfWorkTvShowRepository(catalogFactory);
                 var tvSeasons = new UnitOfWorkTvSeasonRepository(catalogFactory);
@@ -1265,7 +1279,8 @@ internal static class AppServices
                 // Configure after _initialized = true because AppSettingsStore reads AppServices.IsAvailable.
                 _inboundWatcher.Configure(
                     AppSettingsStore.InboundFolder,
-                    AppSettingsStore.IsInboundAutoScanEnabled);
+                    AppSettingsStore.IsInboundAutoScanEnabled,
+                    additionalFolders: AppSettingsStore.ConfiguredMediaFolders);
             }
             catch (Exception error)
             {
@@ -1338,6 +1353,7 @@ internal static class AppServices
         _cloudHydrationCts = null;
         _inboundWatcher?.Dispose();
         _inboundWatcher = null;
+        _mediaFolderScanner = null;
         _localizedMetadata = null;
         _traktSyncService?.Dispose();
         _traktSyncService = null;

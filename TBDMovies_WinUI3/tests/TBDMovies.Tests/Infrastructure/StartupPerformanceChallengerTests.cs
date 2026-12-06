@@ -150,14 +150,15 @@ public sealed class StartupPerformanceChallengerTests : IDisposable
         Assert.Contains("home", navItems);
         Assert.Contains("library", navItems);
         Assert.Contains("lists", navItems);
-        Assert.Contains("add", navItems);
+        Assert.Contains("stats", navItems);
         Assert.Contains("check", navItems);
         Assert.Contains("settings", navItems);
+        Assert.DoesNotContain("add", navItems);
 
         var cs = File.ReadAllText(csPath);
 
         // Verify that Navigate handles all tags plus internal navigation destinations
-        var expectedDestinations = new[] { "home", "library", "lists", "add", "check", "settings", "operations", "details", "show" };
+        var expectedDestinations = new[] { "home", "library", "lists", "stats", "check", "settings", "operations", "details", "show" };
         foreach (var dest in expectedDestinations)
         {
             Assert.Contains($"\"{dest}\"", cs);
@@ -168,7 +169,6 @@ public sealed class StartupPerformanceChallengerTests : IDisposable
         {
             "GetLibraryPage()",
             "GetMyListsPage()",
-            "GetAddMediaPage()",
             "GetCheckLibraryPage()",
             "GetSettingsPage()",
             "GetOperationsLogPage()",

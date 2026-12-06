@@ -141,7 +141,7 @@ public sealed class InboundFolderWatcherTests : IDisposable
     public async Task TriggerScanAsync_returns_unscanned_when_disabled_or_missing()
     {
         var fake = new FakeImportUiActions([], new HashSet<string>(), new Dictionary<string, ImportMetadataPreview>());
-        using var watcher = new InboundMonitorService(fake);
+        using var watcher = new InboundMonitorService(fake, isIncomplete: _ => false);
 
         watcher.Configure(_tempDir, enabled: false);
         var disabledResult = await watcher.TriggerScanAsync();
@@ -170,6 +170,123 @@ public sealed class InboundFolderWatcherTests : IDisposable
         Assert.True(initIdx > 0 && configureIdx > initIdx, "AppServices must set _initialized = true before configuring _inboundWatcher.");
     }
 
+    [Fact]
+    public async Task Configure_Watches_AdditionalFolders_And_Imports_Files_Across_Roots()
+    {
+        var inboundDir = Path.Combine(_tempDir, "Inbound");
+        var extraDir = Path.Combine(_tempDir, "Movies");
+        Directory.CreateDirectory(inboundDir);
+        Directory.CreateDirectory(extraDir);
+
+        var fileA = Path.Combine(inboundDir, "Inception.2010.mkv");
+        var fileB = Path.Combine(extraDir, "Interstellar.2014.mkv");
+
+        var byRoot = new Dictionary<string, IReadOnlyList<DiscoveredMedia>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [inboundDir] = new[] { MakeMovieItem(fileA, "Inception", 2010) },
+            [extraDir] = new[] { MakeMovieItem(fileB, "Interstellar", 2014) }
+        };
+        var previews = new Dictionary<string, ImportMetadataPreview>(StringComparer.OrdinalIgnoreCase)
+        {
+            [fileA] = new(ImportItemStatus.Matched, MatchStatus.Matched,
+                MovieCandidate: new MovieCandidate("TMDB", "27205", "Inception", "Inception", 2010, null, 8.8, null)),
+            [fileB] = new(ImportItemStatus.Matched, MatchStatus.Matched,
+                MovieCandidate: new MovieCandidate("TMDB", "157336", "Interstellar", "Interstellar", 2014, null, 8.7, null))
+        };
+
+        var fake = new FakeImportUiActions(
+            Array.Empty<DiscoveredMedia>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            previews,
+            root => byRoot.TryGetValue(root, out var list) ? list : Array.Empty<DiscoveredMedia>());
+
+        using var watcher = new InboundMonitorService(fake, isIncomplete: _ => false);
+        watcher.Configure(inboundDir, enabled: true, triggerInitialScan: false, additionalFolders: new[] { extraDir });
+
+        var result = await watcher.TriggerScanAsync();
+
+        Assert.True(watcher.IsWatching);
+        Assert.True(result.Scanned);
+        Assert.Equal(2, result.ImportedCount);
+        Assert.Contains(fileA, fake.ImportedPaths, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(fileB, fake.ImportedPaths, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Configure_Deduplicates_Primary_And_AdditionalFolders()
+    {
+        var inboundDir = Path.Combine(_tempDir, "Inbound");
+        Directory.CreateDirectory(inboundDir);
+        var fileA = Path.Combine(inboundDir, "Inception.2010.mkv");
+
+        var reviewCalls = 0;
+        var previews = new Dictionary<string, ImportMetadataPreview>(StringComparer.OrdinalIgnoreCase)
+        {
+            [fileA] = new(ImportItemStatus.Matched, MatchStatus.Matched,
+                MovieCandidate: new MovieCandidate("TMDB", "27205", "Inception", "Inception", 2010, null, 8.8, null))
+        };
+
+        var fake = new FakeImportUiActions(
+            new[] { MakeMovieItem(fileA, "Inception", 2010) },
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            previews,
+            _ =>
+            {
+                reviewCalls++;
+                return new[] { MakeMovieItem(fileA, "Inception", 2010) };
+            });
+
+        using var watcher = new InboundMonitorService(fake, isIncomplete: _ => false);
+        watcher.Configure(
+            inboundDir,
+            enabled: true,
+            triggerInitialScan: false,
+            additionalFolders: new[] { inboundDir, inboundDir.ToUpperInvariant() });
+
+        var result = await watcher.TriggerScanAsync();
+
+        Assert.True(result.Scanned);
+        Assert.Equal(1, reviewCalls);
+        Assert.Equal(1, result.ImportedCount);
+        Assert.Single(fake.ImportedPaths);
+    }
+
+    [Fact]
+    public async Task Configure_Skips_Missing_AdditionalFolders_Without_Crashing()
+    {
+        var inboundDir = Path.Combine(_tempDir, "Inbound");
+        Directory.CreateDirectory(inboundDir);
+        var missingDir = Path.Combine(_tempDir, "DoesNotExist");
+        var fileA = Path.Combine(inboundDir, "Inception.2010.mkv");
+
+        var previews = new Dictionary<string, ImportMetadataPreview>(StringComparer.OrdinalIgnoreCase)
+        {
+            [fileA] = new(ImportItemStatus.Matched, MatchStatus.Matched,
+                MovieCandidate: new MovieCandidate("TMDB", "27205", "Inception", "Inception", 2010, null, 8.8, null))
+        };
+
+        var fake = new FakeImportUiActions(
+            Array.Empty<DiscoveredMedia>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            previews,
+            root => string.Equals(root, inboundDir, StringComparison.OrdinalIgnoreCase)
+                ? new[] { MakeMovieItem(fileA, "Inception", 2010) }
+                : Array.Empty<DiscoveredMedia>());
+
+        using var watcher = new InboundMonitorService(fake, isIncomplete: _ => false);
+        watcher.Configure(inboundDir, enabled: true, triggerInitialScan: false, additionalFolders: new[] { missingDir });
+
+        Assert.True(watcher.IsWatching);
+        var result = await watcher.TriggerScanAsync();
+        Assert.True(result.Scanned);
+        Assert.Equal(1, result.ImportedCount);
+
+        watcher.Configure(null, enabled: true, triggerInitialScan: false, additionalFolders: new[] { missingDir });
+        Assert.False(watcher.IsWatching);
+        var noRootsResult = await watcher.TriggerScanAsync();
+        Assert.False(noRootsResult.Scanned);
+    }
+
     private static DiscoveredMedia MakeMovieItem(string path, string title, int year) =>
         new(
             path,
@@ -181,7 +298,8 @@ public sealed class InboundFolderWatcherTests : IDisposable
     private sealed class FakeImportUiActions(
         IReadOnlyList<DiscoveredMedia> items,
         HashSet<string> registeredPaths,
-        IReadOnlyDictionary<string, ImportMetadataPreview> previews) : IImportUiActions
+        IReadOnlyDictionary<string, ImportMetadataPreview> previews,
+        Func<string, IReadOnlyList<DiscoveredMedia>>? itemsByRoot = null) : IImportUiActions
     {
         public List<string> PreviewedPaths { get; } = [];
         public List<string> ImportedPaths { get; } = [];
@@ -193,7 +311,7 @@ public sealed class InboundFolderWatcherTests : IDisposable
             bool recursive,
             Action<ImportReviewProgress>? progress = null,
             Func<bool>? isCancelled = null)
-            => new(items);
+            => new(itemsByRoot is not null ? itemsByRoot(rootPath) : items);
 
         public Task<ImportMetadataPreview> PreviewMetadataAsync(DiscoveredMedia item, CancellationToken cancellationToken = default)
         {

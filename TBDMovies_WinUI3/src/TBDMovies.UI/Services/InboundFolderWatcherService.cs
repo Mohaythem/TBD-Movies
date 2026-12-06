@@ -16,7 +16,7 @@ public sealed record InboundScanResult(
 
 /// <summary>
 /// Watches the configured inbound downloads folder in the background, defers files that are still
-/// downloading or write-locked, and auto-imports confident TMDB matches without requiring AddMediaPage.
+/// downloading or write-locked, and auto-imports confident TMDB matches in the background.
 /// </summary>
 public sealed class InboundMonitorService : IDisposable
 {
@@ -29,10 +29,11 @@ public sealed class InboundMonitorService : IDisposable
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _scanGate = new(1, 1);
 
-    private FileSystemWatcher? _watcher;
+    private readonly List<FileSystemWatcher> _watchers = [];
     private CancellationTokenSource? _lifecycleCts;
     private CancellationTokenSource? _pendingScanCts;
     private string? _watchedFolder;
+    private List<string> _watchedFolders = [];
     private bool _enabled;
     private bool _disposed;
 
@@ -63,7 +64,7 @@ public sealed class InboundMonitorService : IDisposable
         {
             lock (_stateLock)
             {
-                return !_disposed && _enabled && _watcher is not null;
+                return !_disposed && _enabled && _watchers.Count > 0;
             }
         }
     }
@@ -79,9 +80,14 @@ public sealed class InboundMonitorService : IDisposable
         }
     }
 
-    public void Configure(string? folderPath, bool enabled, bool triggerInitialScan = true)
+    public void Configure(
+        string? folderPath,
+        bool enabled,
+        bool triggerInitialScan = true,
+        IReadOnlyList<string>? additionalFolders = null)
     {
         var normalizedFolder = string.IsNullOrWhiteSpace(folderPath) ? null : folderPath.Trim();
+        var nextFolders = BuildWatchedFolderList(normalizedFolder, additionalFolders);
 
         lock (_stateLock)
         {
@@ -92,7 +98,8 @@ public sealed class InboundMonitorService : IDisposable
 
             if (_enabled == enabled
                 && string.Equals(_watchedFolder, normalizedFolder, StringComparison.OrdinalIgnoreCase)
-                && (!enabled || _watcher is not null))
+                && FolderListsEqual(_watchedFolders, nextFolders)
+                && (!enabled || _watchers.Count > 0 || nextFolders.Count == 0))
             {
                 return;
             }
@@ -100,30 +107,21 @@ public sealed class InboundMonitorService : IDisposable
             StopWatcherLocked();
             _enabled = enabled;
             _watchedFolder = normalizedFolder;
+            _watchedFolders = nextFolders;
 
-            if (!enabled || string.IsNullOrWhiteSpace(normalizedFolder) || !Path.IsPathRooted(normalizedFolder))
+            if (!enabled || nextFolders.Count == 0)
             {
                 return;
             }
 
             _lifecycleCts = new CancellationTokenSource();
-            try
+            foreach (var folder in nextFolders)
             {
-                var watcher = new FileSystemWatcher(normalizedFolder)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                    EnableRaisingEvents = true,
-                };
-                watcher.Created += OnFileSystemChanged;
-                watcher.Changed += OnFileSystemChanged;
-                watcher.Renamed += OnFileSystemRenamed;
-                watcher.Error += OnWatcherError;
-                _watcher = watcher;
+                TryStartWatcherLocked(folder);
             }
-            catch (Exception ex)
+
+            if (_watchers.Count == 0)
             {
-                Trace.WriteLine($"[InboundWatcher] Failed to start FileSystemWatcher: {ex.Message}");
                 StopWatcherLocked();
                 return;
             }
@@ -140,7 +138,7 @@ public sealed class InboundMonitorService : IDisposable
 
     public async Task<InboundScanResult> TriggerScanAsync(CancellationToken cancellationToken, bool raiseEvent)
     {
-        string? folder;
+        List<string> folders;
         bool enabled;
         CancellationToken lifecycleToken;
 
@@ -151,13 +149,13 @@ public sealed class InboundMonitorService : IDisposable
                 return new InboundScanResult(false, 0, 0, 0);
             }
 
-            folder = _watchedFolder;
+            folders = _watchedFolders.ToList();
             enabled = _enabled;
             CancelPendingScanLocked();
             lifecycleToken = _lifecycleCts?.Token ?? CancellationToken.None;
         }
 
-        if (!enabled || string.IsNullOrWhiteSpace(folder))
+        if (!enabled || folders.Count == 0)
         {
             return new InboundScanResult(false, 0, 0, 0);
         }
@@ -168,46 +166,61 @@ public sealed class InboundMonitorService : IDisposable
         await _scanGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (token.IsCancellationRequested || !_directoryExists(folder))
+            var existingFolders = folders.Where(f => !token.IsCancellationRequested && _directoryExists(f)).ToList();
+            if (token.IsCancellationRequested || existingFolders.Count == 0)
             {
                 return new InboundScanResult(false, 0, 0, 0);
             }
 
             var ignoredPaths = _getIgnoredPaths();
-            var session = await Task.Run(() => _import.PrepareImportReview(
-                folder,
-                recursive: true,
-                progress: null,
-                isCancelled: () => token.IsCancellationRequested), token).ConfigureAwait(false);
-
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var eligible = new List<DiscoveredMedia>();
             var lockedSkipped = 0;
 
-            foreach (var item in session.Items)
+            foreach (var folder in existingFolders)
             {
                 if (token.IsCancellationRequested)
                 {
                     return new InboundScanResult(false, 0, lockedSkipped, 0);
                 }
 
-                if (item.Classification == DiscoveryClassification.Error)
-                {
-                    continue;
-                }
+                var session = await Task.Run(() => _import.PrepareImportReview(
+                    folder,
+                    recursive: true,
+                    progress: null,
+                    isCancelled: () => token.IsCancellationRequested), token).ConfigureAwait(false);
 
-                if (_isIncomplete(item.Path))
+                foreach (var item in session.Items)
                 {
-                    lockedSkipped++;
-                    continue;
-                }
+                    if (token.IsCancellationRequested)
+                    {
+                        return new InboundScanResult(false, 0, lockedSkipped, 0);
+                    }
 
-                var normalizedPath = NormalizePathSafe(item.Path);
-                if (ignoredPaths.Contains(normalizedPath) || _import.IsMediaFileRegistered(item.Path))
-                {
-                    continue;
-                }
+                    if (item.Classification == DiscoveryClassification.Error)
+                    {
+                        continue;
+                    }
 
-                eligible.Add(item);
+                    var normalizedPath = NormalizePathSafe(item.Path);
+                    if (!seenPaths.Add(normalizedPath))
+                    {
+                        continue;
+                    }
+
+                    if (_isIncomplete(item.Path))
+                    {
+                        lockedSkipped++;
+                        continue;
+                    }
+
+                    if (ignoredPaths.Contains(normalizedPath) || _import.IsMediaFileRegistered(item.Path))
+                    {
+                        continue;
+                    }
+
+                    eligible.Add(item);
+                }
             }
 
             var confidentSelections = new List<ImportSelection>();
@@ -253,7 +266,7 @@ public sealed class InboundMonitorService : IDisposable
             {
                 lock (_stateLock)
                 {
-                    if (!_disposed && _enabled && _watcher is not null)
+                    if (!_disposed && _enabled && _watchers.Count > 0)
                     {
                         ScheduleScanLocked(_retryDelay);
                     }
@@ -374,20 +387,83 @@ public sealed class InboundMonitorService : IDisposable
         _pendingScanCts = null;
     }
 
+    private static List<string> BuildWatchedFolderList(string? primaryFolder, IReadOnlyList<string>? additionalFolders)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var trimmed = raw.Trim();
+            if (!Path.IsPathRooted(trimmed)) return;
+            if (seen.Add(trimmed))
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        TryAdd(primaryFolder);
+        if (additionalFolders is not null)
+        {
+            foreach (var folder in additionalFolders)
+            {
+                TryAdd(folder);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool FolderListsEqual(IReadOnlyList<string> left, IReadOnlyList<string> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (!string.Equals(left[i], right[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void TryStartWatcherLocked(string folder)
+    {
+        try
+        {
+            var watcher = new FileSystemWatcher(folder)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                EnableRaisingEvents = true,
+            };
+            watcher.Created += OnFileSystemChanged;
+            watcher.Changed += OnFileSystemChanged;
+            watcher.Renamed += OnFileSystemRenamed;
+            watcher.Error += OnWatcherError;
+            _watchers.Add(watcher);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[InboundWatcher] Failed to start FileSystemWatcher for '{folder}': {ex.Message}");
+        }
+    }
+
     private void StopWatcherLocked()
     {
         CancelPendingScanLocked();
 
-        if (_watcher is not null)
+        foreach (var watcher in _watchers)
         {
-            _watcher.EnableRaisingEvents = false;
-            _watcher.Created -= OnFileSystemChanged;
-            _watcher.Changed -= OnFileSystemChanged;
-            _watcher.Renamed -= OnFileSystemRenamed;
-            _watcher.Error -= OnWatcherError;
-            _watcher.Dispose();
-            _watcher = null;
+            watcher.EnableRaisingEvents = false;
+            watcher.Created -= OnFileSystemChanged;
+            watcher.Changed -= OnFileSystemChanged;
+            watcher.Renamed -= OnFileSystemRenamed;
+            watcher.Error -= OnWatcherError;
+            watcher.Dispose();
         }
+        _watchers.Clear();
 
         try
         {

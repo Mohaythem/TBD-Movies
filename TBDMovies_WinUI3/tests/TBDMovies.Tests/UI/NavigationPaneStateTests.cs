@@ -131,7 +131,7 @@ public sealed class NavigationPaneStateTests
         Assert.Equal("240", (string?)navigation.Attribute("OpenPaneLength"));
         Assert.Equal("64", (string?)navigation.Attribute("CompactPaneLength"));
         Assert.Equal("Left", (string?)navigation.Attribute("PaneDisplayMode"));
-        Assert.Equal(new[] { "home", "library", "lists", "stats", "add", "check", "settings" },
+        Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "settings" },
             navigation.Descendants().Where(e => e.Name.LocalName == "NavigationViewItem")
                 .Select(e => (string?)e.Attribute("Tag")).ToArray());
         Assert.Single(navigation.Descendants().Where(e => e.Name.LocalName == "NavigationView.FooterMenuItems")
@@ -147,7 +147,7 @@ public sealed class NavigationPaneStateTests
     }
 
     [Fact]
-    public void Removed_feature_wiring_is_absent_and_add_media_picker_remains()
+    public void Removed_feature_wiring_is_absent_and_folder_picker_and_check_routing_are_wired()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "src", "TBDMovies.UI")))
@@ -160,11 +160,17 @@ public sealed class NavigationPaneStateTests
         var services = File.ReadAllText(Path.Combine(uiRoot, "Services", "AppServices.cs"));
         Assert.DoesNotContain("FolderWatcher", shell + services, StringComparison.Ordinal);
         Assert.DoesNotContain("SmartRelink", shell + services, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml")));
+        Assert.False(File.Exists(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml.cs")));
 
-        var addMedia = File.ReadAllText(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml"))
-            + File.ReadAllText(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml.cs"));
-        Assert.Contains("FolderPickerField", addMedia, StringComparison.Ordinal);
-        Assert.Contains("new FolderPicker()", addMedia, StringComparison.Ordinal);
+        var mainCs = File.ReadAllText(Path.Combine(uiRoot, "MainWindow.xaml.cs"));
+        Assert.Contains("(Windows.System.VirtualKey.Number4, \"stats\")", mainCs, StringComparison.Ordinal);
+        Assert.Contains("Navigate(\"check\")", mainCs, StringComparison.Ordinal);
+        Assert.Contains("GetCheckLibraryPage().ImportDroppedPathsAsync", mainCs, StringComparison.Ordinal);
+
+        var settings = File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml"))
+            + File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml.cs"));
+        Assert.Contains("FolderPicker()", settings, StringComparison.Ordinal);
     }
 
     [Fact]

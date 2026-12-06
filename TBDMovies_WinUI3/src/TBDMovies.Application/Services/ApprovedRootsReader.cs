@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using TBDMovies.Application.Repositories;
 
 namespace TBDMovies.Application.Services;
@@ -39,9 +38,12 @@ public static class ApprovedRootsReader
             var rawMediaFolders = settings.Get("ui_media_folders");
             if (!string.IsNullOrWhiteSpace(rawMediaFolders))
             {
-                foreach (var folder in ParseFolderEntries(rawMediaFolders, onError))
+                foreach (var entry in MediaFolderConfigCodec.Parse(rawMediaFolders, onError))
                 {
-                    TryAddRoot(roots, folder, skipNetworkPaths, verifyDirectoryExists, onError);
+                    if (!entry.Enabled)
+                        continue;
+
+                    TryAddRoot(roots, entry.Path, skipNetworkPaths, verifyDirectoryExists, onError);
                 }
             }
 
@@ -81,42 +83,6 @@ public static class ApprovedRootsReader
         {
             onError?.Invoke(ex);
         }
-    }
-
-    private static List<string> ParseFolderEntries(string raw, Action<Exception>? onError)
-    {
-        var result = new List<string>();
-        var trimmed = raw.Trim();
-        if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
-        {
-            string[]? parsed = null;
-            try
-            {
-                parsed = JsonSerializer.Deserialize<string[]>(trimmed);
-            }
-            catch (Exception ex)
-            {
-                onError?.Invoke(ex);
-            }
-
-            if (parsed is not null)
-            {
-                foreach (var item in parsed)
-                {
-                    if (!string.IsNullOrWhiteSpace(item))
-                        result.Add(item.Trim());
-                }
-                return result;
-            }
-        }
-
-        foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (!string.IsNullOrWhiteSpace(line))
-                result.Add(line);
-        }
-
-        return result;
     }
 
     public static bool IsNetworkPath(string path) =>

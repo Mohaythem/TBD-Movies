@@ -247,6 +247,31 @@
                                                     Orientation="Horizontal"
                                                     Spacing="8"
                                                     VerticalAlignment="Center">
+                                                    <ComboBox
+                                                        MinWidth="120"
+                                                        SelectedIndex="{x:Bind KindIndex, Mode=OneTime}"
+                                                        SelectionChanged="MediaFolderKind_SelectionChanged"
+                                                        Tag="{x:Bind}"
+                                                        VerticalAlignment="Center">
+                                                        <ComboBoxItem Content="{x:Bind KindAutoLabel}" />
+                                                        <ComboBoxItem Content="{x:Bind KindMoviesLabel}" />
+                                                        <ComboBoxItem Content="{x:Bind KindTvLabel}" />
+                                                        <ComboBoxItem Content="{x:Bind KindMixedLabel}" />
+                                                    </ComboBox>
+                                                    <ToggleSwitch
+                                                        MinWidth="0"
+                                                        OffContent="{x:Bind EnabledLabel}"
+                                                        OnContent="{x:Bind EnabledLabel}"
+                                                        IsOn="{x:Bind Enabled, Mode=OneTime}"
+                                                        Tag="{x:Bind}"
+                                                        Toggled="MediaFolderEnabled_Toggled"
+                                                        VerticalAlignment="Center" />
+                                                    <Button
+                                                        Click="ScanMediaFolder_Click"
+                                                        Content="{x:Bind ScanNowLabel}"
+                                                        IsEnabled="{x:Bind Enabled, Mode=OneTime}"
+                                                        Tag="{x:Bind Path}"
+                                                        Style="{StaticResource SubtleControlButtonStyle}" />
                                                     <Button
                                                         Click="ReplaceMediaFolder_Click"
                                                         Content="{x:Bind ReplaceLabel}"

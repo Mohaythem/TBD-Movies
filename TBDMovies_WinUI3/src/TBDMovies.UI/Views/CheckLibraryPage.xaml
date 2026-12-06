@@ -53,6 +53,14 @@
                                 Spacing="8"
                                 VerticalAlignment="Center">
                                 <Button
+                                    x:Name="AddFileButton"
+                                    Click="AddFileButton_Click"
+                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                                <Button
+                                    x:Name="ScanUnregisteredButton"
+                                    Click="ScanUnregisteredButton_Click"
+                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                                <Button
                                     x:Name="CancelCheckButton"
                                     Click="CancelCheckButton_Click"
                                     Style="{StaticResource SubtleControlButtonStyle}"
@@ -101,6 +109,12 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
+
+                <InfoBar
+                    x:Name="ScanStatusInfoBar"
+                    IsClosable="True"
+                    IsOpen="False"
+                    Severity="Informational" />
 
                 <InfoBar x:Name="CrashTempInfo" IsOpen="False" IsClosable="False" Severity="Warning">
                     <InfoBar.Content>
@@ -169,6 +183,13 @@
                                                     Tag="{x:Bind MediaFileId}"
                                                     Visibility="{x:Bind HasMediaFileVisibility, Mode=OneTime}"
                                                     Style="{StaticResource AccentControlButtonStyle}" />
+                                                <Button
+                                                    x:Name="FixIssueMatchButton"
+                                                    Click="FixIssueMatch_Click"
+                                                    Content="{x:Bind FixMatchLabel, Mode=OneTime}"
+                                                    Tag="{x:Bind}"
+                                                    Visibility="{x:Bind HasMovieIdVisibility, Mode=OneTime}"
+                                                    Style="{StaticResource SubtleControlButtonStyle}" />
                                                 <Button
                                                     x:Name="IssueActionButton"
                                                     Click="IssueAction_Click"
@@ -316,6 +337,66 @@
                             </DataTemplate>
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
+                </StackPanel>
+
+                <StackPanel x:Name="UnregisteredSection" Spacing="12" Visibility="Collapsed">
+                    <TextBlock x:Name="UnregisteredHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Border Style="{StaticResource ListSurfaceBorderStyle}">
+                        <ItemsRepeater x:Name="UnregisteredRepeater">
+                            <ItemsRepeater.ItemTemplate>
+                                <DataTemplate x:DataType="models:UnregisteredReviewRow">
+                                    <Border Style="{StaticResource RowDividerStyle}">
+                                        <Grid ColumnSpacing="12" MinHeight="56">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon
+                                                VerticalAlignment="Center"
+                                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                                FontSize="16"
+                                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                Glyph="&#xE8B7;" />
+                                            <StackPanel
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Spacing="2">
+                                                <TextBlock
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    Text="{x:Bind DisplayTitle, Mode=OneTime}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                    Text="{x:Bind StatusText, Mode=OneTime}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                    Text="{x:Bind FilePath, Mode=OneTime}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <StackPanel
+                                                Grid.Column="2"
+                                                Orientation="Horizontal"
+                                                Spacing="8"
+                                                VerticalAlignment="Center">
+                                                <Button
+                                                    Click="FixUnregisteredMatch_Click"
+                                                    Content="{x:Bind FixMatchLabel, Mode=OneTime}"
+                                                    Tag="{x:Bind}"
+                                                    Style="{StaticResource AccentControlButtonStyle}" />
+                                                <Button
+                                                    Click="SkipUnregistered_Click"
+                                                    Content="{x:Bind SkipLabel, Mode=OneTime}"
+                                                    Tag="{x:Bind}"
+                                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsRepeater.ItemTemplate>
+                        </ItemsRepeater>
+                    </Border>
                 </StackPanel>
 
                 <controls:EmptyStateCard

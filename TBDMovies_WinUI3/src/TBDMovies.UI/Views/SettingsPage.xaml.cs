@@ -83,6 +83,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     public event EventHandler? OperationsLogRequested;
 
+    /// <summary>Raised when the user clicks "Scan now" on a configured media folder row.</summary>
+    public event EventHandler<string>? ScanFolderRequested;
+
     /// <summary>Raised after the catalog is cleared so the cached pages can re-read it.</summary>
     public event EventHandler? LibraryDataChanged;
 
@@ -664,10 +667,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
     }
 
-    /// <summary>
-    /// Picks a media root without asking the user to classify it as movie or TV content.
-    /// </summary>
-    /// <summary>Add another media root. Adding never replaces or removes an existing root.</summary>
+    /// <summary>Add another media root after explicit security confirmation. Adding never replaces or removes an existing root.</summary>
     private async void AddMediaFolder_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -677,16 +677,82 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
+            var confirmed = await ConfirmTextAsync(
+                LocalizationService.Text("AddFolderSecurityTitle"),
+                LocalizationService.Format("AddFolderSecurityConfirm", path));
+            if (!confirmed)
+            {
+                return;
+            }
+
             if (!AppSettingsStore.AddMediaFolder(path))
             {
                 await ShowMessageAsync(LocalizationService.Text("MediaFolders"), LocalizationService.Text("FolderAlreadyAdded"));
+                RefreshFolders();
+                return;
             }
 
             RefreshFolders();
+            ScanFolderRequested?.Invoke(this, path);
         }
         catch (Exception error)
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
+    private async void MediaFolderKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox { Tag: MediaFolderRow row, SelectedIndex: >= 0 and <= 3 } combo)
+        {
+            return;
+        }
+
+        var newKind = (MediaFolderKind)combo.SelectedIndex;
+        if (newKind == row.Kind)
+        {
+            return;
+        }
+
+        await UpdateMediaFolderRowAsync(row.Path, newKind, row.Enabled);
+    }
+
+    private async void MediaFolderEnabled_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleSwitch { Tag: MediaFolderRow row } toggle)
+        {
+            return;
+        }
+
+        if (toggle.IsOn == row.Enabled)
+        {
+            return;
+        }
+
+        await UpdateMediaFolderRowAsync(row.Path, row.Kind, toggle.IsOn);
+    }
+
+    private async Task UpdateMediaFolderRowAsync(string path, MediaFolderKind kind, bool enabled)
+    {
+        try
+        {
+            AppSettingsStore.UpdateMediaFolder(path, kind, enabled);
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+        finally
+        {
+            RefreshFolders();
+        }
+    }
+
+    private void ScanMediaFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string path } && !string.IsNullOrWhiteSpace(path))
+        {
+            ScanFolderRequested?.Invoke(this, path);
         }
     }
 
@@ -731,7 +797,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
         try
         {
-            var confirmed = await ConfirmAsync(
+            var confirmed = await ConfirmTextAsync(
                 LocalizationService.Text("RemoveFolder"),
                 LocalizationService.Format("RemoveFolderConfirm", path));
             if (!confirmed)
@@ -757,14 +823,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         return folder?.Path;
     }
 
-    /// <summary>Shows the configured roots (each with Replace / Remove), or the empty help when none is set.</summary>
+    /// <summary>Shows the configured roots (each with Kind, Enabled, Scan, Replace, Remove), or the empty help when none is set.</summary>
     private void RefreshFolders()
     {
-        var folders = AppSettingsStore.ConfiguredMediaFolders;
-        MediaFoldersRepeater.ItemsSource = folders.Select(path => new MediaFolderRow(path)).ToList();
+        var entries = AppSettingsStore.ConfiguredMediaFolderEntries;
+        MediaFoldersRepeater.ItemsSource = entries
+            .Select(entry => new MediaFolderRow(entry.Path, entry.Kind, entry.Enabled))
+            .ToArray();
         MediaFoldersEmptyText.Text = LocalizationService.Text("MediaFoldersNone");
-        MediaFoldersEmptyText.Visibility = folders.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        MediaFoldersEmptyText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RefreshInboundSettings();
+        if (AppServices.IsAvailable)
+        {
+            AppServices.RefreshInboundWatcher();
+        }
     }
 
     private void RefreshInboundSettings()
@@ -793,7 +865,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
         AppSettingsStore.SetInboundAutoScanEnabled(InboundAutoScanToggle.IsOn);
-        AddMediaPage.ResetInboundAutoScanCooldown();
         AppServices.RefreshInboundWatcher();
     }
 
@@ -807,7 +878,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             }
 
             AppSettingsStore.SetInboundFolder(path);
-            AddMediaPage.ResetInboundAutoScanCooldown();
             AppServices.RefreshInboundWatcher();
             RefreshInboundSettings();
         }
@@ -820,7 +890,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private void ClearInboundFolderButton_Click(object sender, RoutedEventArgs e)
     {
         AppSettingsStore.SetInboundFolder(null);
-        AddMediaPage.ResetInboundAutoScanCooldown();
         AppServices.RefreshInboundWatcher();
         RefreshInboundSettings();
     }
@@ -828,7 +897,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private void ClearInboundIgnoredButton_Click(object sender, RoutedEventArgs e)
     {
         AppSettingsStore.ClearInboundIgnoredPaths();
-        AddMediaPage.ResetInboundAutoScanCooldown();
         AppServices.RefreshInboundWatcher();
         RefreshInboundSettings();
     }
@@ -1338,15 +1406,18 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     }
 
     /// <summary>The destructive confirmations are real, native and correctly themed.</summary>
-    private async Task<bool> ConfirmAsync(string titleKey, string messageKey)
+    private Task<bool> ConfirmAsync(string titleKey, string messageKey) =>
+        ConfirmTextAsync(LocalizationService.Text(titleKey), LocalizationService.Text(messageKey));
+
+    private async Task<bool> ConfirmTextAsync(string title, string message)
     {
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             FlowDirection = LocalizationService.FlowDirection,
             RequestedTheme = ThemeService.ElementTheme,
-            Title = LocalizationService.Text(titleKey),
-            Content = LocalizationService.Text(messageKey),
+            Title = title,
+            Content = message,
             PrimaryButtonText = LocalizationService.Text("Confirm"),
             CloseButtonText = LocalizationService.Text("Cancel"),
             DefaultButton = ContentDialogButton.Close,

@@ -98,8 +98,6 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     public event EventHandler? LibraryRequested;
 
-    public event EventHandler? AddMediaRequested;
-
     public event EventHandler? SettingsRequested;
 
     public event EventHandler<string>? ActivityListRequested;
@@ -761,7 +759,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         ActivityListRequested?.Invoke(this, "watch-later");
 
     private void OnboardingAddMedia_Click(object sender, RoutedEventArgs e) =>
-        AddMediaRequested?.Invoke(this, EventArgs.Empty);
+        SettingsRequested?.Invoke(this, EventArgs.Empty);
 
     private void OnboardingSettings_Click(object sender, RoutedEventArgs e) =>
         SettingsRequested?.Invoke(this, EventArgs.Empty);

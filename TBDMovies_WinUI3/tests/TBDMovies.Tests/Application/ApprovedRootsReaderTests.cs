@@ -145,4 +145,123 @@ public sealed class ApprovedRootsReaderTests : IDisposable
 
         Assert.NotEmpty(errors);
     }
+
+    [Fact]
+    public void ResolveApprovedRoots_Excludes_Disabled_Media_Folders_And_Includes_Enabled()
+    {
+        var settings = new MemorySettingsRepository();
+        var serialized = MediaFolderConfigCodec.Serialize(new[]
+        {
+            new MediaFolderEntry(_folderA, MediaFolderKind.Movies, Enabled: false),
+            new MediaFolderEntry(_folderB, MediaFolderKind.Tv, Enabled: true)
+        });
+        settings.Set("ui_media_folders", serialized, DateTimeOffset.UtcNow);
+
+        var roots = ApprovedRootsReader.ResolveApprovedRoots(settings, dataFolder: null, skipNetworkPaths: false, verifyDirectoryExists: true);
+
+        Assert.DoesNotContain(_folderA, roots, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains(_folderB, roots, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Codec_Parse_Handles_Structured_Json_CaseInsensitively_With_Defaults()
+    {
+        const string json = """
+            [
+              {"Path":"  /media/auto  ","KIND":"AUTO","Enabled":true},
+              {"path":"/media/movies","kind":"movies","enabled":false},
+              {"PATH":"/media/tv","KiNd":"Tv"},
+              {"path":"/media/mixed","kind":"mIxEd","enabled":"not-a-bool"},
+              {"path":"/media/unknown","kind":"unknown_kind"},
+              {"path":"   ","kind":"movies","enabled":true}
+            ]
+            """;
+
+        var entries = MediaFolderConfigCodec.Parse(json);
+
+        Assert.Equal(5, entries.Count);
+        Assert.Equal(new MediaFolderEntry("/media/auto", MediaFolderKind.Auto, true), entries[0]);
+        Assert.Equal(new MediaFolderEntry("/media/movies", MediaFolderKind.Movies, false), entries[1]);
+        Assert.Equal(new MediaFolderEntry("/media/tv", MediaFolderKind.Tv, true), entries[2]);
+        Assert.Equal(new MediaFolderEntry("/media/mixed", MediaFolderKind.Mixed, true), entries[3]);
+        Assert.Equal(new MediaFolderEntry("/media/unknown", MediaFolderKind.Auto, true), entries[4]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   \r\n  ")]
+    public void Codec_Parse_Returns_Empty_For_Null_Or_Whitespace(string? raw)
+    {
+        var entries = MediaFolderConfigCodec.Parse(raw);
+
+        Assert.Empty(entries);
+    }
+
+    [Fact]
+    public void Codec_Parse_Handles_Legacy_Json_String_Array_And_Newline_Formats()
+    {
+        var jsonEntries = MediaFolderConfigCodec.Parse("[\"  /media/a  \", \"\", \"/media/b\"]");
+        var lineEntries = MediaFolderConfigCodec.Parse("  /media/a  \r\n\n/media/b\n");
+
+        Assert.Equal(
+            new[]
+            {
+                new MediaFolderEntry("/media/a", MediaFolderKind.Auto, true),
+                new MediaFolderEntry("/media/b", MediaFolderKind.Auto, true)
+            },
+            jsonEntries);
+        Assert.Equal(jsonEntries, lineEntries);
+    }
+
+    [Fact]
+    public void Codec_Parse_Deduplicates_CaseInsensitively_Preserving_First_Occurrence()
+    {
+        const string json = """
+            [
+              {"path":"/Media/Movies","kind":"movies","enabled":false},
+              {"path":"/media/movies","kind":"tv","enabled":true},
+              {"path":"/Media/Shows","kind":"tv","enabled":true}
+            ]
+            """;
+
+        var entries = MediaFolderConfigCodec.Parse(json);
+
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(new MediaFolderEntry("/Media/Movies", MediaFolderKind.Movies, false), entries[0]);
+        Assert.Equal(new MediaFolderEntry("/Media/Shows", MediaFolderKind.Tv, true), entries[1]);
+    }
+
+    [Fact]
+    public void Codec_Parse_Invokes_OnError_And_Falls_Back_To_Newlines_On_Malformed_Json()
+    {
+        var errors = new List<Exception>();
+        var entries = MediaFolderConfigCodec.Parse("[/media/one\n/media/two]", ex => errors.Add(ex));
+
+        Assert.Single(errors);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("[/media/one", entries[0].Path);
+        Assert.Equal("/media/two]", entries[1].Path);
+    }
+
+    [Fact]
+    public void Codec_Serialize_Returns_Empty_String_For_Empty_List_And_RoundTrips()
+    {
+        Assert.Equal(string.Empty, MediaFolderConfigCodec.Serialize(Array.Empty<MediaFolderEntry>()));
+
+        var original = new[]
+        {
+            new MediaFolderEntry("/media/auto", MediaFolderKind.Auto, true),
+            new MediaFolderEntry("/media/movies", MediaFolderKind.Movies, false),
+            new MediaFolderEntry("/media/tv", MediaFolderKind.Tv, true),
+            new MediaFolderEntry("/media/mixed", MediaFolderKind.Mixed, false)
+        };
+
+        var json = MediaFolderConfigCodec.Serialize(original);
+
+        Assert.Contains("\"path\":", json);
+        Assert.Contains("\"kind\":\"movies\"", json);
+        Assert.Contains("\"enabled\":false", json);
+        Assert.Equal(original, MediaFolderConfigCodec.Parse(json));
+    }
 }

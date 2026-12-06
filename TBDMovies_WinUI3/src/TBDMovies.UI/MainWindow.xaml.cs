@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Threading.Tasks;
+using TBDMovies.Application.Diagnostics;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using TBDMovies.UI.Views;
@@ -22,7 +23,6 @@ public sealed partial class MainWindow : Window
     private HomePage _homePage = new();
     private LibraryPage? _libraryPage;
     private MyListsPage? _myListsPage;
-    private AddMediaPage? _addMediaPage;
     private CheckLibraryPage? _checkLibraryPage;
     private SettingsPage? _settingsPage;
     private OperationsLogPage? _operationsLogPage;
@@ -140,7 +140,7 @@ public sealed partial class MainWindow : Window
             (Windows.System.VirtualKey.Number1, "home"),
             (Windows.System.VirtualKey.Number2, "library"),
             (Windows.System.VirtualKey.Number3, "lists"),
-            (Windows.System.VirtualKey.Number4, "add"),
+            (Windows.System.VirtualKey.Number4, "stats"),
             (Windows.System.VirtualKey.Number5, "check"),
             (Windows.System.VirtualKey.Number6, "settings"),
         };
@@ -432,24 +432,6 @@ public sealed partial class MainWindow : Window
         return _statsPage;
     }
 
-    private AddMediaPage GetAddMediaPage()
-    {
-        if (_addMediaPage is null)
-        {
-            _addMediaPage = new AddMediaPage();
-            _addMediaPage.MediaRegistered += (_, _) =>
-            {
-                if (_libraryPage is not null)
-                {
-                    _libraryPage.ReconcileCatalogChanges();
-                }
-                _homePage.Activate();
-            };
-            HostLazyPage(_addMediaPage);
-        }
-        return _addMediaPage;
-    }
-
     private CheckLibraryPage GetCheckLibraryPage()
     {
         if (_checkLibraryPage is null)
@@ -457,6 +439,11 @@ public sealed partial class MainWindow : Window
             _checkLibraryPage = new CheckLibraryPage();
             _checkLibraryPage.MovieReviewRequested += OpenMovieForReview;
             _checkLibraryPage.ShowReviewRequested += OpenShowForReview;
+            _checkLibraryPage.MediaRegistered += (_, _) =>
+            {
+                _libraryPage?.ReconcileCatalogChanges();
+                _homePage.Activate();
+            };
             HostLazyPage(_checkLibraryPage);
         }
         return _checkLibraryPage;
@@ -468,6 +455,7 @@ public sealed partial class MainWindow : Window
         {
             _settingsPage = new SettingsPage();
             _settingsPage.OperationsLogRequested += (_, _) => Navigate("operations");
+            _settingsPage.ScanFolderRequested += (_, path) => _ = ScanMediaFolderAsync(path);
             _settingsPage.LibraryDataChanged += (_, _) =>
             {
                 _libraryPage?.InvalidateCatalog();
@@ -484,6 +472,19 @@ public sealed partial class MainWindow : Window
             HostLazyPage(_settingsPage);
         }
         return _settingsPage;
+    }
+
+    private async Task ScanMediaFolderAsync(string path)
+    {
+        try
+        {
+            Navigate("check");
+            await GetCheckLibraryPage().ScanFolderPathAsync(path);
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record("MainWindow.ScanMediaFolderAsync", ex, AppServices.DataFolder);
+        }
     }
 
     private OperationsLogPage GetOperationsLogPage()
@@ -657,7 +658,6 @@ public sealed partial class MainWindow : Window
         _homePage.MovieSelected += OpenMovie;
         _homePage.ShowSelected += OpenShow;
         _homePage.LibraryRequested += (_, _) => Navigate("library");
-        _homePage.AddMediaRequested += (_, _) => Navigate("add");
         _homePage.SettingsRequested += (_, _) => Navigate("settings");
         _homePage.ActivityListRequested += (_, key) =>
         {
@@ -904,7 +904,6 @@ public sealed partial class MainWindow : Window
             "library" => GetLibraryPage(),
             "lists" => GetMyListsPage(),
             "stats" => GetStatsPage(),
-            "add" => GetAddMediaPage(),
             "check" => GetCheckLibraryPage(),
             "settings" => GetSettingsPage(),
             "operations" => GetOperationsLogPage(),
@@ -935,7 +934,6 @@ public sealed partial class MainWindow : Window
             "library" or "details" or "show" => LibraryNavItem,
             "lists" => MyListsNavItem,
             "stats" => StatsNavItem,
-            "add" => AddMediaNavItem,
             "check" => CheckLibraryNavItem,
             "settings" or "operations" => SettingsNavItem,
             _ => HomeNavItem,
@@ -1079,7 +1077,6 @@ public sealed partial class MainWindow : Window
         SetNavigationItemText(LibraryNavItem, "Library");
         SetNavigationItemText(MyListsNavItem, "MyLists");
         SetNavigationItemText(StatsNavItem, "StatsNav");
-        SetNavigationItemText(AddMediaNavItem, "AddMedia");
         SetNavigationItemText(CheckLibraryNavItem, "CheckLibrary");
         SetNavigationItemText(SettingsNavItem, "Settings");
     }
@@ -1517,8 +1514,8 @@ public sealed partial class MainWindow : Window
 
             if (paths.Length == 0) return;
             CloseQuickSearch();
-            Navigate("add");
-            await GetAddMediaPage().ImportDroppedPathsAsync(paths);
+            Navigate("check");
+            await GetCheckLibraryPage().ImportDroppedPathsAsync(paths);
         }
         catch (Exception ex)
         {
