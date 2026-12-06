@@ -1201,7 +1201,7 @@ internal static class AppServices
                 var showPersonalRepo = new ShowPersonalLibraryRepository(connectionString, tracker: revisionTracker);
                 _showPersonalRepo = showPersonalRepo;
                 _showPersonal = new ShowPersonalLibraryService(showPersonalRepo, tv);
-                _csvImport = new ExternalCsvListImportService(movies, tvShows, personal, showPersonalRepo);
+                _csvImport = new ExternalCsvListImportService(movies, tvShows, personal, showPersonalRepo, metadataProvider: tmdbClient);
                 _playbackTrackingService = new PlaybackTrackingService(
                     PlayerProcessLauncher.Shared,
                     settingsRepository,

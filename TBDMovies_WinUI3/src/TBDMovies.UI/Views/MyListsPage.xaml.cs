@@ -1326,11 +1326,17 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 Content = LocalizationService.Text("ImportCsvAddToWatchlist"),
                 IsChecked = false,
             };
+            var createCloudCardsBox = new CheckBox
+            {
+                Content = LocalizationService.Text("ImportCsvCreateCloudCards"),
+                IsChecked = true,
+            };
 
             var content = new StackPanel { Spacing = 12 };
             content.Children.Add(listNameBox);
             content.Children.Add(importRatingsBox);
             content.Children.Add(addToWatchlistBox);
+            content.Children.Add(createCloudCardsBox);
 
             var optionsDialog = new ContentDialog
             {
@@ -1354,13 +1360,14 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 TargetListName: targetListName,
                 CreateListIfMissing: targetListName is not null,
                 AddToWatchlist: addToWatchlistBox.IsChecked == true,
-                ImportRatings: importRatingsBox.IsChecked != false);
+                ImportRatings: importRatingsBox.IsChecked != false,
+                CreateCloudCardsForUnmatched: createCloudCardsBox.IsChecked == true);
 
             ImportCsvButton.IsEnabled = false;
             try
             {
                 var csvText = await Windows.Storage.FileIO.ReadTextAsync(file);
-                var summary = await Task.Run(() => AppServices.CsvImport.ImportFromText(csvText, options));
+                var summary = await Task.Run(() => AppServices.CsvImport.ImportFromTextAsync(csvText, options));
 
                 if (summary.TargetListId is { } createdListId)
                 {

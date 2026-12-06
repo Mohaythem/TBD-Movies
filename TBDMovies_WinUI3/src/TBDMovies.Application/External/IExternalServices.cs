@@ -10,6 +10,10 @@ namespace TBDMovies.Application.External;
 public record ConnectionTestResult(bool Success, string Message, int? StatusCode = null,
     MetadataFailureKind? FailureKind = null);
 
+public sealed record ExternalIdLookupResult(
+    IReadOnlyList<MovieCandidate> Movies,
+    IReadOnlyList<TvCandidate> Shows);
+
 public interface IMetadataProvider
 {
     string ProviderName { get; }
@@ -30,6 +34,8 @@ public interface IMetadataProvider
         Task.FromResult<TvSeasonMetadata?>(null);
     Task<MovieCollectionMetadata?> GetMovieCollectionAsync(int collectionId, CancellationToken cancellationToken = default) =>
         Task.FromResult<MovieCollectionMetadata?>(null);
+    Task<ExternalIdLookupResult> FindByImdbIdAsync(string imdbId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new ExternalIdLookupResult([], []));
 }
 
 public record PosterRequest(string Provider, string Reference);

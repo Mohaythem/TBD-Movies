@@ -162,47 +162,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             var list = new List<MovieCandidate>();
             foreach (var item in resultsElem.EnumerateArray())
             {
-                var id = item.TryGetProperty("id", out var idProp) ? idProp.ToString() : null;
-                var title = item.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title))
+                if (TryParseMovieCandidate(item) is { } candidate)
                 {
-                    continue;
+                    list.Add(candidate);
                 }
-
-                var origTitle = item.TryGetProperty("original_title", out var origProp) ? origProp.GetString() : null;
-                int? year = null;
-                if (item.TryGetProperty("release_date", out var relProp) && relProp.ValueKind == JsonValueKind.String)
-                {
-                    var relDate = relProp.GetString();
-                    if (!string.IsNullOrWhiteSpace(relDate) && relDate.Length >= 4 && int.TryParse(relDate[..4], out var y))
-                    {
-                        year = y;
-                    }
-                }
-
-                var overview = item.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
-                double? popularity = item.TryGetProperty("popularity", out var popularityProp) && popularityProp.TryGetDouble(out var popularityValue)
-                    ? popularityValue : null;
-                double? rating = null;
-                if (item.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d))
-                {
-                    rating = Math.Round(d, 1);
-                }
-
-                var poster = item.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
-                var backdrop = item.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
-
-                list.Add(new MovieCandidate(
-                    provider: ProviderName,
-                    externalId: id,
-                    title: title,
-                    originalTitle: origTitle,
-                    year: year,
-                    overview: overview,
-                    rating: rating,
-                    posterReference: poster,
-                    backdropReference: backdrop,
-                    popularity: popularity));
             }
 
             return list;
@@ -521,47 +484,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             var list = new List<TvCandidate>();
             foreach (var item in resultsElem.EnumerateArray())
             {
-                var id = item.TryGetProperty("id", out var idProp) ? idProp.ToString() : null;
-                var name = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
-                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
+                if (TryParseTvCandidate(item) is { } candidate)
                 {
-                    continue;
+                    list.Add(candidate);
                 }
-
-                var origName = item.TryGetProperty("original_name", out var origProp) ? origProp.GetString() : null;
-                int? firstAirYear = null;
-                if (item.TryGetProperty("first_air_date", out var airProp) && airProp.ValueKind == JsonValueKind.String)
-                {
-                    var airDate = airProp.GetString();
-                    if (!string.IsNullOrWhiteSpace(airDate) && airDate.Length >= 4 && int.TryParse(airDate[..4], out var y))
-                    {
-                        firstAirYear = y;
-                    }
-                }
-
-                var overview = item.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
-                double? rating = null;
-                if (item.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d))
-                {
-                    rating = Math.Round(d, 1);
-                }
-
-                var poster = item.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
-                var backdrop = item.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
-                double? popularity = item.TryGetProperty("popularity", out var popularityProp) && popularityProp.TryGetDouble(out var popularityValue)
-                    ? popularityValue : null;
-
-                list.Add(new TvCandidate(
-                    Provider: ProviderName,
-                    ExternalId: id,
-                    Title: name,
-                    OriginalTitle: origName,
-                    FirstAirYear: firstAirYear,
-                    Overview: overview,
-                    Rating: rating,
-                    PosterReference: poster,
-                    BackdropReference: backdrop,
-                    Popularity: popularity));
             }
 
             return list;
@@ -574,6 +500,140 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         {
             throw new MetadataServiceException(MetadataFailureKind.Api);
         }
+    }
+
+    public async Task<ExternalIdLookupResult> FindByImdbIdAsync(string imdbId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(imdbId))
+        {
+            return new ExternalIdLookupResult([], []);
+        }
+        if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
+
+        try
+        {
+            var path = $"3/find/{Uri.EscapeDataString(imdbId.Trim())}?external_source=imdb_id&language={Uri.EscapeDataString(ResolveLanguageTag())}";
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return new ExternalIdLookupResult([], []);
+                ThrowForStatus(response.StatusCode);
+            }
+
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            using var doc = JsonDocument.Parse(json);
+
+            var movies = new List<MovieCandidate>();
+            if (doc.RootElement.TryGetProperty("movie_results", out var movieElem) && movieElem.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in movieElem.EnumerateArray())
+                {
+                    if (TryParseMovieCandidate(item) is { } candidate)
+                    {
+                        movies.Add(candidate);
+                    }
+                }
+            }
+
+            var shows = new List<TvCandidate>();
+            if (doc.RootElement.TryGetProperty("tv_results", out var tvElem) && tvElem.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in tvElem.EnumerateArray())
+                {
+                    if (TryParseTvCandidate(item) is { } candidate)
+                    {
+                        shows.Add(candidate);
+                    }
+                }
+            }
+
+            return new ExternalIdLookupResult(movies, shows);
+        }
+        catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
+        catch (MetadataServiceException) { throw; }
+        catch (HttpRequestException) { throw new MetadataServiceException(MetadataFailureKind.Network); }
+        catch (JsonException) { throw new MetadataServiceException(MetadataFailureKind.InvalidResponse); }
+        catch
+        {
+            throw new MetadataServiceException(MetadataFailureKind.Api);
+        }
+    }
+
+    private MovieCandidate? TryParseMovieCandidate(JsonElement item)
+    {
+        var id = item.TryGetProperty("id", out var idProp) ? idProp.ToString() : null;
+        var title = item.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title))
+        {
+            return null;
+        }
+
+        var origTitle = item.TryGetProperty("original_title", out var origProp) ? origProp.GetString() : null;
+        int? year = ParseReleaseYear(item, "release_date");
+        var overview = item.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
+        double? popularity = item.TryGetProperty("popularity", out var popularityProp) && popularityProp.TryGetDouble(out var popularityValue)
+            ? popularityValue : null;
+        double? rating = item.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d)
+            ? Math.Round(d, 1) : null;
+        var poster = item.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
+        var backdrop = item.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
+
+        return new MovieCandidate(
+            provider: ProviderName,
+            externalId: id,
+            title: title,
+            originalTitle: origTitle,
+            year: year,
+            overview: overview,
+            rating: rating,
+            posterReference: poster,
+            backdropReference: backdrop,
+            popularity: popularity);
+    }
+
+    private TvCandidate? TryParseTvCandidate(JsonElement item)
+    {
+        var id = item.TryGetProperty("id", out var idProp) ? idProp.ToString() : null;
+        var name = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var origName = item.TryGetProperty("original_name", out var origProp) ? origProp.GetString() : null;
+        int? firstAirYear = ParseReleaseYear(item, "first_air_date");
+        var overview = item.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
+        double? rating = item.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d)
+            ? Math.Round(d, 1) : null;
+        var poster = item.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
+        var backdrop = item.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
+        double? popularity = item.TryGetProperty("popularity", out var popularityProp) && popularityProp.TryGetDouble(out var popularityValue)
+            ? popularityValue : null;
+
+        return new TvCandidate(
+            Provider: ProviderName,
+            ExternalId: id,
+            Title: name,
+            OriginalTitle: origName,
+            FirstAirYear: firstAirYear,
+            Overview: overview,
+            Rating: rating,
+            PosterReference: poster,
+            BackdropReference: backdrop,
+            Popularity: popularity);
+    }
+
+    private static int? ParseReleaseYear(JsonElement item, string propertyName)
+    {
+        if (item.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String)
+        {
+            var raw = prop.GetString();
+            if (!string.IsNullOrWhiteSpace(raw) && raw.Length >= 4 && int.TryParse(raw[..4], out var y))
+            {
+                return y;
+            }
+        }
+        return null;
     }
 
     public async Task<TvShowMetadata?> GetTvShowAsync(string externalId, CancellationToken cancellationToken = default)

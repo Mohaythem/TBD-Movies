@@ -1,13 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using TBDMovies.Application.External;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Library.Movies;
+using TBDMovies.Domain.Library.Personal;
 using TBDMovies.Domain.Library.Shows;
 using TBDMovies.Domain.Media.Matcher;
+using TBDMovies.Domain.Metadata.Contracts;
 
 namespace TBDMovies.Application.Services;
 
@@ -32,7 +38,8 @@ public sealed record ExternalCsvImportOptions(
     string? TargetListName = null,
     bool CreateListIfMissing = true,
     bool AddToWatchlist = false,
-    bool ImportRatings = true);
+    bool ImportRatings = true,
+    bool CreateCloudCardsForUnmatched = true);
 
 public sealed record ExternalCsvImportSummary(
     ExternalCsvSource DetectedSource,
@@ -56,22 +63,41 @@ public sealed class ExternalCsvListImportService
     private readonly IPersonalLibraryRepository _personal;
     private readonly IShowPersonalRepository? _showPersonal;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly IMetadataProvider? _metadataProvider;
 
     public ExternalCsvListImportService(
         IMovieRepository movies,
         ITvShowRepository? tvShows,
         IPersonalLibraryRepository personal,
         IShowPersonalRepository? showPersonal = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        IMetadataProvider? metadataProvider = null)
     {
         _movies = movies ?? throw new ArgumentNullException(nameof(movies));
         _tvShows = tvShows;
         _personal = personal ?? throw new ArgumentNullException(nameof(personal));
         _showPersonal = showPersonal;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _metadataProvider = metadataProvider;
     }
 
     public ExternalCsvImportSummary ImportFromFile(string filePath, ExternalCsvImportOptions? options = null)
+    {
+        var csvText = ReadCsvFile(filePath);
+        return ImportFromText(csvText, options);
+    }
+
+    public Task<ExternalCsvImportSummary> ImportFromFileAsync(
+        string filePath,
+        ExternalCsvImportOptions? options = null,
+        IMetadataProvider? tmdb = null,
+        CancellationToken cancellationToken = default)
+    {
+        var csvText = ReadCsvFile(filePath);
+        return ImportFromTextAsync(csvText, options, tmdb, cancellationToken);
+    }
+
+    private static string ReadCsvFile(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))
         {
@@ -79,8 +105,7 @@ public sealed class ExternalCsvListImportService
         }
 
         using var reader = new StreamReader(filePath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var csvText = reader.ReadToEnd();
-        return ImportFromText(csvText, options);
+        return reader.ReadToEnd();
     }
 
     public ExternalCsvImportSummary ImportFromText(string csvText, ExternalCsvImportOptions? options = null)
@@ -90,22 +115,13 @@ public sealed class ExternalCsvListImportService
         var (source, entries, skippedRows) = ParseEntries(csvText);
         if (entries.Count == 0)
         {
-            return new ExternalCsvImportSummary(
-                source,
-                TotalRows: skippedRows,
-                Matched: 0,
-                Imported: 0,
-                Skipped: skippedRows,
-                Unmatched: 0,
-                TargetListId: options.TargetListId,
-                TargetListName: string.IsNullOrWhiteSpace(options.TargetListName) ? null : options.TargetListName.Trim(),
-                UnmatchedTitles: Array.Empty<string>());
+            return EmptySummary(source, skippedRows, options);
         }
 
         var now = _clock();
         var (targetListId, targetListName) = ResolveTargetList(options, now);
-
         var index = LibraryLookupIndex.Build(_movies, _tvShows);
+        var applyState = ImportApplyState.Load(_personal, targetListId, options);
 
         int matched = 0;
         int imported = 0;
@@ -124,8 +140,7 @@ public sealed class ExternalCsvListImportService
             }
 
             matched++;
-            bool applied = ApplyEntry(match, entry, targetListId, options, now);
-            if (applied)
+            if (ApplyEntry(match, entry, targetListId, options, applyState, now))
             {
                 imported++;
             }
@@ -146,6 +161,88 @@ public sealed class ExternalCsvListImportService
             TargetListName: targetListName,
             UnmatchedTitles: unmatchedTitles);
     }
+
+    public async Task<ExternalCsvImportSummary> ImportFromTextAsync(
+        string csvText,
+        ExternalCsvImportOptions? options = null,
+        IMetadataProvider? tmdb = null,
+        CancellationToken cancellationToken = default)
+    {
+        options ??= new ExternalCsvImportOptions();
+        var provider = tmdb ?? _metadataProvider;
+
+        var (source, entries, skippedRows) = ParseEntries(csvText);
+        if (entries.Count == 0)
+        {
+            return EmptySummary(source, skippedRows, options);
+        }
+
+        var now = _clock();
+        var (targetListId, targetListName) = ResolveTargetList(options, now);
+        var index = LibraryLookupIndex.Build(_movies, _tvShows);
+        var applyState = ImportApplyState.Load(_personal, targetListId, options);
+
+        int matched = 0;
+        int imported = 0;
+        int skipped = skippedRows;
+        int unmatched = 0;
+        var unmatchedTitles = new List<string>();
+
+        foreach (var entry in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var match = index.Match(entry);
+            if (match is null && options.CreateCloudCardsForUnmatched && provider is { IsConfigured: true })
+            {
+                match = await TryResolveOrCreateCloudCardAsync(entry, index, provider, now, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (match is null)
+            {
+                unmatched++;
+                unmatchedTitles.Add(entry.Title);
+                continue;
+            }
+
+            matched++;
+            if (ApplyEntry(match, entry, targetListId, options, applyState, now))
+            {
+                imported++;
+            }
+            else
+            {
+                skipped++;
+            }
+        }
+
+        return new ExternalCsvImportSummary(
+            DetectedSource: source,
+            TotalRows: entries.Count + skippedRows,
+            Matched: matched,
+            Imported: imported,
+            Skipped: skipped,
+            Unmatched: unmatched,
+            TargetListId: targetListId,
+            TargetListName: targetListName,
+            UnmatchedTitles: unmatchedTitles);
+    }
+
+    private static ExternalCsvImportSummary EmptySummary(
+        ExternalCsvSource source,
+        int skippedRows,
+        ExternalCsvImportOptions options) =>
+        new(
+            source,
+            TotalRows: skippedRows,
+            Matched: 0,
+            Imported: 0,
+            Skipped: skippedRows,
+            Unmatched: 0,
+            TargetListId: options.TargetListId,
+            TargetListName: string.IsNullOrWhiteSpace(options.TargetListName) ? null : options.TargetListName.Trim(),
+            UnmatchedTitles: Array.Empty<string>());
 
     public static (ExternalCsvSource Source, IReadOnlyList<ExternalCsvEntry> Entries, int SkippedRows) ParseEntries(string csvText)
     {
@@ -357,52 +454,308 @@ public sealed class ExternalCsvListImportService
         ExternalCsvEntry entry,
         int? targetListId,
         ExternalCsvImportOptions options,
+        ImportApplyState state,
         DateTimeOffset now)
     {
         bool applied = false;
 
         if (match.Movie is { } movie)
         {
-            if (targetListId is { } listId)
+            if (targetListId is { } listId && state.ListMovieIds.Add(movie.Id))
             {
                 _personal.AddMovieToCustomList(listId, movie.Id, now);
                 applied = true;
             }
 
-            if (options.AddToWatchlist)
+            if (options.AddToWatchlist && !state.WatchlistedMovies.Contains(movie.Id))
             {
-                _personal.AddToWatchlist(movie.Id, now);
-                applied = true;
+                if (!_personal.GetState(movie.Id).IsWatchlisted)
+                {
+                    _personal.AddToWatchlist(movie.Id, now);
+                    applied = true;
+                }
+                state.WatchlistedMovies.Add(movie.Id);
             }
 
-            if (options.ImportRatings && entry.Rating is { } rating)
+            if (options.ImportRatings && entry.Rating is { } rating &&
+                (!state.MovieRatings.TryGetValue(movie.Id, out var existingRating) || existingRating != rating))
             {
                 _personal.SetPersonalRating("MOVIE", movie.Id, rating, now);
+                state.MovieRatings[movie.Id] = rating;
                 applied = true;
             }
         }
         else if (match.Show is { } show)
         {
-            if (targetListId is { } listId)
+            if (targetListId is { } listId && state.ListShowIds.Add(show.Id))
             {
                 _personal.AddShowToCustomList(listId, show.Id, now);
                 applied = true;
             }
 
-            if (options.AddToWatchlist && _showPersonal is not null)
+            if (options.AddToWatchlist && _showPersonal is not null && !state.WatchlistedShows.Contains(show.Id))
             {
-                _showPersonal.SetWatchLater(show.Id, true, now);
-                applied = true;
+                if (!_showPersonal.GetState(show.Id).WatchLater)
+                {
+                    _showPersonal.SetWatchLater(show.Id, true, now);
+                    applied = true;
+                }
+                state.WatchlistedShows.Add(show.Id);
             }
 
-            if (options.ImportRatings && entry.Rating is { } rating)
+            if (options.ImportRatings && entry.Rating is { } rating &&
+                (!state.ShowRatings.TryGetValue(show.Id, out var existingRating) || existingRating != rating))
             {
                 _personal.SetPersonalRating("SHOW", show.Id, rating, now);
+                state.ShowRatings[show.Id] = rating;
                 applied = true;
             }
         }
 
         return applied;
+    }
+
+    private async Task<MatchedMedia?> TryResolveOrCreateCloudCardAsync(
+        ExternalCsvEntry entry,
+        LibraryLookupIndex index,
+        IMetadataProvider provider,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        bool isSeries = LibraryLookupIndex.IsSeriesTitleType(entry.TitleType);
+        bool isExplicitMovie = LibraryLookupIndex.IsMovieTitleType(entry.TitleType);
+
+        MovieCandidate? movieCandidate = null;
+        TvCandidate? tvCandidate = null;
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(entry.ImdbId))
+            {
+                var found = await provider.FindByImdbIdAsync(entry.ImdbId, cancellationToken).ConfigureAwait(false);
+                if (isSeries)
+                {
+                    tvCandidate = found.Shows.FirstOrDefault();
+                    if (tvCandidate is null)
+                    {
+                        movieCandidate = found.Movies.FirstOrDefault();
+                    }
+                }
+                else
+                {
+                    movieCandidate = found.Movies.FirstOrDefault();
+                    if (movieCandidate is null && !isExplicitMovie)
+                    {
+                        tvCandidate = found.Shows.FirstOrDefault();
+                    }
+                }
+            }
+
+            if (movieCandidate is null && tvCandidate is null)
+            {
+                if (!isSeries)
+                {
+                    var movieCandidates = await provider.SearchMoviesAsync(
+                        new MovieSearchQuery(entry.Title, entry.Year),
+                        cancellationToken).ConfigureAwait(false);
+                    var decision = MetadataScorer.Score(entry.Title, entry.Year, movieCandidates);
+                    if (decision.Status == MatchStatus.Matched)
+                    {
+                        movieCandidate = decision.Candidate;
+                    }
+                }
+
+                if (movieCandidate is null && (isSeries || !isExplicitMovie) && _tvShows is not null)
+                {
+                    var tvCandidates = await provider.SearchTvAsync(
+                        new TvSearchQuery(entry.Title, entry.Year),
+                        cancellationToken).ConfigureAwait(false);
+                    var decision = MetadataScorer.Score(entry.Title, entry.Year, tvCandidates);
+                    if (decision.Status == MatchStatus.Matched)
+                    {
+                        tvCandidate = decision.Candidate;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (movieCandidate is not null)
+        {
+            var existing = index.FindMovieByTmdbId(movieCandidate.ExternalId)
+                ?? _movies.GetByExternalId("TMDB", movieCandidate.ExternalId)
+                ?? _movies.GetByExternalId("tmdb", movieCandidate.ExternalId);
+            if (existing is not null)
+            {
+                index.AddMovie(existing, entry.ImdbId);
+                return new MatchedMedia(existing, null);
+            }
+
+            var created = await CreateCloudMovieAsync(movieCandidate, provider, now, cancellationToken)
+                .ConfigureAwait(false);
+            index.AddMovie(created, entry.ImdbId);
+            return new MatchedMedia(created, null);
+        }
+
+        if (tvCandidate is not null && _tvShows is not null)
+        {
+            var existing = index.FindShowByTmdbId(tvCandidate.ExternalId)
+                ?? _tvShows.GetByExternalId("TMDB", tvCandidate.ExternalId)
+                ?? _tvShows.GetByExternalId("tmdb", tvCandidate.ExternalId);
+            if (existing is not null)
+            {
+                index.AddShow(existing, entry.ImdbId);
+                return new MatchedMedia(null, existing);
+            }
+
+            var created = await CreateCloudShowAsync(tvCandidate, provider, now, cancellationToken)
+                .ConfigureAwait(false);
+            index.AddShow(created, entry.ImdbId);
+            return new MatchedMedia(null, created);
+        }
+
+        return null;
+    }
+
+    private async Task<Movie> CreateCloudMovieAsync(
+        MovieCandidate candidate,
+        IMetadataProvider provider,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        MovieMetadata? details = null;
+        try
+        {
+            details = await provider.GetMovieAsync(candidate.ExternalId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Fall back to search/find candidate fields when full details fetch fails.
+        }
+
+        var overview = string.IsNullOrWhiteSpace(details?.Overview) ? candidate.Overview : details.Overview;
+        var status = string.IsNullOrWhiteSpace(overview) ? MetadataStatus.Pending : MetadataStatus.Ready;
+        var data = new MovieCatalogData(
+            provider: "TMDB",
+            externalId: candidate.ExternalId.Trim(),
+            title: (details?.Title ?? candidate.Title).Trim(),
+            originalTitle: details?.OriginalTitle ?? candidate.OriginalTitle,
+            year: details?.Year ?? candidate.Year,
+            overview: string.IsNullOrWhiteSpace(overview) ? null : overview.Trim(),
+            genres: details?.Genres ?? ImmutableArray<string>.Empty,
+            runtimeMinutes: details?.RuntimeMinutes,
+            rating: details?.Rating ?? candidate.Rating,
+            posterReference: details?.PosterReference ?? candidate.PosterReference,
+            metadataStatus: status,
+            backdropReference: details?.BackdropReference ?? candidate.BackdropReference,
+            tagline: details?.Tagline,
+            collectionId: details?.CollectionId,
+            collectionName: details?.CollectionName);
+
+        var created = _movies.Create(data, now);
+        _movies.SetCloudOnly(created.Id, true);
+        return created;
+    }
+
+    private async Task<TvShow> CreateCloudShowAsync(
+        TvCandidate candidate,
+        IMetadataProvider provider,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        TvShowMetadata? details = null;
+        try
+        {
+            details = await provider.GetTvShowAsync(candidate.ExternalId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Fall back to search/find candidate fields when full details fetch fails.
+        }
+
+        var overview = string.IsNullOrWhiteSpace(details?.Overview) ? candidate.Overview : details.Overview;
+        var status = string.IsNullOrWhiteSpace(overview) ? MetadataStatus.Pending : MetadataStatus.Ready;
+        var data = new TvShowCatalogData(
+            provider: "TMDB",
+            externalId: candidate.ExternalId.Trim(),
+            title: (details?.Title ?? candidate.Title).Trim(),
+            originalTitle: details?.OriginalTitle ?? candidate.OriginalTitle,
+            year: details?.FirstAirYear ?? candidate.FirstAirYear,
+            overview: string.IsNullOrWhiteSpace(overview) ? null : overview.Trim(),
+            genres: details?.Genres ?? ImmutableArray<string>.Empty,
+            posterReference: details?.PosterReference ?? candidate.PosterReference,
+            metadataStatus: status,
+            rating: details?.Rating ?? candidate.Rating,
+            backdropReference: details?.BackdropReference ?? candidate.BackdropReference,
+            tagline: details?.Tagline);
+
+        var created = _tvShows!.Create(data, now);
+        _tvShows.SetCloudOnly(created.Id, true);
+        _tvShows.RegisterAlias(created.Id, data.SortTitle, now);
+        return created;
+    }
+
+    private sealed class ImportApplyState
+    {
+        public HashSet<int> ListMovieIds { get; } = [];
+        public HashSet<int> ListShowIds { get; } = [];
+        public HashSet<int> WatchlistedMovies { get; } = [];
+        public HashSet<int> WatchlistedShows { get; } = [];
+        public Dictionary<int, int> MovieRatings { get; } = [];
+        public Dictionary<int, int> ShowRatings { get; } = [];
+
+        public static ImportApplyState Load(
+            IPersonalLibraryRepository personal,
+            int? targetListId,
+            ExternalCsvImportOptions options)
+        {
+            var state = new ImportApplyState();
+
+            if (targetListId is { } listId)
+            {
+                foreach (var item in personal.ListCustomListItems(listId))
+                {
+                    if (item.Kind == CustomListMediaKind.Movie)
+                    {
+                        state.ListMovieIds.Add(item.Id);
+                    }
+                    else if (item.Kind == CustomListMediaKind.Show)
+                    {
+                        state.ListShowIds.Add(item.Id);
+                    }
+                }
+            }
+
+            if (options.ImportRatings)
+            {
+                foreach (var kv in personal.GetPersonalRatingsByKind("MOVIE"))
+                {
+                    state.MovieRatings[kv.Key] = kv.Value;
+                }
+
+                foreach (var kv in personal.GetPersonalRatingsByKind("SHOW"))
+                {
+                    state.ShowRatings[kv.Key] = kv.Value;
+                }
+            }
+
+            return state;
+        }
     }
 
     private sealed record ColumnMap(
@@ -524,10 +877,12 @@ public sealed class ExternalCsvListImportService
 
     private sealed class LibraryLookupIndex
     {
+        private readonly Dictionary<string, Movie> _moviesByTmdb = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Movie> _moviesByImdb = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(string Title, int Year), Movie> _moviesByTitleYear = new();
         private readonly Dictionary<string, Movie> _moviesByTitle = new(StringComparer.Ordinal);
 
+        private readonly Dictionary<string, TvShow> _showsByTmdb = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, TvShow> _showsByImdb = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<(string Title, int Year), TvShow> _showsByTitleYear = new();
         private readonly Dictionary<string, TvShow> _showsByTitle = new(StringComparer.Ordinal);
@@ -538,47 +893,90 @@ public sealed class ExternalCsvListImportService
 
             foreach (var movie in movies.ListAllIncludingCloud())
             {
-                if (string.Equals(movie.Provider, "imdb", StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(movie.ExternalId))
-                {
-                    index._moviesByImdb.TryAdd(movie.ExternalId.Trim(), movie);
-                }
-
-                IndexMovieTitle(index, movie, movie.Title);
-                if (!string.IsNullOrWhiteSpace(movie.OriginalTitle))
-                {
-                    IndexMovieTitle(index, movie, movie.OriginalTitle);
-                }
+                index.AddMovie(movie);
             }
 
             if (tvShows is not null)
             {
-                foreach (var show in tvShows.ListAll())
+                var allShows = tvShows is ITvShowSummaryReader summaryReader
+                    ? summaryReader.ListAllSummaries().Select(s => s.Show)
+                    : tvShows.ListAll();
+
+                foreach (var show in allShows)
                 {
-                    if (string.Equals(show.Provider, "imdb", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(show.ExternalId))
-                    {
-                        index._showsByImdb.TryAdd(show.ExternalId.Trim(), show);
-                    }
-
-                    var norm = MetadataScorer.NormalizeTitle(show.Title);
-                    if (norm.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    index._showsByTitle.TryAdd(norm, show);
-                    if (show.Year is { } year)
-                    {
-                        index._showsByTitleYear.TryAdd((norm, year), show);
-                    }
+                    index.AddShow(show);
                 }
             }
 
             return index;
         }
 
-        private static void IndexMovieTitle(LibraryLookupIndex index, Movie movie, string title)
+        public void AddMovie(Movie movie, string? extraImdbId = null)
+        {
+            if (string.Equals(movie.Provider, "tmdb", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(movie.ExternalId))
+            {
+                _moviesByTmdb.TryAdd(movie.ExternalId.Trim(), movie);
+            }
+            else if (string.Equals(movie.Provider, "imdb", StringComparison.OrdinalIgnoreCase) &&
+                     !string.IsNullOrWhiteSpace(movie.ExternalId))
+            {
+                _moviesByImdb.TryAdd(movie.ExternalId.Trim(), movie);
+            }
+
+            if (!string.IsNullOrWhiteSpace(extraImdbId))
+            {
+                _moviesByImdb.TryAdd(extraImdbId.Trim(), movie);
+            }
+
+            IndexTitle(_moviesByTitle, _moviesByTitleYear, movie, movie.Title, movie.Year);
+            if (!string.IsNullOrWhiteSpace(movie.OriginalTitle))
+            {
+                IndexTitle(_moviesByTitle, _moviesByTitleYear, movie, movie.OriginalTitle, movie.Year);
+            }
+        }
+
+        public void AddShow(TvShow show, string? extraImdbId = null)
+        {
+            if (string.Equals(show.Provider, "tmdb", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(show.ExternalId))
+            {
+                _showsByTmdb.TryAdd(show.ExternalId.Trim(), show);
+            }
+            else if (string.Equals(show.Provider, "imdb", StringComparison.OrdinalIgnoreCase) &&
+                     !string.IsNullOrWhiteSpace(show.ExternalId))
+            {
+                _showsByImdb.TryAdd(show.ExternalId.Trim(), show);
+            }
+
+            if (!string.IsNullOrWhiteSpace(extraImdbId))
+            {
+                _showsByImdb.TryAdd(extraImdbId.Trim(), show);
+            }
+
+            IndexTitle(_showsByTitle, _showsByTitleYear, show, show.Title, show.Year);
+            if (!string.IsNullOrWhiteSpace(show.Data.OriginalTitle))
+            {
+                IndexTitle(_showsByTitle, _showsByTitleYear, show, show.Data.OriginalTitle, show.Year);
+            }
+        }
+
+        public Movie? FindMovieByTmdbId(string tmdbId) =>
+            !string.IsNullOrWhiteSpace(tmdbId) && _moviesByTmdb.TryGetValue(tmdbId.Trim(), out var movie)
+                ? movie
+                : null;
+
+        public TvShow? FindShowByTmdbId(string tmdbId) =>
+            !string.IsNullOrWhiteSpace(tmdbId) && _showsByTmdb.TryGetValue(tmdbId.Trim(), out var show)
+                ? show
+                : null;
+
+        private static void IndexTitle<T>(
+            Dictionary<string, T> byTitle,
+            Dictionary<(string Title, int Year), T> byTitleYear,
+            T item,
+            string title,
+            int? itemYear)
         {
             var norm = MetadataScorer.NormalizeTitle(title);
             if (norm.Length == 0)
@@ -586,10 +984,10 @@ public sealed class ExternalCsvListImportService
                 return;
             }
 
-            index._moviesByTitle.TryAdd(norm, movie);
-            if (movie.Year is { } year)
+            byTitle.TryAdd(norm, item);
+            if (itemYear is { } year)
             {
-                index._moviesByTitleYear.TryAdd((norm, year), movie);
+                byTitleYear.TryAdd((norm, year), item);
             }
         }
 
@@ -662,9 +1060,16 @@ public sealed class ExternalCsvListImportService
                 : null;
         }
 
-        private static bool IsSeriesTitleType(string? titleType) =>
+        public static bool IsSeriesTitleType(string? titleType) =>
             !string.IsNullOrWhiteSpace(titleType) &&
             (titleType.Contains("Series", StringComparison.OrdinalIgnoreCase) ||
              titleType.Equals("tvSpecial", StringComparison.OrdinalIgnoreCase));
+
+        public static bool IsMovieTitleType(string? titleType) =>
+            !string.IsNullOrWhiteSpace(titleType) &&
+            (titleType.Equals("movie", StringComparison.OrdinalIgnoreCase) ||
+             titleType.Equals("tvMovie", StringComparison.OrdinalIgnoreCase) ||
+             titleType.Equals("short", StringComparison.OrdinalIgnoreCase) ||
+             titleType.Equals("video", StringComparison.OrdinalIgnoreCase));
     }
 }
