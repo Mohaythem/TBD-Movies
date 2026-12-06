@@ -1303,7 +1303,7 @@ public sealed partial class MainWindow : Window
         var movieLabel = LocalizationService.Text("Movie");
         foreach (var m in AppServices.Library.ListMoviesIncludingCloud())
         {
-            LocalizedMetadataView? av = null;
+            TBDMovies.Application.Repositories.LocalizedMetadataView? av = null;
             var hasActive = movieActive is not null && movieActive.TryGetValue(m.Id, out av);
             var title = hasActive && av is not null
                 ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, m.CanonicalTitle ?? m.Title) ?? m.Title)
@@ -1326,7 +1326,7 @@ public sealed partial class MainWindow : Window
         var showLabel = LocalizationService.Text("TvShow");
         foreach (var s in AppServices.Tv.ListShowsIncludingCloud())
         {
-            LocalizedMetadataView? av = null;
+            TBDMovies.Application.Repositories.LocalizedMetadataView? av = null;
             var hasActive = showActive is not null && showActive.TryGetValue(s.Id, out av);
             var title = hasActive && av is not null
                 ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, s.CanonicalTitle ?? s.Title) ?? s.Title)
