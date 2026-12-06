@@ -53,7 +53,17 @@ public sealed partial class MyListsPage
     {
         try { await RefreshTraktAsync(); }
         catch (OperationCanceledException) { }
-        catch (Exception) { if (_traktActive && IsTraktKey(_selectedKey)) { ListGrid.ItemsSource = null; ListCountText.Text = LocalizationService.Text("Failed"); ListCountText.Visibility = Visibility.Visible; } }
+        catch (Exception)
+        {
+            if (_traktActive && IsTraktKey(_selectedKey))
+            {
+                TraktLoadingRing.IsActive = false;
+                TraktLoadingRing.Visibility = Visibility.Collapsed;
+                ListGrid.ItemsSource = null;
+                ListCountText.Text = LocalizationService.Text("Failed");
+                ListCountText.Visibility = Visibility.Visible;
+            }
+        }
     }
 
     private async Task RefreshTraktAsync()
@@ -88,6 +98,15 @@ public sealed partial class MyListsPage
         UpdateTraktSyncVisibility();
         AddMoviesButton.IsEnabled = canWrite && !_traktBusy;
         AddMoviesButtonText.Text = LocalizationService.Text("AddToTrakt");
+
+        ListGrid.Visibility = Visibility.Collapsed;
+        HistoryGrid.Visibility = Visibility.Collapsed;
+        ContinueGrid.Visibility = Visibility.Collapsed;
+        EmptyState.Visibility = Visibility.Collapsed;
+        ListCountText.Visibility = Visibility.Collapsed;
+        ListHeadingSeparator.Visibility = Visibility.Collapsed;
+        TraktLoadingRing.IsActive = true;
+        TraktLoadingRing.Visibility = Visibility.Visible;
 
         var isHistory = _selectedKey == TraktHistoryKey;
         var loadedItems = new List<ListMediaItem>();
@@ -160,6 +179,9 @@ public sealed partial class MyListsPage
 
         if (displayToken.IsCancellationRequested || displayGeneration != _traktDisplayGeneration || operationGeneration != _traktGeneration || !_traktActive || !ReferenceEquals(displayCoordinator, AppServices.Trakt) || _selectedKey != displayKey || !IsTraktKey(_selectedKey)) return;
 
+        TraktLoadingRing.IsActive = false;
+        TraktLoadingRing.Visibility = Visibility.Collapsed;
+
         if (isHistory)
         {
             var filtered = _query.Length == 0
@@ -171,6 +193,7 @@ public sealed partial class MyListsPage
             ListGrid.ItemsSource = null;
             ListCountText.Text = FormatCount(filtered.Count);
             ListCountText.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ListHeadingSeparator.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             HistoryGrid.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             ListGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -181,6 +204,8 @@ public sealed partial class MyListsPage
 
             foreach (var (_, _, count, key) in _traktPlaylistsTabs)
                 count.Text = string.Empty;
+
+            if (filtered.Count > 0) RestoreScrollOffset(displayKey, HistoryGrid);
         }
         else
         {
@@ -192,6 +217,7 @@ public sealed partial class MyListsPage
             HistoryGrid.ItemsSource = null;
             ListCountText.Text = FormatCount(filtered.Count);
             ListCountText.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ListHeadingSeparator.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             ListGrid.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             HistoryGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -202,6 +228,8 @@ public sealed partial class MyListsPage
 
             foreach (var (_, _, count, key) in _traktPlaylistsTabs)
                 count.Text = string.Empty;
+
+            if (filtered.Count > 0) RestoreScrollOffset(displayKey, ListGrid);
         }
     }
 
@@ -701,6 +729,9 @@ public sealed partial class MyListsPage
 
     public void Deactivate()
     {
+        SaveCurrentScrollOffset();
+        TraktLoadingRing.IsActive = false;
+        TraktLoadingRing.Visibility = Visibility.Collapsed;
         _searchDebounceTimer?.Stop();
         _syncRefreshDebounceTimer?.Stop();
         _syncRefreshDebounceTimer = null;
@@ -727,6 +758,8 @@ public sealed partial class MyListsPage
 
     private void CancelTraktDisplay()
     {
+        TraktLoadingRing.IsActive = false;
+        TraktLoadingRing.Visibility = Visibility.Collapsed;
         ++_traktGeneration;
         _traktCts?.Cancel();
         _traktWriteCts?.Cancel();

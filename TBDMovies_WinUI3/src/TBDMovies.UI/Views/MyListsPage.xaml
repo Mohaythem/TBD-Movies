@@ -237,7 +237,7 @@
                         VerticalAlignment="Center">
                         <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE712;" />
                         <Button.Flyout>
-                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyout x:Name="ListMoreOptionsMenuFlyout" Placement="BottomEdgeAlignedRight">
                                 <MenuFlyoutItem x:Name="RenameListMenuItem" Click="RenameListButton_Click">
                                     <MenuFlyoutItem.Icon>
                                         <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE70F;" />
@@ -395,6 +395,15 @@
                     </DataTemplate>
                 </GridView.ItemTemplate>
             </GridView>
+
+            <ProgressRing
+                x:Name="TraktLoadingRing"
+                Width="40"
+                Height="40"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                IsActive="False"
+                Visibility="Collapsed" />
         </Grid>
     </Grid>
 </Page>

@@ -401,6 +401,10 @@
 
                 <controls:EmptyStateCard
                     x:Name="NoIssuesState"
+                    Margin="0,24,0,0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    IsFrameless="True"
                     Glyph="&#xE73E;"
                     Visibility="Collapsed" />
             </StackPanel>

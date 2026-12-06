@@ -619,7 +619,7 @@
                                     Click="GetSubDlKeyButton_Click"
                                     Style="{StaticResource TextActionButtonStyle}">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE8A7;" FontSize="13" />
+                                        <FontIcon Glyph="&#xE8A7;" FontSize="13" MirroredWhenRightToLeft="True" />
                                         <TextBlock x:Name="GetSubDlKeyButtonText" />
                                     </StackPanel>
                                 </Button>

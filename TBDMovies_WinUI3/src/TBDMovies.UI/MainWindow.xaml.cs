@@ -915,7 +915,10 @@ public sealed partial class MainWindow : Window
             _ => _homePage,
         };
 
-        if (!ReferenceEquals(page, _currentPage))
+        Page? previousPage = _currentPage;
+        bool pageChanged = !ReferenceEquals(page, _currentPage);
+
+        if (pageChanged)
         {
             if (_currentPage is not null)
             {
@@ -929,7 +932,6 @@ public sealed partial class MainWindow : Window
 
             page.Visibility = Visibility.Visible;
             _currentPage = page;
-            PlayPageTransition(page);
         }
 
         var selected = destination switch
@@ -961,13 +963,19 @@ public sealed partial class MainWindow : Window
         {
             activatable.Activate();
         }
+
+        if (pageChanged)
+        {
+            PlayPageTransition(page, previousPage, destination);
+        }
     }
 
     /// <summary>
-    /// Smooth micro-transition (120ms fade-in and subtle slide) for page switches.
+    /// Smooth micro-transition (150ms fade-in and directional slide) for page switches.
+    /// Uses horizontal slide (mirrored for RTL) for detail drill-in/back navigation, and subtle vertical slide for top-level tabs.
     /// Resets transforms cleanly on cancellation and respects Windows accessibility animations setting.
     /// </summary>
-    private void PlayPageTransition(Page page)
+    private void PlayPageTransition(Page page, Page? previousPage, string destination)
     {
         // Cancel any in-flight transition and reset the previous page state to avoid leaving it partially transparent
         if (_activeTransitionStoryboard is not null)
@@ -979,6 +987,7 @@ public sealed partial class MainWindow : Window
                 _transitioningPage.Opacity = 1.0;
                 if (_transitioningPage.RenderTransform is TranslateTransform prevTt)
                 {
+                    prevTt.X = 0;
                     prevTt.Y = 0;
                 }
                 _transitioningPage = null;
@@ -1001,13 +1010,40 @@ public sealed partial class MainWindow : Window
         if (!_uiSettings.AnimationsEnabled)
         {
             page.Opacity = 1.0;
+            translateTransform.X = 0;
             translateTransform.Y = 0;
             return;
         }
 
+        bool isDrillIn = destination is "details" or "show";
+        bool isReturningBack = !isDrillIn && previousPage is not null &&
+            (ReferenceEquals(previousPage, _movieDetailsPage) || ReferenceEquals(previousPage, _showDetailsPage));
+        bool isHorizontal = isDrillIn || isReturningBack;
+
+        double startOffset;
+        string slideProperty;
+        if (isHorizontal)
+        {
+            double direction = isDrillIn ? 1.0 : -1.0;
+            if (RootGrid.FlowDirection == FlowDirection.RightToLeft)
+            {
+                direction = -direction;
+            }
+            startOffset = 28.0 * direction;
+            slideProperty = "X";
+            translateTransform.X = startOffset;
+            translateTransform.Y = 0;
+        }
+        else
+        {
+            startOffset = 12.0;
+            slideProperty = "Y";
+            translateTransform.X = 0;
+            translateTransform.Y = startOffset;
+        }
+
         _transitioningPage = page;
         page.Opacity = 0.0;
-        translateTransform.Y = 15.0;
 
         var duration = TimeSpan.FromMilliseconds(150);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -1024,13 +1060,13 @@ public sealed partial class MainWindow : Window
 
         var slideAnim = new DoubleAnimation
         {
-            From = 15.0,
+            From = startOffset,
             To = 0.0,
             Duration = duration,
             EasingFunction = ease
         };
         Storyboard.SetTarget(slideAnim, translateTransform);
-        Storyboard.SetTargetProperty(slideAnim, "Y");
+        Storyboard.SetTargetProperty(slideAnim, slideProperty);
 
         var storyboard = new Storyboard();
         storyboard.Children.Add(opacityAnim);
@@ -1039,6 +1075,7 @@ public sealed partial class MainWindow : Window
         storyboard.Completed += (_, _) =>
         {
             page.Opacity = 1.0;
+            translateTransform.X = 0;
             translateTransform.Y = 0;
             if (ReferenceEquals(_activeTransitionStoryboard, storyboard))
             {
@@ -1055,6 +1092,7 @@ public sealed partial class MainWindow : Window
         catch
         {
             page.Opacity = 1.0;
+            translateTransform.X = 0;
             translateTransform.Y = 0;
             _activeTransitionStoryboard = null;
             _transitioningPage = null;

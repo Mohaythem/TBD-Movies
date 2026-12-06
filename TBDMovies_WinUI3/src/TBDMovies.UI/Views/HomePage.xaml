@@ -12,6 +12,52 @@
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="CardOverlay.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="CardOverlay.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                                <Setter Target="ContentPresenter.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="ContentPresenter.Opacity" Value="0.5" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Grid>
+                                    <ContentPresenter x:Name="ContentPresenter"
+                                                      Padding="{TemplateBinding Padding}"
+                                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                      Content="{TemplateBinding Content}"
+                                                      ContentTemplate="{TemplateBinding ContentTemplate}" />
+                                    <Border x:Name="CardOverlay"
+                                            Background="Transparent"
+                                            CornerRadius="{TemplateBinding CornerRadius}"
+                                            IsHitTestVisible="False" />
+                                </Grid>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
             <DataTemplate x:Key="ContinueWatchingTemplate" x:DataType="models:HomeActivityCard">
@@ -53,7 +99,8 @@
                                         <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                                    Style="{StaticResource SecondaryCaptionTextStyle}"
                                                    Text="{x:Bind SecondaryLine}"
-                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                                   ToolTipService.ToolTip="{x:Bind SecondaryLine}" />
                                         <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                                    Style="{StaticResource SecondaryCaptionTextStyle}"
                                                    Text="{x:Bind TypeLabel}" />
@@ -152,11 +199,13 @@
                                         <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
                                                    Text="{x:Bind ShowTitle}" MaxLines="1"
-                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                                   ToolTipService.ToolTip="{x:Bind ShowTitle}" />
                                         <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                                    Style="{StaticResource SecondaryCaptionTextStyle}"
                                                    Text="{x:Bind EpisodeLine}" MaxLines="1"
-                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                                   ToolTipService.ToolTip="{x:Bind EpisodeLine}" />
                                         <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                                    Style="{StaticResource TertiaryCaptionTextStyle}"
                                                    Text="{x:Bind AirDateFull}"

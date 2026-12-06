@@ -59,7 +59,7 @@
         </Style>
     </Page.Resources>
 
-    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}" Padding="32,32,32,48" Background="Transparent">
+    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup x:Name="ShowWidthStates">
                 <VisualState x:Name="ShowWideState">
@@ -165,10 +165,11 @@
                                                    PointerPressed="ShowTitleText_PointerPressed"
                                                    DoubleTapped="ShowTitleText_DoubleTapped"
                                                    KeyDown="ShowTitleText_KeyDown"
-                                                   IsTabStop="True" />
+                                                   IsTabStop="True"
+                                                   UseSystemFocusVisuals="True" />
                                         <Border x:Name="ShowTitleCopiedBadge"
-                                                Background="{ThemeResource SystemFillColorSuccessBackgroundBrush}"
-                                                CornerRadius="4"
+                                                Background="{ThemeResource SystemFillColorSuccessBrush}"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
                                                 Padding="6,2"
                                                 VerticalAlignment="Center"
                                                 Visibility="Collapsed">
@@ -193,7 +194,7 @@
                                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="12"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
                                             Padding="10,2"
                                             Visibility="Collapsed"
                                             VerticalAlignment="Center">
@@ -227,7 +228,7 @@
                                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                     BorderThickness="1"
-                                                    CornerRadius="12"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
                                                     Padding="10,3">
                                                 <TextBlock Text="{x:Bind}" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
                                             </Button>
@@ -285,7 +286,7 @@
                                     </Button>
                                     <Button x:Name="MoreButton" Width="40" MinHeight="40" Padding="4" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}">
                                         <FontIcon FontSize="16" Glyph="&#xE712;" />
-                                        <Button.Flyout><MenuFlyout Placement="Bottom"><MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbItem_Click" Visibility="Collapsed"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="MarkShowWatchedItem" IsEnabled="False" Click="MarkShowWatchedItem_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="OpenShowFolderItem" IsEnabled="False"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutSeparator /><MenuFlyoutItem x:Name="RemoveShowFromLibraryItem" Click="RemoveShowFromLibrary_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
+                                        <Button.Flyout><MenuFlyout Placement="Bottom"><MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbItem_Click" Visibility="Collapsed"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="MarkShowWatchedItem" IsEnabled="False" Click="MarkShowWatchedItem_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="OpenShowFolderItem" IsEnabled="False"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutSeparator /><MenuFlyoutItem x:Name="RemoveShowFromLibraryItem" Click="RemoveShowFromLibrary_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
                                     </Button>
                                 </controls:WrapPanel>
                             </StackPanel>
@@ -422,7 +423,7 @@
                                             Width="192"
                                             Height="108"
                                             VerticalAlignment="Center"
-                                            CornerRadius="6"
+                                            CornerRadius="{ThemeResource ControlCornerRadius}"
                                             Background="{ThemeResource FigmaSurfaceControlBrush}"
                                             BorderBrush="{ThemeResource FigmaBorderDefaultBrush}"
                                             BorderThickness="1">
@@ -488,7 +489,7 @@
                                                         <DataTemplate x:DataType="models:SubtitleBadgeModel">
                                                             <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
                                                                 <Border Visibility="{x:Bind ArabicVisibility}"
-                                                                        CornerRadius="4"
+                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
                                                                         Padding="6,2"
                                                                         Background="{ThemeResource BadgeSuccessBackgroundBrush}"
                                                                         BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
@@ -499,7 +500,7 @@
                                                                                Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
                                                                 </Border>
                                                                 <Border Visibility="{x:Bind OtherVisibility}"
-                                                                        CornerRadius="4"
+                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
                                                                         Padding="6,2"
                                                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
@@ -515,7 +516,7 @@
                                                 </ItemsRepeater>
                                                 <Button
                                                     Height="28"
-                                                    CornerRadius="6"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
                                                     Padding="6,0"
                                                     Style="{StaticResource SubtleControlButtonStyle}"
                                                     Click="EpisodeDownloadSubtitles_Click"
@@ -528,7 +529,7 @@
                                                 </Button>
                                                 <Button
                                                     Height="28"
-                                                    CornerRadius="6"
+                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
                                                     Padding="6,0"
                                                     Style="{StaticResource SubtleControlButtonStyle}"
                                                     Click="EpisodeRate_Click"
@@ -596,7 +597,7 @@
                                                 Style="{StaticResource TvDetailsAccentButtonStyle}"
                                                 Padding="12,6"
                                                 MinHeight="36"
-                                                CornerRadius="6"
+                                                CornerRadius="{ThemeResource ControlCornerRadius}"
                                                 Tag="{x:Bind}"
                                                 ToolTipService.ToolTip="{x:Bind PlayOrRelinkLabel, Mode=OneWay}">
                                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

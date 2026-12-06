@@ -176,10 +176,12 @@
                                ToolTipService.ToolTip="{x:Bind Title}" />
                     <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind YearText}"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="{x:Bind YearVisibility}" />
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               ToolTipService.ToolTip="{x:Bind YearText}" Visibility="{x:Bind YearVisibility}" />
                     <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind HorizontalSummaryLine}"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               ToolTipService.ToolTip="{x:Bind HorizontalSummaryLine}" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -210,10 +212,12 @@
                                ToolTipService.ToolTip="{x:Bind Title}" />
                     <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind YearText}"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="{x:Bind YearVisibility}" />
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               ToolTipService.ToolTip="{x:Bind YearText}" Visibility="{x:Bind YearVisibility}" />
                     <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind SeasonLine}" Margin="0,0,100,0"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               ToolTipService.ToolTip="{x:Bind SeasonLine}" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -289,6 +293,7 @@
                     Text="{x:Bind YearText}"
                     TextTrimming="CharacterEllipsis"
                     TextWrapping="NoWrap"
+                    ToolTipService.ToolTip="{x:Bind YearText}"
                     Visibility="{x:Bind YearVisibility}" />
             </StackPanel>
         </StackPanel>

@@ -823,6 +823,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         DownloadMovieSubtitlesText.Text = AddSubtitleLabel;
         Root.FlowDirection = LocalizationService.FlowDirection;
+        var flyoutPlacement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
+            ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight
+            : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft;
+        AddToListFlyout.Placement = flyoutPlacement;
+        MatchFlyout.Placement = flyoutPlacement;
 
         KindText.Text = LocalizationService.Text("DetailsLibraryIdentity");
         MissingBadgeText.Text = LocalizationService.Text("Missing");

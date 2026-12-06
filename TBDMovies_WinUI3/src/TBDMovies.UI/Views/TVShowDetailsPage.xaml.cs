@@ -43,6 +43,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private int? _showRating;
     private bool _showPersonalAvailable;
     private bool _playbackTrackingSubscribed;
+    private bool _scrollToTopOnLoad;
     private readonly PostHandoffRequestLifetime _metadataRequests = new();
     private readonly PostHandoffRequestLifetime _posterRequests = new();
     private readonly PostHandoffRequestLifetime _seasonPosterPreloadRequests = new();
@@ -95,6 +96,11 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             EnsurePlaybackTrackingSubscribed();
             UpdateDetailsLayout();
+            if (_scrollToTopOnLoad)
+            {
+                Root.ChangeView(null, 0, null, true);
+                _scrollToTopOnLoad = false;
+            }
         };
         Unloaded += (_, _) => Deactivate();
         _titleController.OnDisplayTitleChanged = title =>
@@ -489,6 +495,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _seasonTabs = [];
         _activeSeasonNumber = 0;
         SetMatchingState(false);
+        if (_show.Id != show.Id || !string.Equals(_show.ExternalId, show.ExternalId, StringComparison.Ordinal))
+        {
+            _scrollToTopOnLoad = !Root.ChangeView(null, 0, null, true);
+        }
         _show = show;
         ReloadShowPersonalState();
         _titleController.Initialize(show.CanonicalTitle ?? show.Title, show.CustomDisplayTitle);
@@ -559,6 +569,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         HeroGrid.FlowDirection = LocalizationService.FlowDirection;
         HeroCopyPanel.FlowDirection = LocalizationService.FlowDirection;
         ReadingPane.FlowDirection = LocalizationService.FlowDirection;
+        AddToListFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
+            ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight
+            : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft;
 
         KindText.Text = LocalizationService.Text("TvShow");
         OriginalTitleText.Text = string.IsNullOrWhiteSpace(_show.OriginalTitle)

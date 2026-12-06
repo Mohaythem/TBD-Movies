@@ -114,8 +114,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         UpdateVisualCountAndEmptyState(count);
         if (savedOffset > 0)
         {
-            var sv = FindDescendantScrollViewer(MoviesGrid);
-            sv?.ChangeView(horizontalOffset: null, verticalOffset: savedOffset, zoomFactor: null, disableAnimation: true);
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                var sv = FindDescendantScrollViewer(MoviesGrid);
+                sv?.ChangeView(horizontalOffset: null, verticalOffset: savedOffset, zoomFactor: null, disableAnimation: true);
+            });
         }
     }
 
@@ -430,7 +433,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SelectAllButtonText.Text = LocalizationService.Text("SelectAll");
         BatchMarkWatchedButtonText.Text = LocalizationService.Text("MarkWatched");
         AddToListButtonText.Text = LocalizationService.Text("AddToList");
-        ToolTipService.SetToolTip(ClearSelectionButton, LocalizationService.Text("Cancel"));
+        var cancelLabel = LocalizationService.Text("Cancel");
+        ToolTipService.SetToolTip(ClearSelectionButton, cancelLabel);
+        ClearSelectionButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, cancelLabel);
+        var edgePlacement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
+            ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft
+            : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight;
+        SortMenuFlyout.Placement = edgePlacement;
+        FilterFlyout.Placement = edgePlacement;
         var randomTooltip = LocalizationService.Text("RandomPicker");
         ToolTipService.SetToolTip(RandomPickerButton, randomTooltip);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomTooltip);
@@ -1953,6 +1963,18 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private void SelectionCircle_Tapped(object sender, TappedRoutedEventArgs e)
     {
         e.Handled = true;
+    }
+
+    private void SelectionCircle_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is Windows.System.VirtualKey.Space or Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            if (sender is FrameworkElement { DataContext: LibraryCardItem item })
+            {
+                ToggleItemSelection(item);
+            }
+        }
     }
 
     private Point _dragStartPoint;

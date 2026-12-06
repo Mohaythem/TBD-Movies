@@ -121,6 +121,8 @@
             <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#FF202B35" />
             <SolidColorBrush x:Key="CardBackgroundFillColorSecondaryBrush" Color="#FF232E3A" />
             <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#558392A6" />
+            <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#FF202B35" />
+            <SolidColorBrush x:Key="LayerFillColorAltBrush" Color="#FF243242" />
             <SolidColorBrush x:Key="ControlFillColorDefaultBrush" Color="#FF243242" />
             <SolidColorBrush x:Key="ControlFillColorSecondaryBrush" Color="#FF2B3A4B" />
             <SolidColorBrush x:Key="ControlFillColorTertiaryBrush" Color="#FF324355" />

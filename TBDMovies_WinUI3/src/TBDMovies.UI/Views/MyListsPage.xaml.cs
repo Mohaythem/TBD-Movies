@@ -46,6 +46,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     /// <summary>The custom-list tabs created in code, so a rebuild can remove exactly its own tabs.</summary>
     private readonly List<(RadioButton Tab, TextBlock Label, TextBlock Count, int ListId)> _dynamicTabs = [];
+    private readonly Dictionary<string, double> _scrollOffsetsByKey = new();
 
     /// <summary>The system tabs raise Checked during XAML parse; the constructor applies the first list.</summary>
     private readonly bool _isReady;
@@ -69,6 +70,58 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     public event EventHandler<TVShowRecord>? ShowSelected;
 
+    protected override void OnNavigatedFrom(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        SaveCurrentScrollOffset();
+        base.OnNavigatedFrom(e);
+    }
+
+    private static ScrollViewer? FindDescendantScrollViewer(DependencyObject element)
+    {
+        if (element is ScrollViewer sv) return sv;
+        var count = VisualTreeHelper.GetChildrenCount(element);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(element, i);
+            var result = FindDescendantScrollViewer(child);
+            if (result is not null) return result;
+        }
+        return null;
+    }
+
+    private GridView GetActiveGridForKey(string key) => key switch
+    {
+        "continue-watching" => ContinueGrid,
+        "recently-watched" or TraktHistoryKey => HistoryGrid,
+        _ => ListGrid,
+    };
+
+    private void SaveCurrentScrollOffset()
+    {
+        var grid = GetActiveGridForKey(_selectedKey);
+        if (grid.Visibility != Visibility.Visible) return;
+        var sv = FindDescendantScrollViewer(grid);
+        if (sv is not null)
+        {
+            _scrollOffsetsByKey[_selectedKey] = sv.VerticalOffset;
+        }
+    }
+
+    private void RestoreScrollOffset(string key, GridView grid)
+    {
+        if (!_scrollOffsetsByKey.TryGetValue(key, out var offset) || offset <= 0)
+        {
+            return;
+        }
+
+        DispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (_selectedKey != key || grid.Visibility != Visibility.Visible) return;
+            var sv = FindDescendantScrollViewer(grid);
+            sv?.ChangeView(horizontalOffset: null, verticalOffset: offset, zoomFactor: null, disableAnimation: true);
+        });
+    }
+
     /// <summary>Every arrival re-reads the custom lists and the selected section from the catalog.</summary>
     public void Activate()
     {
@@ -81,6 +134,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         if (_lastLoadedSnapshot.HasValue && _lastLoadedSnapshot.Value == currentSnapshot)
         {
             UpdateSyncStatus();
+            RestoreScrollOffset(_selectedKey, GetActiveGridForKey(_selectedKey));
             return;
         }
 
@@ -213,6 +267,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         RenameListMenuItem.Text = LocalizationService.Text("Rename") ?? "Rename";
         DeleteListMenuItem.Text = LocalizationService.Text("Delete") ?? "Delete";
+        var moreOptionsLabel = LocalizationService.Text("MoreOptions");
+        ToolTipService.SetToolTip(ListMoreOptionsButton, moreOptionsLabel);
+        ListMoreOptionsButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
+        ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
+            ? FlyoutPlacementMode.BottomEdgeAlignedLeft
+            : FlyoutPlacementMode.BottomEdgeAlignedRight;
         SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+K)";
         LocalizeSystemTabs();
         RebuildTabs();
@@ -270,6 +330,32 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// </summary>
     private void RebuildTabs()
     {
+        if (_dynamicTabs.Count == _customLists.Count)
+        {
+            var unchanged = true;
+            for (var i = 0; i < _customLists.Count; i++)
+            {
+                if (_dynamicTabs[i].ListId != _customLists[i].Id)
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+
+            if (unchanged)
+            {
+                for (var i = 0; i < _customLists.Count; i++)
+                {
+                    if (!string.Equals(_dynamicTabs[i].Label.Text, _customLists[i].Name, StringComparison.Ordinal))
+                    {
+                        _dynamicTabs[i].Label.Text = _customLists[i].Name;
+                    }
+                }
+                TabsSeparator.Visibility = _customLists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                return;
+            }
+        }
+
         _rebuilding = true;
         foreach (var (tab, _, _, _) in _dynamicTabs)
         {
@@ -319,6 +405,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
         CancelTraktDisplay();
+        TraktLoadingRing.IsActive = false;
+        TraktLoadingRing.Visibility = Visibility.Collapsed;
         UpdateTraktSyncVisibility();
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         AddMoviesButton.IsEnabled = true;
@@ -365,6 +453,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetActivityEmptyState(filteredCount);
                 UpdateSystemCounts(definition.Key, filteredCount);
+                if (filteredCount > 0) RestoreScrollOffset(definition.Key, ContinueGrid);
             }
             else
             {
@@ -379,6 +468,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetActivityEmptyState(filteredCount);
                 UpdateSystemCounts(definition.Key, filteredCount);
+                if (filteredCount > 0) RestoreScrollOffset(definition.Key, HistoryGrid);
             }
             return;
         }
@@ -408,6 +498,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
         if (!isEmpty)
         {
+            RestoreScrollOffset(definition.Key, ListGrid);
             _ = HydrateCloudPostersAsync(_displayedItems);
             return;
         }
@@ -832,6 +923,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
+        SaveCurrentScrollOffset();
         _selectedKey = key;
         Refresh();
     }

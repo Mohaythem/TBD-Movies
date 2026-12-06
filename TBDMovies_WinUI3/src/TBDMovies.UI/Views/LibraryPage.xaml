@@ -33,30 +33,41 @@
                     <Grid>
                         <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
                         <!-- Selection Circle (26x26, CornerRadius 13) -->
-                        <Border
+                        <ContentControl
                             Width="26"
                             Height="26"
                             Margin="8"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
-                            CornerRadius="13"
+                            Padding="0"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch"
                             Canvas.ZIndex="10"
-                            Background="{x:Bind SelectionCircleBackground, Mode=OneWay}"
-                            BorderBrush="{x:Bind SelectionCircleBorderBrush, Mode=OneWay}"
-                            BorderThickness="1.5"
-                            Opacity="{x:Bind SelectionCircleOpacity, Mode=OneWay}"
+                            IsTabStop="True"
+                            UseSystemFocusVisuals="True"
                             Visibility="{x:Bind SelectionIndicatorVisibility, Mode=OneWay}"
+                            AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                            KeyDown="SelectionCircle_KeyDown"
                             PointerPressed="SelectionCircle_PointerPressed"
                             Tapped="SelectionCircle_Tapped">
-                            <FontIcon
-                                FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                FontSize="12"
-                                Foreground="White"
-                                Glyph="&#xE73E;"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                Visibility="{x:Bind SelectionCheckmarkVisibility, Mode=OneWay}" />
-                        </Border>
+                            <Border
+                                Width="26"
+                                Height="26"
+                                CornerRadius="13"
+                                Background="{x:Bind SelectionCircleBackground, Mode=OneWay}"
+                                BorderBrush="{x:Bind SelectionCircleBorderBrush, Mode=OneWay}"
+                                BorderThickness="1.5"
+                                Opacity="{x:Bind SelectionCircleOpacity, Mode=OneWay}">
+                                <FontIcon
+                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                    FontSize="12"
+                                    Foreground="White"
+                                    Glyph="&#xE73E;"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    Visibility="{x:Bind SelectionCheckmarkVisibility, Mode=OneWay}" />
+                            </Border>
+                        </ContentControl>
                         <!--
                             Graceful fallback when there is no poster/metadata: an inset, bordered panel that
                             shows the title clearly inside the poster area. The margin keeps the border off the
@@ -125,15 +136,15 @@
                             Margin="8"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Bottom"
-                            Background="#332510"
-                            BorderBrush="#664515"
+                            Background="{ThemeResource BadgeCautionBackgroundBrush}"
+                            BorderBrush="{ThemeResource BadgeCautionBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             Padding="6,2"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
                             <TextBlock
-                                Foreground="#DDA020"
+                                Foreground="{ThemeResource BadgeCautionForegroundBrush}"
                                 FontWeight="Medium"
                                 Style="{StaticResource CaptionTextBlockStyle}"
                                 Text="{x:Bind ReviewMatchLabel, Mode=OneWay}" />
@@ -232,35 +243,46 @@
                             Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
                     </Border>
                     <!-- Selection Circle (26x26, CornerRadius 13), offset left of the 88px inset poster -->
-                    <Border
+                    <ContentControl
                         Width="26"
                         Height="26"
                         Margin="12,12,108,0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
-                        CornerRadius="13"
+                        Padding="0"
+                        HorizontalContentAlignment="Stretch"
+                        VerticalContentAlignment="Stretch"
                         Canvas.ZIndex="10"
-                        Background="{x:Bind SelectionCircleBackground, Mode=OneWay}"
-                        BorderBrush="{x:Bind SelectionCircleBorderBrush, Mode=OneWay}"
-                        BorderThickness="1.5"
-                        Opacity="{x:Bind SelectionCircleOpacity, Mode=OneWay}"
+                        IsTabStop="True"
+                        UseSystemFocusVisuals="True"
                         Visibility="{x:Bind SelectionIndicatorVisibility, Mode=OneWay}"
+                        AutomationProperties.Name="{x:Bind Title, Mode=OneWay}"
+                        KeyDown="SelectionCircle_KeyDown"
                         PointerPressed="SelectionCircle_PointerPressed"
                         Tapped="SelectionCircle_Tapped">
-                        <FontIcon
-                            FontFamily="{StaticResource SymbolThemeFontFamily}"
-                            FontSize="12"
-                            Foreground="White"
-                            Glyph="&#xE73E;"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Visibility="{x:Bind SelectionCheckmarkVisibility, Mode=OneWay}" />
-                    </Border>
+                        <Border
+                            Width="26"
+                            Height="26"
+                            CornerRadius="13"
+                            Background="{x:Bind SelectionCircleBackground, Mode=OneWay}"
+                            BorderBrush="{x:Bind SelectionCircleBorderBrush, Mode=OneWay}"
+                            BorderThickness="1.5"
+                            Opacity="{x:Bind SelectionCircleOpacity, Mode=OneWay}">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="12"
+                                Foreground="White"
+                                Glyph="&#xE73E;"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Visibility="{x:Bind SelectionCheckmarkVisibility, Mode=OneWay}" />
+                        </Border>
+                    </ContentControl>
                     <Border Margin="8" Padding="6,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                            Background="#332510" BorderBrush="#664515" BorderThickness="1"
+                            Background="{ThemeResource BadgeCautionBackgroundBrush}" BorderBrush="{ThemeResource BadgeCautionBorderBrush}" BorderThickness="1"
                             CornerRadius="8" Canvas.ZIndex="5"
                             Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
-                        <TextBlock Foreground="#DDA020" FontWeight="Medium"
+                        <TextBlock Foreground="{ThemeResource BadgeCautionForegroundBrush}" FontWeight="Medium"
                                    Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
                                    TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
                     </Border>
@@ -377,7 +399,7 @@
                             <TextBlock x:Name="SortButtonText" VerticalAlignment="Center" />
                         </StackPanel>
                         <DropDownButton.Flyout>
-                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyout x:Name="SortMenuFlyout" Placement="BottomEdgeAlignedRight">
                                 <ToggleMenuFlyoutItem
                                     x:Name="SortRecentItem"
                                     Click="SortItem_Click"
@@ -428,7 +450,7 @@
                             <TextBlock x:Name="FilterButtonText" />
                         </StackPanel>
                         <Button.Flyout>
-                            <Flyout Placement="BottomEdgeAlignedRight">
+                            <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedRight">
                                 <StackPanel Spacing="10" Padding="6" MinWidth="220">
                                     <CheckBox
                                         x:Name="FilterLocalCheckBox"

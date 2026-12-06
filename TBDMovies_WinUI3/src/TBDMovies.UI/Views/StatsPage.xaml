@@ -35,7 +35,7 @@
     </Page.Resources>
 
     <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
-        <StackPanel Spacing="24" MaxWidth="1120" HorizontalAlignment="Stretch">
+        <StackPanel Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
             <!-- Header -->
             <StackPanel Spacing="4">
                 <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
@@ -108,16 +108,33 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Top Genres -->
-                <Border Padding="24" Style="{StaticResource CardBorderStyle}">
+                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="TopGenresTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <TextBlock x:Name="NoGenresText" Style="{StaticResource SecondaryBodyTextStyle}" Visibility="Collapsed" />
+                        <StackPanel
+                            x:Name="NoGenresEmptyState"
+                            Spacing="8"
+                            Padding="0,16"
+                            HorizontalAlignment="Center"
+                            Visibility="Collapsed">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="24"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Glyph="&#xE8EC;"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="NoGenresText"
+                                Style="{StaticResource SecondaryBodyTextStyle}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
                         <ItemsControl x:Name="TopGenresList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
 
                 <!-- Monthly Activity -->
-                <Border Grid.Column="1" Padding="24" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -127,13 +144,37 @@
                             <TextBlock x:Name="MonthlyActivityTitleText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
                             <TextBlock x:Name="MonthlyActivitySubText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
                         </Grid>
+                        <StackPanel
+                            x:Name="NoMonthlyActivityEmptyState"
+                            Spacing="6"
+                            Padding="0,16"
+                            HorizontalAlignment="Center"
+                            Visibility="Collapsed">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="24"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Glyph="&#xE823;"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="NoMonthlyActivityTitleText"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                x:Name="NoMonthlyActivityHelpText"
+                                Style="{StaticResource SecondaryCaptionTextStyle}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
                         <ItemsControl x:Name="MonthlyActivityList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
             </Grid>
 
             <!-- Library & Lists Overview Card -->
-            <Border Padding="24" Style="{StaticResource CardBorderStyle}">
+            <Border Padding="20" Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="LibraryOverviewTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Grid ColumnSpacing="16">

@@ -37,6 +37,8 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         NoGenresText.Text = LocalizationService.Text("StatsNoGenresYet");
         MonthlyActivityTitleText.Text = LocalizationService.Text("StatsMonthlyActivity");
         MonthlyActivitySubText.Text = LocalizationService.Text("StatsLastSixMonths");
+        NoMonthlyActivityTitleText.Text = LocalizationService.Text("NothingWatched");
+        NoMonthlyActivityHelpText.Text = LocalizationService.Text("NothingWatchedHelp");
         LibraryOverviewTitleText.Text = LocalizationService.Text("StatsLibraryOverview");
         LocalMoviesLabelText.Text = LocalizationService.Text("StatsLocalMoviesLabel");
         LocalShowsLabelText.Text = LocalizationService.Text("StatsLocalShowsLabel");
@@ -77,7 +79,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 
         if (_stats.TopGenres.Count > 0)
         {
-            NoGenresText.Visibility = Visibility.Collapsed;
+            NoGenresEmptyState.Visibility = Visibility.Collapsed;
             TopGenresList.Visibility = Visibility.Visible;
             TopGenresList.ItemsSource = _stats.TopGenres
                 .Select(g => new StatBarDisplayItem(
@@ -88,19 +90,30 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         }
         else
         {
-            NoGenresText.Visibility = Visibility.Visible;
+            NoGenresEmptyState.Visibility = Visibility.Visible;
             TopGenresList.Visibility = Visibility.Collapsed;
             TopGenresList.ItemsSource = Array.Empty<StatBarDisplayItem>();
         }
 
-        MonthlyActivityList.ItemsSource = _stats.MonthlyActivity
-            .Select(m =>
-            {
-                var dt = new DateTime(m.Year, m.Month, 1);
-                var label = LocalizationService.Digits(dt.ToString("MMM yyyy", LocalizationService.Culture));
-                return new StatBarDisplayItem(label, LocalizationService.Number(m.Count), m.PercentOfMax);
-            })
-            .ToArray();
+        if (_stats.MonthlyActivity.Count > 0 && _stats.MonthlyActivity.Any(m => m.Count > 0))
+        {
+            NoMonthlyActivityEmptyState.Visibility = Visibility.Collapsed;
+            MonthlyActivityList.Visibility = Visibility.Visible;
+            MonthlyActivityList.ItemsSource = _stats.MonthlyActivity
+                .Select(m =>
+                {
+                    var dt = new DateTime(m.Year, m.Month, 1);
+                    var label = LocalizationService.Digits(dt.ToString("MMM yyyy", LocalizationService.Culture));
+                    return new StatBarDisplayItem(label, LocalizationService.Number(m.Count), m.PercentOfMax);
+                })
+                .ToArray();
+        }
+        else
+        {
+            NoMonthlyActivityEmptyState.Visibility = Visibility.Visible;
+            MonthlyActivityList.Visibility = Visibility.Collapsed;
+            MonthlyActivityList.ItemsSource = Array.Empty<StatBarDisplayItem>();
+        }
 
         LocalMoviesValueText.Text = LocalizationService.Number(_stats.LocalMovies);
         LocalShowsValueText.Text = LocalizationService.Number(_stats.LocalShows);
