@@ -17,29 +17,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         UnhandledException += OnUnhandledException;
     }
 
-    internal async void RestartShellWindow()
-    {
-        try
-        {
-            var oldWindow = _window;
-            if (oldWindow is MainWindow oldMain)
-            {
-                oldMain.PrepareForShellRestart();
-            }
-
-            var newWindow = new MainWindow();
-            _window = newWindow;
-            newWindow.Activate();
-            oldWindow?.Close();
-
-            await newWindow.CompleteStartupAsync(Task.CompletedTask);
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("App.RestartShellWindow", ex.ToString());
-        }
-    }
-
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var launchSw = Stopwatch.StartNew();
@@ -106,6 +83,29 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (Exception ex)
         {
             AppDiagnosticsLog.Record("App.OnLaunched", ex.ToString());
+        }
+    }
+
+    internal async void RestartShellWindow()
+    {
+        try
+        {
+            var oldWindow = _window;
+            if (oldWindow is MainWindow oldMain)
+            {
+                oldMain.PrepareForShellRestart();
+            }
+
+            var newWindow = new MainWindow();
+            _window = newWindow;
+            newWindow.Activate();
+            oldWindow?.Close();
+
+            await newWindow.CompleteStartupAsync(Task.CompletedTask);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("App.RestartShellWindow", ex.ToString());
         }
     }
 

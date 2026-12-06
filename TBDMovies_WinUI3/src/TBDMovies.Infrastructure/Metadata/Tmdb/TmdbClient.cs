@@ -234,7 +234,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         var lang = ResolveLanguageTag();
         var primary = await GetMovieDetailsCoreAsync(externalId, lang, cancellationToken);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
-            (primary is null || string.IsNullOrWhiteSpace(primary.Overview) || string.IsNullOrWhiteSpace(primary.EnglishText?.Title)))
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
         {
             MovieMetadata? fallback = null;
             try
@@ -587,7 +587,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         var lang = ResolveLanguageTag();
         var primary = await GetTvShowDetailsCoreAsync(externalId, lang, cancellationToken);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
-            (primary is null || string.IsNullOrWhiteSpace(primary.Overview) || string.IsNullOrWhiteSpace(primary.EnglishText?.Title)))
+            (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
         {
             TvShowMetadata? fallback = null;
             try
