@@ -58,4 +58,42 @@ public static class GenreLocalization
 
         return ArabicToEnglish.TryGetValue(trimmed, out var english) ? english : trimmed;
     }
+
+    /// <summary>
+    /// Returns each genre alongside its English/Arabic translation (preferred language first)
+    /// so quick search matches queries in either language.
+    /// </summary>
+    public static IReadOnlyList<string> ExpandBilingual(IReadOnlyList<string>? genres, UiLanguage preferredLanguage)
+    {
+        if (genres is null || genres.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        var secondaryLanguage = preferredLanguage == UiLanguage.Arabic ? UiLanguage.English : UiLanguage.Arabic;
+        var expanded = new List<string>(genres.Count * 2);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var genre in genres)
+        {
+            if (string.IsNullOrWhiteSpace(genre))
+            {
+                continue;
+            }
+
+            var primary = Translate(genre, preferredLanguage);
+            if (!string.IsNullOrWhiteSpace(primary) && seen.Add(primary))
+            {
+                expanded.Add(primary);
+            }
+
+            var secondary = Translate(genre, secondaryLanguage);
+            if (!string.IsNullOrWhiteSpace(secondary) && seen.Add(secondary))
+            {
+                expanded.Add(secondary);
+            }
+        }
+
+        return expanded.ToArray();
+    }
 }

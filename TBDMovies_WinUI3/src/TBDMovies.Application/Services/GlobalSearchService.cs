@@ -58,10 +58,11 @@ public static class GlobalSearchService
             return [];
         }
 
+        var normalizedQuery = NormalizeForSearch(trimmed);
         var scored = new List<(GlobalSearchResult Result, int Rank)>();
         foreach (var entry in entries)
         {
-            var (rank, reason, matchedValue) = Score(entry, trimmed);
+            var (rank, reason, matchedValue) = Score(entry, normalizedQuery);
             if (rank < int.MaxValue)
             {
                 scored.Add((new GlobalSearchResult(entry, reason, matchedValue), rank));
@@ -139,12 +140,12 @@ public static class GlobalSearchService
         foreach (var value in values)
         {
             if (string.IsNullOrWhiteSpace(value)) continue;
-            if (value.StartsWith(query, StringComparison.CurrentCultureIgnoreCase))
+            if (StartsWith(value, query))
             {
                 return (prefixRank, value);
             }
 
-            if (containsMatch is null && value.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            if (containsMatch is null && Contains(value, query))
             {
                 containsMatch = value;
             }
@@ -170,16 +171,16 @@ public static class GlobalSearchService
             if (string.IsNullOrWhiteSpace(path)) continue;
             var fileName = ExtractFileName(path);
 
-            if (fileName.StartsWith(query, StringComparison.CurrentCultureIgnoreCase))
+            if (StartsWith(fileName, query))
             {
                 return (9, GlobalSearchMatchReason.FileName, path);
             }
 
-            if (fileNameContains is null && fileName.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            if (fileNameContains is null && Contains(fileName, query))
             {
                 fileNameContains = path;
             }
-            else if (fullPathContains is null && path.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            else if (fullPathContains is null && Contains(path, query))
             {
                 fullPathContains = path;
             }
@@ -190,13 +191,26 @@ public static class GlobalSearchService
         return (int.MaxValue, GlobalSearchMatchReason.FileName, null);
     }
 
-    private static bool StartsWith(string? candidate, string query) =>
+    private static bool StartsWith(string? candidate, string normalizedQuery) =>
         !string.IsNullOrWhiteSpace(candidate) &&
-        candidate.StartsWith(query, StringComparison.CurrentCultureIgnoreCase);
+        NormalizeForSearch(candidate).StartsWith(normalizedQuery, StringComparison.CurrentCultureIgnoreCase);
 
-    private static bool Contains(string? candidate, string query) =>
+    private static bool Contains(string? candidate, string normalizedQuery) =>
         !string.IsNullOrWhiteSpace(candidate) &&
-        candidate.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+        NormalizeForSearch(candidate).Contains(normalizedQuery, StringComparison.CurrentCultureIgnoreCase);
+
+    private static string NormalizeForSearch(string text)
+    {
+        if (text.IndexOfAny(['أ', 'إ', 'آ']) < 0)
+        {
+            return text;
+        }
+
+        return text
+            .Replace('أ', 'ا')
+            .Replace('إ', 'ا')
+            .Replace('آ', 'ا');
+    }
 
     private static string ExtractFileName(string path)
     {

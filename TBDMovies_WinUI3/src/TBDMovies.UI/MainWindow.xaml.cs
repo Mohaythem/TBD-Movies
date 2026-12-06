@@ -1316,7 +1316,7 @@ public sealed partial class MainWindow : Window
                 m.CanonicalTitle,
                 m.Year,
                 movieLabel,
-                m.Genres,
+                GenreLocalization.ExpandBilingual(m.Genres, LocalizationService.CurrentLanguage),
                 movieFilePaths.GetValueOrDefault(m.Id)));
         }
 
@@ -1342,7 +1342,7 @@ public sealed partial class MainWindow : Window
                 s.CanonicalTitle,
                 s.Year,
                 showLabel,
-                s.Genres,
+                GenreLocalization.ExpandBilingual(s.Genres, LocalizationService.CurrentLanguage),
                 showFilePaths.GetValueOrDefault(s.Id)));
         }
 

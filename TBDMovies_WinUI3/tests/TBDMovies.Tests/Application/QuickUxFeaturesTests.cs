@@ -245,4 +245,32 @@ public sealed class QuickUxFeaturesTests
         Assert.Empty(GlobalSearchService.SearchWithContext("noir", entries, maxResults: 0));
         Assert.Empty(GlobalSearchService.SearchWithContext("rip", Array.Empty<GlobalSearchEntry>()));
     }
+
+    [Fact]
+    public void GlobalSearchService_matches_arabic_genres_with_or_without_hamza()
+    {
+        var entries = new[]
+        {
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 10, "Mad Max", "ماد ماكس", "Mad Max", 2015, "فيلم",
+                Genres: ["أكشن", "Action", "إثارة", "Thriller"]),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 11, "The Godfather", "العراب", "The Godfather", 1972, "فيلم",
+                Genres: ["دراما", "Drama"]),
+        };
+
+        var actionWithoutHamza = GlobalSearchService.SearchWithContext("اكشن", entries);
+        Assert.Single(actionWithoutHamza);
+        Assert.Equal(10, actionWithoutHamza[0].Entry.Id);
+        Assert.Equal(GlobalSearchMatchReason.Genre, actionWithoutHamza[0].MatchReason);
+        Assert.Equal("فيلم · 2015 · أكشن", GlobalSearchService.FormatSubtitle(actionWithoutHamza[0]));
+
+        var thrillerWithoutHamza = GlobalSearchService.SearchWithContext("اثارة", entries);
+        Assert.Single(thrillerWithoutHamza);
+        Assert.Equal(10, thrillerWithoutHamza[0].Entry.Id);
+
+        var dramaArabic = GlobalSearchService.SearchWithContext("دراما", entries);
+        Assert.Single(dramaArabic);
+        Assert.Equal(11, dramaArabic[0].Entry.Id);
+    }
 }
