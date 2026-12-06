@@ -758,7 +758,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void Refresh()
     {
-        SearchBox.PlaceholderText = LocalizationService.Text("SearchLibrary");
+        SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLibrary")} (Ctrl+K)";
         var activeFilterParts = new List<string>();
         if (_filterLocal != LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "NotLocal"));

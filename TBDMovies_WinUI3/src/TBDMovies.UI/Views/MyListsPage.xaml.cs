@@ -213,7 +213,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         RenameListMenuItem.Text = LocalizationService.Text("Rename") ?? "Rename";
         DeleteListMenuItem.Text = LocalizationService.Text("Delete") ?? "Delete";
-        SearchBox.PlaceholderText = LocalizationService.Text("SearchLists");
+        SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+K)";
         LocalizeSystemTabs();
         RebuildTabs();
         Refresh();
