@@ -43,6 +43,9 @@ public sealed partial class MainWindow : Window
     private Page? _transitioningPage;
     private Storyboard? _splashStoryboard;
     private bool _isClosed;
+    private bool _suppressShutdownOnClose;
+
+    internal void PrepareForShellRestart() => _suppressShutdownOnClose = true;
 
     public MainWindow()
     {
@@ -177,7 +180,10 @@ public sealed partial class MainWindow : Window
         _transitioningPage = null;
         _splashStoryboard?.Stop();
         _splashStoryboard = null;
-        AppServices.Shutdown();
+        if (!_suppressShutdownOnClose)
+        {
+            AppServices.Shutdown();
+        }
     }
 
     /// <summary>
@@ -1174,42 +1180,11 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
-        RebuildShellForLanguageChange();
-    }
-
-    private void RebuildShellForLanguageChange()
-    {
-        if (_isClosed) return;
-
-        if (_currentPage is IDeactivatableView deactivatable)
+        if (_isClosed || _suppressShutdownOnClose) return;
+        if (Microsoft.UI.Xaml.Application.Current is App app)
         {
-            deactivatable.Deactivate();
+            app.RestartShellWindow();
         }
-
-        _activeTransitionStoryboard?.Stop();
-        _activeTransitionStoryboard = null;
-        _transitioningPage = null;
-
-        ContentHost.Children.Clear();
-        _libraryPage = null;
-        _myListsPage = null;
-        _statsPage = null;
-        _addMediaPage = null;
-        _checkLibraryPage = null;
-        _settingsPage = null;
-        _operationsLogPage = null;
-        _movieDetailsPage = null;
-        _showDetailsPage = null;
-        _currentPage = null;
-        _detailsReturnDestination = "home";
-
-        _homePage = new HomePage();
-        HostPages();
-        WireNavigation();
-
-        ApplyLocalization();
-        _homePage.ApplyLocalization();
-        Navigate("home");
     }
 
     private void LocalizeViews()
