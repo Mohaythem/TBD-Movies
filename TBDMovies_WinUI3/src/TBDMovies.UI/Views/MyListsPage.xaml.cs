@@ -1111,18 +1111,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    private void PosterSurface_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (sender is FrameworkElement surface && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)
-        {
-            var height = e.NewSize.Width * LibraryPosterLayout.AspectRatio;
-            if (!double.IsFinite(surface.Height) || Math.Abs(surface.Height - height) > 0.5)
-            {
-                surface.Height = height;
-            }
-        }
-    }
-
     private void PosterDensityItem_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleMenuFlyoutItem { Tag: string tag }) return;
