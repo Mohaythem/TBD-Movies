@@ -115,7 +115,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         KeepForeignTitlesHelpText.Text = LocalizationService.Text("KeepForeignTitlesHelp");
         RefreshAllMetadataLabelText.Text = LocalizationService.Text("RefreshAllMetadataLabel");
         RefreshAllMetadataHelpText.Text = LocalizationService.Text("RefreshAllMetadataHelp");
-        RefreshAllMetadataButton.Content = LocalizationService.Text("RefreshAllMetadataAction");
+        RefreshAllMetadataButton.Content = LocalizationService.Text(_isRefreshingAllMetadata ? "Cancel" : "RefreshAllMetadataAction");
         LanguageEnglishItem.Content = LocalizationService.Text("EnglishLanguage");
         LanguageArabicItem.Content = LocalizationService.Text("ArabicLanguage");
 
@@ -345,10 +345,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
-        LocalizationService.SetLanguage(
-            LanguageSelector.SelectedIndex == 1 ? UiLanguage.Arabic : UiLanguage.English);
-        LibraryDataChanged?.Invoke(this, EventArgs.Empty);
-        _ = RefreshMissingMetadataForActiveLanguageAsync();
+        var targetLanguage = LanguageSelector.SelectedIndex == 1 ? UiLanguage.Arabic : UiLanguage.English;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            LocalizationService.SetLanguage(targetLanguage);
+            LibraryDataChanged?.Invoke(this, EventArgs.Empty);
+            _ = RefreshMissingMetadataForActiveLanguageAsync();
+        });
     }
 
     private void KeepForeignTitlesToggle_Toggled(object sender, RoutedEventArgs e)
@@ -364,6 +367,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     }
 
     private bool _isRefreshingAllMetadata;
+    private CancellationTokenSource? _refreshMetadataCts;
 
     private async Task RefreshMissingMetadataForActiveLanguageAsync()
     {
@@ -381,17 +385,21 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             }
 
             var targetLang = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en";
-            var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
-            var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
+            var (missingMovies, missingShows) = await Task.Run(() =>
+            {
+                var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
+                var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
 
-            var missingMovies = AppServices.Library.ListMovies()
-                .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
-                .Select(m => m.Id)
-                .ToArray();
-            var missingShows = AppServices.Tv.ListShows()
-                .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
-                .Select(s => s.Id)
-                .ToArray();
+                var mIds = AppServices.Library.ListMovies()
+                    .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
+                    .Select(m => m.Id)
+                    .ToArray();
+                var sIds = AppServices.Tv.ListShows()
+                    .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
+                    .Select(s => s.Id)
+                    .ToArray();
+                return (mIds, sIds);
+            });
 
             if (missingMovies.Length == 0 && missingShows.Length == 0)
             {
@@ -410,7 +418,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         try
         {
-            if (_isRefreshingAllMetadata || !AppServices.IsAvailable)
+            if (_isRefreshingAllMetadata)
+            {
+                _refreshMetadataCts?.Cancel();
+                return;
+            }
+
+            if (!AppServices.IsAvailable)
             {
                 return;
             }
@@ -424,14 +438,18 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
-            var movies = AppServices.Library.ListMovies()
-                .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
-                .Select(m => m.Id)
-                .ToArray();
-            var shows = AppServices.Tv.ListShows()
-                .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
-                .Select(s => s.Id)
-                .ToArray();
+            var (movies, shows) = await Task.Run(() =>
+            {
+                var mIds = AppServices.Library.ListMovies()
+                    .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
+                    .Select(m => m.Id)
+                    .ToArray();
+                var sIds = AppServices.Tv.ListShows()
+                    .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
+                    .Select(s => s.Id)
+                    .ToArray();
+                return (mIds, sIds);
+            });
 
             await RunMetadataRefreshBatchAsync(movies, shows, "RefreshAllMetadataProgressFormat");
         }
@@ -451,7 +469,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private async Task RunMetadataRefreshBatchAsync(int[] movies, int[] shows, string progressFormatKey)
     {
         _isRefreshingAllMetadata = true;
-        RefreshAllMetadataButton.IsEnabled = false;
+        _refreshMetadataCts?.Dispose();
+        _refreshMetadataCts = new CancellationTokenSource();
+        var token = _refreshMetadataCts.Token;
+
+        RefreshAllMetadataButton.Content = LocalizationService.Text("Cancel");
         RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Informational;
         RefreshAllMetadataInfoBar.Visibility = Visibility.Visible;
         RefreshAllMetadataInfoBar.IsOpen = true;
@@ -471,11 +493,15 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             {
                 foreach (var movieId in movies)
                 {
-                    if (rateLimited) break;
+                    if (rateLimited || token.IsCancellationRequested) break;
                     try
                     {
-                        var updated = await AppServices.Matching.RefreshMovieMetadataAsync(movieId).ConfigureAwait(false);
+                        var updated = await AppServices.Matching.RefreshMovieMetadataAsync(movieId, token).ConfigureAwait(false);
                         if (updated is not null) succeeded++;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
                     }
                     catch (TBDMovies.Application.External.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.External.MetadataFailureKind.RateLimited)
                     {
@@ -497,16 +523,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                                 LocalizationService.Format(progressFormatKey, snap, total));
                         }
                     });
-                    await Task.Delay(10).ConfigureAwait(false);
+                    await Task.Delay(10, token).ConfigureAwait(false);
                 }
 
                 foreach (var showId in shows)
                 {
-                    if (rateLimited) break;
+                    if (rateLimited || token.IsCancellationRequested) break;
                     try
                     {
-                        var updated = await AppServices.Matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true).ConfigureAwait(false);
+                        var updated = await AppServices.Matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true, token).ConfigureAwait(false);
                         if (updated is not null) succeeded++;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
                     }
                     catch (TBDMovies.Application.External.MetadataServiceException ex) when (ex.Kind == TBDMovies.Application.External.MetadataFailureKind.RateLimited)
                     {
@@ -528,9 +558,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                                 LocalizationService.Format(progressFormatKey, snap, total));
                         }
                     });
-                    await Task.Delay(10).ConfigureAwait(false);
+                    await Task.Delay(10, token).ConfigureAwait(false);
                 }
-            });
+            }, CancellationToken.None);
 
             if (succeeded > 0)
             {
@@ -553,6 +583,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                         : LocalizationService.Format("RefreshAllMetadataSuccessFormat", succeeded));
             }
         }
+        catch (OperationCanceledException)
+        {
+            RefreshAllMetadataInfoBar.IsOpen = false;
+            RefreshAllMetadataInfoBar.Visibility = Visibility.Collapsed;
+        }
         catch (Exception error)
         {
             TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("MetadataRefresh", error, AppServices.DataFolder);
@@ -562,6 +597,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         finally
         {
             _isRefreshingAllMetadata = false;
+            _refreshMetadataCts?.Dispose();
+            _refreshMetadataCts = null;
+            RefreshAllMetadataButton.Content = LocalizationService.Text(_isRefreshingAllMetadata ? "Cancel" : "RefreshAllMetadataAction");
             RefreshAllMetadataButton.IsEnabled = true;
         }
     }
