@@ -867,8 +867,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 var showRows = new List<LibraryExportFormatter.ExportRow>(shows.Count);
                 var movieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
                 var showRatings = AppServices.GetPersonalRatingsByKind("SHOW");
-                var favMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Liked).Select(m => m.Id).ToHashSet();
-                var watchMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Watchlist).Select(m => m.Id).ToHashSet();
+                var favMovieIds = AppServices.Personal.ListPersonalMovies(PersonalLibrarySection.Liked).Select(m => m.Id).ToHashSet();
+                var watchMovieIds = AppServices.Personal.ListPersonalMovies(PersonalLibrarySection.Watchlist).Select(m => m.Id).ToHashSet();
                 var favShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Liked).Select(s => s.Id).ToHashSet();
                 var watchShowIds = AppServices.ShowPersonal.ListShows(PersonalLibrarySection.Watchlist).Select(s => s.Id).ToHashSet();
                 var locStore = AppServices.LocalizedMetadata;
