@@ -19,7 +19,7 @@ namespace TBDMovies.UI;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly HomePage _homePage = new();
+    private HomePage _homePage = new();
     private LibraryPage? _libraryPage;
     private MyListsPage? _myListsPage;
     private AddMediaPage? _addMediaPage;
@@ -1174,8 +1174,42 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
+        RebuildShellForLanguageChange();
+    }
+
+    private void RebuildShellForLanguageChange()
+    {
+        if (_isClosed) return;
+
+        if (_currentPage is IDeactivatableView deactivatable)
+        {
+            deactivatable.Deactivate();
+        }
+
+        _activeTransitionStoryboard?.Stop();
+        _activeTransitionStoryboard = null;
+        _transitioningPage = null;
+
+        ContentHost.Children.Clear();
+        _libraryPage = null;
+        _myListsPage = null;
+        _statsPage = null;
+        _addMediaPage = null;
+        _checkLibraryPage = null;
+        _settingsPage = null;
+        _operationsLogPage = null;
+        _movieDetailsPage = null;
+        _showDetailsPage = null;
+        _currentPage = null;
+        _detailsReturnDestination = "home";
+
+        _homePage = new HomePage();
+        HostPages();
+        WireNavigation();
+
         ApplyLocalization();
-        LocalizeViews();
+        _homePage.ApplyLocalization();
+        Navigate("home");
     }
 
     private void LocalizeViews()
