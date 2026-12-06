@@ -839,11 +839,6 @@
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
-            CornerRadius="8"
-            Translation="0,0,16">
-            <InfoBar.Shadow>
-                <ThemeShadow />
-            </InfoBar.Shadow>
-        </InfoBar>
+            CornerRadius="8" />
     </Grid>
 </Page>
