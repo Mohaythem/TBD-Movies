@@ -105,7 +105,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private void SaveCurrentScrollOffset()
     {
         var grid = GetActiveGridForKey(_selectedKey);
-        if (grid.Visibility != Visibility.Visible) return;
+        if (grid is null || grid.Visibility != Visibility.Visible) return;
         var sv = FindDescendantScrollViewer(grid);
         if (sv is not null)
         {
@@ -2095,17 +2095,25 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
         if (ListGrid is not null)
         {
-            ListGrid.SelectionMode = enabled ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+            if (!enabled && ListGrid.SelectionMode != ListViewSelectionMode.None)
+            {
+                ListGrid.SelectedItems.Clear();
+            }
+            var targetMode = enabled ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+            if (ListGrid.SelectionMode != targetMode)
+            {
+                ListGrid.SelectionMode = targetMode;
+            }
             ListGrid.IsItemClickEnabled = !enabled;
-        }
-        if (!enabled && ListGrid is not null)
-        {
-            ListGrid.SelectedItems.Clear();
         }
         UpdateSelectionBarState();
     }
 
-    private void ExitMultiSelectMode() => SetMultiSelectMode(false);
+    private void ExitMultiSelectMode()
+    {
+        if (!_isMultiSelectMode) return;
+        SetMultiSelectMode(false);
+    }
 
     private void ListGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -2119,7 +2127,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void SelectAllButton_Click(object sender, RoutedEventArgs e)
     {
-        if (ListGrid is null) return;
+        if (ListGrid is null || ListGrid.SelectionMode == ListViewSelectionMode.None) return;
         if (ListGrid.SelectedItems.Count >= _displayedItems.Count && _displayedItems.Count > 0)
         {
             ListGrid.SelectedItems.Clear();
@@ -2137,13 +2145,25 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         SelectionActionBar.Visibility = _isMultiSelectMode ? Visibility.Visible : Visibility.Collapsed;
         if (!_isMultiSelectMode) return;
 
-        var selectedCount = ListGrid.SelectedItems.Count;
-        SelectedCountText.Text = $"{LocalizationService.Number(selectedCount)} {LocalizationService.Text(selectedCount == 1 ? "ItemSingular" : "Items")}";
-        SelectAllButtonText.Text = selectedCount >= _displayedItems.Count && _displayedItems.Count > 0
-            ? LocalizationService.Text("ClearSelection") ?? LocalizationService.Text("Clear")
-            : LocalizationService.Text("SelectAll");
-        BatchMarkWatchedButton.IsEnabled = selectedCount > 0;
-        BatchRemoveButton.IsEnabled = selectedCount > 0;
+        var selectedCount = ListGrid.SelectionMode == ListViewSelectionMode.None ? 0 : ListGrid.SelectedItems.Count;
+        if (SelectedCountText is not null)
+        {
+            SelectedCountText.Text = $"{LocalizationService.Number(selectedCount)} {LocalizationService.Text(selectedCount == 1 ? "ItemSingular" : "Items")}";
+        }
+        if (SelectAllButtonText is not null)
+        {
+            SelectAllButtonText.Text = selectedCount >= _displayedItems.Count && _displayedItems.Count > 0
+                ? LocalizationService.Text("ClearSelection") ?? LocalizationService.Text("Clear")
+                : LocalizationService.Text("SelectAll");
+        }
+        if (BatchMarkWatchedButton is not null)
+        {
+            BatchMarkWatchedButton.IsEnabled = selectedCount > 0;
+        }
+        if (BatchRemoveButton is not null)
+        {
+            BatchRemoveButton.IsEnabled = selectedCount > 0;
+        }
     }
 
     private async void BatchMarkWatchedButton_Click(object sender, RoutedEventArgs e)

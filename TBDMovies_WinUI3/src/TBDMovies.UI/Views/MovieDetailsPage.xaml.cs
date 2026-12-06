@@ -501,7 +501,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         FavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchlistButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         RateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        QuickRateStripPanel.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        QuickRateStripContainer.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _userRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("MOVIE", movie.Id) : null;
         UpdateRateVisuals();
         MarkWatchedButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -1364,9 +1364,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             int score = i + 1;
             var btn = new Button
             {
+                Height = 30,
+                MinHeight = 30,
                 MinWidth = 30,
-                Height = 28,
-                Padding = new Thickness(6, 0, 6, 0),
+                Padding = new Thickness(0),
+                Margin = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
                 FontSize = 12,
                 Tag = score
@@ -1396,9 +1402,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         _quickRateClearButton = new Button
         {
-            MinWidth = 28,
-            Height = 28,
-            Padding = new Thickness(6, 0, 6, 0),
+            Height = 30,
+            MinHeight = 30,
+            MinWidth = 30,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
             Visibility = Visibility.Collapsed

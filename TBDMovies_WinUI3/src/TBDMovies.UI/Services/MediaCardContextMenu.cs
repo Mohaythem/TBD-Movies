@@ -206,7 +206,12 @@ public static class MediaCardContextMenu
     {
         AddMovieQuickActions(menu, owner, movie, changed);
         var state = AppServices.Personal.GetPersonalSnapshot(movie.Id);
-        var fav = new ToggleMenuFlyoutItem { Text = LocalizationService.Text(state.Preference == PersonalPreference.Liked ? "InFavorites" : "AddToFavorites"), IsChecked = state.Preference == PersonalPreference.Liked };
+        var fav = new ToggleMenuFlyoutItem
+        {
+            Text = LocalizationService.Text(state.Preference == PersonalPreference.Liked ? "InFavorites" : "AddToFavorites"),
+            IsChecked = state.Preference == PersonalPreference.Liked,
+            Icon = new FontIcon { Glyph = state.Preference == PersonalPreference.Liked ? "\uEB52" : "\uEB51" }
+        };
         fav.Click += (_, _) => RunSafe(owner, async () =>
         {
             var willBeLiked = state.Preference != PersonalPreference.Liked;
@@ -221,7 +226,11 @@ public static class MediaCardContextMenu
             }
         });
         menu.Items.Add(fav);
-        var watch = new MenuFlyoutItem { Text = LocalizationService.Text(state.Watchlisted ? "RemoveFromWatchlist" : "AddToWatchlist") };
+        var watch = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text(state.Watchlisted ? "RemoveFromWatchlist" : "AddToWatchlist"),
+            Icon = new FontIcon { Glyph = "\uE728" }
+        };
         watch.Click += (_, _) => RunSafe(owner, async () =>
         {
             var willBeWatchlisted = !state.Watchlisted;
@@ -239,7 +248,8 @@ public static class MediaCardContextMenu
         var excluded = new ToggleMenuFlyoutItem
         {
             Text = LocalizationService.Text("Exclude"),
-            IsChecked = state.Preference == PersonalPreference.Blacklisted
+            IsChecked = state.Preference == PersonalPreference.Blacklisted,
+            Icon = new FontIcon { Glyph = "\uE711" }
         };
         excluded.Click += (_, _) => RunSafe(owner, () =>
         {
@@ -259,7 +269,12 @@ public static class MediaCardContextMenu
     {
         AddShowQuickActions(menu, owner, show, changed);
         var state = AppServices.ShowPersonal.GetState(show.Id);
-        var fav = new ToggleMenuFlyoutItem { Text = LocalizationService.Text(state.IsFavorite ? "InFavorites" : "AddToFavorites"), IsChecked = state.IsFavorite };
+        var fav = new ToggleMenuFlyoutItem
+        {
+            Text = LocalizationService.Text(state.IsFavorite ? "InFavorites" : "AddToFavorites"),
+            IsChecked = state.IsFavorite,
+            Icon = new FontIcon { Glyph = state.IsFavorite ? "\uEB52" : "\uEB51" }
+        };
         fav.Click += (_, _) => RunSafe(owner, async () =>
         {
             var willBeFavorite = !state.IsFavorite;
@@ -273,7 +288,11 @@ public static class MediaCardContextMenu
             }
         });
         menu.Items.Add(fav);
-        var watch = new MenuFlyoutItem { Text = LocalizationService.Text(state.WatchLater ? "RemoveFromWatchlist" : "AddToWatchlist") };
+        var watch = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text(state.WatchLater ? "RemoveFromWatchlist" : "AddToWatchlist"),
+            Icon = new FontIcon { Glyph = "\uE728" }
+        };
         watch.Click += (_, _) => RunSafe(owner, async () =>
         {
             var willBeWatchLater = !state.WatchLater;
@@ -452,7 +471,12 @@ public static class MediaCardContextMenu
 
     private static void AddImageItem(MenuFlyout menu, FrameworkElement owner, ImageSource? source, string title)
     {
-        var item = new MenuFlyoutItem { Text = LocalizationService.Text("ViewImage"), IsEnabled = source is not null };
+        var item = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("ViewImage"),
+            IsEnabled = source is not null,
+            Icon = new FontIcon { Glyph = "\uE91B" }
+        };
         item.Click += async (_, _) => { try { if (source is not null) await ArtworkViewer.ShowAsync(owner, source, title); } catch (Exception error) { await ShowErrorAsync(owner, error); } };
         menu.Items.Add(item);
     }
@@ -460,14 +484,22 @@ public static class MediaCardContextMenu
     private static void AddRemove(MenuFlyout menu, Action? remove)
     {
         if (remove is null) return;
-        var item = new MenuFlyoutItem { Text = LocalizationService.Text("RemoveFromList") };
+        var item = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("RemoveFromList"),
+            Icon = new FontIcon { Glyph = "\uE74D" }
+        };
         item.Click += (_, _) => remove();
         menu.Items.Add(item);
     }
 
     private static void AddMovieLists(MenuFlyout menu, FrameworkElement owner, int id, Action? changed)
     {
-        var sub = new MenuFlyoutSubItem { Text = LocalizationService.Text("AddToList") };
+        var sub = new MenuFlyoutSubItem
+        {
+            Text = LocalizationService.Text("AddToList"),
+            Icon = new FontIcon { Glyph = "\uE8FD" }
+        };
         try
         {
             var customLists = AppServices.Personal.ListCustomLists();
@@ -510,7 +542,11 @@ public static class MediaCardContextMenu
 
     private static void AddShowLists(MenuFlyout menu, FrameworkElement owner, int id, Action? changed)
     {
-        var sub = new MenuFlyoutSubItem { Text = LocalizationService.Text("AddToList") };
+        var sub = new MenuFlyoutSubItem
+        {
+            Text = LocalizationService.Text("AddToList"),
+            Icon = new FontIcon { Glyph = "\uE8FD" }
+        };
         try
         {
             var customLists = AppServices.Personal.ListCustomLists();
@@ -681,7 +717,11 @@ public static class MediaCardContextMenu
     {
         if (tmdbId is not > 0) return;
 
-        var tmdbItem = new MenuFlyoutItem { Text = LocalizationService.Text("OpenOnTmdb") };
+        var tmdbItem = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("OpenOnTmdb"),
+            Icon = new FontIcon { Glyph = "\uE8A7" }
+        };
         var tmdbUrl = isShow
             ? $"https://www.themoviedb.org/tv/{tmdbId.Value}"
             : $"https://www.themoviedb.org/movie/{tmdbId.Value}";
@@ -690,7 +730,11 @@ public static class MediaCardContextMenu
 
         if (!isShow)
         {
-            var lbItem = new MenuFlyoutItem { Text = LocalizationService.Text("OpenOnLetterboxd") };
+            var lbItem = new MenuFlyoutItem
+            {
+                Text = LocalizationService.Text("OpenOnLetterboxd"),
+                Icon = new FontIcon { Glyph = "\uE8A7" }
+            };
             var lbUrl = $"https://letterboxd.com/tmdb/{tmdbId.Value}";
             lbItem.Click += (_, _) => _ = Windows.System.Launcher.LaunchUriAsync(new Uri(lbUrl));
             menu.Items.Add(lbItem);

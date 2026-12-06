@@ -59,7 +59,7 @@
         </Style>
     </Page.Resources>
 
-    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
+    <Grid>
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup x:Name="ShowWidthStates">
                 <VisualState x:Name="ShowWideState">
@@ -123,17 +123,8 @@
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
+        <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid x:Name="PageContent">
-            <InfoBar
-                x:Name="PathCopiedInfoBar"
-                IsOpen="False"
-                Severity="Success"
-                IsClosable="True"
-                VerticalAlignment="Top"
-                HorizontalAlignment="Center"
-                MaxWidth="650"
-                Canvas.ZIndex="100"
-                Margin="0,8,0,0" />
             <StackPanel>
                 <Border BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,16">
                     <Grid x:Name="HeroGrid" ColumnSpacing="32" RowSpacing="16">
@@ -293,7 +284,17 @@
                                         <Button.Flyout><MenuFlyout Placement="Bottom"><MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbItem_Click" Visibility="Collapsed"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="MarkShowWatchedItem" IsEnabled="False" Click="MarkShowWatchedItem_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="OpenShowFolderItem" IsEnabled="False"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutSeparator /><MenuFlyoutItem x:Name="RemoveShowFromLibraryItem" Click="RemoveShowFromLibrary_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
                                     </Button>
                                 </controls:WrapPanel>
-                                <controls:WrapPanel x:Name="QuickRateStripPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" Visibility="Collapsed" />
+                                <Border
+                                    x:Name="QuickRateStripContainer"
+                                    Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="4"
+                                    HorizontalAlignment="Left"
+                                    Visibility="Collapsed">
+                                    <controls:WrapPanel x:Name="QuickRateStripPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" />
+                                </Border>
                             </StackPanel>
                         </StackPanel>
                     </Grid>
@@ -692,4 +693,24 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
+        <InfoBar
+            x:Name="PathCopiedInfoBar"
+            IsOpen="False"
+            Severity="Success"
+            IsClosable="True"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Right"
+            MaxWidth="520"
+            Canvas.ZIndex="100"
+            Margin="0,0,24,24"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Translation="0,0,16">
+            <InfoBar.Shadow>
+                <ThemeShadow />
+            </InfoBar.Shadow>
+        </InfoBar>
+    </Grid>
 </Page>

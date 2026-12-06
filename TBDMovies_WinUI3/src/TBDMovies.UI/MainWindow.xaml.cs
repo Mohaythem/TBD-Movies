@@ -193,12 +193,28 @@ public sealed partial class MainWindow : Window
 
         RootGrid.PreviewKeyDown += (_, e) =>
         {
+            if (IsControlKey(e.Key))
+            {
+                if (StartupSplashOverlay.Visibility != Visibility.Visible && AppServices.IsAvailable)
+                {
+                    SetNavShortcutBadgesVisible(true);
+                }
+                return;
+            }
             if (e.Key != Windows.System.VirtualKey.Back) return;
             if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
             var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot);
             if (focused is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or ComboBox) return;
             if (GoBack()) e.Handled = true;
         };
+        RootGrid.PreviewKeyUp += (_, e) =>
+        {
+            if (IsControlKey(e.Key))
+            {
+                SetNavShortcutBadgesVisible(false);
+            }
+        };
+        Activated += OnWindowActivated;
         _navigationPane = new NavigationPaneState(AppSettingsStore.ReadWideNavigationPaneOpen());
         AppServices.UiDispatcherQueue = this.DispatcherQueue;
         _uiSettings.ColorValuesChanged += OnSystemColorsChanged;
@@ -231,6 +247,7 @@ public sealed partial class MainWindow : Window
     {
         _isClosed = true;
         Closed -= OnWindowClosed;
+        Activated -= OnWindowActivated;
         SaveWindowBounds();
         if (_appWindow is not null)
         {
@@ -971,7 +988,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Smooth micro-transition (150ms fade-in and directional slide) for page switches.
+    /// Smooth micro-transition (250ms fade-in and directional slide) for page switches.
     /// Uses horizontal slide (mirrored for RTL) for detail drill-in/back navigation, and subtle vertical slide for top-level tabs.
     /// Resets transforms cleanly on cancellation and respects Windows accessibility animations setting.
     /// </summary>
@@ -1045,7 +1062,7 @@ public sealed partial class MainWindow : Window
         _transitioningPage = page;
         page.Opacity = 0.0;
 
-        var duration = TimeSpan.FromMilliseconds(150);
+        var duration = TimeSpan.FromMilliseconds(250);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
         var opacityAnim = new DoubleAnimation
@@ -1120,6 +1137,31 @@ public sealed partial class MainWindow : Window
         SetNavigationItemText(StatsNavItem, "StatsNav");
         SetNavigationItemText(CheckLibraryNavItem, "CheckLibrary");
         SetNavigationItemText(SettingsNavItem, "Settings");
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            SetNavShortcutBadgesVisible(false);
+        }
+    }
+
+    private static bool IsControlKey(Windows.System.VirtualKey key) =>
+        key is Windows.System.VirtualKey.Control
+            or Windows.System.VirtualKey.LeftControl
+            or Windows.System.VirtualKey.RightControl;
+
+    private void SetNavShortcutBadgesVisible(bool visible)
+    {
+        var target = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (HomeShortcutBadge.Visibility == target) return;
+        HomeShortcutBadge.Visibility = target;
+        LibraryShortcutBadge.Visibility = target;
+        MyListsShortcutBadge.Visibility = target;
+        StatsShortcutBadge.Visibility = target;
+        CheckLibraryShortcutBadge.Visibility = target;
+        SettingsShortcutBadge.Visibility = target;
     }
 
     private static void SetNavigationItemText(NavigationViewItem item, string key)

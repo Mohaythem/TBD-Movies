@@ -5,7 +5,8 @@
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
-    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
+    <Grid>
+        <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="{StaticResource PageContentMaxWidth}" />
@@ -23,12 +24,6 @@
                     <SelectorBarItem x:Name="TabIntegrationsItem" Tag="integrations" />
                     <SelectorBarItem x:Name="TabDataItem" Tag="data" />
                 </SelectorBar>
-
-                <InfoBar
-                    x:Name="SettingsStatusInfoBar"
-                    IsClosable="True"
-                    IsOpen="False"
-                    Severity="Success" />
 
                 <StackPanel x:Name="GeneralSectionPanel" Spacing="24">
                 <!--  Appearance: the section heading sits above its card, like the design source.  -->
@@ -831,4 +826,24 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
+        <InfoBar
+            x:Name="SettingsStatusInfoBar"
+            IsClosable="True"
+            IsOpen="False"
+            Severity="Success"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Right"
+            MaxWidth="520"
+            Canvas.ZIndex="100"
+            Margin="0,0,24,24"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Translation="0,0,16">
+            <InfoBar.Shadow>
+                <ThemeShadow />
+            </InfoBar.Shadow>
+        </InfoBar>
+    </Grid>
 </Page>

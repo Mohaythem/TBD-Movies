@@ -7,7 +7,8 @@
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
-    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
+    <Grid>
+        <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid>
             <StackPanel Spacing="24">
                 <StackPanel Spacing="8">
@@ -110,12 +111,6 @@
                         </StackPanel>
                     </StackPanel>
                 </Border>
-
-                <InfoBar
-                    x:Name="ScanStatusInfoBar"
-                    IsClosable="True"
-                    IsOpen="False"
-                    Severity="Informational" />
 
                 <InfoBar x:Name="CrashTempInfo" IsOpen="False" IsClosable="False" Severity="Warning">
                     <InfoBar.ActionButton>
@@ -584,4 +579,24 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
+        <InfoBar
+            x:Name="ScanStatusInfoBar"
+            IsClosable="True"
+            IsOpen="False"
+            Severity="Informational"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Right"
+            MaxWidth="520"
+            Canvas.ZIndex="100"
+            Margin="0,0,24,24"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Translation="0,0,16">
+            <InfoBar.Shadow>
+                <ThemeShadow />
+            </InfoBar.Shadow>
+        </InfoBar>
+    </Grid>
 </Page>

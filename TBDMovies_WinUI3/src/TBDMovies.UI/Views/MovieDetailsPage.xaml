@@ -66,7 +66,7 @@
             </Style>
         </ResourceDictionary>
     </Page.Resources>
-    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
+    <Grid>
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup x:Name="DetailsWidthStates">
                 <VisualState x:Name="DetailsWideState">
@@ -163,17 +163,8 @@
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
+        <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid x:Name="PageContent">
-            <InfoBar
-                x:Name="StatusInfoBar"
-                IsOpen="False"
-                Severity="Success"
-                IsClosable="True"
-                VerticalAlignment="Top"
-                HorizontalAlignment="Center"
-                MaxWidth="650"
-                Canvas.ZIndex="100"
-                Margin="0,8,0,0" />
             <StackPanel Spacing="16">
             <Grid ColumnSpacing="32" RowSpacing="16" x:Name="HeroGrid">
                 <Grid.ColumnDefinitions>
@@ -362,7 +353,17 @@
                                 </StackPanel>
                             </Button>
                         </controls:WrapPanel>
-                        <controls:WrapPanel x:Name="QuickRateStripPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" Visibility="Collapsed" />
+                        <Border
+                            x:Name="QuickRateStripContainer"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="4"
+                            HorizontalAlignment="Left"
+                            Visibility="Collapsed">
+                            <controls:WrapPanel x:Name="QuickRateStripPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" />
+                        </Border>
                     </StackPanel>
                 </Grid>
                 <Border x:Name="CloudOnlyBanner"
@@ -790,5 +791,25 @@
                 </StackPanel>
         </Grid>
             </ScrollViewer>
+        <InfoBar
+            x:Name="StatusInfoBar"
+            IsOpen="False"
+            Severity="Success"
+            IsClosable="True"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Right"
+            MaxWidth="520"
+            Canvas.ZIndex="100"
+            Margin="0,0,24,24"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Translation="0,0,16">
+            <InfoBar.Shadow>
+                <ThemeShadow />
+            </InfoBar.Shadow>
+        </InfoBar>
+    </Grid>
         </Page>
 
