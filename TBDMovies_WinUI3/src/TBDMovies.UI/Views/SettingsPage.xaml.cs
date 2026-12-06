@@ -835,6 +835,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void ExportMoviesButton_Click(object sender, RoutedEventArgs e)
     {
+        if (ExportMoviesButton is not null) ExportMoviesButton.IsEnabled = false;
         try
         {
             var movies = AppServices.Library.ListMoviesIncludingCloud();
@@ -859,11 +860,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             var file = await savePicker.PickSaveFileAsync();
             if (file is null) return;
 
-            var movieRows = new List<LibraryExportFormatter.ExportRow>(movies.Count);
-            var showRows = new List<LibraryExportFormatter.ExportRow>(shows.Count);
-
-            await Task.Run(() =>
+            var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+            var (content, totalCount) = await Task.Run(() =>
             {
+                var movieRows = new List<LibraryExportFormatter.ExportRow>(movies.Count);
+                var showRows = new List<LibraryExportFormatter.ExportRow>(shows.Count);
                 var movieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
                 var showRatings = AppServices.GetPersonalRatingsByKind("SHOW");
                 var favMovieIds = AppServices.Library.ListPersonalMovies(PersonalLibrarySection.Liked).Select(m => m.Id).ToHashSet();
@@ -878,11 +879,21 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
                 foreach (var movie in movies.OrderBy(m => m.Title, StringComparer.CurrentCultureIgnoreCase))
                 {
+                    var enTitle = movieEn is not null && movieEn.TryGetValue(movie.Id, out var ev) && !string.IsNullOrWhiteSpace(ev.EnglishTitle)
+                        ? ev.EnglishTitle
+                        : movie.CanonicalTitle ?? movie.Title;
+                    string? arTitle = null;
+                    if (movieAr is not null && movieAr.TryGetValue(movie.Id, out var av) && !string.IsNullOrWhiteSpace(av.ActiveTitle)
+                        && (!string.Equals(av.ActiveTitle, av.EnglishTitle, StringComparison.Ordinal) || string.Equals(av.OriginalLanguage, "ar", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        arTitle = av.ActiveTitle;
+                    }
+
                     movieRows.Add(new LibraryExportFormatter.ExportRow(
                         Kind: "Movie",
                         Title: movie.Title,
-                        EnglishTitle: movieEn is not null && movieEn.TryGetValue(movie.Id, out var ev) ? ev.EnglishTitle : movie.CanonicalTitle ?? movie.Title,
-                        ArabicTitle: movieAr is not null && movieAr.TryGetValue(movie.Id, out var av) ? av.ActiveTitle : null,
+                        EnglishTitle: enTitle,
+                        ArabicTitle: arTitle,
                         Year: movie.Year,
                         TmdbId: movie.ExternalId,
                         Watched: movie.Watched,
@@ -900,11 +911,21 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                         try { tmdbId = AppServices.Tv.GetShowDetails(show.Id)?.ExternalId; } catch { }
                     }
 
+                    var enTitle = showEn is not null && showEn.TryGetValue(show.Id, out var ev) && !string.IsNullOrWhiteSpace(ev.EnglishTitle)
+                        ? ev.EnglishTitle
+                        : show.CanonicalTitle ?? show.Title;
+                    string? arTitle = null;
+                    if (showAr is not null && showAr.TryGetValue(show.Id, out var av) && !string.IsNullOrWhiteSpace(av.ActiveTitle)
+                        && (!string.Equals(av.ActiveTitle, av.EnglishTitle, StringComparison.Ordinal) || string.Equals(av.OriginalLanguage, "ar", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        arTitle = av.ActiveTitle;
+                    }
+
                     showRows.Add(new LibraryExportFormatter.ExportRow(
                         Kind: "TV Show",
                         Title: show.Title,
-                        EnglishTitle: showEn is not null && showEn.TryGetValue(show.Id, out var ev) ? ev.EnglishTitle : show.CanonicalTitle ?? show.Title,
-                        ArabicTitle: showAr is not null && showAr.TryGetValue(show.Id, out var av) ? av.ActiveTitle : null,
+                        EnglishTitle: enTitle,
+                        ArabicTitle: arTitle,
                         Year: show.Year,
                         TmdbId: tmdbId,
                         Watched: show.EpisodeCount > 0 && show.WatchedEpisodeCount >= show.EpisodeCount,
@@ -916,21 +937,21 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                         EpisodesCount: show.EpisodeCount,
                         WatchedEpisodesCount: show.WatchedEpisodeCount));
                 }
+
+                var allRows = movieRows.Concat(showRows).ToArray();
+                var formatted = ext switch
+                {
+                    ".csv" => LibraryExportFormatter.FormatCsv(allRows),
+                    ".json" => LibraryExportFormatter.FormatJson(allRows),
+                    _ => LibraryExportFormatter.FormatText(movieRows, showRows),
+                };
+                return (formatted, movieRows.Count + showRows.Count);
             });
 
-            var ext = Path.GetExtension(file.Path).ToLowerInvariant();
-            var allRows = movieRows.Concat(showRows).ToArray();
-            var content = ext switch
-            {
-                ".csv" => LibraryExportFormatter.FormatCsv(allRows),
-                ".json" => LibraryExportFormatter.FormatJson(allRows),
-                _ => LibraryExportFormatter.FormatText(movieRows, showRows),
-            };
             var encoding = ext == ".csv" ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: true) : Encoding.UTF8;
             await File.WriteAllTextAsync(file.Path, content, encoding);
 
             _lastExportedFilePath = file.Path;
-            var totalCount = movieRows.Count + showRows.Count;
             ExportFeedbackInfoBar.Severity = InfoBarSeverity.Success;
             ExportFeedbackInfoBar.Message = string.Format(
                 LocalizationService.Culture,
@@ -950,6 +971,10 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 OpenExportedFolderButton.Visibility = Visibility.Collapsed;
                 ExportFeedbackInfoBar.IsOpen = true;
             }
+        }
+        finally
+        {
+            if (ExportMoviesButton is not null) ExportMoviesButton.IsEnabled = true;
         }
     }
 

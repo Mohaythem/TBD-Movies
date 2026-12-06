@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
                 args.Handled = true;
                 return;
             }
+            CloseQuickSearch();
             Navigate("settings");
             args.Handled = true;
         };
@@ -122,7 +123,14 @@ public sealed partial class MainWindow : Window
                 args.Handled = true;
                 return;
             }
-            OpenQuickSearch();
+            if (QuickSearchOverlay.Visibility == Visibility.Visible)
+            {
+                CloseQuickSearch();
+            }
+            else
+            {
+                OpenQuickSearch();
+            }
             args.Handled = true;
         };
         RootGrid.KeyboardAccelerators.Add(quickSearchShortcut);
@@ -165,7 +173,7 @@ public sealed partial class MainWindow : Window
         };
         playShortcut.Invoked += (_, args) =>
         {
-            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable || QuickSearchOverlay.Visibility == Visibility.Visible)
             {
                 args.Handled = true;
                 return;
@@ -801,6 +809,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (QuickSearchOverlay.Visibility == Visibility.Visible)
+        {
+            CloseQuickSearch();
+            args.Handled = true;
+            return;
+        }
+
         if (_currentPage is LibraryPage { SelectedCount: > 0 } libraryPage)
         {
             libraryPage.ClearSelection();
@@ -1055,6 +1070,9 @@ public sealed partial class MainWindow : Window
         var family = new FontFamily(LocalizationService.FontFamily);
         ShellNavigation.FontFamily = family;
         WindowTitleText.FontFamily = family;
+        QuickSearchBox.FontFamily = family;
+        QuickSearchEmptyText.FontFamily = family;
+        QuickSearchHintText.FontFamily = family;
 
         Title = LocalizationService.Text("WindowTitle");
         SetNavigationItemText(HomeNavItem, "Home");
@@ -1265,6 +1283,8 @@ public sealed partial class MainWindow : Window
         _showDetailsPage?.ApplyLocalization();
     }
 
+    internal static bool IsQuickSearchVisible { get; private set; }
+
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
         Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
 
@@ -1283,10 +1303,14 @@ public sealed partial class MainWindow : Window
         var movieLabel = LocalizationService.Text("Movie");
         foreach (var m in AppServices.Library.ListMoviesIncludingCloud())
         {
-            var title = movieActive is not null && movieActive.TryGetValue(m.Id, out var av)
+            LocalizedMetadataView? av = null;
+            var hasActive = movieActive is not null && movieActive.TryGetValue(m.Id, out av);
+            var title = hasActive && av is not null
                 ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, m.CanonicalTitle ?? m.Title) ?? m.Title)
                 : m.Title;
-            var alt = movieAlt is not null && movieAlt.TryGetValue(m.Id, out var altV) ? altV.ActiveTitle : m.CanonicalTitle;
+            var alt = hasActive && av is not null && !string.Equals(av.ActiveTitle, title, StringComparison.OrdinalIgnoreCase)
+                ? av.ActiveTitle
+                : (movieAlt is not null && movieAlt.TryGetValue(m.Id, out var altV) ? altV.ActiveTitle : m.CanonicalTitle);
             entries.Add(new TBDMovies.Application.Services.GlobalSearchEntry(
                 TBDMovies.Application.Services.GlobalSearchEntryKind.Movie,
                 m.Id,
@@ -1302,10 +1326,14 @@ public sealed partial class MainWindow : Window
         var showLabel = LocalizationService.Text("TvShow");
         foreach (var s in AppServices.Tv.ListShowsIncludingCloud())
         {
-            var title = showActive is not null && showActive.TryGetValue(s.Id, out var av)
+            LocalizedMetadataView? av = null;
+            var hasActive = showActive is not null && showActive.TryGetValue(s.Id, out av);
+            var title = hasActive && av is not null
                 ? (av.ResolveTitle(AppSettingsStore.KeepForeignTitlesInEnglish, isArabic, s.CanonicalTitle ?? s.Title) ?? s.Title)
                 : s.Title;
-            var alt = showAlt is not null && showAlt.TryGetValue(s.Id, out var altV) ? altV.ActiveTitle : s.CanonicalTitle;
+            var alt = hasActive && av is not null && !string.Equals(av.ActiveTitle, title, StringComparison.OrdinalIgnoreCase)
+                ? av.ActiveTitle
+                : (showAlt is not null && showAlt.TryGetValue(s.Id, out var altV) ? altV.ActiveTitle : s.CanonicalTitle);
             entries.Add(new TBDMovies.Application.Services.GlobalSearchEntry(
                 TBDMovies.Application.Services.GlobalSearchEntryKind.Show,
                 s.Id,
@@ -1337,11 +1365,19 @@ public sealed partial class MainWindow : Window
         QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
         QuickSearchEmptyText.Visibility = Visibility.Collapsed;
         QuickSearchOverlay.Visibility = Visibility.Visible;
-        QuickSearchBox.Focus(FocusState.Programmatic);
+        IsQuickSearchVisible = true;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (QuickSearchOverlay.Visibility == Visibility.Visible)
+            {
+                QuickSearchBox.Focus(FocusState.Programmatic);
+            }
+        });
     }
 
     private void CloseQuickSearch()
     {
+        IsQuickSearchVisible = false;
         if (QuickSearchOverlay.Visibility != Visibility.Visible) return;
         QuickSearchOverlay.Visibility = Visibility.Collapsed;
         QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
@@ -1383,6 +1419,7 @@ public sealed partial class MainWindow : Window
         {
             var next = Math.Min(QuickSearchResultsList.SelectedIndex + 1, QuickSearchResultsList.Items.Count - 1);
             QuickSearchResultsList.SelectedIndex = next < 0 ? 0 : next;
+            QuickSearchResultsList.ScrollIntoView(QuickSearchResultsList.SelectedItem);
             e.Handled = true;
             return;
         }
@@ -1391,6 +1428,7 @@ public sealed partial class MainWindow : Window
         {
             var prev = Math.Max(QuickSearchResultsList.SelectedIndex - 1, 0);
             QuickSearchResultsList.SelectedIndex = prev;
+            QuickSearchResultsList.ScrollIntoView(QuickSearchResultsList.SelectedItem);
             e.Handled = true;
             return;
         }
@@ -1422,14 +1460,20 @@ public sealed partial class MainWindow : Window
         switch (entry.Kind)
         {
             case TBDMovies.Application.Services.GlobalSearchEntryKind.Movie:
-                _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+                if (_currentPage is not (MovieDetailsPage or TVShowDetailsPage))
+                {
+                    _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+                }
                 var movieDetails = GetMovieDetailsPage();
                 movieDetails.SetReturnDestination(_detailsReturnDestination);
                 movieDetails.LoadMovie(entry.Id);
                 Navigate("details");
                 break;
             case TBDMovies.Application.Services.GlobalSearchEntryKind.Show:
-                _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+                if (_currentPage is not (MovieDetailsPage or TVShowDetailsPage))
+                {
+                    _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+                }
                 var showDetails = GetShowDetailsPage();
                 showDetails.SetReturnDestination(_detailsReturnDestination);
                 showDetails.LoadShow(entry.Id);
@@ -1465,6 +1509,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
+            if (_isClosed) return;
             var paths = items
                 .Select(item => item.Path)
                 .Where(path => !string.IsNullOrWhiteSpace(path))

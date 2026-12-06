@@ -2513,7 +2513,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (!_isActivated || Visibility != Visibility.Visible || XamlRoot is null) return;
+        if (!_isActivated || Visibility != Visibility.Visible || XamlRoot is null || MainWindow.IsQuickSearchVisible) return;
 
         if (e.Key == Windows.System.VirtualKey.Escape && SelectedCount > 0)
         {

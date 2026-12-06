@@ -132,9 +132,15 @@ public sealed class QuickUxFeaturesTests
             new GlobalSearchEntry(GlobalSearchEntryKind.Show, 3, "Breaking Bad", "اختلال ضال", "Breaking Bad", 2008, "TV Show"),
             new GlobalSearchEntry(GlobalSearchEntryKind.CustomList, 4, "Favorites 2008", null, null, null, "List"),
             new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 5, "A Break in Time", null, "A Break in Time", 2022, "Movie"),
+            new GlobalSearchEntry(GlobalSearchEntryKind.Movie, 6, null!, "عنوان عربي", "Canonical Match", 2015, "Movie"),
         };
 
         Assert.Empty(GlobalSearchService.Search("   ", entries));
+
+        // Null Title must not throw and still matches AlternateTitle / CanonicalTitle
+        var canonicalMatches = GlobalSearchService.Search("Canonical", entries);
+        Assert.Single(canonicalMatches);
+        Assert.Equal(6, canonicalMatches[0].Id);
 
         // Title substring ("Favorites 2008", rank 3) must precede pure Year matches (rank 6)
         var yearMatches = GlobalSearchService.Search("2008", entries);

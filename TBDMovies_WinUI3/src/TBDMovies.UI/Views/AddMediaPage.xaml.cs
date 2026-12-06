@@ -906,7 +906,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
     public Task ImportDroppedPathsAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0 || _isAdding || _isReviewingMetadata || _isPickingFolder)
+        if (paths.Count == 0 || _isScanning || _isAdding || _isReviewingMetadata || _isPickingFolder)
         {
             return Task.CompletedTask;
         }
@@ -916,13 +916,15 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private async Task ImportPathsCoreAsync(IReadOnlyList<string> paths, bool isMixedPaths)
     {
         var (cancellation, scanVersion) = BeginScan();
+        var token = cancellation.Token;
+        string? singleDroppedFolder = isMixedPaths && paths.Count == 1 && Directory.Exists(paths[0]) ? paths[0] : null;
         try
         {
             var discovered = await Task.Run(() =>
             {
                 if (!isMixedPaths)
                 {
-                    return DiscoverPicked(paths, () => cancellation.Token.IsCancellationRequested);
+                    return DiscoverPicked(paths, () => token.IsCancellationRequested);
                 }
 
                 var filePaths = new List<string>();
@@ -931,34 +933,50 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
                 foreach (var p in paths)
                 {
-                    if (cancellation.Token.IsCancellationRequested)
+                    if (token.IsCancellationRequested)
                     {
                         throw new OperationCanceledException();
                     }
 
-                    if (Directory.Exists(p))
+                    if (!Path.IsPathFullyQualified(p))
                     {
-                        var found = AppServices.Import.PrepareImportReview(
-                            p,
-                            recursive: true,
-                            isCancelled: () => cancellation.Token.IsCancellationRequested);
-                        foreach (var item in found.Items)
+                        continue;
+                    }
+
+                    try
+                    {
+                        if (Directory.Exists(p))
                         {
-                            if (seenPaths.Add(item.Path))
+                            var found = AppServices.Import.PrepareImportReview(
+                                p,
+                                recursive: true,
+                                isCancelled: () => token.IsCancellationRequested);
+                            foreach (var item in found.Items)
                             {
-                                all.Add(item);
+                                if (seenPaths.Add(item.Path))
+                                {
+                                    all.Add(item);
+                                }
                             }
                         }
+                        else if (File.Exists(p) && MediaExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
+                        {
+                            filePaths.Add(p);
+                        }
                     }
-                    else if (File.Exists(p) && MediaExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
+                    catch (OperationCanceledException)
                     {
-                        filePaths.Add(p);
+                        throw;
+                    }
+                    catch
+                    {
+                        // Skip inaccessible/reparse paths without discarding valid dropped items.
                     }
                 }
 
                 if (filePaths.Count > 0)
                 {
-                    foreach (var item in DiscoverPicked(filePaths, () => cancellation.Token.IsCancellationRequested))
+                    foreach (var item in DiscoverPicked(filePaths, () => token.IsCancellationRequested))
                     {
                         if (seenPaths.Add(item.Path))
                         {
@@ -975,13 +993,13 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
-            if (cancellation.IsCancellationRequested)
+            if (token.IsCancellationRequested)
             {
                 _state = AddMediaScanState.Idle;
                 return;
             }
 
-            SetDetected(discovered);
+            SetDetected(discovered, singleDroppedFolder);
             _state = _detected.Count == 0 ? AddMediaScanState.Idle : AddMediaScanState.Results;
             if (_detected.Count > 0)
             {
@@ -989,6 +1007,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             }
             else if (isMixedPaths)
             {
+                Refresh();
                 await ShowMessageAsync(LocalizationService.Text("Failed"), LocalizationService.Text("DropFilesInvalid"));
             }
         }
@@ -1113,6 +1132,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
     private (CancellationTokenSource Cancellation, long ScanVersion) BeginScan()
     {
+        _cancellation?.Cancel();
         _cancellation?.Dispose();
         CancelMetadataReview();
         var cancellation = new CancellationTokenSource();
