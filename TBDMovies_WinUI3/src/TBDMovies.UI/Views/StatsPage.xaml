@@ -100,6 +100,38 @@
                 </Border>
             </Grid>
 
+            <!-- Watch Streaks -->
+            <Grid ColumnSpacing="16" RowSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Current Watch Streak -->
+                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE787;" />
+                            <TextBlock x:Name="CurrentStreakLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="CurrentStreakValueText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="CurrentStreakSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Longest Watch Streak -->
+                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
+                            <TextBlock x:Name="LongestStreakLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock x:Name="LongestStreakValueText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="LongestStreakSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
             <!-- Two-Column Breakdown: Top Genres & Monthly Activity -->
             <Grid ColumnSpacing="20">
                 <Grid.ColumnDefinitions>
@@ -169,6 +201,66 @@
                                 TextWrapping="Wrap" />
                         </StackPanel>
                         <ItemsControl x:Name="MonthlyActivityList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Two-Column Breakdown: Decade Breakdown & 1-10 Rating Distribution -->
+            <Grid ColumnSpacing="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Decade Breakdown -->
+                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <TextBlock x:Name="DecadeBreakdownTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <StackPanel
+                            x:Name="NoDecadesEmptyState"
+                            Spacing="8"
+                            Padding="0,16"
+                            HorizontalAlignment="Center"
+                            Visibility="Collapsed">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="24"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Glyph="&#xE8B2;"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="NoDecadesText"
+                                Style="{StaticResource SecondaryBodyTextStyle}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ItemsControl x:Name="DecadeBreakdownList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 1-10 Rating Distribution -->
+                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <TextBlock x:Name="RatingDistributionTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <StackPanel
+                            x:Name="NoRatingDistEmptyState"
+                            Spacing="8"
+                            Padding="0,16"
+                            HorizontalAlignment="Center"
+                            Visibility="Collapsed">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="24"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Glyph="&#xE734;"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="NoRatingDistText"
+                                Style="{StaticResource SecondaryBodyTextStyle}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ItemsControl x:Name="RatingDistributionList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
             </Grid>

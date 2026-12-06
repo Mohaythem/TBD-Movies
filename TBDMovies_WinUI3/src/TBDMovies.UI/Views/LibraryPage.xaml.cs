@@ -36,6 +36,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private string? _filterGenre;
     private LibraryYearRange _filterYear = LibraryYearRange.All;
     private LibraryMatchFilter _filterMatch = LibraryMatchFilter.All;
+    private string? _filterCollection;
+    private string? _filterRuntime;
+    private readonly Dictionary<int, int?> _movieRuntimeById = new();
+    private readonly Dictionary<int, string?> _movieCollectionById = new();
     private bool _syncingFilterControls;
     private long _filterGenresRevision = -1;
     private HashSet<int> _blacklistedMovieIds = new();
@@ -422,6 +426,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SortYearItem.Text = LocalizationService.Text("Year");
         SortRatingItem.Text = LocalizationService.Text("Rating");
         SortMyRatingItem.Text = LocalizationService.Text("SortMyRating");
+        SortRuntimeItem.Text = LocalizationService.Text("SortRuntime");
+        QuickUnwatchedChip.Content = LocalizationService.Text("Unwatched");
+        QuickLocalChip.Content = LocalizationService.Text("Local");
+        QuickUnder2hChip.Content = LocalizationService.Text("QuickChipUnder2h");
+        SyncQuickChips();
         SortAscendingItem.Text = LocalizationService.Text("SortAscending");
         SortDescendingItem.Text = LocalizationService.Text("SortDescending");
         UpdateSortSelectionUI();
@@ -803,6 +812,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             activeFilterParts.Add(YearRangeLabel(_filterYear));
         if (_filterMatch != LibraryMatchFilter.All)
             activeFilterParts.Add(LocalizationService.Text(_filterMatch == LibraryMatchFilter.Matched ? "FilterMatched" : "FilterNeedsReview"));
+        if (!string.IsNullOrWhiteSpace(_filterCollection))
+            activeFilterParts.Add(_filterCollection);
+        if (!string.IsNullOrWhiteSpace(_filterRuntime))
+            activeFilterParts.Add(RuntimeFilterLabel(_filterRuntime));
         FilterButtonText.Text = activeFilterParts.Count > 0
             ? string.Join(" · ", activeFilterParts.Take(2)) + (activeFilterParts.Count > 2 ? $" (+{activeFilterParts.Count - 2})" : string.Empty)
             : LocalizationService.Text("Filter");
@@ -830,6 +843,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             "year" => LocalizationService.Text("Year"),
             "rating" => LocalizationService.Text("Rating"),
             "myrating" => LocalizationService.Text("SortMyRating"),
+            "runtime" => LocalizationService.Text("SortRuntime"),
             _ => LocalizationService.Text("SortRecent"),
         };
         UpdateSortDirectionVisuals();
@@ -967,7 +981,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     selectedGenre: string.IsNullOrWhiteSpace(_filterGenre) ? null : LocalizationService.Genre(_filterGenre),
                     yearRange: _filterYear,
                     matchFilter: _filterMatch))
-                     .Where(MatchesItem);
+                     .Where(MatchesItem)
+                     .Where(MatchesStage3Filters);
 
         var grouped = items.OrderBy(item => item.MetadataGroupRank);
         items = _sort switch
@@ -988,6 +1003,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                          .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
                 : grouped.ThenBy(item => item.UserRating.HasValue ? 0 : 1)
                          .ThenBy(item => item.UserRatingSortValue)
+                         .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
+            "runtime" => _sortDescending
+                ? grouped.ThenByDescending(item => GetMovieRuntimeMinutes(item) ?? -1)
+                         .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase)
+                : grouped.ThenBy(item => GetMovieRuntimeMinutes(item) ?? int.MaxValue)
                          .ThenBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase),
             _ => LibraryActivityOrdering.ByRecent(items, item => item.LastOpenedAt, item => item.DateAdded, item => item.Id, _sortDescending),
         };
@@ -1017,7 +1037,15 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         try
         {
             var revision = AppServices.CatalogRevision;
-            var rows = AppServices.LocalizeMovies(AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray());
+            var listItems = AppServices.Library.ListMovies();
+            _movieRuntimeById.Clear();
+            _movieCollectionById.Clear();
+            foreach (var listItem in listItems)
+            {
+                _movieRuntimeById[listItem.Id] = listItem.RuntimeMinutes;
+                _movieCollectionById[listItem.Id] = listItem.CollectionName;
+            }
+            var rows = AppServices.LocalizeMovies(listItems.Select(LibraryProjection.ToCard).ToArray());
             _movies = rows;
             _moviesRevision = revision;
             return rows;
@@ -1120,6 +1148,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         !string.IsNullOrWhiteSpace(_filterGenre) ||
         _filterYear != LibraryYearRange.All ||
         _filterMatch != LibraryMatchFilter.All ||
+        !string.IsNullOrWhiteSpace(_filterCollection) ||
+        !string.IsNullOrWhiteSpace(_filterRuntime) ||
         _filterRatedOnly;
 
     private static string YearRangeLabel(LibraryYearRange range) => range switch
@@ -1205,6 +1235,44 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             };
             FilterMatchCombo.ItemsSource = matchItems;
             FilterMatchCombo.SelectedIndex = Math.Max(0, Array.FindIndex(matchItems, i => Equals(i.Tag, _filterMatch)));
+
+            if (FilterCollectionCombo is not null)
+            {
+                var collections = _movieCollectionById.Values
+                    .Where(c => !string.IsNullOrWhiteSpace(c))
+                    .Select(c => c!)
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase)
+                    .OrderBy(c => c, StringComparer.CurrentCultureIgnoreCase)
+                    .ToList();
+                var collectionItems = new List<ComboBoxItem>
+                {
+                    new() { Content = $"{LocalizationService.Text("FilterCollection")}: {LocalizationService.Text("FilterAll")}", Tag = string.Empty }
+                };
+                foreach (var c in collections)
+                {
+                    collectionItems.Add(new ComboBoxItem { Content = c, Tag = c });
+                }
+                FilterCollectionCombo.ItemsSource = collectionItems.ToArray();
+                FilterCollectionCombo.SelectedIndex = string.IsNullOrWhiteSpace(_filterCollection)
+                    ? 0
+                    : Math.Max(0, collectionItems.FindIndex(i => string.Equals(i.Tag as string, _filterCollection, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            if (FilterRuntimeCombo is not null)
+            {
+                var runtimeItems = new ComboBoxItem[]
+                {
+                    new() { Content = $"{LocalizationService.Text("FilterRuntime")}: {LocalizationService.Text("FilterAll")}", Tag = string.Empty },
+                    new() { Content = LocalizationService.Text("RuntimeUnder90"), Tag = "under90" },
+                    new() { Content = LocalizationService.Text("Runtime90To120"), Tag = "90to120" },
+                    new() { Content = LocalizationService.Text("RuntimeOver120"), Tag = "over120" },
+                    new() { Content = LocalizationService.Text("QuickChipUnder2h"), Tag = "under120" }
+                };
+                FilterRuntimeCombo.ItemsSource = runtimeItems;
+                FilterRuntimeCombo.SelectedIndex = string.IsNullOrWhiteSpace(_filterRuntime)
+                    ? 0
+                    : Math.Max(0, Array.FindIndex(runtimeItems, i => string.Equals(i.Tag as string, _filterRuntime, StringComparison.Ordinal)));
+            }
         }
         finally
         {
@@ -1219,6 +1287,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (string.IsNullOrWhiteSpace(_filterGenre)) _filterGenre = null;
         _filterYear = (FilterYearCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryYearRange yr ? yr : LibraryYearRange.All;
         _filterMatch = (FilterMatchCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryMatchFilter mf ? mf : LibraryMatchFilter.All;
+        _filterCollection = (FilterCollectionCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.IsNullOrWhiteSpace(_filterCollection)) _filterCollection = null;
+        _filterRuntime = (FilterRuntimeCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.IsNullOrWhiteSpace(_filterRuntime)) _filterRuntime = null;
+        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1242,6 +1315,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             : LibraryTriFilter.Exclude;
         _filterRatedOnly = FilterRatedCheckBox?.IsChecked == true;
         SyncFilterCheckBoxLabels();
+        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1336,6 +1410,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SortYearItem.IsChecked = _sort == "year";
         SortRatingItem.IsChecked = _sort == "rating";
         if (SortMyRatingItem is not null) SortMyRatingItem.IsChecked = _sort == "myrating";
+        if (SortRuntimeItem is not null) SortRuntimeItem.IsChecked = _sort == "runtime";
         SortAscendingItem.IsChecked = !_sortDescending;
         SortDescendingItem.IsChecked = _sortDescending;
     }
@@ -1356,6 +1431,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             "year" => LocalizationService.Text("Year"),
             "rating" => LocalizationService.Text("Rating"),
             "myrating" => LocalizationService.Text("SortMyRating"),
+            "runtime" => LocalizationService.Text("SortRuntime"),
             _ => LocalizationService.Text("SortRecent"),
         };
         var direction = LocalizationService.Text(_sortDescending ? "SortDescending" : "SortAscending");
@@ -1374,6 +1450,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = null;
         _filterYear = LibraryYearRange.All;
         _filterMatch = LibraryMatchFilter.All;
+        _filterCollection = null;
+        _filterRuntime = null;
         _filterRatedOnly = false;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
@@ -1383,8 +1461,101 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
         PopulateAdvancedFilterCombos();
+        SyncQuickChips();
         PersistLibraryState();
         Refresh();
+    }
+
+    private bool MatchesStage3Filters(LibraryCardItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(_filterCollection))
+        {
+            if (item.IsShow || !_movieCollectionById.TryGetValue(item.Id, out var col) ||
+                !string.Equals(col, _filterCollection, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_filterRuntime))
+        {
+            var rt = GetMovieRuntimeMinutes(item);
+            if (rt is not > 0) return false;
+            var matches = _filterRuntime switch
+            {
+                "under90" => rt < 90,
+                "90to120" => rt is >= 90 and <= 120,
+                "over120" => rt > 120,
+                "under120" => rt < 120,
+                _ => true
+            };
+            if (!matches) return false;
+        }
+
+        return true;
+    }
+
+    private int? GetMovieRuntimeMinutes(LibraryCardItem item) =>
+        !item.IsShow && _movieRuntimeById.TryGetValue(item.Id, out var rt) ? rt : null;
+
+    private static string RuntimeFilterLabel(string bucket) => bucket switch
+    {
+        "under90" => LocalizationService.Text("RuntimeUnder90"),
+        "90to120" => LocalizationService.Text("Runtime90To120"),
+        "over120" => LocalizationService.Text("RuntimeOver120"),
+        "under120" => LocalizationService.Text("QuickChipUnder2h"),
+        _ => LocalizationService.Text("FilterRuntime")
+    };
+
+    private void QuickChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(sender, QuickUnwatchedChip))
+        {
+            _filterWatched = QuickUnwatchedChip.IsChecked == true
+                ? LibraryTriFilter.Exclude
+                : LibraryTriFilter.All;
+            if (FilterWatchedCheckBox is not null)
+            {
+                FilterWatchedCheckBox.IsChecked = _filterWatched == LibraryTriFilter.Exclude ? null : false;
+            }
+            SyncFilterCheckBoxLabels();
+        }
+        else if (ReferenceEquals(sender, QuickLocalChip))
+        {
+            _filterLocal = QuickLocalChip.IsChecked == true
+                ? LibraryTriFilter.Include
+                : LibraryTriFilter.All;
+            if (FilterLocalCheckBox is not null)
+            {
+                FilterLocalCheckBox.IsChecked = _filterLocal == LibraryTriFilter.Include;
+            }
+            SyncFilterCheckBoxLabels();
+        }
+        else if (ReferenceEquals(sender, QuickUnder2hChip))
+        {
+            _filterRuntime = QuickUnder2hChip.IsChecked == true ? "under120" : null;
+            PopulateAdvancedFilterCombos();
+        }
+
+        SyncQuickChips();
+        PersistLibraryState();
+        Refresh();
+    }
+
+    private void SyncQuickChips()
+    {
+        if (QuickUnwatchedChip is not null)
+        {
+            QuickUnwatchedChip.IsChecked = _filterWatched == LibraryTriFilter.Exclude;
+        }
+        if (QuickLocalChip is not null)
+        {
+            QuickLocalChip.IsChecked = _filterLocal == LibraryTriFilter.Include;
+        }
+        if (QuickUnder2hChip is not null)
+        {
+            QuickUnder2hChip.IsChecked = string.Equals(_filterRuntime, "under120", StringComparison.Ordinal);
+        }
     }
 
     public void ApplyGenreFilter(string genre)
@@ -1409,6 +1580,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = genre;
         _filterYear = yearRange;
         _filterMatch = LibraryMatchFilter.All;
+        _filterCollection = null;
+        _filterRuntime = null;
         _filterRatedOnly = false;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;

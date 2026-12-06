@@ -426,6 +426,10 @@
                                     x:Name="SortMyRatingItem"
                                     Click="SortItem_Click"
                                     Tag="myrating" />
+                                <ToggleMenuFlyoutItem
+                                    x:Name="SortRuntimeItem"
+                                    Click="SortItem_Click"
+                                    Tag="runtime" />
                                 <MenuFlyoutSeparator />
                                 <ToggleMenuFlyoutItem
                                     x:Name="SortAscendingItem"
@@ -504,6 +508,14 @@
                                         x:Name="FilterMatchCombo"
                                         HorizontalAlignment="Stretch"
                                         SelectionChanged="FilterCombo_SelectionChanged" />
+                                    <ComboBox
+                                        x:Name="FilterCollectionCombo"
+                                        HorizontalAlignment="Stretch"
+                                        SelectionChanged="FilterCombo_SelectionChanged" />
+                                    <ComboBox
+                                        x:Name="FilterRuntimeCombo"
+                                        HorizontalAlignment="Stretch"
+                                        SelectionChanged="FilterCombo_SelectionChanged" />
                                     <Button
                                         x:Name="ClearFiltersButton"
                                         HorizontalAlignment="Stretch"
@@ -517,37 +529,82 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Command row: Media type filter tabs on the leading edge, ViewModeSelector on the trailing edge -->
-            <Grid VerticalAlignment="Center">
-                <StackPanel
-                    x:Name="MediaTypeSelector"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Center"
+            <!-- Command row: Media type filter tabs + quick chips on the leading edge, actions on the trailing edge -->
+            <Grid VerticalAlignment="Center" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <controls:WrapPanel
+                    Grid.Column="0"
                     Orientation="Horizontal"
-                    Spacing="6">
-                    <RadioButton
-                        x:Name="MediaTypeAllItem"
-                        Checked="MediaTypeItem_Checked"
-                        GroupName="LibraryMediaType"
-                        IsChecked="True"
-                        Style="{StaticResource TabPillItemStyle}"
-                        Tag="all" />
-                    <RadioButton
-                        x:Name="MediaTypeMoviesItem"
-                        Checked="MediaTypeItem_Checked"
-                        GroupName="LibraryMediaType"
-                        Style="{StaticResource TabPillItemStyle}"
-                        Tag="movies" />
-                    <RadioButton
-                        x:Name="MediaTypeShowsItem"
-                        Checked="MediaTypeItem_Checked"
-                        GroupName="LibraryMediaType"
-                        Style="{StaticResource TabPillItemStyle}"
-                        Tag="shows" />
-                </StackPanel>
+                    ColumnSpacing="6"
+                    RowSpacing="6"
+                    VerticalAlignment="Center">
+                    <StackPanel
+                        x:Name="MediaTypeSelector"
+                        VerticalAlignment="Center"
+                        Orientation="Horizontal"
+                        Spacing="6">
+                        <RadioButton
+                            x:Name="MediaTypeAllItem"
+                            Checked="MediaTypeItem_Checked"
+                            GroupName="LibraryMediaType"
+                            IsChecked="True"
+                            Style="{StaticResource TabPillItemStyle}"
+                            Tag="all" />
+                        <RadioButton
+                            x:Name="MediaTypeMoviesItem"
+                            Checked="MediaTypeItem_Checked"
+                            GroupName="LibraryMediaType"
+                            Style="{StaticResource TabPillItemStyle}"
+                            Tag="movies" />
+                        <RadioButton
+                            x:Name="MediaTypeShowsItem"
+                            Checked="MediaTypeItem_Checked"
+                            GroupName="LibraryMediaType"
+                            Style="{StaticResource TabPillItemStyle}"
+                            Tag="shows" />
+                    </StackPanel>
+                    <Rectangle
+                        Width="1"
+                        Height="20"
+                        Margin="4,0,4,0"
+                        VerticalAlignment="Center"
+                        Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        Opacity="0.4" />
+                    <ToggleButton
+                        x:Name="QuickUnwatchedChip"
+                        AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
+                        Click="QuickChip_Click"
+                        CornerRadius="16"
+                        Height="30"
+                        Padding="12,0,12,0"
+                        FontSize="12"
+                        VerticalAlignment="Center" />
+                    <ToggleButton
+                        x:Name="QuickLocalChip"
+                        AutomationProperties.AutomationId="LibraryQuickLocalChip"
+                        Click="QuickChip_Click"
+                        CornerRadius="16"
+                        Height="30"
+                        Padding="12,0,12,0"
+                        FontSize="12"
+                        VerticalAlignment="Center" />
+                    <ToggleButton
+                        x:Name="QuickUnder2hChip"
+                        AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
+                        Click="QuickChip_Click"
+                        CornerRadius="16"
+                        Height="30"
+                        Padding="12,0,12,0"
+                        FontSize="12"
+                        VerticalAlignment="Center" />
+                </controls:WrapPanel>
 
                 <!-- Actions on trailing edge: Random Picker + View Mode Toggle -->
                 <StackPanel
+                    Grid.Column="1"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Center"
                     Orientation="Horizontal"

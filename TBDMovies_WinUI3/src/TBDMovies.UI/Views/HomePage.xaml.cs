@@ -375,12 +375,76 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         try
         {
             var items = AppServices.ViewingActivity.ListActive(20);
-            if (items.Count == 0) return [];
-            return items.Select(item => new HomeActivityCard(item)).ToList();
+            if (items.Count == 0) return Array.Empty<HomeActivityCard>();
+
+            IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> movieProgress;
+            try
+            {
+                movieProgress = AppServices.Library.ListActivePlaybackProgress();
+            }
+            catch
+            {
+                movieProgress = new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
+            }
+
+            Dictionary<int, TvShowDetails>? showCache = null;
+            return items.Select(item =>
+            {
+                double? resumeSeconds = null;
+                double? durationSeconds = null;
+
+                if (item.MovieId is int movieId)
+                {
+                    if (movieProgress.TryGetValue(movieId, out var prog)
+                        && prog.PositionSeconds >= 10
+                        && !(prog.DurationSeconds > 0 && (double)prog.PositionSeconds / prog.DurationSeconds >= 0.80))
+                    {
+                        resumeSeconds = prog.PositionSeconds;
+                        if (prog.DurationSeconds > 0)
+                        {
+                            durationSeconds = prog.DurationSeconds;
+                        }
+                    }
+                    else
+                    {
+                        resumeSeconds = AppServices.GetMovieResumeSeconds(movieId);
+                    }
+                }
+                else if (item.EpisodeId is int episodeId)
+                {
+                    resumeSeconds = AppServices.GetEpisodeResumeSeconds(episodeId);
+                    if (resumeSeconds is not null && item.ShowId is int showId)
+                    {
+                        showCache ??= new Dictionary<int, TvShowDetails>();
+                        if (!showCache.TryGetValue(showId, out var details))
+                        {
+                            try
+                            {
+                                details = AppServices.Tv.GetShowDetails(showId);
+                                showCache[showId] = details;
+                            }
+                            catch
+                            {
+                                details = null!;
+                            }
+                        }
+
+                        var ep = details?.Seasons
+                            .SelectMany(s => s.Episodes)
+                            .FirstOrDefault(e => e.Id == episodeId);
+                        if (ep?.RuntimeMinutes is int mins && mins > 0)
+                        {
+                            durationSeconds = mins * 60.0;
+                        }
+                    }
+                }
+
+                return new HomeActivityCard(item, resumeSeconds, durationSeconds);
+            }).ToArray();
         }
         catch
         {
-            return [];
+            return Array.Empty<HomeActivityCard>();
         }
     }
 

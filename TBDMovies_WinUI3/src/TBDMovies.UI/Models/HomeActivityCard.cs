@@ -14,7 +14,7 @@ public sealed class HomeActivityCard : INotifyPropertyChanged
     private readonly ArtworkLoader _poster;
     private bool _isPlaying;
 
-    public HomeActivityCard(ActiveViewingItem item)
+    public HomeActivityCard(ActiveViewingItem item, double? resumeSeconds = null, double? durationSeconds = null)
     {
         MovieId = item.MovieId;
         ShowId = item.ShowId;
@@ -25,6 +25,8 @@ public sealed class HomeActivityCard : INotifyPropertyChanged
         EpisodeNumber = item.EpisodeNumber;
         EpisodeTitle = item.EpisodeTitle;
         Path = item.Path;
+        ResumeSeconds = resumeSeconds;
+        DurationSeconds = durationSeconds;
 
         _artwork = new ArtworkLoader(
             new[] { item.BackdropReference, item.ArtworkReference != item.PosterReference ? item.ArtworkReference : null },
@@ -48,6 +50,30 @@ public sealed class HomeActivityCard : INotifyPropertyChanged
     public int? EpisodeNumber { get; }
     public string? EpisodeTitle { get; }
     public string? Path { get; }
+    public double? ResumeSeconds { get; }
+    public double? DurationSeconds { get; }
+    public bool HasResumeProgress => ResumeSeconds is >= 10.0;
+    public Visibility ResumeProgressVisibility => HasResumeProgress ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ResumeBarVisibility => (HasResumeProgress && DurationSeconds is > 0) ? Visibility.Visible : Visibility.Collapsed;
+    public double ResumeProgressPercent => (HasResumeProgress && DurationSeconds is > 0)
+        ? Math.Clamp(100.0 * ResumeSeconds!.Value / DurationSeconds.Value, 0, 100)
+        : 0;
+    public string ResumeTimeLabel
+    {
+        get
+        {
+            if (!HasResumeProgress) return string.Empty;
+            var ts = AppServices.FormatResumeTimestamp(ResumeSeconds!.Value);
+            if (DurationSeconds is > 0)
+            {
+                var remainingMinutes = Math.Max(1, (int)Math.Ceiling((DurationSeconds.Value - ResumeSeconds.Value) / 60.0));
+                return LocalizationService.Digits(
+                    $"{ts} · {LocalizationService.Format("ResumeMinutesLeftFormat", remainingMinutes)}");
+            }
+
+            return LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", ts));
+        }
+    }
     public bool CanPlay => !string.IsNullOrWhiteSpace(Path);
     public bool IsPlaying => _isPlaying;
     public bool PlayEnabled => CanPlay && !IsPlaying;

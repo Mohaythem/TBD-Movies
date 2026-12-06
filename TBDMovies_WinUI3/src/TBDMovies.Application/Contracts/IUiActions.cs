@@ -20,6 +20,8 @@ public interface ILibraryUiActions
         new Dictionary<int, IReadOnlyList<string>>();
     DateTimeOffset RecordMovieOpened(int movieId);
     void SetCustomDisplayTitle(int movieId, string? customDisplayTitle);
+    IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActivePlaybackProgress() =>
+        new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
 }
 
 /// <summary>

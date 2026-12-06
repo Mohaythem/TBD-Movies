@@ -243,6 +243,10 @@
                                     <TextBlock x:Name="ProgressValueText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock x:Name="ProgressLabelText" VerticalAlignment="Bottom" Style="{StaticResource SecondaryCaptionTextStyle}" />
                                 </StackPanel>
+                                <StackPanel x:Name="ShowWatchedProgressPanel" Spacing="4" MaxWidth="360" HorizontalAlignment="Left" Visibility="Collapsed">
+                                    <TextBlock x:Name="ShowWatchedProgressText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
+                                    <ProgressBar x:Name="ShowWatchedProgressBar" Minimum="0" Maximum="100" Height="4" CornerRadius="2" />
+                                </StackPanel>
                                 <TextBlock x:Name="PlayNextEpisodeText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="NextAirDateText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 <controls:WrapPanel x:Name="CommandsPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" HorizontalAlignment="Left" Visibility="Visible">
@@ -366,7 +370,13 @@
                                             AutomationProperties.Name="{x:Bind Title}"
                                             Style="{StaticResource TvDetailsSelectedButtonStyle}"
                                             Visibility="{x:Bind IsSelected, Mode=OneWay}">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" />
+                                            <StackPanel Spacing="4" MinWidth="72">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Opacity="0.85" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                                </StackPanel>
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="3" CornerRadius="1.5" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                            </StackPanel>
                                         </Button>
                                         <Button
                                             Click="SeasonTab_Click"
@@ -375,7 +385,13 @@
                                             AutomationProperties.Name="{x:Bind Title}"
                                             Style="{StaticResource TvDetailsButtonStyle}"
                                             Visibility="{x:Bind IsUnselected, Mode=OneWay}">
-                                            <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="Normal" />
+                                            <StackPanel Spacing="4" MinWidth="72">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="Normal" />
+                                                    <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                                </StackPanel>
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="3" CornerRadius="1.5" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                            </StackPanel>
                                         </Button>
                                     </Grid>
                                 </DataTemplate>
@@ -449,6 +465,13 @@
                                                     Source="{x:Bind ArtworkSource, Mode=OneWay}"
                                                     Stretch="UniformToFill"
                                                     Visibility="{x:Bind ArtworkVisibility, Mode=OneWay}" />
+                                                <ProgressBar
+                                                    Height="3"
+                                                    VerticalAlignment="Bottom"
+                                                    Minimum="0"
+                                                    Maximum="100"
+                                                    Value="{x:Bind ResumeProgressPercent, Mode=OneWay}"
+                                                    Visibility="{x:Bind ResumeBarVisibility, Mode=OneWay}" />
                                             </Grid>
                                         </Border>
 
@@ -540,6 +563,19 @@
                                                         <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
+                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind ResumeProgressVisibility, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <FontIcon
+                                                            VerticalAlignment="Center"
+                                                            FontSize="12"
+                                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                                            Glyph="&#xE768;" />
+                                                        <TextBlock
+                                                            VerticalAlignment="Center"
+                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                            Text="{x:Bind ResumeBadgeText, Mode=OneWay}" />
+                                                    </StackPanel>
+                                                </Border>
                                                 <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind Watched, Mode=OneWay}">
                                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                                         <FontIcon

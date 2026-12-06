@@ -11,7 +11,7 @@ using TBDMovies.Domain.Library.Personal;
 
 namespace TBDMovies.Application.Dto;
 
-public record MovieListItem(int Id, string Title, int? Year, string? PosterReference, bool IsMissing, bool HasPendingMetadata, int FileCount = 1, bool ReviewMatch = false, DateTimeOffset DateAdded = default, DateTimeOffset? LastOpenedAt = null, string? BackdropReference = null, string? CustomDisplayTitle = null, string? CanonicalTitle = null, bool Watched = false, string? ExternalId = null, double? Rating = null, IReadOnlyList<string>? Genres = null)
+public record MovieListItem(int Id, string Title, int? Year, string? PosterReference, bool IsMissing, bool HasPendingMetadata, int FileCount = 1, bool ReviewMatch = false, DateTimeOffset DateAdded = default, DateTimeOffset? LastOpenedAt = null, string? BackdropReference = null, string? CustomDisplayTitle = null, string? CanonicalTitle = null, bool Watched = false, string? ExternalId = null, double? Rating = null, IReadOnlyList<string>? Genres = null, int? CollectionId = null, string? CollectionName = null, int? RuntimeMinutes = null)
 {
     public virtual bool Equals(MovieListItem? other)
     {
@@ -33,7 +33,10 @@ public record MovieListItem(int Id, string Title, int? Year, string? PosterRefer
             && Watched == other.Watched
             && string.Equals(ExternalId, other.ExternalId, StringComparison.Ordinal)
             && Nullable.Equals(Rating, other.Rating)
-            && GenresSequenceEqual(Genres, other.Genres);
+            && GenresSequenceEqual(Genres, other.Genres)
+            && CollectionId == other.CollectionId
+            && string.Equals(CollectionName, other.CollectionName, StringComparison.Ordinal)
+            && RuntimeMinutes == other.RuntimeMinutes;
     }
 
     public override int GetHashCode()
@@ -59,6 +62,9 @@ public record MovieListItem(int Id, string Title, int? Year, string? PosterRefer
         {
             foreach (var genre in Genres) hash.Add(genre);
         }
+        hash.Add(CollectionId);
+        hash.Add(CollectionName);
+        hash.Add(RuntimeMinutes);
         return hash.ToHashCode();
     }
 

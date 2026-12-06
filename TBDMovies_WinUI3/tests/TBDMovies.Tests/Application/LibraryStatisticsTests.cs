@@ -77,6 +77,76 @@ public sealed class LibraryStatisticsTests
 
             Assert.Equal(6, stats.MonthlyActivity.Count);
             Assert.Equal(2, stats.MonthlyActivity[^1].Count);
+
+            Assert.Equal(1, stats.CurrentWatchStreakDays);
+            Assert.Equal(1, stats.LongestWatchStreakDays);
+
+            Assert.Single(stats.DecadeBreakdown);
+            Assert.Equal(2020, stats.DecadeBreakdown[0].Decade);
+            Assert.Equal(1, stats.DecadeBreakdown[0].Count);
+
+            Assert.Equal(10, stats.RatingDistribution.Count);
+            Assert.Equal(1, stats.RatingDistribution[7].Count); // rating 8
+            Assert.Equal(1, stats.RatingDistribution[8].Count); // rating 9
+            Assert.Equal(0, stats.RatingDistribution[0].Count); // rating 1
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
+    }
+
+    [Fact]
+    public void GetLibraryStatistics_ComputesWatchStreaksDecadeBreakdownAndRatingDistribution()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_stats_insights_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            using var connection = SqliteConnections.Open(connStr);
+
+            var movieRepo = new MovieRepository(connection);
+            var personalRepo = new PersonalLibraryRepository(connStr);
+
+            var today = new DateTimeOffset(DateTime.UtcNow.Date.AddHours(12), TimeSpan.Zero);
+            var m90 = movieRepo.Create(new MovieCatalogData(
+                provider: "tmdb", externalId: "101", title: "Nineties Classic", originalTitle: null, year: 1994, overview: null,
+                genres: ["Drama"], runtimeMinutes: 142, rating: null, posterReference: null, metadataStatus: MetadataStatus.Ready), today);
+            var m20 = movieRepo.Create(new MovieCatalogData(
+                provider: "tmdb", externalId: "102", title: "Modern Hit", originalTitle: null, year: 2023, overview: null,
+                genres: ["Sci-Fi"], runtimeMinutes: 110, rating: null, posterReference: null, metadataStatus: MetadataStatus.Ready), today);
+            var mUnwatched = movieRepo.Create(new MovieCatalogData(
+                provider: "tmdb", externalId: "103", title: "Unwatched Eighties", originalTitle: null, year: 1985, overview: null,
+                genres: ["Comedy"], runtimeMinutes: 95, rating: null, posterReference: null, metadataStatus: MetadataStatus.Ready), today);
+
+            // Past 3-day streak (-10, -9, -8) + current 2-day streak (-1, 0)
+            personalRepo.AddWatchEvent(m90.Id, today.AddDays(-10), today);
+            personalRepo.AddWatchEvent(m90.Id, today.AddDays(-9), today);
+            personalRepo.AddWatchEvent(m90.Id, today.AddDays(-8), today);
+            personalRepo.AddWatchEvent(m20.Id, today.AddDays(-1), today);
+            personalRepo.AddWatchEvent(m20.Id, today, today);
+
+            personalRepo.SetPersonalRating("MOVIE", m90.Id, 10, today);
+            personalRepo.SetPersonalRating("MOVIE", m20.Id, 10, today);
+            personalRepo.SetPersonalRating("MOVIE", mUnwatched.Id, 4, today);
+
+            var stats = personalRepo.GetLibraryStatistics();
+
+            Assert.Equal(2, stats.CurrentWatchStreakDays);
+            Assert.Equal(3, stats.LongestWatchStreakDays);
+
+            Assert.Equal(2, stats.DecadeBreakdown.Count);
+            Assert.Equal(2020, stats.DecadeBreakdown[0].Decade);
+            Assert.Equal(1, stats.DecadeBreakdown[0].Count);
+            Assert.Equal(1990, stats.DecadeBreakdown[1].Decade);
+            Assert.Equal(1, stats.DecadeBreakdown[1].Count);
+
+            Assert.Equal(10, stats.RatingDistribution.Count);
+            Assert.Equal(1, stats.RatingDistribution[3].Count); // rating 4
+            Assert.Equal(2, stats.RatingDistribution[9].Count); // rating 10
+            Assert.Equal(100.0, stats.RatingDistribution[9].PercentOfMax);
         }
         finally
         {
@@ -105,6 +175,11 @@ public sealed class LibraryStatisticsTests
             Assert.Empty(stats.TopGenres);
             Assert.Equal(6, stats.MonthlyActivity.Count);
             Assert.All(stats.MonthlyActivity, m => Assert.Equal(0, m.Count));
+            Assert.Equal(0, stats.CurrentWatchStreakDays);
+            Assert.Equal(0, stats.LongestWatchStreakDays);
+            Assert.Empty(stats.DecadeBreakdown);
+            Assert.Equal(10, stats.RatingDistribution.Count);
+            Assert.All(stats.RatingDistribution, r => Assert.Equal(0, r.Count));
         }
         finally
         {

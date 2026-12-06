@@ -104,10 +104,21 @@
                                         <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                                    Style="{StaticResource SecondaryCaptionTextStyle}"
                                                    Text="{x:Bind TypeLabel}" />
+                                        <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
+                                                   Style="{StaticResource SecondaryCaptionTextStyle}"
+                                                   Text="{x:Bind ResumeTimeLabel, Mode=OneWay}"
+                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                                   Visibility="{x:Bind ResumeProgressVisibility, Mode=OneWay}" />
                                     </StackPanel>
                                     <!-- Reserves the real Play button's space in both LTR and RTL. -->
                                     <Border Grid.Column="1" MinWidth="76" />
                                 </Grid>
+                                <ProgressBar Height="3"
+                                             VerticalAlignment="Bottom"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="{x:Bind ResumeProgressPercent, Mode=OneWay}"
+                                             Visibility="{x:Bind ResumeBarVisibility, Mode=OneWay}" />
                             </Grid>
                         </Border>
                     </Button>

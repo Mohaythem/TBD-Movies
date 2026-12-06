@@ -207,6 +207,8 @@ public interface IPersonalLibraryRepository
     LibraryStatistics GetLibraryStatistics() => LibraryStatistics.Empty;
 
     PlaybackProgressRecord? GetPlaybackProgress(int mediaFileId) => null;
+    IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActiveMoviePlaybackProgress()
+        => new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
     void SavePlaybackProgress(int mediaFileId, double positionSeconds, double? totalDurationSeconds, DateTimeOffset now) { }
     void ClearPlaybackProgress(int mediaFileId) { }
 }
@@ -220,6 +222,10 @@ public sealed record PlaybackProgressRecord(
 public sealed record GenreStatItem(string Genre, int Count, double PercentOfMax);
 
 public sealed record MonthlyWatchStatItem(int Year, int Month, int Count, double PercentOfMax);
+
+public sealed record DecadeStatItem(int Decade, int Count, double PercentOfMax);
+
+public sealed record RatingDistributionItem(int Rating, int Count, double PercentOfMax);
 
 public sealed record LibraryStatistics(
     int TotalMovies,
@@ -235,12 +241,26 @@ public sealed record LibraryStatistics(
     int TotalRatings,
     double AverageRating,
     IReadOnlyList<GenreStatItem> TopGenres,
-    IReadOnlyList<MonthlyWatchStatItem> MonthlyActivity)
+    IReadOnlyList<MonthlyWatchStatItem> MonthlyActivity,
+    int CurrentWatchStreakDays = 0,
+    int LongestWatchStreakDays = 0,
+    IReadOnlyList<DecadeStatItem>? DecadeBreakdown = null,
+    IReadOnlyList<RatingDistributionItem>? RatingDistribution = null)
 {
+    public IReadOnlyList<DecadeStatItem> DecadeBreakdown { get; init; } =
+        DecadeBreakdown ?? Array.Empty<DecadeStatItem>();
+
+    public IReadOnlyList<RatingDistributionItem> RatingDistribution { get; init; } =
+        RatingDistribution ?? Array.Empty<RatingDistributionItem>();
+
     public static LibraryStatistics Empty { get; } = new(
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         Array.Empty<GenreStatItem>(),
-        Array.Empty<MonthlyWatchStatItem>());
+        Array.Empty<MonthlyWatchStatItem>(),
+        0,
+        0,
+        Array.Empty<DecadeStatItem>(),
+        Array.Empty<RatingDistributionItem>());
 }
 
 public interface IWatchHistoryRepository

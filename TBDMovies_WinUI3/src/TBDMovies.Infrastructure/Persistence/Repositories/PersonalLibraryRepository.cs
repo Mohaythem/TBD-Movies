@@ -2295,6 +2295,10 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             .Select(m => new MonthlyWatchStatItem(m.Year, m.Month, m.Count, Math.Round(m.Count * 100.0 / maxMonthCount, 1)))
             .ToArray();
 
+        var (currentWatchStreakDays, longestWatchStreakDays) = ComputeWatchStreaks(connection);
+        var decadeBreakdown = ComputeDecadeBreakdown(connection);
+        var ratingDistribution = ComputeRatingDistribution(connection);
+
         return new LibraryStatistics(
             TotalMovies: totalMovies,
             LocalMovies: localMovies,
@@ -2309,7 +2313,155 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             TotalRatings: totalRatings,
             AverageRating: averageRating,
             TopGenres: topGenres,
-            MonthlyActivity: monthlyActivity);
+            MonthlyActivity: monthlyActivity,
+            CurrentWatchStreakDays: currentWatchStreakDays,
+            LongestWatchStreakDays: longestWatchStreakDays,
+            DecadeBreakdown: decadeBreakdown,
+            RatingDistribution: ratingDistribution);
+    }
+
+    private static (int CurrentStreakDays, int LongestStreakDays) ComputeWatchStreaks(SqliteConnection connection)
+    {
+        var days = new SortedSet<DateOnly>();
+        using (var cmd = Command(connection, null, """
+            SELECT watched_at
+              FROM watch_events
+             WHERE watched_at IS NOT NULL AND TRIM(watched_at) != '';
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                var raw = r.GetString(0);
+                if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+                {
+                    days.Add(DateOnly.FromDateTime(dto.UtcDateTime));
+                }
+                else if (raw.Length >= 10 && DateOnly.TryParseExact(raw[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
+                {
+                    days.Add(d);
+                }
+            }
+        }
+
+        if (days.Count == 0) return (0, 0);
+
+        int longest = 0;
+        int run = 0;
+        DateOnly? prev = null;
+        foreach (var day in days)
+        {
+            run = (prev.HasValue && day == prev.Value.AddDays(1)) ? run + 1 : 1;
+            if (run > longest) longest = run;
+            prev = day;
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var anchor = days.Contains(today)
+            ? today
+            : (days.Contains(today.AddDays(-1)) ? today.AddDays(-1) : (DateOnly?)null);
+
+        int current = 0;
+        if (anchor is DateOnly cursor)
+        {
+            while (days.Contains(cursor))
+            {
+                current++;
+                cursor = cursor.AddDays(-1);
+            }
+        }
+
+        return (current, longest);
+    }
+
+    private static IReadOnlyList<DecadeStatItem> ComputeDecadeBreakdown(SqliteConnection connection)
+    {
+        var raw = new List<(int Decade, int Count)>();
+        using (var cmd = Command(connection, null, """
+            SELECT (m.year / 10) * 10 AS decade, COUNT(DISTINCT w.movie_id) AS cnt
+              FROM watch_events w
+              JOIN movies m ON m.id = w.movie_id
+             WHERE w.media_kind = 'MOVIE' AND w.movie_id IS NOT NULL
+               AND m.year IS NOT NULL AND m.year > 0
+             GROUP BY decade
+             ORDER BY decade DESC;
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                raw.Add((r.GetInt32(0), r.GetInt32(1)));
+            }
+        }
+
+        if (raw.Count == 0) return Array.Empty<DecadeStatItem>();
+        var maxCount = Math.Max(1, raw.Max(x => x.Count));
+        return raw
+            .Select(x => new DecadeStatItem(x.Decade, x.Count, Math.Round(x.Count * 100.0 / maxCount, 1)))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<RatingDistributionItem> ComputeRatingDistribution(SqliteConnection connection)
+    {
+        var counts = new int[11];
+        using (var cmd = Command(connection, null, """
+            SELECT rating, COUNT(*)
+              FROM personal_ratings
+             WHERE rating BETWEEN 1 AND 10
+             GROUP BY rating;
+            """))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                var rating = r.GetInt32(0);
+                if (rating is >= 1 and <= 10)
+                {
+                    counts[rating] = r.GetInt32(1);
+                }
+            }
+        }
+
+        int maxCount = 0;
+        for (int i = 1; i <= 10; i++)
+        {
+            if (counts[i] > maxCount) maxCount = counts[i];
+        }
+
+        var items = new RatingDistributionItem[10];
+        for (int i = 1; i <= 10; i++)
+        {
+            var pct = maxCount > 0 ? Math.Round(counts[i] * 100.0 / maxCount, 1) : 0.0;
+            items[i - 1] = new RatingDistributionItem(i, counts[i], pct);
+        }
+        return items;
+    }
+
+    public IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActiveMoviePlaybackProgress()
+    {
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, """
+            SELECT mf.movie_id,
+                   pp.position_seconds,
+                   COALESCE(pp.total_duration_seconds, CAST(m.runtime_minutes AS REAL) * 60.0, 0.0)
+              FROM playback_progress pp
+              JOIN media_files mf ON mf.id = pp.media_file_id
+              LEFT JOIN movies m ON m.id = mf.movie_id
+             WHERE mf.movie_id IS NOT NULL
+               AND pp.position_seconds > 0
+             ORDER BY julianday(pp.last_watched_at) DESC, pp.media_file_id DESC;
+            """);
+        var result = new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var movieId = reader.GetInt32(0);
+            if (result.ContainsKey(movieId)) continue;
+            var pos = (int)Math.Max(0, Math.Round(reader.GetDouble(1)));
+            var dur = (int)Math.Max(0, Math.Round(reader.GetDouble(2)));
+            result[movieId] = (pos, dur);
+        }
+        return result;
     }
 
     public PlaybackProgressRecord? GetPlaybackProgress(int mediaFileId)

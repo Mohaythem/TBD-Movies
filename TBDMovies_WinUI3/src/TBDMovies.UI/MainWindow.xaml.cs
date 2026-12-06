@@ -1406,7 +1406,10 @@ public sealed partial class MainWindow : Window
                 m.Year,
                 movieLabel,
                 GenreLocalization.ExpandBilingual(m.Genres, language),
-                movieFilePaths.GetValueOrDefault(m.Id)));
+                movieFilePaths.GetValueOrDefault(m.Id),
+                CollectionName: m.CollectionName,
+                RuntimeMinutes: m.RuntimeMinutes,
+                IsWatched: m.Watched));
         }
 
         var showActive = locStore?.GetByType("show", activeLang);
@@ -1432,7 +1435,8 @@ public sealed partial class MainWindow : Window
                 s.Year,
                 showLabel,
                 GenreLocalization.ExpandBilingual(s.Genres, language),
-                showFilePaths.GetValueOrDefault(s.Id)));
+                showFilePaths.GetValueOrDefault(s.Id),
+                IsWatched: s.EpisodeCount > 0 && s.WatchedEpisodeCount >= s.EpisodeCount));
         }
 
         var listLabel = LocalizationService.Text("MyLists");

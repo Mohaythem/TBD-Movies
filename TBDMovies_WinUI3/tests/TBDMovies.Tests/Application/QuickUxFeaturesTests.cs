@@ -1,5 +1,11 @@
 using System.Text.Json;
 using TBDMovies.Application.Services;
+using TBDMovies.Domain.Library.Movies;
+using TBDMovies.Domain.Media.Discovery;
+using TBDMovies.Domain.Metadata;
+using TBDMovies.Infrastructure.Persistence;
+using TBDMovies.Infrastructure.Persistence.Migrations;
+using TBDMovies.Infrastructure.Persistence.Repositories;
 using Xunit;
 
 namespace TBDMovies.Tests.Application;
@@ -308,5 +314,107 @@ public sealed class QuickUxFeaturesTests
 
         var text = LibraryExportFormatter.FormatText(rows, [], new DateTimeOffset(2026, 12, 6, 14, 30, 45, TimeSpan.Zero));
         Assert.Contains("Generated: 2026-12-06 14:30:45", text);
+    }
+
+    [Fact]
+    public void GlobalSearchService_matches_collections_and_supports_smart_query_tokens()
+    {
+        var entries = new[]
+        {
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 1, "Toy Story", null, null, 1995, "Movie",
+                Genres: ["Animation"],
+                CollectionName: "Toy Story Collection",
+                RuntimeMinutes: 81,
+                IsWatched: true),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 2, "Toy Story 2", null, null, 1999, "Movie",
+                Genres: ["Animation"],
+                CollectionName: "Toy Story Collection",
+                RuntimeMinutes: 92,
+                IsWatched: false),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.Movie, 3, "Oppenheimer", null, null, 2023, "Movie",
+                Genres: ["Drama"],
+                CollectionName: null,
+                RuntimeMinutes: 180,
+                IsWatched: false),
+            new GlobalSearchEntry(
+                GlobalSearchEntryKind.CustomList, 10, "Weekend Favorites", null, null, null, "List"),
+        };
+
+        var plainCollection = GlobalSearchService.SearchWithContext("Story Collection", entries);
+        Assert.Equal(2, plainCollection.Count);
+        Assert.Equal(GlobalSearchMatchReason.Collection, plainCollection[0].MatchReason);
+        Assert.Equal("Movie · 1995 · Toy Story Collection", GlobalSearchService.FormatSubtitle(plainCollection[0]));
+
+        var unwatchedShort = GlobalSearchService.Search("unwatched: <95m", entries);
+        Assert.Single(unwatchedShort);
+        Assert.Equal(2, unwatchedShort[0].Id);
+
+        var longMovies = GlobalSearchService.Search(">120m", entries);
+        Assert.Single(longMovies);
+        Assert.Equal(3, longMovies[0].Id);
+
+        var collectionPrefix = GlobalSearchService.SearchWithContext("collection:toy", entries);
+        Assert.Equal(2, collectionPrefix.Count);
+        Assert.All(collectionPrefix, r => Assert.Equal(GlobalSearchMatchReason.Collection, r.MatchReason));
+
+        var listPrefix = GlobalSearchService.Search("list:weekend", entries);
+        Assert.Single(listPrefix);
+        Assert.Equal(GlobalSearchEntryKind.CustomList, listPrefix[0].Kind);
+        Assert.Equal(10, listPrefix[0].Id);
+    }
+
+    [Fact]
+    public void LibraryService_exposes_collection_runtime_and_bulk_active_playback_progress()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_test_bulk_prog_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            using var connection = SqliteConnections.Open(connStr);
+
+            var movieRepo = new MovieRepository(connection);
+            var mediaFileRepo = new MediaFileRepository(connection);
+            var personalRepo = new PersonalLibraryRepository(connStr);
+            var service = new LibraryService(movieRepo, mediaFileRepo, personalRepo);
+
+            var now = DateTimeOffset.UtcNow;
+            var movie1 = movieRepo.Create(new MovieCatalogData(
+                provider: "tmdb", externalId: "501", title: "Dune", originalTitle: null, year: 2021, overview: null,
+                genres: ["Sci-Fi"], runtimeMinutes: 155, rating: 8.0, posterReference: null, metadataStatus: MetadataStatus.Ready,
+                collectionId: 726871, collectionName: "Dune Collection"), now);
+            var movie2 = movieRepo.Create(new MovieCatalogData(
+                provider: "tmdb", externalId: "502", title: "Short Film", originalTitle: null, year: 2022, overview: null,
+                genres: ["Drama"], runtimeMinutes: 45, rating: 7.0, posterReference: null, metadataStatus: MetadataStatus.Ready), now);
+
+            var file1 = mediaFileRepo.Add(new VerifiedMediaFileFacts(
+                "/movies/dune.mkv", 1_000_000, ".mkv", "1080p", "x264", "BluRay", now), movie1.Id);
+            var file2 = mediaFileRepo.Add(new VerifiedMediaFileFacts(
+                "/movies/short.mkv", 500_000, ".mkv", "1080p", "x264", "WEB", now), movie2.Id);
+
+            personalRepo.SavePlaybackProgress(file1.Id, 1200, 9300, now);
+            personalRepo.SavePlaybackProgress(file2.Id, 0, 2700, now);
+
+            var movies = service.ListMovies();
+            var duneItem = Assert.Single(movies, m => m.Id == movie1.Id);
+            Assert.Equal(726871, duneItem.CollectionId);
+            Assert.Equal("Dune Collection", duneItem.CollectionName);
+            Assert.Equal(155, duneItem.RuntimeMinutes);
+
+            var progress = service.ListActivePlaybackProgress();
+            Assert.Single(progress);
+            Assert.True(progress.TryGetValue(movie1.Id, out var duneProg));
+            Assert.Equal(1200, duneProg.PositionSeconds);
+            Assert.Equal(9300, duneProg.DurationSeconds);
+            Assert.False(progress.ContainsKey(movie2.Id));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+        }
     }
 }

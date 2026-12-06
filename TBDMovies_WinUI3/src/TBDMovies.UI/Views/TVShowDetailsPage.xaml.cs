@@ -638,6 +638,16 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
 
         ProgressValueText.Text = _show.ProgressLine;
+        if (_show.EpisodeCount > 0)
+        {
+            ShowWatchedProgressPanel.Visibility = Visibility.Visible;
+            ShowWatchedProgressText.Text = _show.WatchedProgressLine;
+            ShowWatchedProgressBar.Value = _show.WatchedPercent;
+        }
+        else
+        {
+            ShowWatchedProgressPanel.Visibility = Visibility.Collapsed;
+        }
 
         var next = _show.NextPlayableEpisode;
         if (next is not null)
@@ -1510,6 +1520,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
 
         SeasonTabsScrollViewer.Visibility = Visibility.Visible;
+        _seasonTabs = [];
 
         // Requirement 4: Remember selected season in session dictionary.
         // Default to saved season for that showId (or Season 1 / lowest season if none saved).
@@ -1809,7 +1820,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 season: s)).ToList();
 
             _seasonTabs = tabs;
-            SeasonTabsRepeater.ItemsSource = _seasonTabs;
+            SeasonTabsRepeater.ItemsSource = _seasonTabs.ToArray();
         }
 
         EpisodesRepeater.ItemsSource = target.Episodes;
@@ -2166,7 +2177,22 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             return season with { Episodes = updatedEpisodes };
         }).ToList();
 
-        _show = _show with { Seasons = updatedSeasons };
+        var updatedCounts = _show.Counts is { } counts
+            ? counts with { Watched = updatedSeasons.Sum(s => s.WatchedCount) }
+            : null;
+        _show = _show with { Seasons = updatedSeasons, Counts = updatedCounts };
+        foreach (var seasonDisplay in _seasons)
+        {
+            var modelSeason = updatedSeasons.FirstOrDefault(s => s.Number == seasonDisplay.Number);
+            if (modelSeason is not null)
+            {
+                seasonDisplay.UpdateWatchedCount(modelSeason.WatchedCount);
+            }
+        }
+        foreach (var tab in _seasonTabs)
+        {
+            tab.NotifyProgressChanged();
+        }
         UpdateShowSummary();
     }
 
@@ -2202,7 +2228,22 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             return season with { Episodes = updatedEpisodes };
         }).ToList();
 
-        _show = _show with { Seasons = updatedSeasons };
+        var updatedCounts = _show.Counts is { } counts
+            ? counts with { Watched = updatedSeasons.Sum(s => s.WatchedCount) }
+            : null;
+        _show = _show with { Seasons = updatedSeasons, Counts = updatedCounts };
+        foreach (var seasonDisplay in _seasons)
+        {
+            var modelSeason = updatedSeasons.FirstOrDefault(s => s.Number == seasonDisplay.Number);
+            if (modelSeason is not null)
+            {
+                seasonDisplay.UpdateWatchedCount(modelSeason.WatchedCount);
+            }
+        }
+        foreach (var tab in _seasonTabs)
+        {
+            tab.NotifyProgressChanged();
+        }
         UpdateShowSummary();
     }
 
@@ -2452,6 +2493,17 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 isExpanded: false,
                 season.Episodes.Select(episode =>
                 {
+                    double? resumeSeconds = null;
+                    double? durationSeconds = null;
+                    if (!episode.Watched && episode.HasLocalFile && !episode.IsFileMissing && episode.Id > 0 && AppServices.IsAvailable)
+                    {
+                        resumeSeconds = AppServices.GetEpisodeResumeSeconds(episode.Id);
+                        if (resumeSeconds is not null && TryParseRuntimeMinutes(episode.Runtime, out var runtimeMinutes))
+                        {
+                            durationSeconds = runtimeMinutes * 60.0;
+                        }
+                    }
+
                     var row = new EpisodeDisplayRecord(
                         show.Id,
                         season.Number,
@@ -2471,11 +2523,25 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                         overview: episode.Overview,
                         airDate: episode.AirDate,
                         fallbackArtReferences: null,
-                        filePath: episode.FilePath);
+                        filePath: episode.FilePath,
+                        resumeSeconds: resumeSeconds,
+                        durationSeconds: durationSeconds);
                     if (episodeRatings.TryGetValue(episode.Id, out var r)) row.UserRating = r;
                     return row;
                 }).ToArray(),
-                season.PosterReference)).ToArray();
+                season.PosterReference,
+                watchedCount: season.WatchedCount,
+                totalCount: season.Episodes.Count)).ToArray();
+    }
+
+    private static bool TryParseRuntimeMinutes(string? runtimeText, out int minutes)
+    {
+        minutes = 0;
+        if (string.IsNullOrWhiteSpace(runtimeText)) return false;
+        var span = runtimeText.AsSpan().Trim();
+        var len = 0;
+        while (len < span.Length && char.IsDigit(span[len])) len++;
+        return len > 0 && int.TryParse(span[..len], NumberStyles.Integer, CultureInfo.InvariantCulture, out minutes) && minutes > 0;
     }
 
     /// <summary>The season line names the missing files only when there are some.</summary>

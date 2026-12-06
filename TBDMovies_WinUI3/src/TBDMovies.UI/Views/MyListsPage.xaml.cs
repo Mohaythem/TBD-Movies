@@ -57,6 +57,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private bool _rebuilding;
     private bool _syncing;
     private PosterDensity _posterDensity;
+    private bool _unwatchedOnly;
+    private string _sort = "order";
+    private bool _sortDescending = true;
+    private bool _isMultiSelectMode;
 
     public MyListsPage()
     {
@@ -283,11 +287,28 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
             : FlyoutPlacementMode.BottomEdgeAlignedRight;
         PosterDensityMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
+        SortMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
         DensityCompactItem.Text = LocalizationService.Text("DensityCompact");
         DensityStandardItem.Text = LocalizationService.Text("DensityStandard");
         DensityLargeItem.Text = LocalizationService.Text("DensityLarge");
         ToolTipService.SetToolTip(PosterDensityButton, LocalizationService.Text("PosterDensity"));
         UpdatePosterDensityVisuals();
+        UnwatchedOnlyToggleText.Text = LocalizationService.Text("UnwatchedOnly");
+        MultiSelectToggleText.Text = LocalizationService.Text("SelectItems");
+        var randomLabel = LocalizationService.Text("PickRandomUnwatched");
+        ToolTipService.SetToolTip(RandomPickerButton, randomLabel);
+        RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomLabel);
+        SortOrderItem.Text = LocalizationService.Text("SortListOrder");
+        SortTitleItem.Text = LocalizationService.Text("Title");
+        SortYearItem.Text = LocalizationService.Text("Year");
+        SortRatingItem.Text = LocalizationService.Text("Rating");
+        SortAscendingItem.Text = LocalizationService.Text("SortAscending");
+        SortDescendingItem.Text = LocalizationService.Text("SortDescending");
+        UpdateSortSelectionUI();
+        UpdateSortButtonText();
+        SelectAllButtonText.Text = LocalizationService.Text("SelectAll");
+        BatchMarkWatchedButtonText.Text = LocalizationService.Text("MarkWatched");
+        BatchRemoveButtonText.Text = LocalizationService.Text("RemoveFromList");
         SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+K)";
         LocalizeSystemTabs();
         RebuildTabs();
@@ -436,6 +457,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         ListNameText.Text = isCustom ? definition.LabelKey : LocalizationService.Text(definition.LabelKey);
         ListNameText.Visibility = Visibility.Visible;
         AddMoviesButton.Visibility = isActivity ? Visibility.Collapsed : Visibility.Visible;
+        var listToolsVisibility = isActivity ? Visibility.Collapsed : Visibility.Visible;
+        UnwatchedOnlyToggle.Visibility = listToolsVisibility;
+        SortButton.Visibility = listToolsVisibility;
+        RandomPickerButton.Visibility = listToolsVisibility;
+        MultiSelectToggle.Visibility = listToolsVisibility;
+        if (isActivity) ExitMultiSelectMode();
         ListMoreOptionsButton.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
 
         if (!_isActivated)
@@ -558,15 +585,46 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private IReadOnlyList<ListMediaItem> BuildItems(MediaListDefinition definition)
     {
-        var all = SectionItems(definition);
-        if (_query.Length == 0)
+        IEnumerable<ListMediaItem> items = SectionItems(definition);
+        if (_unwatchedOnly)
         {
-            return all;
+            items = items.Where(item => !IsListItemWatched(item));
         }
 
-        return all.Where(item =>
-            MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query)).ToArray();
+        if (_query.Length > 0)
+        {
+            items = items.Where(item =>
+                MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query));
+        }
+
+        items = _sort switch
+        {
+            "title" => _sortDescending
+                ? items.OrderByDescending(GetListItemTitle, StringComparer.CurrentCultureIgnoreCase)
+                : items.OrderBy(GetListItemTitle, StringComparer.CurrentCultureIgnoreCase),
+            "year" => _sortDescending
+                ? items.OrderByDescending(GetListItemYear).ThenBy(GetListItemTitle, StringComparer.CurrentCultureIgnoreCase)
+                : items.OrderBy(GetListItemYear).ThenBy(GetListItemTitle, StringComparer.CurrentCultureIgnoreCase),
+            "rating" => _sortDescending
+                ? items.OrderByDescending(GetListItemRating).ThenBy(GetListItemTitle, StringComparer.CurrentCultureIgnoreCase)
+                : items.OrderBy(GetListItemRating).ThenBy(GetListItemTitle, StringComparer.CurrentCultureIgnoreCase),
+            _ => items,
+        };
+
+        return items.ToArray();
     }
+
+    private static bool IsListItemWatched(ListMediaItem item) =>
+        item.Movie?.Watched ?? item.Show?.Watched ?? false;
+
+    private static string GetListItemTitle(ListMediaItem item) =>
+        item.Movie?.Title ?? item.Show?.Title ?? string.Empty;
+
+    private static int GetListItemYear(ListMediaItem item) =>
+        item.Movie?.Year ?? item.Show?.Year ?? 0;
+
+    private static double GetListItemRating(ListMediaItem item) =>
+        item.Movie?.Rating ?? item.Show?.Rating ?? 0;
 
     private string FormatCount(int count) => count == 1
         ? $"{LocalizationService.Number(count)} {LocalizationService.Text("ItemSingular")}"
@@ -939,6 +997,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
 
         SaveCurrentScrollOffset();
+        ExitMultiSelectMode();
         _selectedKey = key;
         Refresh();
     }
@@ -998,10 +1057,16 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void ListGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is not ListMediaItem item)
+        if (_isMultiSelectMode || e.ClickedItem is not ListMediaItem item)
         {
             return;
         }
+
+        NavigateToListItem(item);
+    }
+
+    private void NavigateToListItem(ListMediaItem item)
+    {
 
         if (item.Show is { } show)
         {
@@ -1945,6 +2010,258 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         };
 
         await ContentDialogCoordinator.ShowAsync(dialog);
+    }
+
+    private void UnwatchedOnlyToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _unwatchedOnly = UnwatchedOnlyToggle.IsChecked == true;
+        Refresh();
+    }
+
+    private void SortItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleMenuFlyoutItem { Tag: string sort })
+        {
+            _sort = sort;
+            _sortDescending = sort is "year" or "rating";
+            UpdateSortSelectionUI();
+            UpdateSortButtonText();
+            Refresh();
+        }
+    }
+
+    private void SortDirectionItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleMenuFlyoutItem { Tag: string dir })
+        {
+            _sortDescending = dir == "desc";
+            UpdateSortSelectionUI();
+            UpdateSortButtonText();
+            Refresh();
+        }
+    }
+
+    private void UpdateSortSelectionUI()
+    {
+        if (SortOrderItem is not null) SortOrderItem.IsChecked = _sort == "order";
+        if (SortTitleItem is not null) SortTitleItem.IsChecked = _sort == "title";
+        if (SortYearItem is not null) SortYearItem.IsChecked = _sort == "year";
+        if (SortRatingItem is not null) SortRatingItem.IsChecked = _sort == "rating";
+        if (SortAscendingItem is not null) SortAscendingItem.IsChecked = !_sortDescending;
+        if (SortDescendingItem is not null) SortDescendingItem.IsChecked = _sortDescending;
+    }
+
+    private void UpdateSortButtonText()
+    {
+        if (SortButtonText is null) return;
+        SortButtonText.Text = _sort switch
+        {
+            "title" => LocalizationService.Text("Title"),
+            "year" => LocalizationService.Text("Year"),
+            "rating" => LocalizationService.Text("Rating"),
+            _ => LocalizationService.Text("SortListOrder"),
+        };
+    }
+
+    private void RandomPickerButton_Click(object sender, RoutedEventArgs e)
+    {
+        var definition = Definitions.FirstOrDefault(list => list.Key == _selectedKey) ?? Definitions[0];
+        var candidates = SectionItems(definition)
+            .Where(item => !IsListItemWatched(item) &&
+                (_query.Length == 0 || MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query)))
+            .ToArray();
+
+        if (candidates.Length == 0)
+        {
+            ShowListFeedback(LocalizationService.Text("NoUnwatchedInList"), InfoBarSeverity.Informational);
+            return;
+        }
+
+        var chosen = candidates[Random.Shared.Next(candidates.Length)];
+        NavigateToListItem(chosen);
+    }
+
+    private void MultiSelectToggle_Click(object sender, RoutedEventArgs e)
+    {
+        SetMultiSelectMode(MultiSelectToggle.IsChecked == true);
+    }
+
+    private void SetMultiSelectMode(bool enabled)
+    {
+        _isMultiSelectMode = enabled;
+        if (MultiSelectToggle is not null && MultiSelectToggle.IsChecked != enabled)
+        {
+            MultiSelectToggle.IsChecked = enabled;
+        }
+        if (ListGrid is not null)
+        {
+            ListGrid.SelectionMode = enabled ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
+            ListGrid.IsItemClickEnabled = !enabled;
+        }
+        if (!enabled && ListGrid is not null)
+        {
+            ListGrid.SelectedItems.Clear();
+        }
+        UpdateSelectionBarState();
+    }
+
+    private void ExitMultiSelectMode() => SetMultiSelectMode(false);
+
+    private void ListGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isMultiSelectMode)
+        {
+            UpdateSelectionBarState();
+        }
+    }
+
+    private void ClearSelectionButton_Click(object sender, RoutedEventArgs e) => ExitMultiSelectMode();
+
+    private void SelectAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ListGrid is null) return;
+        if (ListGrid.SelectedItems.Count >= _displayedItems.Count && _displayedItems.Count > 0)
+        {
+            ListGrid.SelectedItems.Clear();
+        }
+        else
+        {
+            ListGrid.SelectAll();
+        }
+        UpdateSelectionBarState();
+    }
+
+    private void UpdateSelectionBarState()
+    {
+        if (SelectionActionBar is null || ListGrid is null) return;
+        SelectionActionBar.Visibility = _isMultiSelectMode ? Visibility.Visible : Visibility.Collapsed;
+        if (!_isMultiSelectMode) return;
+
+        var selectedCount = ListGrid.SelectedItems.Count;
+        SelectedCountText.Text = $"{LocalizationService.Number(selectedCount)} {LocalizationService.Text(selectedCount == 1 ? "ItemSingular" : "Items")}";
+        SelectAllButtonText.Text = selectedCount >= _displayedItems.Count && _displayedItems.Count > 0
+            ? LocalizationService.Text("ClearSelection") ?? LocalizationService.Text("Clear")
+            : LocalizationService.Text("SelectAll");
+        BatchMarkWatchedButton.IsEnabled = selectedCount > 0;
+        BatchRemoveButton.IsEnabled = selectedCount > 0;
+    }
+
+    private async void BatchMarkWatchedButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var selected = ListGrid.SelectedItems.OfType<ListMediaItem>().ToList();
+            if (selected.Count == 0) return;
+
+            bool setWatched = selected.Any(item => !IsListItemWatched(item));
+            var movieTmdbIds = new List<int>();
+            var showTmdbIds = new List<int>();
+
+            await Task.Run(() =>
+            {
+                foreach (var item in selected)
+                {
+                    if (item.Show is { Id: > 0 } show)
+                    {
+                        if (setWatched)
+                        {
+                            AppServices.WatchHistory.RecordShowWatch(show.Id);
+                        }
+                        else
+                        {
+                            var details = AppServices.Tv.GetShowDetails(show.Id);
+                            foreach (var season in details.Seasons)
+                            {
+                                AppServices.WatchHistory.RemoveSeasonWatch(show.Id, season.Number);
+                            }
+                        }
+                        var tmdbId = AppServices.GetShowTmdbId(show.Id) ?? item.TmdbId;
+                        if (tmdbId is > 0) showTmdbIds.Add(tmdbId.Value);
+                    }
+                    else if (item.Movie is { Id: > 0 } movie)
+                    {
+                        if (setWatched)
+                        {
+                            if (AppServices.Personal.ListWatchEvents(movie.Id).Count == 0)
+                            {
+                                AppServices.Personal.RecordWatch(movie.Id);
+                            }
+                        }
+                        else
+                        {
+                            foreach (var ev in AppServices.Personal.ListWatchEvents(movie.Id))
+                            {
+                                AppServices.Personal.RemoveWatchEvent(ev.Id);
+                            }
+                        }
+                        var tmdbId = AppServices.GetMovieTmdbId(movie.Id) ?? item.TmdbId;
+                        if (tmdbId is > 0) movieTmdbIds.Add(tmdbId.Value);
+                    }
+                }
+            });
+
+            if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
+            {
+                var now = DateTimeOffset.UtcNow;
+                _ = Task.Run(async () =>
+                {
+                    foreach (var tmdbId in movieTmdbIds)
+                    {
+                        try { await trakt.PushMovieWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MyListsPage] PushMovieWatchedAsync failed: {ex.Message}"); }
+                    }
+                    foreach (var tmdbId in showTmdbIds)
+                    {
+                        try { await trakt.PushShowWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MyListsPage] PushShowWatchedAsync failed: {ex.Message}"); }
+                    }
+                });
+            }
+
+            Invalidate();
+            ExitMultiSelectMode();
+            Refresh();
+            ShowListFeedback(
+                LocalizationService.Format(setWatched ? "BatchMarkedWatchedFormat" : "BatchMarkedUnwatchedFormat", selected.Count),
+                InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowListFeedback(MetadataErrorText.For(ex), InfoBarSeverity.Error);
+        }
+    }
+
+    private void BatchRemoveButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var selected = ListGrid.SelectedItems.OfType<ListMediaItem>().ToList();
+            if (selected.Count == 0) return;
+
+            foreach (var item in selected)
+            {
+                RemoveFromSelectedList(item, _selectedKey);
+            }
+
+            Invalidate();
+            ExitMultiSelectMode();
+            Refresh();
+            ShowListFeedback(
+                LocalizationService.Format("BatchRemovedFromListFormat", selected.Count),
+                InfoBarSeverity.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowListFeedback(MetadataErrorText.For(ex), InfoBarSeverity.Error);
+        }
+    }
+
+    private void ShowListFeedback(string message, InfoBarSeverity severity)
+    {
+        if (ListFeedbackInfoBar is null) return;
+        ListFeedbackInfoBar.Severity = severity;
+        ListFeedbackInfoBar.Message = message;
+        ListFeedbackInfoBar.IsOpen = true;
     }
 
     private void PosterSurface_SizeChanged(object sender, SizeChangedEventArgs e)

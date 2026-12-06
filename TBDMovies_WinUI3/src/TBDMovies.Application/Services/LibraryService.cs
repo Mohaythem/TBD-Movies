@@ -33,6 +33,12 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
 
     public IReadOnlyList<MovieListItem> ListMoviesIncludingCloud() => ListMoviesCore(includeCloudOnly: true);
 
+    public IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActivePlaybackProgress() =>
+        _personal?.ListActiveMoviePlaybackProgress() ?? new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
+
+    public LibraryStatistics GetLibraryStatistics() =>
+        _personal?.GetLibraryStatistics() ?? LibraryStatistics.Empty;
+
     public IReadOnlyDictionary<int, IReadOnlyList<string>> ListMovieFilePaths() =>
         _mediaFiles.ListAll()
             .Where(f => f.MovieId.HasValue && !string.IsNullOrWhiteSpace(f.CurrentPath))
@@ -99,7 +105,7 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
         bool pending = movie.MetadataStatus is MetadataStatus.Pending
             or MetadataStatus.NeedsMatch
             or MetadataStatus.Failed;
-        return new MovieListItem(movie.Id, movie.DisplayTitle, movie.Year, movie.PosterReference, !hasPresentFile, pending, fileCount, movie.ReviewMatch, movie.DateAdded, movie.LastOpenedAt, movie.BackdropReference, movie.CustomDisplayTitle, movie.Title, watched, movie.ExternalId, movie.Rating, movie.Genres);
+        return new MovieListItem(movie.Id, movie.DisplayTitle, movie.Year, movie.PosterReference, !hasPresentFile, pending, fileCount, movie.ReviewMatch, movie.DateAdded, movie.LastOpenedAt, movie.BackdropReference, movie.CustomDisplayTitle, movie.Title, watched, movie.ExternalId, movie.Rating, movie.Genres, movie.CollectionId, movie.CollectionName, movie.RuntimeMinutes);
     }
 
     public PersonalMovieSnapshot GetPersonalSnapshot(int movieId)

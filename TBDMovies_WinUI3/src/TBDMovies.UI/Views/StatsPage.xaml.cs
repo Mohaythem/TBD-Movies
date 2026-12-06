@@ -33,12 +33,20 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         MoviesWatchedLabelText.Text = LocalizationService.Text("StatsMoviesWatched");
         EpisodesWatchedLabelText.Text = LocalizationService.Text("StatsEpisodesWatched");
         AvgRatingLabelText.Text = LocalizationService.Text("StatsAverageRating");
+        CurrentStreakLabelText.Text = LocalizationService.Text("StatsCurrentStreak");
+        LongestStreakLabelText.Text = LocalizationService.Text("StatsLongestStreak");
+        CurrentStreakSubText.Text = LocalizationService.Text("StatsNoStreakYet");
+        LongestStreakSubText.Text = LocalizationService.Text("StatsNoStreakYet");
         TopGenresTitleText.Text = LocalizationService.Text("StatsTopGenres");
         NoGenresText.Text = LocalizationService.Text("StatsNoGenresYet");
         MonthlyActivityTitleText.Text = LocalizationService.Text("StatsMonthlyActivity");
         MonthlyActivitySubText.Text = LocalizationService.Text("StatsLastSixMonths");
         NoMonthlyActivityTitleText.Text = LocalizationService.Text("NothingWatched");
         NoMonthlyActivityHelpText.Text = LocalizationService.Text("NothingWatchedHelp");
+        DecadeBreakdownTitleText.Text = LocalizationService.Text("StatsDecadeBreakdown");
+        NoDecadesText.Text = LocalizationService.Text("StatsNoDecadesYet");
+        RatingDistributionTitleText.Text = LocalizationService.Text("StatsRatingDistribution");
+        NoRatingDistText.Text = LocalizationService.Text("StatsNoRatingsYet");
         LibraryOverviewTitleText.Text = LocalizationService.Text("StatsLibraryOverview");
         LocalMoviesLabelText.Text = LocalizationService.Text("StatsLocalMoviesLabel");
         LocalShowsLabelText.Text = LocalizationService.Text("StatsLocalShowsLabel");
@@ -77,6 +85,14 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             AvgRatingSubText.Text = LocalizationService.Text("StatsNoRatingsYet");
         }
 
+        CurrentStreakValueText.Text = LocalizationService.Digits(
+            LocalizationService.Format("StatsStreakDaysFormat", _stats.CurrentWatchStreakDays));
+        CurrentStreakSubText.Visibility = _stats.CurrentWatchStreakDays == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        LongestStreakValueText.Text = LocalizationService.Digits(
+            LocalizationService.Format("StatsStreakDaysFormat", _stats.LongestWatchStreakDays));
+        LongestStreakSubText.Visibility = _stats.LongestWatchStreakDays == 0 ? Visibility.Visible : Visibility.Collapsed;
+
         if (_stats.TopGenres.Count > 0)
         {
             NoGenresEmptyState.Visibility = Visibility.Collapsed;
@@ -113,6 +129,43 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             NoMonthlyActivityEmptyState.Visibility = Visibility.Visible;
             MonthlyActivityList.Visibility = Visibility.Collapsed;
             MonthlyActivityList.ItemsSource = Array.Empty<StatBarDisplayItem>();
+        }
+
+        if (_stats.DecadeBreakdown.Count > 0)
+        {
+            NoDecadesEmptyState.Visibility = Visibility.Collapsed;
+            DecadeBreakdownList.Visibility = Visibility.Visible;
+            DecadeBreakdownList.ItemsSource = _stats.DecadeBreakdown
+                .Select(d => new StatBarDisplayItem(
+                    LocalizationService.Digits(LocalizationService.Format("StatsDecadeFormat", d.Decade)),
+                    LocalizationService.Number(d.Count),
+                    d.PercentOfMax))
+                .ToArray();
+        }
+        else
+        {
+            NoDecadesEmptyState.Visibility = Visibility.Visible;
+            DecadeBreakdownList.Visibility = Visibility.Collapsed;
+            DecadeBreakdownList.ItemsSource = Array.Empty<StatBarDisplayItem>();
+        }
+
+        if (_stats.RatingDistribution.Count > 0 && _stats.RatingDistribution.Any(r => r.Count > 0))
+        {
+            NoRatingDistEmptyState.Visibility = Visibility.Collapsed;
+            RatingDistributionList.Visibility = Visibility.Visible;
+            RatingDistributionList.ItemsSource = _stats.RatingDistribution
+                .OrderByDescending(r => r.Rating)
+                .Select(r => new StatBarDisplayItem(
+                    LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", r.Rating)),
+                    LocalizationService.Number(r.Count),
+                    r.PercentOfMax))
+                .ToArray();
+        }
+        else
+        {
+            NoRatingDistEmptyState.Visibility = Visibility.Visible;
+            RatingDistributionList.Visibility = Visibility.Collapsed;
+            RatingDistributionList.ItemsSource = Array.Empty<StatBarDisplayItem>();
         }
 
         LocalMoviesValueText.Text = LocalizationService.Number(_stats.LocalMovies);

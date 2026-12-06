@@ -124,6 +124,16 @@ public sealed record TVShowRecord(
     /// </summary>
     public string ProgressLine => LocalizationService.Digits($"{LocalEpisodeCount} / {EpisodeCount}");
 
+    public double WatchedPercent => EpisodeCount > 0
+        ? Math.Clamp(100.0 * WatchedEpisodeCount / EpisodeCount, 0, 100)
+        : 0;
+
+    public string WatchedProgressLine => LocalizationService.Digits(LocalizationService.Format(
+        "ShowWatchedProgressFormat",
+        WatchedEpisodeCount,
+        EpisodeCount,
+        (int)Math.Round(WatchedPercent)));
+
     public EpisodeSelectionRecord? NextPlayableEpisode => Seasons
         .SelectMany(season => season.Episodes.Select(episode => new EpisodeSelectionRecord(
             Id,
@@ -263,7 +273,9 @@ public sealed class SeasonDisplayRecord : INotifyPropertyChanged
         double progressValue,
         bool isExpanded,
         IReadOnlyList<EpisodeDisplayRecord> episodes,
-        string? posterReference = null)
+        string? posterReference = null,
+        int watchedCount = 0,
+        int totalCount = 0)
     {
         ShowId = showId;
         Number = number;
@@ -274,6 +286,8 @@ public sealed class SeasonDisplayRecord : INotifyPropertyChanged
         _isExpanded = isExpanded;
         Episodes = episodes;
         PosterReference = posterReference;
+        WatchedCount = watchedCount;
+        TotalCount = totalCount > 0 ? totalCount : episodes.Count;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -285,6 +299,22 @@ public sealed class SeasonDisplayRecord : INotifyPropertyChanged
     public string Meta { get; }
     public double ProgressValue { get; }
     public string? PosterReference { get; }
+    public int WatchedCount { get; private set; }
+    public int TotalCount { get; }
+    public double WatchedPercent => TotalCount > 0 ? Math.Clamp(100.0 * WatchedCount / TotalCount, 0, 100) : 0;
+    public string WatchedPercentText => LocalizationService.Digits(LocalizationService.Format(
+        "WatchedPercentFormat",
+        (int)Math.Round(WatchedPercent)));
+    public Visibility WatchedProgressVisibility => TotalCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void UpdateWatchedCount(int watchedCount)
+    {
+        if (WatchedCount == watchedCount) return;
+        WatchedCount = watchedCount;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedCount)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedPercent)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedPercentText)));
+    }
 
     public bool IsExpanded
     {
@@ -337,6 +367,19 @@ public sealed class SeasonTabItem : INotifyPropertyChanged
     }
 
     public bool IsUnselected => !_isSelected;
+
+    public double WatchedPercent => Season.WatchedPercent;
+    public string WatchedBadgeText => Season.TotalCount > 0
+        ? LocalizationService.Digits($"{Season.WatchedCount}/{Season.TotalCount} · {(int)Math.Round(Season.WatchedPercent)}%")
+        : string.Empty;
+    public Visibility WatchedBarVisibility => Season.WatchedProgressVisibility;
+
+    internal void NotifyProgressChanged()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedPercent)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedBadgeText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedBarVisibility)));
+    }
 }
 
 public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
@@ -366,7 +409,9 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
         string? airDate = null,
         IEnumerable<string?>? fallbackArtReferences = null,
         string? filePath = null,
-        IReadOnlyList<DetectedSubtitle>? subtitles = null)
+        IReadOnlyList<DetectedSubtitle>? subtitles = null,
+        double? resumeSeconds = null,
+        double? durationSeconds = null)
     {
         ShowId = showId;
         SeasonNumber = seasonNumber;
@@ -384,6 +429,8 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
         Overview = overview ?? string.Empty;
         AirDate = airDate ?? string.Empty;
         FilePath = filePath;
+        ResumeSeconds = resumeSeconds;
+        DurationSeconds = durationSeconds;
         if (subtitles != null)
         {
             _subtitles = subtitles;
@@ -502,11 +549,27 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Watched)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WatchedVisibility)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(MarkWatchedLabel)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasResumeProgress)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResumeProgressVisibility)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResumeBarVisibility)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResumeBadgeText)));
             }
         }
     }
 
     public Visibility WatchedVisibility => _watched ? Visibility.Visible : Visibility.Collapsed;
+
+    public double? ResumeSeconds { get; }
+    public double? DurationSeconds { get; }
+    public bool HasResumeProgress => !_watched && ResumeSeconds is >= 10.0;
+    public Visibility ResumeProgressVisibility => HasResumeProgress ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ResumeBarVisibility => (HasResumeProgress && DurationSeconds is > 0) ? Visibility.Visible : Visibility.Collapsed;
+    public double ResumeProgressPercent => (HasResumeProgress && DurationSeconds is > 0)
+        ? Math.Clamp(100.0 * ResumeSeconds!.Value / DurationSeconds.Value, 0, 100)
+        : 0;
+    public string ResumeBadgeText => HasResumeProgress
+        ? LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", AppServices.FormatResumeTimestamp(ResumeSeconds!.Value)))
+        : string.Empty;
 
     public int? UserRating
     {
