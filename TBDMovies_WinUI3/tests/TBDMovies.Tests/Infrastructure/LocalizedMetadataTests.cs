@@ -1,7 +1,11 @@
 using System.Net;
 using System.Net.Http;
 using Microsoft.Data.Sqlite;
+using TBDMovies.Application.External;
+using TBDMovies.Application.Services;
 using TBDMovies.Domain.Configuration;
+using TBDMovies.Domain.Library.Movies;
+using TBDMovies.Domain.Library.Shows;
 using TBDMovies.Domain.Metadata.Contracts;
 using TBDMovies.Infrastructure.Metadata.Tmdb;
 using TBDMovies.Infrastructure.Persistence.Migrations;
@@ -141,6 +145,109 @@ public sealed class LocalizedMetadataTests : IDisposable
         Assert.Equal("A skilled thief.", movie.EnglishText?.Overview);
         Assert.Equal("استهلال", movie.ArabicText?.Title);
         Assert.Equal("لص يسرق الأسرار.", movie.ArabicText?.Overview);
+    }
+
+    [Fact]
+    public async Task MetadataMatchingService_with_real_uow_and_localized_store_refreshes_without_deadlock()
+    {
+        var uowFactory = new CatalogUnitOfWorkFactory(_connectionString);
+        var localizedRepo = new LocalizedMetadataRepository(_connectionString);
+        var provider = new BilingualStubMetadataProvider();
+        var matching = new MetadataMatchingService(uowFactory, provider, localizedStore: localizedRepo);
+
+        int movieId;
+        int showId;
+        using (var uow = uowFactory.Begin())
+        {
+            var movie = uow.Movies.Create(
+                new MovieCatalogData("TMDB", "27205", "Inception", null, 2010, null, [], null, null, null, MetadataStatus.Ready),
+                DateTimeOffset.UtcNow);
+            movieId = movie.Id;
+
+            var show = uow.TvShows.Create(
+                new TvShowCatalogData("TMDB", "1396", "Breaking Bad"),
+                DateTimeOffset.UtcNow);
+            showId = show.Id;
+            uow.TvSeasons.Create(showId, 1, "Season 1", null, DateTimeOffset.UtcNow);
+            uow.Commit();
+        }
+
+        await matching.RefreshMovieMetadataAsync(movieId);
+        await matching.RefreshTvShowMetadataAsync(showId, fetchEpisodes: true);
+
+        var arMovie = localizedRepo.GetOne("movie", movieId, "ar");
+        var enMovie = localizedRepo.GetOne("movie", movieId, "en");
+        Assert.NotNull(arMovie);
+        Assert.NotNull(enMovie);
+        Assert.Equal("استهلال", arMovie!.ResolveTitle(keepForeignTitlesInEnglish: false, isArabicUi: true));
+        Assert.Equal("Inception", enMovie!.ResolveTitle(keepForeignTitlesInEnglish: true, isArabicUi: false));
+
+        var arShow = localizedRepo.GetOne("show", showId, "ar");
+        var enShow = localizedRepo.GetOne("show", showId, "en");
+        Assert.NotNull(arShow);
+        Assert.NotNull(enShow);
+        Assert.Equal("اختلال ضال", arShow!.ResolveTitle(keepForeignTitlesInEnglish: false, isArabicUi: true));
+        Assert.Equal("Breaking Bad", enShow!.ResolveTitle(keepForeignTitlesInEnglish: true, isArabicUi: false));
+    }
+
+    private sealed class BilingualStubMetadataProvider : IMetadataProvider
+    {
+        public string ProviderName => "TMDB";
+        public bool IsConfigured => true;
+
+        public Task<ConnectionTestResult> TestConnectionAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ConnectionTestResult(true, "Connected", 200));
+
+        public IReadOnlyList<MovieCandidate> Search(MovieSearchQuery query) => [];
+        public Task<IReadOnlyList<MovieCandidate>> SearchMoviesAsync(MovieSearchQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<MovieCandidate>>([]);
+
+        public MovieMetadata? GetMovie(string externalId) => GetMovieAsync(externalId).GetAwaiter().GetResult();
+
+        public Task<MovieMetadata?> GetMovieAsync(string externalId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<MovieMetadata?>(new MovieMetadata(
+                "TMDB",
+                externalId,
+                "Inception",
+                "Inception",
+                2010,
+                "لص يسرق الأسرار.",
+                ["Action"],
+                null,
+                null,
+                null,
+                originalLanguage: "en",
+                englishText: new LocalizedMetadataEntry("Inception", "A skilled thief.", null),
+                arabicText: new LocalizedMetadataEntry("استهلال", "لص يسرق الأسرار.", null)));
+
+        public Task<IReadOnlyList<TvCandidate>> SearchTvAsync(TvSearchQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<TvCandidate>>([]);
+
+        public Task<TvShowMetadata?> GetTvShowAsync(string externalId, CancellationToken cancellationToken = default) =>
+            Task.FromResult<TvShowMetadata?>(new TvShowMetadata(
+                "TMDB",
+                externalId,
+                "Breaking Bad",
+                "Breaking Bad",
+                2008,
+                "مدرس كيمياء يتحول لتصنيع الممنوعات.",
+                ["Drama"],
+                null,
+                null,
+                null,
+                [],
+                OriginalLanguage: "en",
+                EnglishText: new LocalizedMetadataEntry("Breaking Bad", "A chemistry teacher turns to crime.", null),
+                ArabicText: new LocalizedMetadataEntry("اختلال ضال", "مدرس كيمياء يتحول لتصنيع الممنوعات.", null)));
+
+        public Task<TvSeasonMetadata?> GetTvSeasonAsync(string showExternalId, int seasonNumber, CancellationToken cancellationToken = default) =>
+            Task.FromResult<TvSeasonMetadata?>(new TvSeasonMetadata(
+                seasonNumber,
+                "الموسم 1",
+                "ملخص الموسم الأول.",
+                null,
+                null,
+                []));
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

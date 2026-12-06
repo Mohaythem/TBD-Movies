@@ -164,6 +164,8 @@ public sealed class MetadataMatchingService
 
         ct.ThrowIfCancellationRequested();
         uow.Commit();
+        // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
+        uow.Dispose();
         _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
@@ -242,6 +244,8 @@ public sealed class MetadataMatchingService
 
         ct.ThrowIfCancellationRequested();
         uow.Commit();
+        // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
+        uow.Dispose();
         _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
@@ -660,6 +664,8 @@ public sealed class MetadataMatchingService
 
         ct.ThrowIfCancellationRequested();
         uow.Commit();
+        // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
+        uow.Dispose();
         _localizedStore?.UpsertBatch(localizedBatch);
 
         if (!string.IsNullOrWhiteSpace(showMetadata.PosterReference) && _posterService != null)
