@@ -409,6 +409,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         MediaTypeMoviesItem.Content = LocalizationService.Text("MoviesTab");
         MediaTypeShowsItem.Content = LocalizationService.Text("TvShowsTab");
         SyncFilterCheckBoxLabels();
+        if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
+        if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
         ClearFiltersButton.Content = LocalizationService.Text("ClearFilters");
         SortRecentItem.Text = LocalizationService.Text("SortRecent");
@@ -1207,7 +1209,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void PopulateAdvancedFilterCombos()
     {
-        if (FilterGenreCombo is null || FilterYearCombo is null || FilterMatchCombo is null) return;
+        if (FilterGenreCombo is null || FilterYearCombo is null) return;
         _syncingFilterControls = true;
         try
         {
@@ -1245,15 +1247,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             };
             FilterYearCombo.ItemsSource = yearItems;
             FilterYearCombo.SelectedIndex = Math.Max(0, Array.FindIndex(yearItems, i => Equals(i.Tag, _filterYear)));
-
-            var matchItems = new ComboBoxItem[]
-            {
-                new() { Content = $"{LocalizationService.Text("FilterMatchStatus")}: {LocalizationService.Text("FilterAll")}", Tag = LibraryMatchFilter.All },
-                new() { Content = LocalizationService.Text("FilterMatched"), Tag = LibraryMatchFilter.Matched },
-                new() { Content = LocalizationService.Text("FilterNeedsReview"), Tag = LibraryMatchFilter.NeedsReview }
-            };
-            FilterMatchCombo.ItemsSource = matchItems;
-            FilterMatchCombo.SelectedIndex = Math.Max(0, Array.FindIndex(matchItems, i => Equals(i.Tag, _filterMatch)));
 
             if (FilterCollectionCombo is not null)
             {
@@ -1305,7 +1298,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = (FilterGenreCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
         if (string.IsNullOrWhiteSpace(_filterGenre)) _filterGenre = null;
         _filterYear = (FilterYearCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryYearRange yr ? yr : LibraryYearRange.All;
-        _filterMatch = (FilterMatchCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryMatchFilter mf ? mf : LibraryMatchFilter.All;
         _filterCollection = (FilterCollectionCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
         if (string.IsNullOrWhiteSpace(_filterCollection)) _filterCollection = null;
         _filterRuntime = (FilterRuntimeCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
@@ -1483,6 +1475,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
+        if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
+        if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
         SyncQuickChips();
         PersistLibraryState();
@@ -1613,6 +1607,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
+        if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
+        if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
         PersistLibraryState();
         Refresh();

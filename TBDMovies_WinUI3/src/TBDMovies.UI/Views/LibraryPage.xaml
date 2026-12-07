@@ -497,53 +497,96 @@
                         </StackPanel>
                         <Button.Flyout>
                             <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedRight">
-                                <StackPanel Spacing="10" Padding="6" MinWidth="220">
-                                    <CheckBox
-                                        x:Name="FilterLocalCheckBox"
-                                        IsThreeState="True"
-                                        Click="FilterCheckBox_Click"
-                                        Content="Local" />
-                                    <CheckBox
-                                        x:Name="FilterWatchedCheckBox"
-                                        IsThreeState="True"
-                                        Click="FilterCheckBox_Click"
-                                        Content="Watched" />
-                                    <CheckBox
-                                        x:Name="FilterExcludedCheckBox"
-                                        IsThreeState="False"
-                                        IsChecked="False"
-                                        Click="FilterCheckBox_Click"
-                                        Content="Show excluded" />
-                                    <CheckBox
-                                        x:Name="FilterRatedCheckBox"
-                                        IsThreeState="False"
-                                        IsChecked="False"
-                                        Click="FilterCheckBox_Click"
-                                        Content="Rated only" />
+                                <StackPanel Spacing="12" Padding="8" Width="320">
+                                    <TextBlock
+                                        x:Name="FilterStatusHeader"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        FontWeight="SemiBold" />
+                                    <Grid ColumnSpacing="12" RowSpacing="4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <CheckBox
+                                            x:Name="FilterLocalCheckBox"
+                                            Grid.Row="0"
+                                            Grid.Column="0"
+                                            IsThreeState="True"
+                                            Click="FilterCheckBox_Click"
+                                            Content="Local" />
+                                        <CheckBox
+                                            x:Name="FilterWatchedCheckBox"
+                                            Grid.Row="0"
+                                            Grid.Column="1"
+                                            IsThreeState="True"
+                                            Click="FilterCheckBox_Click"
+                                            Content="Watched" />
+                                        <CheckBox
+                                            x:Name="FilterRatedCheckBox"
+                                            Grid.Row="1"
+                                            Grid.Column="0"
+                                            IsThreeState="False"
+                                            IsChecked="False"
+                                            Click="FilterCheckBox_Click"
+                                            Content="Rated only" />
+                                        <CheckBox
+                                            x:Name="FilterExcludedCheckBox"
+                                            Grid.Row="1"
+                                            Grid.Column="1"
+                                            IsThreeState="False"
+                                            IsChecked="False"
+                                            Click="FilterCheckBox_Click"
+                                            Content="Show excluded" />
+                                    </Grid>
                                     <MenuFlyoutSeparator />
-                                    <ComboBox
-                                        x:Name="FilterGenreCombo"
-                                        HorizontalAlignment="Stretch"
-                                        SelectionChanged="FilterCombo_SelectionChanged" />
-                                    <ComboBox
-                                        x:Name="FilterYearCombo"
-                                        HorizontalAlignment="Stretch"
-                                        SelectionChanged="FilterCombo_SelectionChanged" />
-                                    <ComboBox
-                                        x:Name="FilterMatchCombo"
-                                        HorizontalAlignment="Stretch"
-                                        SelectionChanged="FilterCombo_SelectionChanged" />
-                                    <ComboBox
-                                        x:Name="FilterCollectionCombo"
-                                        HorizontalAlignment="Stretch"
-                                        SelectionChanged="FilterCombo_SelectionChanged" />
-                                    <ComboBox
-                                        x:Name="FilterRuntimeCombo"
-                                        HorizontalAlignment="Stretch"
-                                        SelectionChanged="FilterCombo_SelectionChanged" />
+                                    <TextBlock
+                                        x:Name="FilterDetailsHeader"
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        FontWeight="SemiBold" />
+                                    <Grid ColumnSpacing="8" RowSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <ComboBox
+                                            x:Name="FilterGenreCombo"
+                                            Grid.Row="0"
+                                            Grid.Column="0"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="FilterCombo_SelectionChanged" />
+                                        <ComboBox
+                                            x:Name="FilterYearCombo"
+                                            Grid.Row="0"
+                                            Grid.Column="1"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="FilterCombo_SelectionChanged" />
+                                        <ComboBox
+                                            x:Name="FilterCollectionCombo"
+                                            Grid.Row="1"
+                                            Grid.Column="0"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="FilterCombo_SelectionChanged" />
+                                        <ComboBox
+                                            x:Name="FilterRuntimeCombo"
+                                            Grid.Row="1"
+                                            Grid.Column="1"
+                                            HorizontalAlignment="Stretch"
+                                            SelectionChanged="FilterCombo_SelectionChanged" />
+                                    </Grid>
                                     <Button
                                         x:Name="ClearFiltersButton"
                                         HorizontalAlignment="Stretch"
+                                        Margin="0,2,0,0"
                                         Click="EmptyStateAction_Click"
                                         Visibility="Collapsed"
                                         Style="{StaticResource SubtleControlButtonStyle}" />
@@ -606,38 +649,49 @@
                         VerticalAlignment="Center"
                         Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Opacity="0.4" />
-                    <StackPanel
+                    <Border
                         VerticalAlignment="Center"
-                        Orientation="Horizontal"
-                        Spacing="6">
-                        <ToggleButton
-                            x:Name="QuickUnwatchedChip"
-                            AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
-                            Click="QuickChip_Click"
-                            CornerRadius="16"
-                            Height="32"
-                            Padding="12,0,12,0"
-                            FontSize="12"
-                            VerticalAlignment="Center" />
-                        <ToggleButton
-                            x:Name="QuickLocalChip"
-                            AutomationProperties.AutomationId="LibraryQuickLocalChip"
-                            Click="QuickChip_Click"
-                            CornerRadius="16"
-                            Height="32"
-                            Padding="12,0,12,0"
-                            FontSize="12"
-                            VerticalAlignment="Center" />
-                        <ToggleButton
-                            x:Name="QuickUnder2hChip"
-                            AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
-                            Click="QuickChip_Click"
-                            CornerRadius="16"
-                            Height="32"
-                            Padding="12,0,12,0"
-                            FontSize="12"
-                            VerticalAlignment="Center" />
-                    </StackPanel>
+                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="3">
+                        <StackPanel
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Spacing="2">
+                            <ToggleButton
+                                x:Name="QuickUnwatchedChip"
+                                AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
+                                Click="QuickChip_Click"
+                                BorderThickness="0"
+                                CornerRadius="7"
+                                Height="30"
+                                Padding="12,0,12,0"
+                                FontSize="12"
+                                VerticalAlignment="Center" />
+                            <ToggleButton
+                                x:Name="QuickLocalChip"
+                                AutomationProperties.AutomationId="LibraryQuickLocalChip"
+                                Click="QuickChip_Click"
+                                BorderThickness="0"
+                                CornerRadius="7"
+                                Height="30"
+                                Padding="12,0,12,0"
+                                FontSize="12"
+                                VerticalAlignment="Center" />
+                            <ToggleButton
+                                x:Name="QuickUnder2hChip"
+                                AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
+                                Click="QuickChip_Click"
+                                BorderThickness="0"
+                                CornerRadius="7"
+                                Height="30"
+                                Padding="12,0,12,0"
+                                FontSize="12"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
                 </controls:WrapPanel>
 
                 <!-- Actions on trailing edge: Random Picker + View Mode Toggle -->

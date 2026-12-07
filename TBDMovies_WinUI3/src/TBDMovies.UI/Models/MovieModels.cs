@@ -128,7 +128,7 @@ public sealed record MovieRecord(
     /// "Review match" indicator: the movie carries metadata that was auto-picked from a close match, so a
     /// glance is recommended. It is NOT "missing metadata" — the poster/details are present and usable.
     /// </summary>
-    public Visibility ReviewMatchBadgeVisibility => ReviewMatch ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ReviewMatchBadgeVisibility => ReviewMatch && HasPendingMetadata ? Visibility.Visible : Visibility.Collapsed;
 
     public string ReviewMatchLabel => LocalizationService.Text("ReviewMatch");
 
