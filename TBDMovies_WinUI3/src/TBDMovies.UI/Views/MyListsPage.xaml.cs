@@ -56,16 +56,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// <summary>Guards so rebuilding tabs and syncing the selection do not re-enter the Checked handler.</summary>
     private bool _rebuilding;
     private bool _syncing;
-    private PosterDensity _posterDensity;
     private bool _unwatchedOnly;
     private string _sort = "order";
     private bool _sortDescending = true;
-    private bool _isMultiSelectMode;
 
     public MyListsPage()
     {
         this.InitializeComponent();
-        _posterDensity = AppSettingsStore.ReadPosterDensity();
         _isReady = true;
         Invalidate();
         ApplyLocalization();
@@ -132,13 +129,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     public void Activate()
     {
         _isActivated = true;
-        var persistedDensity = AppSettingsStore.ReadPosterDensity();
-        if (persistedDensity != _posterDensity)
-        {
-            _posterDensity = persistedDensity;
-            UpdatePosterDensityVisuals();
-            ApplyPosterDensityToAllGrids();
-        }
         _traktActive = true;
         AppServices.TraktSyncCompleted -= OnTraktSyncCompleted;
         AppServices.TraktSyncCompleted += OnTraktSyncCompleted;
@@ -169,6 +159,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             if (!string.Equals(_notifiedFavoritesLimitAccountId, accountId, StringComparison.Ordinal))
             {
                 _notifiedFavoritesLimitAccountId = accountId;
+                TraktFavoritesLimitInfoBar.Visibility = Visibility.Visible;
                 TraktFavoritesLimitInfoBar.IsOpen = true;
             }
         }
@@ -176,6 +167,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         {
             _notifiedFavoritesLimitAccountId = null;
             TraktFavoritesLimitInfoBar.IsOpen = false;
+            TraktFavoritesLimitInfoBar.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -286,15 +278,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
             : FlyoutPlacementMode.BottomEdgeAlignedRight;
-        PosterDensityMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
         SortMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
-        DensityCompactItem.Text = LocalizationService.Text("DensityCompact");
-        DensityStandardItem.Text = LocalizationService.Text("DensityStandard");
-        DensityLargeItem.Text = LocalizationService.Text("DensityLarge");
-        ToolTipService.SetToolTip(PosterDensityButton, LocalizationService.Text("PosterDensity"));
-        UpdatePosterDensityVisuals();
         UnwatchedOnlyToggleText.Text = LocalizationService.Text("UnwatchedOnly");
-        MultiSelectToggleText.Text = LocalizationService.Text("SelectItems");
         var randomLabel = LocalizationService.Text("PickRandomUnwatched");
         ToolTipService.SetToolTip(RandomPickerButton, randomLabel);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomLabel);
@@ -306,9 +291,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         SortDescendingItem.Text = LocalizationService.Text("SortDescending");
         UpdateSortSelectionUI();
         UpdateSortButtonText();
-        SelectAllButtonText.Text = LocalizationService.Text("SelectAll");
-        BatchMarkWatchedButtonText.Text = LocalizationService.Text("MarkWatched");
-        BatchRemoveButtonText.Text = LocalizationService.Text("RemoveFromList");
         SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+K)";
         LocalizeSystemTabs();
         RebuildTabs();
@@ -461,8 +443,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         UnwatchedOnlyToggle.Visibility = listToolsVisibility;
         SortButton.Visibility = listToolsVisibility;
         RandomPickerButton.Visibility = listToolsVisibility;
-        MultiSelectToggle.Visibility = listToolsVisibility;
-        if (isActivity) ExitMultiSelectMode();
         ListMoreOptionsButton.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
 
         if (!_isActivated)
@@ -997,7 +977,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
 
         SaveCurrentScrollOffset();
-        ExitMultiSelectMode();
         _selectedKey = key;
         Refresh();
     }
@@ -1057,7 +1036,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void ListGrid_ItemClick(object sender, ItemClickEventArgs e)
     {
-        if (_isMultiSelectMode || e.ClickedItem is not ListMediaItem item)
+        if (e.ClickedItem is not ListMediaItem item)
         {
             return;
         }
@@ -1166,66 +1145,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             removeFromList: remove,
             onOpenMovie: movie => MovieSelected?.Invoke(this, movie),
             onOpenShow: show => ShowSelected?.Invoke(this, show));
-    }
-
-    private void MediaGrid_Loaded(object sender, RoutedEventArgs e)
-    {
-        if (sender is GridView grid)
-        {
-            ApplyPosterDensityToGrid(grid);
-        }
-    }
-
-    private void PosterDensityItem_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleMenuFlyoutItem { Tag: string tag }) return;
-        _posterDensity = tag switch
-        {
-            "compact" => PosterDensity.Compact,
-            "large" => PosterDensity.Large,
-            _ => PosterDensity.Standard,
-        };
-        AppSettingsStore.WritePosterDensity(_posterDensity);
-        UpdatePosterDensityVisuals();
-        ApplyPosterDensityToAllGrids();
-    }
-
-    private void UpdatePosterDensityVisuals()
-    {
-        if (DensityCompactItem is not null) DensityCompactItem.IsChecked = _posterDensity == PosterDensity.Compact;
-        if (DensityStandardItem is not null) DensityStandardItem.IsChecked = _posterDensity == PosterDensity.Standard;
-        if (DensityLargeItem is not null) DensityLargeItem.IsChecked = _posterDensity == PosterDensity.Large;
-        if (PosterDensityButtonText is not null)
-        {
-            PosterDensityButtonText.Text = _posterDensity switch
-            {
-                PosterDensity.Compact => LocalizationService.Text("DensityCompact"),
-                PosterDensity.Large => LocalizationService.Text("DensityLarge"),
-                _ => LocalizationService.Text("DensityStandard"),
-            };
-        }
-    }
-
-    private void ApplyPosterDensityToAllGrids()
-    {
-        ApplyPosterDensityToGrid(ListGrid);
-        ApplyPosterDensityToGrid(ContinueGrid);
-        ApplyPosterDensityToGrid(HistoryGrid);
-    }
-
-    private void ApplyPosterDensityToGrid(GridView? grid)
-    {
-        if (grid?.ItemsPanelRoot is not ItemsWrapGrid panel) return;
-        var (itemWidth, itemHeight) = _posterDensity switch
-        {
-            PosterDensity.Compact => (160.0, 284.0),
-            PosterDensity.Large => (236.0, 398.0),
-            _ => (192.0, 332.0),
-        };
-        if (!double.IsFinite(panel.ItemWidth) || Math.Abs(panel.ItemWidth - itemWidth) > 0.5)
-            panel.ItemWidth = itemWidth;
-        if (!double.IsFinite(panel.ItemHeight) || Math.Abs(panel.ItemHeight - itemHeight) > 0.5)
-            panel.ItemHeight = itemHeight;
     }
 
     private static ListMediaItem? ResolveCard(ContextRequestedEventArgs e, FrameworkElement owner)
@@ -1544,13 +1463,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             }
 
             var defaultListName = Path.GetFileNameWithoutExtension(file.Name)?.Trim() ?? string.Empty;
-            var listNameBox = new TextBox
-            {
-                Text = defaultListName,
-                Header = LocalizationService.Text("ImportCsvListNameLabel"),
-                PlaceholderText = LocalizationService.Text("ListNamePlaceholder"),
-                Style = (Style)App.Current.Resources["FormInputTextBoxStyle"],
-            };
             var importRatingsBox = new CheckBox
             {
                 Content = LocalizationService.Text("ImportCsvIncludeRatings"),
@@ -1568,7 +1480,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             };
 
             var content = new StackPanel { Spacing = 12 };
-            content.Children.Add(listNameBox);
             content.Children.Add(importRatingsBox);
             content.Children.Add(addToWatchlistBox);
             content.Children.Add(createCloudCardsBox);
@@ -1590,7 +1501,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 return;
             }
 
-            var targetListName = string.IsNullOrWhiteSpace(listNameBox.Text) ? null : listNameBox.Text.Trim();
+            var targetListName = string.IsNullOrWhiteSpace(defaultListName) ? null : defaultListName;
             var options = new ExternalCsvImportOptions(
                 TargetListName: targetListName,
                 CreateListIfMissing: targetListName is not null,
@@ -2081,206 +1992,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         NavigateToListItem(chosen);
     }
 
-    private void MultiSelectToggle_Click(object sender, RoutedEventArgs e)
-    {
-        SetMultiSelectMode(MultiSelectToggle.IsChecked == true);
-    }
-
-    private void SetMultiSelectMode(bool enabled)
-    {
-        _isMultiSelectMode = enabled;
-        if (MultiSelectToggle is not null && MultiSelectToggle.IsChecked != enabled)
-        {
-            MultiSelectToggle.IsChecked = enabled;
-        }
-        if (ListGrid is not null)
-        {
-            if (!enabled && ListGrid.SelectionMode != ListViewSelectionMode.None)
-            {
-                ListGrid.SelectedItems.Clear();
-            }
-            var targetMode = enabled ? ListViewSelectionMode.Multiple : ListViewSelectionMode.None;
-            if (ListGrid.SelectionMode != targetMode)
-            {
-                ListGrid.SelectionMode = targetMode;
-            }
-            ListGrid.IsItemClickEnabled = !enabled;
-        }
-        UpdateSelectionBarState();
-    }
-
-    private void ExitMultiSelectMode()
-    {
-        if (!_isMultiSelectMode) return;
-        SetMultiSelectMode(false);
-    }
-
-    private void ListGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isMultiSelectMode)
-        {
-            UpdateSelectionBarState();
-        }
-    }
-
-    private void ClearSelectionButton_Click(object sender, RoutedEventArgs e) => ExitMultiSelectMode();
-
-    private void SelectAllButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ListGrid is null || ListGrid.SelectionMode == ListViewSelectionMode.None) return;
-        if (ListGrid.SelectedItems.Count >= _displayedItems.Count && _displayedItems.Count > 0)
-        {
-            ListGrid.SelectedItems.Clear();
-        }
-        else
-        {
-            ListGrid.SelectAll();
-        }
-        UpdateSelectionBarState();
-    }
-
-    private void UpdateSelectionBarState()
-    {
-        if (SelectionActionBar is null || ListGrid is null) return;
-        SelectionActionBar.Visibility = _isMultiSelectMode ? Visibility.Visible : Visibility.Collapsed;
-        if (!_isMultiSelectMode) return;
-
-        var selectedCount = ListGrid.SelectionMode == ListViewSelectionMode.None ? 0 : ListGrid.SelectedItems.Count;
-        if (SelectedCountText is not null)
-        {
-            SelectedCountText.Text = $"{LocalizationService.Number(selectedCount)} {LocalizationService.Text(selectedCount == 1 ? "ItemSingular" : "Items")}";
-        }
-        if (SelectAllButtonText is not null)
-        {
-            SelectAllButtonText.Text = selectedCount >= _displayedItems.Count && _displayedItems.Count > 0
-                ? LocalizationService.Text("ClearSelection") ?? LocalizationService.Text("Clear")
-                : LocalizationService.Text("SelectAll");
-        }
-        if (BatchMarkWatchedButton is not null)
-        {
-            BatchMarkWatchedButton.IsEnabled = selectedCount > 0;
-        }
-        if (BatchRemoveButton is not null)
-        {
-            BatchRemoveButton.IsEnabled = selectedCount > 0;
-        }
-    }
-
-    private async void BatchMarkWatchedButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var selected = ListGrid.SelectedItems.OfType<ListMediaItem>().ToList();
-            if (selected.Count == 0) return;
-
-            bool setWatched = selected.Any(item => !IsListItemWatched(item));
-            var movieTmdbIds = new List<int>();
-            var showTmdbIds = new List<int>();
-
-            await Task.Run(() =>
-            {
-                foreach (var item in selected)
-                {
-                    if (item.Show is { Id: > 0 } show)
-                    {
-                        if (setWatched)
-                        {
-                            AppServices.WatchHistory.RecordShowWatch(show.Id);
-                        }
-                        else
-                        {
-                            var details = AppServices.Tv.GetShowDetails(show.Id);
-                            foreach (var season in details.Seasons)
-                            {
-                                AppServices.WatchHistory.RemoveSeasonWatch(show.Id, season.Number);
-                            }
-                        }
-                        var tmdbId = AppServices.GetShowTmdbId(show.Id) ?? item.TmdbId;
-                        if (tmdbId is > 0) showTmdbIds.Add(tmdbId.Value);
-                    }
-                    else if (item.Movie is { Id: > 0 } movie)
-                    {
-                        if (setWatched)
-                        {
-                            if (AppServices.Personal.ListWatchEvents(movie.Id).Count == 0)
-                            {
-                                AppServices.Personal.RecordWatch(movie.Id);
-                            }
-                        }
-                        else
-                        {
-                            foreach (var ev in AppServices.Personal.ListWatchEvents(movie.Id))
-                            {
-                                AppServices.Personal.RemoveWatchEvent(ev.Id);
-                            }
-                        }
-                        var tmdbId = AppServices.GetMovieTmdbId(movie.Id) ?? item.TmdbId;
-                        if (tmdbId is > 0) movieTmdbIds.Add(tmdbId.Value);
-                    }
-                }
-            });
-
-            if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
-            {
-                var now = DateTimeOffset.UtcNow;
-                _ = Task.Run(async () =>
-                {
-                    foreach (var tmdbId in movieTmdbIds)
-                    {
-                        try { await trakt.PushMovieWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
-                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MyListsPage] PushMovieWatchedAsync failed: {ex.Message}"); }
-                    }
-                    foreach (var tmdbId in showTmdbIds)
-                    {
-                        try { await trakt.PushShowWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
-                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MyListsPage] PushShowWatchedAsync failed: {ex.Message}"); }
-                    }
-                });
-            }
-
-            Invalidate();
-            ExitMultiSelectMode();
-            Refresh();
-            ShowListFeedback(
-                LocalizationService.Format(setWatched ? "BatchMarkedWatchedFormat" : "BatchMarkedUnwatchedFormat", selected.Count),
-                InfoBarSeverity.Success);
-        }
-        catch (Exception ex)
-        {
-            ShowListFeedback(MetadataErrorText.For(ex), InfoBarSeverity.Error);
-        }
-    }
-
-    private void BatchRemoveButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var selected = ListGrid.SelectedItems.OfType<ListMediaItem>().ToList();
-            if (selected.Count == 0) return;
-
-            foreach (var item in selected)
-            {
-                RemoveFromSelectedList(item, _selectedKey);
-            }
-
-            Invalidate();
-            ExitMultiSelectMode();
-            Refresh();
-            ShowListFeedback(
-                LocalizationService.Format("BatchRemovedFromListFormat", selected.Count),
-                InfoBarSeverity.Success);
-        }
-        catch (Exception ex)
-        {
-            ShowListFeedback(MetadataErrorText.For(ex), InfoBarSeverity.Error);
-        }
-    }
-
     private void ShowListFeedback(string message, InfoBarSeverity severity)
     {
         if (ListFeedbackInfoBar is null) return;
         ListFeedbackInfoBar.Severity = severity;
         ListFeedbackInfoBar.Message = message;
+        ListFeedbackInfoBar.Visibility = Visibility.Visible;
         ListFeedbackInfoBar.IsOpen = true;
     }
 

@@ -54,7 +54,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private bool _sortDescending = true;
     private string _query = string.Empty;
     private LibraryViewMode _viewMode;
-    private PosterDensity _posterDensity;
     private int _viewSwitchGeneration;
     private bool _recentMovieOpened;
     private bool _recentShowOpened;
@@ -77,7 +76,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         this.InitializeComponent();
         _viewMode = AppSettingsStore.ReadLibraryViewMode();
-        _posterDensity = AppSettingsStore.ReadPosterDensity();
         RestorePersistedLibraryState();
         _isReady = true;
         ApplyLocalization();
@@ -224,13 +222,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     public void Activate()
     {
         _isActivated = true;
-        var persistedDensity = AppSettingsStore.ReadPosterDensity();
-        if (persistedDensity != _posterDensity)
-        {
-            _posterDensity = persistedDensity;
-            UpdatePosterDensityVisuals();
-            ApplyLibraryLayout(MoviesGrid);
-        }
         TraktSync.UpdateSyncStatus();
         var currentSnapshot = AppServices.LibrarySnapshot;
 
@@ -459,12 +450,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight;
         SortMenuFlyout.Placement = edgePlacement;
         FilterFlyout.Placement = edgePlacement;
-        PosterDensityMenuFlyout.Placement = edgePlacement;
-        DensityCompactItem.Text = LocalizationService.Text("DensityCompact");
-        DensityStandardItem.Text = LocalizationService.Text("DensityStandard");
-        DensityLargeItem.Text = LocalizationService.Text("DensityLarge");
-        ToolTipService.SetToolTip(PosterDensityButton, LocalizationService.Text("PosterDensity"));
-        UpdatePosterDensityVisuals();
         var randomTooltip = LocalizationService.Text("RandomPicker");
         ToolTipService.SetToolTip(RandomPickerButton, randomTooltip);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomTooltip);
@@ -672,10 +657,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         var generation = ++_viewSwitchGeneration;
         var source = grid.ItemsSource;
         var resources = XamlApplication.Current.Resources;
-        if (PosterDensityButton is not null)
-        {
-            PosterDensityButton.Visibility = mode == LibraryViewMode.Compact ? Visibility.Collapsed : Visibility.Visible;
-        }
         MoviesGrid.ItemTemplate = mode == LibraryViewMode.Compact
             ? (DataTemplate)Resources["LibraryHorizontalCardTemplate"]
             : (DataTemplate)Resources["LibraryMovieCardTemplate"];
@@ -753,7 +734,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
         else
         {
-            var metrics = CalculateDensityPosterMetrics(available, _posterDensity);
+            var metrics = LibraryPosterLayout.Calculate(available);
             cellWidth = metrics.CellWidth;
             cellHeight = metrics.ShowCellHeight;
         }
@@ -1666,56 +1647,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             },
             onOpenMovie: movie => MovieSelected?.Invoke(this, movie),
             onOpenShow: show => ShowSelected?.Invoke(this, show));
-    }
-
-    private void PosterDensityItem_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not ToggleMenuFlyoutItem { Tag: string tag }) return;
-        _posterDensity = tag switch
-        {
-            "compact" => PosterDensity.Compact,
-            "large" => PosterDensity.Large,
-            _ => PosterDensity.Standard,
-        };
-        AppSettingsStore.WritePosterDensity(_posterDensity);
-        UpdatePosterDensityVisuals();
-        ApplyLibraryLayout(MoviesGrid);
-    }
-
-    private void UpdatePosterDensityVisuals()
-    {
-        if (DensityCompactItem is not null) DensityCompactItem.IsChecked = _posterDensity == PosterDensity.Compact;
-        if (DensityStandardItem is not null) DensityStandardItem.IsChecked = _posterDensity == PosterDensity.Standard;
-        if (DensityLargeItem is not null) DensityLargeItem.IsChecked = _posterDensity == PosterDensity.Large;
-        if (PosterDensityButtonText is not null)
-        {
-            PosterDensityButtonText.Text = _posterDensity switch
-            {
-                PosterDensity.Compact => LocalizationService.Text("DensityCompact"),
-                PosterDensity.Large => LocalizationService.Text("DensityLarge"),
-                _ => LocalizationService.Text("DensityStandard"),
-            };
-        }
-    }
-
-    private static LibraryPosterLayout.Metrics CalculateDensityPosterMetrics(double availableWidth, PosterDensity density)
-    {
-        if (density == PosterDensity.Standard)
-            return LibraryPosterLayout.Calculate(availableWidth);
-
-        var (minPoster, maxPoster) = density == PosterDensity.Compact
-            ? (140.0, 172.0)
-            : (230.0, 282.0);
-        var minCell = minPoster + LibraryPosterLayout.ContainerChrome;
-        var maxCell = maxPoster + LibraryPosterLayout.ContainerChrome;
-        var available = double.IsFinite(availableWidth) && availableWidth > 0 ? availableWidth : minCell;
-        var columns = Math.Max(1, (int)Math.Floor(available / minCell));
-        var cellWidth = Math.Min(maxCell, available / columns);
-        var posterWidth = Math.Max(0, cellWidth - LibraryPosterLayout.ContainerChrome);
-        var posterHeight = posterWidth * LibraryPosterLayout.AspectRatio;
-        return new LibraryPosterLayout.Metrics(posterWidth, posterHeight, cellWidth,
-            posterHeight + LibraryPosterLayout.MovieExtraHeight,
-            posterHeight + LibraryPosterLayout.ShowExtraHeight, columns);
     }
 
     private void ShowBatchContextMenu(GridView grid, ContextRequestedEventArgs e, List<LibraryCardItem> selectedItems)

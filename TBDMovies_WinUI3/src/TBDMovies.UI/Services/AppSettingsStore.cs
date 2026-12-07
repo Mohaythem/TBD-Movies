@@ -7,13 +7,6 @@ using TBDMovies.Application.Services;
 
 namespace TBDMovies.UI.Services;
 
-internal enum PosterDensity
-{
-    Compact = 0,
-    Standard = 1,
-    Large = 2,
-}
-
 /// <summary>
 /// The UI's own non-secret configuration, stored in the same settings table as the application's keys.
 /// <para>
@@ -27,7 +20,6 @@ internal static class AppSettingsStore
     private const string MovieFolderKey = "ui_movie_folder"; // legacy, imported once
     private const string ShowFolderKey = "ui_show_folder";   // legacy, imported once
     private const string LibraryViewModeKey = "ui_library_view_mode";
-    private const string PosterDensityKey = "ui_poster_density";
     private const string LibraryStateKey = "ui_library_state";
     private const string WindowBoundsKey = "ui_window_bounds";
     private const string WideNavigationPaneOpenKey = "ui_navigation_wide_pane_open";
@@ -71,25 +63,6 @@ internal static class AppSettingsStore
 
     public static bool WriteLibraryViewMode(LibraryViewMode mode) =>
         Write(LibraryViewModeKey, LibraryViewModePreference.Serialize(mode));
-
-    public static PosterDensity ReadPosterDensity()
-    {
-        var raw = Read(PosterDensityKey);
-        return raw?.Trim().ToLowerInvariant() switch
-        {
-            "compact" => PosterDensity.Compact,
-            "large" => PosterDensity.Large,
-            _ => PosterDensity.Standard,
-        };
-    }
-
-    public static bool WritePosterDensity(PosterDensity density) =>
-        Write(PosterDensityKey, density switch
-        {
-            PosterDensity.Compact => "compact",
-            PosterDensity.Large => "large",
-            _ => "standard",
-        });
 
     public static bool WriteWindowBounds(WindowBoundsState state) =>
         Write(WindowBoundsKey, WindowBoundsPreference.Serialize(state));
