@@ -87,7 +87,7 @@ public sealed class TabPillStyleTests
     }
 
     [Fact]
-    public void MyListsPage_Aligns_Sibling_Controls_And_Uses_TabPillBadgeStyle()
+    public void MyListsPage_Aligns_Sibling_Controls_Without_TabCountBadges()
     {
         var myListsDoc = LoadPageXaml("MyListsPage.xaml");
 
@@ -103,9 +103,9 @@ public sealed class TabPillStyleTests
         var countBadgeNames = new[] { "WatchLaterCount", "FavoritesCount", "ContinueWatchingCount", "RecentlyWatchedCount" };
         foreach (var name in countBadgeNames)
         {
-            var tb = myListsDoc.Descendants(XamlNs + "TextBlock")
-                .Single(t => (string?)t.Attribute(XNs + "Name") == name);
-            Assert.Equal("{StaticResource TabPillBadgeStyle}", (string?)tb.Attribute("Style"));
+            Assert.DoesNotContain(
+                myListsDoc.Descendants(XamlNs + "TextBlock"),
+                t => (string?)t.Attribute(XNs + "Name") == name);
         }
 
         var csPath = ResolveSourcePath("Views", "MyListsPage.xaml.cs");
@@ -127,7 +127,7 @@ public sealed class TabPillStyleTests
         Assert.Equal(0, depth);
         var rebuildTabsBody = csContent[openBrace..i];
 
-        Assert.Contains("App.Current.Resources[\"TabPillBadgeStyle\"]", rebuildTabsBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("TabPillBadgeStyle", rebuildTabsBody, StringComparison.Ordinal);
         Assert.Contains("App.Current.Resources[\"TabPillItemStyle\"]", rebuildTabsBody, StringComparison.Ordinal);
         Assert.DoesNotContain("SecondaryCaptionTextStyle", csContent, StringComparison.Ordinal);
     }

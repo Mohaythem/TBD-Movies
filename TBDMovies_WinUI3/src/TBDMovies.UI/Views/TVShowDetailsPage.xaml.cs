@@ -230,7 +230,20 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 ep.Watched = watchedEpisodeIds.Contains(ep.EpisodeId);
             }
+            foreach (var seasonDisplay in _seasons)
+            {
+                var modelSeason = _show.Seasons.FirstOrDefault(s => s.Number == seasonDisplay.Number);
+                if (modelSeason is not null)
+                {
+                    seasonDisplay.UpdateWatchedCount(modelSeason.WatchedCount);
+                }
+            }
+            foreach (var tab in _seasonTabs)
+            {
+                tab.NotifyProgressChanged();
+            }
             UpdateShowSummary();
+            UpdateMarkShowWatchedItem();
             var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
             UpdateMarkSeasonWatchedButton(activeSeason);
         }
@@ -595,8 +608,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateNextAirDateVisuals();
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
         ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
-        MarkShowWatchedItem.Text = LocalizationService.Text("MarkWatched");
-        MarkShowWatchedItem.IsEnabled = _show.Id > 0;
+        UpdateMarkShowWatchedItem();
         OpenShowFolderItem.Text = LocalizationService.Text("OpenFolder");
         RemoveShowFromLibraryItem.Text = LocalizationService.Text("RemoveFromLibrary");
         RemoveShowFromLibraryItem.IsEnabled = _show.Id > 0;
@@ -1293,12 +1305,41 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
+    private bool IsShowFullyWatched()
+    {
+        var episodes = _show.Seasons.SelectMany(s => s.Episodes).ToList();
+        return episodes.Count > 0 && episodes.All(e => e.Watched);
+    }
+
+    private void UpdateMarkShowWatchedItem()
+    {
+        if (MarkShowWatchedItem is null) return;
+        var allWatched = _show.Id > 0 && IsShowFullyWatched();
+        MarkShowWatchedItem.Text = LocalizationService.Text(allWatched ? "MarkUnwatched" : "MarkWatched");
+        MarkShowWatchedItem.IsEnabled = _show.Id > 0;
+        if (MarkShowWatchedItem.Icon is FontIcon icon)
+        {
+            icon.Glyph = allWatched ? "\uE711" : "\uE73E";
+        }
+    }
+
     private void MarkShowWatchedItem_Click(object sender, RoutedEventArgs e)
     {
         if (_show.Id <= 0 || !AppServices.IsAvailable) return;
         try
         {
-            AppServices.WatchHistory.RecordShowWatch(_show.Id);
+            var targetWatched = !IsShowFullyWatched();
+            if (targetWatched)
+            {
+                AppServices.WatchHistory.RecordShowWatch(_show.Id);
+            }
+            else
+            {
+                foreach (var season in _show.Seasons)
+                {
+                    AppServices.WatchHistory.RemoveSeasonWatch(_show.Id, season.Number);
+                }
+            }
             RefreshEpisodeProgress();
 
             var totalEpisodes = _seasons.Sum(s => s.Episodes.Count);
@@ -1313,7 +1354,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                     {
                         try
                         {
-                            await trakt.PushShowWatchedAsync(showTmdbId.Value, watchedAt, isWatched: true).ConfigureAwait(false);
+                            await trakt.PushShowWatchedAsync(showTmdbId.Value, watchedAt, isWatched: targetWatched).ConfigureAwait(false);
                         }
                         catch (Exception ex)
                         {
@@ -1329,6 +1370,13 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
+    private static bool AreSeasonEpisodesWatched(SeasonDisplayRecord season)
+    {
+        var persisted = season.Episodes.Where(ep => ep.EpisodeId > 0).ToList();
+        var target = persisted.Count > 0 ? persisted : season.Episodes.ToList();
+        return target.Count > 0 && target.All(ep => ep.Watched);
+    }
+
     private void UpdateMarkSeasonWatchedButton(SeasonDisplayRecord? season)
     {
         if (_show.Id <= 0 || season is null || season.Episodes.Count == 0)
@@ -1337,7 +1385,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             return;
         }
 
-        var allWatched = season.Episodes.All(ep => ep.Watched);
+        var allWatched = AreSeasonEpisodesWatched(season);
         MarkSeasonWatchedGlyph.Glyph = allWatched ? "\uE711" : "\uE73E";
         MarkSeasonWatchedText.Text = LocalizationService.Text(allWatched ? "MarkSeasonUnwatched" : "MarkSeasonWatched");
         MarkSeasonWatchedButton.Visibility = Visibility.Visible;
@@ -1349,11 +1397,11 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
         if (activeSeason is null || activeSeason.Episodes.Count == 0) return;
 
-        var allWatched = activeSeason.Episodes.All(ep => ep.Watched);
+        var allWatched = AreSeasonEpisodesWatched(activeSeason);
         var targetWatched = !allWatched;
         var seasonNumber = activeSeason.Number;
         var episodeNumbers = activeSeason.Episodes
-            .Where(ep => ep.Watched != targetWatched)
+            .Where(ep => ep.EpisodeId > 0 && ep.Watched != targetWatched)
             .Select(ep => ep.EpisodeNumber)
             .ToArray();
 
@@ -1370,7 +1418,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
             RefreshEpisodeProgress();
 
-            int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
+            int? showTmdbId = ResolveShowTmdbId();
             if (showTmdbId is > 0 && episodeNumbers.Length > 0 && AppServices.Trakt is { } trakt && trakt.GetSyncState().AuthState.IsConnected)
             {
                 var watchedAt = DateTimeOffset.UtcNow;
@@ -2225,7 +2273,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         try
         {
             var season = _show.Seasons.FirstOrDefault(s => s.Episodes.Any(ep => ep.Id == episode.Id));
-            int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
+            int? showTmdbId = ResolveShowTmdbId();
 
             if (row.Watched)
             {
@@ -2307,6 +2355,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             tab.NotifyProgressChanged();
         }
         UpdateShowSummary();
+        UpdateMarkShowWatchedItem();
+        var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
+        UpdateMarkSeasonWatchedButton(activeSeason);
     }
 
     private void HandleEpisodeFileMissing(EpisodeDisplayRecord row, EpisodeRecord episode)
@@ -2358,6 +2409,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             tab.NotifyProgressChanged();
         }
         UpdateShowSummary();
+        UpdateMarkShowWatchedItem();
+        var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
+        UpdateMarkSeasonWatchedButton(activeSeason);
     }
 
     private async void EpisodeOpenFolder_Click(object sender, RoutedEventArgs e)

@@ -45,7 +45,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private Exception? _activityReadError;
 
     /// <summary>The custom-list tabs created in code, so a rebuild can remove exactly its own tabs.</summary>
-    private readonly List<(RadioButton Tab, TextBlock Label, TextBlock Count, int ListId)> _dynamicTabs = [];
+    private readonly List<(RadioButton Tab, TextBlock Label, int ListId)> _dynamicTabs = [];
     private readonly Dictionary<string, double> _scrollOffsetsByKey = new();
 
     /// <summary>The system tabs raise Checked during XAML parse; the constructor applies the first list.</summary>
@@ -245,7 +245,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 {
                     _sectionItems = freshItems;
                     _sectionKey = definition.Key;
-                    UpdateActiveTabBadge(queryItems.Count);
                     return;
                 }
             }
@@ -267,7 +266,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("MyLists");
         NewListButtonText.Text = LocalizationService.Text("NewList");
-        ImportCsvButtonText.Text = LocalizationService.Text("ImportCsv");
+        ImportCsvMenuItem.Text = LocalizationService.Text("ImportCsv");
         TraktSync.ApplyLocalization();
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         RenameListMenuItem.Text = LocalizationService.Text("Rename") ?? "Rename";
@@ -275,9 +274,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         var moreOptionsLabel = LocalizationService.Text("MoreOptions");
         ToolTipService.SetToolTip(ListMoreOptionsButton, moreOptionsLabel);
         ListMoreOptionsButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
+        ToolTipService.SetToolTip(NewListMoreButton, moreOptionsLabel);
+        NewListMoreButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
         ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
             : FlyoutPlacementMode.BottomEdgeAlignedRight;
+        NewListMoreFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
         SortMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
         UnwatchedOnlyToggleText.Text = LocalizationService.Text("UnwatchedOnly");
         var randomLabel = LocalizationService.Text("PickRandomUnwatched");
@@ -326,12 +328,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             ? id
             : null;
 
-    private (RadioButton Tab, TextBlock Label, TextBlock Count, string Key)[] SystemTabs =>
+    private (RadioButton Tab, TextBlock Label, string Key)[] SystemTabs =>
     [
-        (WatchLaterItem, WatchLaterLabel, WatchLaterCount, "watch-later"),
-        (FavoritesItem, FavoritesLabel, FavoritesCount, "favorites"),
-        (ContinueWatchingItem, ContinueWatchingLabel, ContinueWatchingCount, "continue-watching"),
-        (RecentlyWatchedItem, RecentlyWatchedLabel, RecentlyWatchedCount, "recently-watched"),
+        (WatchLaterItem, WatchLaterLabel, "watch-later"),
+        (FavoritesItem, FavoritesLabel, "favorites"),
+        (ContinueWatchingItem, ContinueWatchingLabel, "continue-watching"),
+        (RecentlyWatchedItem, RecentlyWatchedLabel, "recently-watched"),
     ];
 
     private void LocalizeSystemTabs()
@@ -375,40 +377,31 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
 
         _rebuilding = true;
-        foreach (var (tab, _, _, _) in _dynamicTabs)
+        foreach (var (tab, _, _) in _dynamicTabs)
         {
             ListSelector.Children.Remove(tab);
         }
 
         _dynamicTabs.Clear();
-        ListSelector.Children.Remove(NewListButton);
+        ListSelector.Children.Remove(NewListActionGroup);
 
         foreach (var list in _customLists)
         {
             var label = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Text = list.Name };
-            var count = new TextBlock
-            {
-                VerticalAlignment = VerticalAlignment.Center,
-                Style = (Style)App.Current.Resources["TabPillBadgeStyle"],
-                Visibility = Visibility.Collapsed,
-            };
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            content.Children.Add(label);
-            content.Children.Add(count);
 
             var tab = new RadioButton
             {
                 GroupName = "MyListsSelector",
                 Style = (Style)App.Current.Resources["TabPillItemStyle"],
                 Tag = CustomKey(list.Id),
-                Content = content,
+                Content = label,
             };
             tab.Checked += ListTab_Checked;
             ListSelector.Children.Add(tab);
-            _dynamicTabs.Add((tab, label, count, list.Id));
+            _dynamicTabs.Add((tab, label, list.Id));
         }
 
-        ListSelector.Children.Add(NewListButton);
+        ListSelector.Children.Add(NewListActionGroup);
         TabsSeparator.Visibility = _customLists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         _rebuilding = false;
@@ -436,8 +429,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         _activityReadError = null;
         var isActivity = definition.Key is "continue-watching" or "recently-watched";
         var isCustom = !definition.IsSystem;
-        ListNameText.Text = isCustom ? definition.LabelKey : LocalizationService.Text(definition.LabelKey);
-        ListNameText.Visibility = Visibility.Visible;
         AddMoviesButton.Visibility = isActivity ? Visibility.Collapsed : Visibility.Visible;
         var listToolsVisibility = isActivity ? Visibility.Collapsed : Visibility.Visible;
         UnwatchedOnlyToggle.Visibility = listToolsVisibility;
@@ -451,8 +442,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             ContinueGrid.Visibility = Visibility.Collapsed;
             HistoryGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Collapsed;
-            ListNameText.Visibility = Visibility.Collapsed;
-            ListHeadingSeparator.Visibility = Visibility.Collapsed;
             ListCountText.Visibility = Visibility.Collapsed;
             return;
         }
@@ -471,10 +460,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 ContinueGrid.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 ListCountText.Text = FormatCount(filteredCount);
                 ListCountText.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
-                ListHeadingSeparator.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetActivityEmptyState(filteredCount);
-                UpdateSystemCounts(definition.Key, filteredCount);
                 if (filteredCount > 0) RestoreScrollOffset(definition.Key, ContinueGrid);
             }
             else
@@ -486,10 +473,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 HistoryGrid.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 ListCountText.Text = FormatCount(filteredCount);
                 ListCountText.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
-                ListHeadingSeparator.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetActivityEmptyState(filteredCount);
-                UpdateSystemCounts(definition.Key, filteredCount);
                 if (filteredCount > 0) RestoreScrollOffset(definition.Key, HistoryGrid);
             }
             return;
@@ -502,17 +487,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         ListGrid.ItemsSource = _displayedItems;
         ListCountText.Text = FormatCount(items.Count);
         ListCountText.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        ListHeadingSeparator.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-
-        foreach (var (_, _, count, key) in SystemTabs)
-        {
-            count.Text = string.Empty;
-        }
-
-        foreach (var (_, _, count, id) in _dynamicTabs)
-        {
-            count.Text = string.Empty;
-        }
 
         var isEmpty = items.Count == 0;
         ListGrid.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
@@ -549,12 +523,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private void SyncSelectedTab()
     {
         _syncing = true;
-        foreach (var (tab, _, _, key) in SystemTabs)
+        foreach (var (tab, _, key) in SystemTabs)
         {
             if (key == _selectedKey && tab.IsChecked != true) tab.IsChecked = true;
         }
 
-        foreach (var (tab, _, _, id) in _dynamicTabs)
+        foreach (var (tab, _, id) in _dynamicTabs)
         {
             if (CustomKey(id) == _selectedKey && tab.IsChecked != true) tab.IsChecked = true;
         }
@@ -609,34 +583,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private string FormatCount(int count) => count == 1
         ? $"{LocalizationService.Number(count)} {LocalizationService.Text("ItemSingular")}"
         : $"{LocalizationService.Number(count)} {LocalizationService.Text("Items")}";
-
-    private void UpdateSystemCounts(string activeKey, int activeCount)
-    {
-        foreach (var (_, _, count, key) in SystemTabs)
-            count.Text = string.Empty;
-        foreach (var (_, _, count, id) in _dynamicTabs) count.Text = string.Empty;
-    }
-
-    private void UpdateActiveTabBadge(int activeCount)
-    {
-        foreach (var (_, _, count, key) in SystemTabs)
-        {
-            if (key == _selectedKey)
-            {
-                count.Text = activeCount > 0 ? activeCount.ToString() : string.Empty;
-                count.Visibility = activeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-            }
-        }
-
-        foreach (var (_, _, count, id) in _dynamicTabs)
-        {
-            if (CustomKey(id) == _selectedKey)
-            {
-                count.Text = activeCount > 0 ? activeCount.ToString() : string.Empty;
-                count.Visibility = activeCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-            }
-        }
-    }
 
     private void SetActivityEmptyState(int count)
     {
@@ -1365,13 +1311,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             var count = _displayedItems.Count;
             ListCountText.Text = FormatCount(count);
             ListCountText.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            ListHeadingSeparator.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            UpdateActiveTabBadge(count);
 
             var isEmpty = count == 0;
             if (isEmpty)
             {
-                ListHeadingSeparator.Visibility = Visibility.Collapsed;
                 ListCountText.Visibility = Visibility.Collapsed;
                 _ = Task.Run(async () =>
                 {
@@ -1509,7 +1452,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 ImportRatings: importRatingsBox.IsChecked != false,
                 CreateCloudCardsForUnmatched: createCloudCardsBox.IsChecked == true);
 
-            ImportCsvButton.IsEnabled = false;
+            ImportCsvMenuItem.IsEnabled = false;
             try
             {
                 var csvText = await Windows.Storage.FileIO.ReadTextAsync(file);
@@ -1528,7 +1471,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             }
             finally
             {
-                ImportCsvButton.IsEnabled = true;
+                ImportCsvMenuItem.IsEnabled = true;
             }
         }
         catch (Exception error)
@@ -1620,7 +1563,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         {
             tab.Label.Text = name;
         }
-        ListNameText.Text = name;
     }
 
     /// <summary>Deletes the selected custom list and its membership rows. No movie or file is touched.</summary>
@@ -1856,13 +1798,11 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             var count = _displayedItems.Count;
             ListCountText.Text = FormatCount(count);
             ListCountText.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            ListHeadingSeparator.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (count > 0)
             {
                 ListGrid.Visibility = Visibility.Visible;
                 EmptyState.Visibility = Visibility.Collapsed;
             }
-            UpdateActiveTabBadge(count);
         }
         else
         {

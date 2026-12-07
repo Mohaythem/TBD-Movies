@@ -1,9 +1,12 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TBDMovies.Application;
 using TBDMovies.Application.Playback;
 using TBDMovies.Application.Trakt;
+using TBDMovies.Domain.Library.Availability;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.UI.Models;
 using Microsoft.UI.Xaml;
@@ -11,8 +14,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Foundation;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.UI;
 
 namespace TBDMovies.UI.Services;
 
@@ -23,6 +26,7 @@ public static class MediaCardContextMenu
         bool horizontalMovies = false, Action? onChanged = null, Action? removeFromList = null,
         Action<MovieRecord>? onOpenMovie = null, Action<TVShowRecord>? onOpenShow = null)
     {
+        _ = horizontalMovies;
         var source = ResolveSource(owner, e);
         if (source is null) return false;
         var point = e.TryGetPosition(owner, out var position) ? position : new Windows.Foundation.Point();
@@ -31,14 +35,14 @@ public static class MediaCardContextMenu
         {
             switch (source)
             {
-                case MovieRecord movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
-                case ShowCardItem show: BuildShowMenu(menu, owner, show, horizontalMovies, onChanged, removeFromList, onOpenShow: onOpenShow); break;
-                case LibraryCardItem card when card.Movie is { } movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
+                case MovieRecord movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
+                case ShowCardItem show: BuildShowRecordMenu(menu, owner, show.Show, null, onChanged, removeFromList, onOpenShow); break;
+                case LibraryCardItem card when card.Movie is { } movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
                 case LibraryCardItem card when card.Show is { } show:
-                    BuildShowRecordMenu(menu, owner, show, card.PosterSource, card.Title, null, onChanged, removeFromList, onOpenShow); break;
-                case ListMediaItem list when list.Movie is { } movie: BuildMovieMenu(menu, owner, movie, horizontalMovies, onChanged, removeFromList, list.TmdbId, onOpenMovie); break;
+                    BuildShowRecordMenu(menu, owner, show, null, onChanged, removeFromList, onOpenShow); break;
+                case ListMediaItem list when list.Movie is { } movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, list.TmdbId, onOpenMovie); break;
                 case ListMediaItem list when list.Show is { } show:
-                    BuildShowRecordMenu(menu, owner, show, list.PosterSource, list.Title, list.TmdbId, onChanged, removeFromList, onOpenShow); break;
+                    BuildShowRecordMenu(menu, owner, show, list.TmdbId, onChanged, removeFromList, onOpenShow); break;
                 case HomeActivityCard activity: BuildActivityMenu(menu, owner, activity, onChanged, onOpenMovie, onOpenShow); break;
                 case WatchHistoryCardRecord history: BuildHistoryMenu(menu, owner, history, onChanged, onOpenMovie, onOpenShow); break;
                 case UpcomingEpisodeCardRecord upcoming: BuildUpcomingMenu(menu, owner, upcoming, onChanged, onOpenShow); break;
@@ -80,58 +84,142 @@ public static class MediaCardContextMenu
     }
 
     private static void BuildMovieMenu(MenuFlyout menu, FrameworkElement owner, MovieRecord movie,
-        bool horizontal, Action? changed, Action? remove, int? explicitTmdbId = null, Action<MovieRecord>? onOpenMovie = null)
+        Action? changed, Action? remove, int? explicitTmdbId = null, Action<MovieRecord>? onOpenMovie = null)
     {
-        AddImageItem(menu, owner, horizontal ? movie.HorizontalArtworkSource ?? movie.PosterSource : movie.PosterSource, movie.Title);
+        var tmdbId = ResolveTmdbId(movie.Id, movie.ExternalId, explicitTmdbId, isShow: false);
+
+        // Group 1: Primary (Play -> Open details)
+        if (movie.Id > 0 && movie.HasLocalFile)
+        {
+            AddMoviePlayItem(menu, owner, movie);
+        }
         if (onOpenMovie is not null)
+        {
             AddOpenDetailsItem(menu, () => onOpenMovie(movie));
-        AddExternalLinks(menu, isShow: false, ResolveTmdbId(movie.Id, movie.ExternalId, explicitTmdbId, isShow: false));
+        }
+
         if (movie.Id <= 0)
         {
-            AddRemove(menu, remove);
+            if (tmdbId is > 0)
+            {
+                AddSeparatorIfNeeded(menu);
+                AddExternalLinks(menu, isShow: false, tmdbId);
+            }
+            if (remove is not null)
+            {
+                AddSeparatorIfNeeded(menu);
+                AddRemove(menu, owner, remove);
+            }
             return;
         }
-        BuildMovieActions(menu, owner, movie, changed);
-        AddRemove(menu, remove);
-    }
 
-    private static void BuildShowMenu(MenuFlyout menu, FrameworkElement owner, ShowCardItem card,
-        bool horizontal, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow = null)
-    {
-        var show = card.Show;
-        var artwork = horizontal ? card.HorizontalArtworkSource ?? card.PosterSource : card.PosterSource;
-        BuildShowRecordMenu(menu, owner, show, artwork, card.Title, null, changed, remove, onOpenShow);
+        // Group 2: Watch & Curation
+        AddSeparatorIfNeeded(menu);
+        var state = AppServices.Personal.GetPersonalSnapshot(movie.Id);
+        AddMovieMarkWatchedItem(menu, owner, movie.Id, changed);
+        AddMovieFavoriteItem(menu, owner, movie.Id, state.Preference == PersonalPreference.Liked, changed);
+        AddMovieWatchlistItem(menu, owner, movie.Id, state.Watchlisted, changed);
+        AddQuickRateSubmenu(menu, owner, "MOVIE", movie.Id, tmdbId, changed);
+        AddCustomListsSubmenu(menu, owner, isShow: false, movie.Id, tmdbId, changed);
+
+        // Group 3: File & External
+        var hasLocalFile = movie.HasLocalFile || !string.IsNullOrWhiteSpace(movie.FilePath);
+        if (hasLocalFile || tmdbId is > 0)
+        {
+            AddSeparatorIfNeeded(menu);
+            if (hasLocalFile)
+            {
+                AddFileActions(menu, owner,
+                    () => ResolveMovieFilePath(movie),
+                    copyFolderOnly: false);
+            }
+            AddExternalLinks(menu, isShow: false, tmdbId);
+        }
+
+        // Group 4: Destructive / Negative
+        AddSeparatorIfNeeded(menu);
+        AddMovieExcludeItem(menu, owner, movie.Id, state.Preference == PersonalPreference.Blacklisted, changed);
+        AddRemove(menu, owner, remove);
     }
 
     private static void BuildShowRecordMenu(MenuFlyout menu, FrameworkElement owner, TVShowRecord show,
-        ImageSource? artwork, string title, int? explicitTmdbId, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow)
+        int? explicitTmdbId, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow)
     {
-        AddImageItem(menu, owner, artwork, title);
-        if (onOpenShow is not null)
-            AddOpenDetailsItem(menu, () => onOpenShow(show));
-        AddExternalLinks(menu, isShow: true, ResolveTmdbId(show.Id, show.ExternalId, explicitTmdbId, isShow: true));
+        var tmdbId = ResolveTmdbId(show.Id, show.ExternalId, explicitTmdbId, isShow: true);
+
         if (show.Id <= 0)
         {
-            AddRemove(menu, remove);
+            if (onOpenShow is not null)
+            {
+                AddOpenDetailsItem(menu, () => onOpenShow(show));
+            }
+            if (tmdbId is > 0)
+            {
+                AddSeparatorIfNeeded(menu);
+                AddExternalLinks(menu, isShow: true, tmdbId);
+            }
+            if (remove is not null)
+            {
+                AddSeparatorIfNeeded(menu);
+                AddRemove(menu, owner, remove);
+            }
             return;
         }
-        BuildShowActions(menu, owner, show, changed);
-        AddRemove(menu, remove);
+
+        var details = show.Seasons.Count > 0 ? show : TvProjection.ToDetails(AppServices.Tv.GetShowDetails(show.Id));
+
+        // Group 1: Primary (Play Next Episode -> Open details)
+        if (details.NextPlayableEpisode is { } next && next.Episode.FilePath is { Length: > 0 } nextPath)
+        {
+            AddShowPlayNextItem(menu, owner, details, next, nextPath);
+        }
+        if (onOpenShow is not null)
+        {
+            AddOpenDetailsItem(menu, () => onOpenShow(show));
+        }
+
+        // Group 2: Watch & Curation
+        AddSeparatorIfNeeded(menu);
+        var state = AppServices.ShowPersonal.GetState(show.Id);
+        if (details.EpisodeCount > 0)
+        {
+            AddShowMarkWatchedItem(menu, owner, details, changed);
+        }
+        AddShowFavoriteItem(menu, owner, show.Id, state.IsFavorite, changed);
+        AddShowWatchlistItem(menu, owner, show.Id, state.WatchLater, changed);
+        AddQuickRateSubmenu(menu, owner, "SHOW", show.Id, tmdbId, changed);
+        AddCustomListsSubmenu(menu, owner, isShow: true, show.Id, tmdbId, changed);
+
+        // Group 3: File & External
+        var localEpisodePath = details.NextPlayableEpisode?.Episode.FilePath
+            ?? details.Seasons.SelectMany(s => s.Episodes).FirstOrDefault(ep => !string.IsNullOrWhiteSpace(ep.FilePath))?.FilePath;
+        if (!string.IsNullOrWhiteSpace(localEpisodePath) || tmdbId is > 0)
+        {
+            AddSeparatorIfNeeded(menu);
+            if (!string.IsNullOrWhiteSpace(localEpisodePath))
+            {
+                AddFileActions(menu, owner, () => localEpisodePath, copyFolderOnly: true);
+            }
+            AddExternalLinks(menu, isShow: true, tmdbId);
+        }
+
+        // Group 4: Destructive / Negative
+        if (remove is not null)
+        {
+            AddSeparatorIfNeeded(menu);
+            AddRemove(menu, owner, remove);
+        }
     }
 
     private static void BuildUpcomingMenu(MenuFlyout menu, FrameworkElement owner, UpcomingEpisodeCardRecord upcoming,
         Action? changed, Action<TVShowRecord>? onOpenShow)
     {
-        AddImageItem(menu, owner, upcoming.ArtworkSource, upcoming.ShowTitle);
         if (upcoming.ShowId > 0)
         {
-            AddExternalLinks(menu, isShow: true, ResolveTmdbId(upcoming.ShowId, null, null, isShow: true));
             try
             {
                 var show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(upcoming.ShowId));
-                if (onOpenShow is not null)
-                    AddOpenDetailsItem(menu, () => onOpenShow(show));
-                BuildShowActions(menu, owner, show, changed);
+                BuildShowRecordMenu(menu, owner, show, null, changed, remove: null, onOpenShow);
                 return;
             }
             catch { }
@@ -143,226 +231,130 @@ public static class MediaCardContextMenu
                 Array.Empty<string>(), string.Empty, Array.Empty<SeasonRecord>());
             AddOpenDetailsItem(menu, () => onOpenShow(fallback));
         }
+
+        if (upcoming.ShowId > 0)
+        {
+            var tmdbId = ResolveTmdbId(upcoming.ShowId, null, null, isShow: true);
+            if (tmdbId is > 0)
+            {
+                AddSeparatorIfNeeded(menu);
+                AddExternalLinks(menu, isShow: true, tmdbId);
+            }
+        }
     }
 
     private static void BuildActivityMenu(MenuFlyout menu, FrameworkElement owner, HomeActivityCard card, Action? changed,
         Action<MovieRecord>? onOpenMovie, Action<TVShowRecord>? onOpenShow)
     {
-        AddImageItem(menu, owner, card.ArtworkSource ?? card.PosterSource, card.Title);
         if (card.MovieId is int movieId)
         {
-            AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
             try
             {
                 var movie = LibraryProjection.ToCard(AppServices.Library.GetMovieItem(movieId));
-                if (onOpenMovie is not null) AddOpenDetailsItem(menu, () => onOpenMovie(movie));
-                BuildMovieActions(menu, owner, movie, changed);
+                BuildMovieMenu(menu, owner, movie, changed, remove: null, explicitTmdbId: null, onOpenMovie);
+                return;
             }
             catch { }
+
+            AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
         }
         else if (card.ShowId is int showId)
         {
-            AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
             try
             {
                 var show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId));
-                if (onOpenShow is not null) AddOpenDetailsItem(menu, () => onOpenShow(show));
-                BuildShowActions(menu, owner, show, changed);
+                BuildShowRecordMenu(menu, owner, show, null, changed, remove: null, onOpenShow);
+                return;
             }
             catch { }
+
+            AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
         }
     }
 
     private static void BuildHistoryMenu(MenuFlyout menu, FrameworkElement owner, WatchHistoryCardRecord card, Action? changed,
         Action<MovieRecord>? onOpenMovie, Action<TVShowRecord>? onOpenShow)
     {
-        AddImageItem(menu, owner, card.ArtworkSource, card.Title);
         if (!card.IsAvailable) return;
         if (card.MediaKind == WatchEventMediaKind.Movie && card.MovieId is int movieId)
         {
-            AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
             try
             {
                 var movie = LibraryProjection.ToCard(AppServices.Library.GetMovieItem(movieId));
-                if (onOpenMovie is not null) AddOpenDetailsItem(menu, () => onOpenMovie(movie));
-                BuildMovieActions(menu, owner, movie, changed);
+                BuildMovieMenu(menu, owner, movie, changed, remove: null, explicitTmdbId: null, onOpenMovie);
+                return;
             }
             catch { }
+
+            AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
         }
         else if (card.MediaKind == WatchEventMediaKind.Episode && card.ShowId is int showId)
         {
-            AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
             try
             {
                 var show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId));
-                if (onOpenShow is not null) AddOpenDetailsItem(menu, () => onOpenShow(show));
-                BuildShowActions(menu, owner, show, changed);
+                BuildShowRecordMenu(menu, owner, show, null, changed, remove: null, onOpenShow);
+                return;
             }
             catch { }
+
+            AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
         }
     }
 
-    private static void BuildMovieActions(MenuFlyout menu, FrameworkElement owner, MovieRecord movie, Action? changed)
+    private static void AddMoviePlayItem(MenuFlyout menu, FrameworkElement owner, MovieRecord movie)
     {
-        AddMovieQuickActions(menu, owner, movie, changed);
-        var state = AppServices.Personal.GetPersonalSnapshot(movie.Id);
-        var fav = new ToggleMenuFlyoutItem
+        var play = new MenuFlyoutItem
         {
-            Text = LocalizationService.Text(state.Preference == PersonalPreference.Liked ? "InFavorites" : "AddToFavorites"),
-            IsChecked = state.Preference == PersonalPreference.Liked,
-            Icon = new FontIcon { Glyph = state.Preference == PersonalPreference.Liked ? "\uEB52" : "\uEB51" }
+            Text = LocalizationService.Text("PlayMovie"),
+            Icon = new FontIcon { Glyph = "\uE768" }
         };
-        fav.Click += (_, _) => RunSafe(owner, async () =>
+        play.Click += (_, _) => RunSafe(owner, async () =>
         {
-            var willBeLiked = state.Preference != PersonalPreference.Liked;
-            if (state.Preference == PersonalPreference.Liked) AppServices.Personal.ClearPersonalPreference(movie.Id);
-            else AppServices.Personal.SetPersonalPreference(movie.Id, PersonalPreference.Liked);
-            changed?.Invoke();
+            var fullMovie = string.IsNullOrWhiteSpace(movie.FilePath)
+                ? LibraryProjection.ToDetails(
+                    AppServices.Library.GetMovieDetails(movie.Id),
+                    AppServices.Personal.GetPersonalSnapshot(movie.Id),
+                    AppServices.Personal.ListWatchEvents(movie.Id))
+                : movie;
+            if (string.IsNullOrWhiteSpace(fullMovie.FilePath)) return;
 
-            var tmdbId = AppServices.GetMovieTmdbId(movie.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var tmdbId = ResolveTmdbId(fullMovie.Id, fullMovie.ExternalId, null, isShow: false);
+            double? durationSeconds = null;
+            if (!string.IsNullOrWhiteSpace(fullMovie.Runtime))
             {
-                await trakt.PushMovieFavoriteAsync(tmdbId.Value, willBeLiked).ConfigureAwait(false);
+                var digits = new string(fullMovie.Runtime.TakeWhile(char.IsDigit).ToArray());
+                if (int.TryParse(digits, out var minutes) && minutes > 0)
+                {
+                    durationSeconds = minutes * 60.0;
+                }
+            }
+            var target = new PlaybackMediaTarget(
+                MediaFileId: fullMovie.MediaFileId ?? fullMovie.Files.FirstOrDefault()?.MediaFileId ?? 0,
+                FilePath: fullMovie.FilePath,
+                TotalDurationSeconds: durationSeconds,
+                IsMovie: true,
+                MovieId: fullMovie.Id,
+                MovieTmdbId: tmdbId,
+                MovieTitle: fullMovie.Title,
+                MovieYear: fullMovie.Year > 0 ? fullMovie.Year : null);
+            var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
+            if (!started)
+            {
+                var result = await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
+                if (result.Status != AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
+                {
+                    await ShowErrorAsync(owner, new InvalidOperationException(
+                        string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                }
             }
         });
-        menu.Items.Add(fav);
-        var watch = new MenuFlyoutItem
-        {
-            Text = LocalizationService.Text(state.Watchlisted ? "RemoveFromWatchlist" : "AddToWatchlist"),
-            Icon = new FontIcon { Glyph = "\uE728" }
-        };
-        watch.Click += (_, _) => RunSafe(owner, async () =>
-        {
-            var willBeWatchlisted = !state.Watchlisted;
-            if (state.Watchlisted) AppServices.Personal.RemoveFromWatchlist(movie.Id);
-            else AppServices.Personal.AddToWatchlist(movie.Id);
-            changed?.Invoke();
-
-            var tmdbId = AppServices.GetMovieTmdbId(movie.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
-            {
-                await trakt.PushMovieWatchlistAsync(tmdbId.Value, willBeWatchlisted).ConfigureAwait(false);
-            }
-        });
-        menu.Items.Add(watch);
-        var excluded = new ToggleMenuFlyoutItem
-        {
-            Text = LocalizationService.Text("Exclude"),
-            IsChecked = state.Preference == PersonalPreference.Blacklisted,
-            Icon = new FontIcon { Glyph = "\uE711" }
-        };
-        excluded.Click += (_, _) => RunSafe(owner, () =>
-        {
-            if (state.Preference == PersonalPreference.Blacklisted)
-                AppServices.Personal.ClearPersonalPreference(movie.Id);
-            else
-                AppServices.Personal.SetPersonalPreference(movie.Id, PersonalPreference.Blacklisted);
-            changed?.Invoke();
-            return Task.CompletedTask;
-        });
-        menu.Items.Add(excluded);
-        AddQuickRateSubmenu(menu, owner, "MOVIE", movie.Id, ResolveTmdbId(movie.Id, movie.ExternalId, null, isShow: false), changed);
-        AddMovieLists(menu, owner, movie.Id, changed);
+        menu.Items.Add(play);
     }
 
-    private static void BuildShowActions(MenuFlyout menu, FrameworkElement owner, TVShowRecord show, Action? changed)
+    private static void AddMovieMarkWatchedItem(MenuFlyout menu, FrameworkElement owner, int movieId, Action? changed)
     {
-        AddShowQuickActions(menu, owner, show, changed);
-        var state = AppServices.ShowPersonal.GetState(show.Id);
-        var fav = new ToggleMenuFlyoutItem
-        {
-            Text = LocalizationService.Text(state.IsFavorite ? "InFavorites" : "AddToFavorites"),
-            IsChecked = state.IsFavorite,
-            Icon = new FontIcon { Glyph = state.IsFavorite ? "\uEB52" : "\uEB51" }
-        };
-        fav.Click += (_, _) => RunSafe(owner, async () =>
-        {
-            var willBeFavorite = !state.IsFavorite;
-            AppServices.ShowPersonal.SetFavorite(show.Id, willBeFavorite);
-            changed?.Invoke();
-
-            var tmdbId = AppServices.GetShowTmdbId(show.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
-            {
-                await trakt.PushShowFavoriteAsync(tmdbId.Value, willBeFavorite).ConfigureAwait(false);
-            }
-        });
-        menu.Items.Add(fav);
-        var watch = new MenuFlyoutItem
-        {
-            Text = LocalizationService.Text(state.WatchLater ? "RemoveFromWatchlist" : "AddToWatchlist"),
-            Icon = new FontIcon { Glyph = "\uE728" }
-        };
-        watch.Click += (_, _) => RunSafe(owner, async () =>
-        {
-            var willBeWatchLater = !state.WatchLater;
-            AppServices.ShowPersonal.SetWatchLater(show.Id, willBeWatchLater);
-            changed?.Invoke();
-
-            var tmdbId = AppServices.GetShowTmdbId(show.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
-            {
-                await trakt.PushShowWatchlistAsync(tmdbId.Value, willBeWatchLater).ConfigureAwait(false);
-            }
-        });
-        menu.Items.Add(watch);
-        AddQuickRateSubmenu(menu, owner, "SHOW", show.Id, ResolveTmdbId(show.Id, show.ExternalId, null, isShow: true), changed);
-        AddShowLists(menu, owner, show.Id, changed);
-    }
-
-    private static void AddMovieQuickActions(MenuFlyout menu, FrameworkElement owner, MovieRecord movie, Action? changed)
-    {
-        if (movie.HasLocalFile)
-        {
-            var play = new MenuFlyoutItem
-            {
-                Text = LocalizationService.Text("PlayMovie"),
-                Icon = new FontIcon { Glyph = "\uE768" }
-            };
-            play.Click += (_, _) => RunSafe(owner, async () =>
-            {
-                var fullMovie = string.IsNullOrWhiteSpace(movie.FilePath)
-                    ? LibraryProjection.ToDetails(
-                        AppServices.Library.GetMovieDetails(movie.Id),
-                        AppServices.Personal.GetPersonalSnapshot(movie.Id),
-                        AppServices.Personal.ListWatchEvents(movie.Id))
-                    : movie;
-                if (string.IsNullOrWhiteSpace(fullMovie.FilePath)) return;
-
-                var tmdbId = ResolveTmdbId(fullMovie.Id, fullMovie.ExternalId, null, isShow: false);
-                double? durationSeconds = null;
-                if (!string.IsNullOrWhiteSpace(fullMovie.Runtime))
-                {
-                    var digits = new string(fullMovie.Runtime.TakeWhile(char.IsDigit).ToArray());
-                    if (int.TryParse(digits, out var minutes) && minutes > 0)
-                    {
-                        durationSeconds = minutes * 60.0;
-                    }
-                }
-                var target = new PlaybackMediaTarget(
-                    MediaFileId: fullMovie.MediaFileId ?? fullMovie.Files.FirstOrDefault()?.MediaFileId ?? 0,
-                    FilePath: fullMovie.FilePath,
-                    TotalDurationSeconds: durationSeconds,
-                    IsMovie: true,
-                    MovieId: fullMovie.Id,
-                    MovieTmdbId: tmdbId,
-                    MovieTitle: fullMovie.Title,
-                    MovieYear: fullMovie.Year > 0 ? fullMovie.Year : null);
-                var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
-                if (!started)
-                {
-                    var result = await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
-                    if (result.Status != TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
-                    {
-                        await ShowErrorAsync(owner, new InvalidOperationException(
-                            string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
-                    }
-                }
-            });
-            menu.Items.Add(play);
-        }
-
-        var watchEvents = AppServices.Personal.ListWatchEvents(movie.Id);
+        var watchEvents = AppServices.Personal.ListWatchEvents(movieId);
         var isWatched = watchEvents.Count > 0;
         var markWatched = new MenuFlyoutItem
         {
@@ -381,11 +373,11 @@ public static class MediaCardContextMenu
             }
             else
             {
-                AppServices.Personal.RecordWatch(movie.Id);
+                AppServices.Personal.RecordWatch(movieId);
             }
             changed?.Invoke();
 
-            var tmdbId = AppServices.GetMovieTmdbId(movie.Id);
+            var tmdbId = AppServices.GetMovieTmdbId(movieId);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
                 await trakt.PushMovieWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, willBeWatched).ConfigureAwait(false);
@@ -394,106 +386,265 @@ public static class MediaCardContextMenu
         menu.Items.Add(markWatched);
     }
 
-    private static void AddShowQuickActions(MenuFlyout menu, FrameworkElement owner, TVShowRecord show, Action? changed)
+    private static void AddMovieFavoriteItem(MenuFlyout menu, FrameworkElement owner, int movieId, bool isLiked, Action? changed)
     {
-        var details = show.Seasons.Count > 0 ? show : TvProjection.ToDetails(AppServices.Tv.GetShowDetails(show.Id));
-        if (details.NextPlayableEpisode is { } next && next.Episode.FilePath is { Length: > 0 } path)
+        var fav = new MenuFlyoutItem
         {
-            var playNext = new MenuFlyoutItem
-            {
-                Text = LocalizationService.Text("PlayNextEpisode"),
-                Icon = new FontIcon { Glyph = "\uE768" }
-            };
-            playNext.Click += (_, _) => RunSafe(owner, async () =>
-            {
-                var files = AppServices.Tv.ListEpisodeFiles(next.Episode.Id);
-                var mediaFile = files.FirstOrDefault(f => f.CurrentPath == path) ?? files.FirstOrDefault();
-                var showTmdbId = ResolveTmdbId(details.Id, details.ExternalId, null, isShow: true);
-                var target = new PlaybackMediaTarget(
-                    MediaFileId: mediaFile?.Id ?? 0,
-                    FilePath: path,
-                    TotalDurationSeconds: null,
-                    IsMovie: false,
-                    EpisodeId: next.Episode.Id,
-                    ShowTmdbId: showTmdbId,
-                    ShowTitle: details.Title,
-                    ShowYear: details.Year > 0 ? details.Year : null,
-                    SeasonNumber: next.SeasonNumber,
-                    EpisodeNumber: next.Episode.Number,
-                    EpisodeTitle: next.Episode.Title);
-                var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
-                if (!started)
-                {
-                    var result = await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
-                    if (result.Status != TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
-                    {
-                        await ShowErrorAsync(owner, new InvalidOperationException(
-                            string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
-                    }
-                }
-            });
-            menu.Items.Add(playNext);
-        }
-
-        if (details.EpisodeCount > 0)
-        {
-            var allWatched = details.WatchedEpisodeCount >= details.EpisodeCount;
-            var markWatched = new MenuFlyoutItem
-            {
-                Text = LocalizationService.Text(allWatched ? "MarkUnwatched" : "MarkWatched"),
-                Icon = new FontIcon { Glyph = allWatched ? "\uE711" : "\uE73E" }
-            };
-            markWatched.Click += (_, _) => RunSafe(owner, async () =>
-            {
-                var willBeWatched = !allWatched;
-                if (willBeWatched)
-                {
-                    AppServices.WatchHistory.RecordShowWatch(show.Id);
-                }
-                else
-                {
-                    foreach (var season in details.Seasons)
-                    {
-                        AppServices.WatchHistory.RemoveSeasonWatch(show.Id, season.Number);
-                    }
-                }
-                changed?.Invoke();
-
-                var tmdbId = AppServices.GetShowTmdbId(show.Id);
-                if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
-                {
-                    await trakt.PushShowWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, willBeWatched).ConfigureAwait(false);
-                }
-            });
-            menu.Items.Add(markWatched);
-        }
-    }
-
-    private static void AddImageItem(MenuFlyout menu, FrameworkElement owner, ImageSource? source, string title)
-    {
-        var item = new MenuFlyoutItem
-        {
-            Text = LocalizationService.Text("ViewImage"),
-            IsEnabled = source is not null,
-            Icon = new FontIcon { Glyph = "\uE91B" }
+            Text = LocalizationService.Text(isLiked ? "RemoveFromFavorites" : "AddToFavorites"),
+            Icon = new FontIcon { Glyph = isLiked ? "\uEB52" : "\uEB51" }
         };
-        item.Click += async (_, _) => { try { if (source is not null) await ArtworkViewer.ShowAsync(owner, source, title); } catch (Exception error) { await ShowErrorAsync(owner, error); } };
-        menu.Items.Add(item);
+        fav.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var willBeLiked = !isLiked;
+            if (isLiked) AppServices.Personal.ClearPersonalPreference(movieId);
+            else AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Liked);
+            changed?.Invoke();
+
+            var tmdbId = AppServices.GetMovieTmdbId(movieId);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                await trakt.PushMovieFavoriteAsync(tmdbId.Value, willBeLiked).ConfigureAwait(false);
+            }
+        });
+        menu.Items.Add(fav);
     }
 
-    private static void AddRemove(MenuFlyout menu, Action? remove)
+    private static void AddMovieWatchlistItem(MenuFlyout menu, FrameworkElement owner, int movieId, bool isWatchlisted, Action? changed)
+    {
+        var watch = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text(isWatchlisted ? "RemoveFromWatchlist" : "AddToWatchlist"),
+            Icon = new FontIcon { Glyph = "\uE823" }
+        };
+        watch.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var willBeWatchlisted = !isWatchlisted;
+            if (isWatchlisted) AppServices.Personal.RemoveFromWatchlist(movieId);
+            else AppServices.Personal.AddToWatchlist(movieId);
+            changed?.Invoke();
+
+            var tmdbId = AppServices.GetMovieTmdbId(movieId);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                await trakt.PushMovieWatchlistAsync(tmdbId.Value, willBeWatchlisted).ConfigureAwait(false);
+            }
+        });
+        menu.Items.Add(watch);
+    }
+
+    private static void AddMovieExcludeItem(MenuFlyout menu, FrameworkElement owner, int movieId, bool isExcluded, Action? changed)
+    {
+        var excluded = new ToggleMenuFlyoutItem
+        {
+            Text = LocalizationService.Text("Exclude"),
+            IsChecked = isExcluded,
+            Icon = new FontIcon { Glyph = "\uED1A" }
+        };
+        excluded.Click += (_, _) => RunSafe(owner, () =>
+        {
+            if (isExcluded)
+                AppServices.Personal.ClearPersonalPreference(movieId);
+            else
+                AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Blacklisted);
+            changed?.Invoke();
+            return Task.CompletedTask;
+        });
+        menu.Items.Add(excluded);
+    }
+
+    private static void AddShowPlayNextItem(MenuFlyout menu, FrameworkElement owner, TVShowRecord details,
+        NextEpisodeTarget next, string path)
+    {
+        var playNext = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("PlayNextEpisode"),
+            Icon = new FontIcon { Glyph = "\uE768" }
+        };
+        playNext.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var files = AppServices.Tv.ListEpisodeFiles(next.Episode.Id);
+            var mediaFile = files.FirstOrDefault(f => f.CurrentPath == path) ?? files.FirstOrDefault();
+            var showTmdbId = ResolveTmdbId(details.Id, details.ExternalId, null, isShow: true);
+            var target = new PlaybackMediaTarget(
+                MediaFileId: mediaFile?.Id ?? 0,
+                FilePath: path,
+                TotalDurationSeconds: null,
+                IsMovie: false,
+                EpisodeId: next.Episode.Id,
+                ShowTmdbId: showTmdbId,
+                ShowTitle: details.Title,
+                ShowYear: details.Year > 0 ? details.Year : null,
+                SeasonNumber: next.SeasonNumber,
+                EpisodeNumber: next.Episode.Number,
+                EpisodeTitle: next.Episode.Title);
+            var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
+            if (!started)
+            {
+                var result = await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
+                if (result.Status != AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
+                {
+                    await ShowErrorAsync(owner, new InvalidOperationException(
+                        string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                }
+            }
+        });
+        menu.Items.Add(playNext);
+    }
+
+    private static void AddShowMarkWatchedItem(MenuFlyout menu, FrameworkElement owner, TVShowRecord details, Action? changed)
+    {
+        var allWatched = details.WatchedEpisodeCount >= details.EpisodeCount;
+        var markWatched = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text(allWatched ? "MarkUnwatched" : "MarkWatched"),
+            Icon = new FontIcon { Glyph = allWatched ? "\uE711" : "\uE73E" }
+        };
+        markWatched.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var willBeWatched = !allWatched;
+            if (willBeWatched)
+            {
+                AppServices.WatchHistory.RecordShowWatch(details.Id);
+            }
+            else
+            {
+                foreach (var season in details.Seasons)
+                {
+                    AppServices.WatchHistory.RemoveSeasonWatch(details.Id, season.Number);
+                }
+            }
+            changed?.Invoke();
+
+            var tmdbId = AppServices.GetShowTmdbId(details.Id);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                await trakt.PushShowWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, willBeWatched).ConfigureAwait(false);
+            }
+        });
+        menu.Items.Add(markWatched);
+    }
+
+    private static void AddShowFavoriteItem(MenuFlyout menu, FrameworkElement owner, int showId, bool isFavorite, Action? changed)
+    {
+        var fav = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text(isFavorite ? "RemoveFromFavorites" : "AddToFavorites"),
+            Icon = new FontIcon { Glyph = isFavorite ? "\uEB52" : "\uEB51" }
+        };
+        fav.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var willBeFavorite = !isFavorite;
+            AppServices.ShowPersonal.SetFavorite(showId, willBeFavorite);
+            changed?.Invoke();
+
+            var tmdbId = AppServices.GetShowTmdbId(showId);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                await trakt.PushShowFavoriteAsync(tmdbId.Value, willBeFavorite).ConfigureAwait(false);
+            }
+        });
+        menu.Items.Add(fav);
+    }
+
+    private static void AddShowWatchlistItem(MenuFlyout menu, FrameworkElement owner, int showId, bool isWatchLater, Action? changed)
+    {
+        var watch = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text(isWatchLater ? "RemoveFromWatchlist" : "AddToWatchlist"),
+            Icon = new FontIcon { Glyph = "\uE823" }
+        };
+        watch.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var willBeWatchLater = !isWatchLater;
+            AppServices.ShowPersonal.SetWatchLater(showId, willBeWatchLater);
+            changed?.Invoke();
+
+            var tmdbId = AppServices.GetShowTmdbId(showId);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                await trakt.PushShowWatchlistAsync(tmdbId.Value, willBeWatchLater).ConfigureAwait(false);
+            }
+        });
+        menu.Items.Add(watch);
+    }
+
+    private static void AddFileActions(MenuFlyout menu, FrameworkElement owner, Func<string?> resolvePath, bool copyFolderOnly)
+    {
+        var openFolder = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("OpenFolder"),
+            Icon = new FontIcon { Glyph = "\uE8B7" }
+        };
+        openFolder.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var path = resolvePath();
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var result = await AppServices.MediaFileActions.OpenContainingFolderAsync(path, CancellationToken.None);
+            if (result.Status is AvailabilityInspectionStatus.Missing or AvailabilityInspectionStatus.StorageUnavailable or AvailabilityInspectionStatus.Error)
+            {
+                var key = result.Status switch
+                {
+                    AvailabilityInspectionStatus.Missing => "NoLocalFileHelp",
+                    AvailabilityInspectionStatus.StorageUnavailable => "StorageUnavailable",
+                    _ => "Failed",
+                };
+                await ShowErrorAsync(owner, new InvalidOperationException(LocalizationService.Text(key)));
+            }
+        });
+        menu.Items.Add(openFolder);
+
+        var copyPath = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("CopyPath"),
+            Icon = new FontIcon { Glyph = "\uE8C8" }
+        };
+        copyPath.Click += (_, _) => RunSafe(owner, () =>
+        {
+            var path = resolvePath();
+            if (string.IsNullOrWhiteSpace(path)) return;
+            var textToCopy = copyFolderOnly ? (Path.GetDirectoryName(path) ?? path) : path;
+            var package = new DataPackage();
+            package.SetText(textToCopy);
+            Clipboard.SetContent(package);
+        });
+        menu.Items.Add(copyPath);
+    }
+
+    private static string? ResolveMovieFilePath(MovieRecord movie)
+    {
+        if (!string.IsNullOrWhiteSpace(movie.FilePath)) return movie.FilePath;
+        if (movie.Id <= 0 || !AppServices.IsAvailable) return null;
+        var full = LibraryProjection.ToDetails(
+            AppServices.Library.GetMovieDetails(movie.Id),
+            AppServices.Personal.GetPersonalSnapshot(movie.Id),
+            AppServices.Personal.ListWatchEvents(movie.Id));
+        return full.FilePath;
+    }
+
+    private static void AddRemove(MenuFlyout menu, FrameworkElement owner, Action? remove)
     {
         if (remove is null) return;
+        var criticalBrush = ResolveCriticalBrush(owner);
         var item = new MenuFlyoutItem
         {
             Text = LocalizationService.Text("RemoveFromList"),
-            Icon = new FontIcon { Glyph = "\uE74D" }
+            Foreground = criticalBrush,
+            Icon = new FontIcon { Glyph = "\uE74D", Foreground = criticalBrush }
         };
         item.Click += (_, _) => remove();
         menu.Items.Add(item);
     }
 
-    private static void AddMovieLists(MenuFlyout menu, FrameworkElement owner, int id, Action? changed)
+    private static Brush ResolveCriticalBrush(FrameworkElement owner)
+    {
+        if (owner.Resources.TryGetValue("SystemFillColorCriticalBrush", out var local) && local is Brush localBrush)
+            return localBrush;
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SystemFillColorCriticalBrush", out var app) && app is Brush appBrush)
+            return appBrush;
+        return new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4));
+    }
+
+    private static void AddCustomListsSubmenu(MenuFlyout menu, FrameworkElement owner, bool isShow, int id, int? tmdbId, Action? changed)
     {
         var sub = new MenuFlyoutSubItem
         {
@@ -503,7 +654,9 @@ public static class MediaCardContextMenu
         try
         {
             var customLists = AppServices.Personal.ListCustomLists();
-            var memberIds = AppServices.Personal.GetCustomListIdsForMovie(id);
+            var memberIds = isShow
+                ? AppServices.Personal.GetCustomListIdsForShow(id)
+                : AppServices.Personal.GetCustomListIdsForMovie(id);
             if (customLists.Count == 0)
             {
                 sub.Items.Add(new MenuFlyoutItem { Text = LocalizationService.Text("NoCustomLists"), IsEnabled = false });
@@ -515,17 +668,27 @@ public static class MediaCardContextMenu
                     var entry = new ToggleMenuFlyoutItem { Text = list.Name, IsChecked = memberIds.Contains(list.Id) };
                     entry.Click += (_, _) => RunSafe(owner, async () =>
                     {
-                        var isMember = AppServices.Personal.GetCustomListIdsForMovie(id).Contains(list.Id);
-                        if (isMember)
-                            AppServices.Personal.RemoveMovieFromCustomList(list.Id, id);
+                        var currentMembers = isShow
+                            ? AppServices.Personal.GetCustomListIdsForShow(id)
+                            : AppServices.Personal.GetCustomListIdsForMovie(id);
+                        var isMember = currentMembers.Contains(list.Id);
+                        if (isShow)
+                        {
+                            if (isMember) AppServices.Personal.RemoveShowFromCustomList(list.Id, id);
+                            else AppServices.Personal.AddShowToCustomList(list.Id, id);
+                        }
                         else
-                            AppServices.Personal.AddMovieToCustomList(list.Id, id);
+                        {
+                            if (isMember) AppServices.Personal.RemoveMovieFromCustomList(list.Id, id);
+                            else AppServices.Personal.AddMovieToCustomList(list.Id, id);
+                        }
                         changed?.Invoke();
 
-                        var tmdbId = AppServices.GetMovieTmdbId(id);
-                        if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+                        var resolvedTmdbId = tmdbId ?? (isShow ? AppServices.GetShowTmdbId(id) : AppServices.GetMovieTmdbId(id));
+                        if (resolvedTmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            await trakt.PushCustomListItemAsync(list.Id, TraktMediaKind.Movie, tmdbId.Value, !isMember).ConfigureAwait(false);
+                            var kind = isShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
+                            await trakt.PushCustomListItemAsync(list.Id, kind, resolvedTmdbId.Value, !isMember).ConfigureAwait(false);
                         }
                     });
                     sub.Items.Add(entry);
@@ -536,55 +699,84 @@ public static class MediaCardContextMenu
         {
             sub.Items.Add(new MenuFlyoutItem { Text = LocalizationService.Text("NoCustomLists"), IsEnabled = false });
         }
+
+        sub.Items.Add(new MenuFlyoutSeparator());
+        var createNewItem = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("NewList"),
+            Icon = new FontIcon { Glyph = "\uE710" }
+        };
+        createNewItem.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var name = await PromptNewListNameAsync(owner);
+            if (string.IsNullOrWhiteSpace(name)) return;
+
+            TBDMovies.Application.Dto.CustomList created;
+            try
+            {
+                created = AppServices.Personal.CreateCustomList(name);
+            }
+            catch (DuplicateCustomListNameException)
+            {
+                await ShowErrorAsync(owner, new InvalidOperationException(LocalizationService.Text("DuplicateListName")));
+                return;
+            }
+
+            if (isShow) AppServices.Personal.AddShowToCustomList(created.Id, id);
+            else AppServices.Personal.AddMovieToCustomList(created.Id, id);
+            changed?.Invoke();
+
+            var resolvedTmdbId = tmdbId ?? (isShow ? AppServices.GetShowTmdbId(id) : AppServices.GetMovieTmdbId(id));
+            if (resolvedTmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                var kind = isShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
+                await trakt.PushCustomListItemAsync(created.Id, kind, resolvedTmdbId.Value, true).ConfigureAwait(false);
+            }
+        });
+        sub.Items.Add(createNewItem);
 
         menu.Items.Add(sub);
     }
 
-    private static void AddShowLists(MenuFlyout menu, FrameworkElement owner, int id, Action? changed)
+    private static async Task<string?> PromptNewListNameAsync(FrameworkElement owner)
     {
-        var sub = new MenuFlyoutSubItem
+        if (owner.XamlRoot is null) return null;
+        var input = new TextBox
         {
-            Text = LocalizationService.Text("AddToList"),
-            Icon = new FontIcon { Glyph = "\uE8FD" }
+            PlaceholderText = LocalizationService.Text("ListNamePlaceholder")
         };
-        try
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("FormInputTextBoxStyle", out var styleObj) && styleObj is Style style)
         {
-            var customLists = AppServices.Personal.ListCustomLists();
-            var memberIds = AppServices.Personal.GetCustomListIdsForShow(id);
-            if (customLists.Count == 0)
-            {
-                sub.Items.Add(new MenuFlyoutItem { Text = LocalizationService.Text("NoCustomLists"), IsEnabled = false });
-            }
-            else
-            {
-                foreach (var list in customLists)
-                {
-                    var entry = new ToggleMenuFlyoutItem { Text = list.Name, IsChecked = memberIds.Contains(list.Id) };
-                    entry.Click += (_, _) => RunSafe(owner, async () =>
-                    {
-                        var isMember = AppServices.Personal.GetCustomListIdsForShow(id).Contains(list.Id);
-                        if (isMember)
-                            AppServices.Personal.RemoveShowFromCustomList(list.Id, id);
-                        else
-                            AppServices.Personal.AddShowToCustomList(list.Id, id);
-                        changed?.Invoke();
-
-                        var tmdbId = AppServices.GetShowTmdbId(id);
-                        if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
-                        {
-                            await trakt.PushCustomListItemAsync(list.Id, TraktMediaKind.Show, tmdbId.Value, !isMember).ConfigureAwait(false);
-                        }
-                    });
-                    sub.Items.Add(entry);
-                }
-            }
-        }
-        catch (Exception)
-        {
-            sub.Items.Add(new MenuFlyoutItem { Text = LocalizationService.Text("NoCustomLists"), IsEnabled = false });
+            input.Style = style;
         }
 
-        menu.Items.Add(sub);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = owner.XamlRoot,
+            FlowDirection = LocalizationService.FlowDirection,
+            RequestedTheme = owner.ActualTheme,
+            Title = LocalizationService.Text("NewList"),
+            Content = input,
+            PrimaryButtonText = LocalizationService.Text("Save"),
+            CloseButtonText = LocalizationService.Text("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await ContentDialogCoordinator.ShowAsync(dialog) != ContentDialogResult.Primary)
+        {
+            return null;
+        }
+
+        var trimmed = input.Text?.Trim();
+        return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+    }
+
+    private static void AddSeparatorIfNeeded(MenuFlyout menu)
+    {
+        if (menu.Items.Count > 0 && menu.Items[^1] is not MenuFlyoutSeparator)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
     }
 
     private static void RunSafe(FrameworkElement owner, Action action)
@@ -637,7 +829,7 @@ public static class MediaCardContextMenu
         var item = new MenuFlyoutItem
         {
             Text = LocalizationService.Text("OpenDetails"),
-            Icon = new FontIcon { Glyph = "\uE8A7" }
+            Icon = new FontIcon { Glyph = "\uE946" }
         };
         item.Click += (_, _) => onOpen();
         menu.Items.Add(item);
@@ -741,64 +933,3 @@ public static class MediaCardContextMenu
         }
     }
 }
-
-internal static class ArtworkViewer
-{
-    public static async Task ShowAsync(FrameworkElement owner, ImageSource source, string title)
-    {
-        if (owner.XamlRoot is not { } root) return;
-        // Decode the actual asset independently of the card's rendering/decode hints.
-        var original = source is BitmapImage { UriSource: { } uri } ? new BitmapImage(uri) : source;
-        var image = new Image { Source = original, Stretch = Stretch.Uniform, FlowDirection = FlowDirection.LeftToRight };
-        var content = new Border { Child = image, RequestedTheme = owner.ActualTheme, Style = FindStyle<Border>(owner, "ArtworkViewerCanvasStyle") };
-        var presenter = new Style(typeof(FlyoutPresenter)) { BasedOn = FindStyle<FlyoutPresenter>(owner, "ArtworkViewerPresenterStyle") };
-        presenter.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, owner.ActualTheme));
-        presenter.Setters.Add(new Setter(FrameworkElement.FlowDirectionProperty, LocalizationService.FlowDirection));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(image, title);
-        var viewer = new Flyout { Content = content, Placement = FlyoutPlacementMode.Full, FlyoutPresenterStyle = presenter, LightDismissOverlayMode = LightDismissOverlayMode.On };
-        FlyoutPresenter? surface = null;
-        var frame = 2 / root.RasterizationScale; // Two physical pixels on every monitor.
-        presenter.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(frame)));
-        void Resize()
-        {
-            frame = 2 / root.RasterizationScale;
-            var bitmap = original as BitmapSource;
-            if (bitmap is null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
-                bitmap = source as BitmapSource;
-            var size = ArtworkViewerLayout.Fit(root.Size.Width, root.Size.Height,
-                bitmap?.PixelWidth ?? 0, bitmap?.PixelHeight ?? 0);
-            image.Width = content.Width = size.Width;
-            image.Height = content.Height = size.Height;
-            // Full placement centers the flyout but also stretches its presenter. Bound the
-            // presenter itself, not only its child, so its frame hugs the original image.
-            if (surface is not null)
-            {
-                surface.Width = surface.MaxWidth = size.Width + frame * 2;
-                surface.Height = surface.MaxHeight = size.Height + frame * 2;
-                surface.BorderThickness = new Thickness(frame);
-            }
-        }
-        void OnOpened(object? sender, object args)
-        {
-            for (DependencyObject? parent = content; parent is not null; parent = VisualTreeHelper.GetParent(parent))
-                if (parent is FlyoutPresenter found) { surface = found; break; }
-            Resize();
-        }
-        // Also constrain the initial Full-placement pass, before the presenter is in the tree.
-        var initial = ArtworkViewerLayout.Fit(root.Size.Width, root.Size.Height,
-            (source as BitmapSource)?.PixelWidth ?? 0, (source as BitmapSource)?.PixelHeight ?? 0);
-        presenter.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, initial.Width + frame * 2));
-        presenter.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, initial.Height + frame * 2));
-        var closed = new TaskCompletionSource<bool>();
-        viewer.Closed += (_, _) => closed.TrySetResult(true);
-        TypedEventHandler<XamlRoot, XamlRootChangedEventArgs> rootChanged = (_, _) => Resize();
-        RoutedEventHandler imageOpened = (_, _) => Resize();
-        root.Changed += rootChanged; image.ImageOpened += imageOpened; viewer.Opened += OnOpened;
-        try { Resize(); viewer.ShowAt(owner); await closed.Task; }
-        finally { root.Changed -= rootChanged; image.ImageOpened -= imageOpened; viewer.Opened -= OnOpened; }
-    }
-
-    private static Style? FindStyle<T>(FrameworkElement owner, string key) where T : FrameworkElement
-        => owner.Resources.TryGetValue(key, out var local) && local is Style style ? style : Microsoft.UI.Xaml.Application.Current.Resources[key] as Style;
-}
-

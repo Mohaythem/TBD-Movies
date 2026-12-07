@@ -89,8 +89,6 @@ public sealed partial class MyListsPage
         try { state = trakt?.GetSyncState(); } catch { }
         var account = state is null ? null : state.AuthState.IsConnected ? state.CurrentAccountId : state.LastAccountId;
         _traktAccount = account;
-        var name = SafeTraktListName(trakt, account, _selectedKey);
-        ListNameText.Text = "Trakt · " + name;
 
         var isWritableList = _selectedKey == TraktWatchlistKey || ParseTraktListId(_selectedKey) is not null;
         var canWrite = isWritableList && state?.AuthState.IsConnected == true && !state.AuthState.RequiresReconnect && !string.IsNullOrWhiteSpace(state.CurrentAccountId);
@@ -104,7 +102,6 @@ public sealed partial class MyListsPage
         ContinueGrid.Visibility = Visibility.Collapsed;
         EmptyState.Visibility = Visibility.Collapsed;
         ListCountText.Visibility = Visibility.Collapsed;
-        ListHeadingSeparator.Visibility = Visibility.Collapsed;
         TraktLoadingRing.IsActive = true;
         TraktLoadingRing.Visibility = Visibility.Visible;
 
@@ -193,7 +190,6 @@ public sealed partial class MyListsPage
             ListGrid.ItemsSource = null;
             ListCountText.Text = FormatCount(filtered.Count);
             ListCountText.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            ListHeadingSeparator.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             HistoryGrid.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             ListGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -217,7 +213,6 @@ public sealed partial class MyListsPage
             HistoryGrid.ItemsSource = null;
             ListCountText.Text = FormatCount(filtered.Count);
             ListCountText.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            ListHeadingSeparator.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             ListGrid.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
             HistoryGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

@@ -461,10 +461,20 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         Refresh();
     }
 
-    private void ViewModeToggleButton_Click(object sender, RoutedEventArgs e)
+    private void ViewModeSegmentButton_Click(object sender, RoutedEventArgs e)
     {
-        var newMode = _viewMode == LibraryViewMode.Compact ? LibraryViewMode.Grid : LibraryViewMode.Compact;
-        ApplyViewMode(newMode, persist: true);
+        if (sender is ToggleButton { Tag: string tag })
+        {
+            var mode = LibraryViewModePreference.Parse(tag);
+            if (mode != _viewMode)
+            {
+                ApplyViewMode(mode, persist: true);
+            }
+            else
+            {
+                UpdateViewModeToggleButtonVisuals();
+            }
+        }
     }
 
     private async void RandomPickerButton_Click(object sender, RoutedEventArgs e)
@@ -612,14 +622,17 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void UpdateViewModeToggleButtonVisuals()
     {
-        if (ViewModeToggleButton is null || ViewModeToggleIcon is null) return;
+        if (GridViewToggleButton is null || ListViewToggleButton is null) return;
         bool isCompact = _viewMode == LibraryViewMode.Compact;
-        ViewModeToggleIcon.Glyph = isCompact ? "\uE8A9" : "\uEA37";
-        var tooltip = isCompact
-            ? (LocalizationService.Text("LibraryViewGrid") ?? "Grid view")
-            : (LocalizationService.Text("LibraryViewCompact") ?? "List view");
-        ToolTipService.SetToolTip(ViewModeToggleButton, tooltip);
-        ViewModeToggleButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, tooltip);
+        GridViewToggleButton.IsChecked = !isCompact;
+        ListViewToggleButton.IsChecked = isCompact;
+
+        var gridLabel = LocalizationService.Text("LibraryViewGrid");
+        var compactLabel = LocalizationService.Text("LibraryViewCompact");
+        ToolTipService.SetToolTip(GridViewToggleButton, gridLabel);
+        GridViewToggleButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, gridLabel);
+        ToolTipService.SetToolTip(ListViewToggleButton, compactLabel);
+        ListViewToggleButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, compactLabel);
     }
 
     private void ViewModeSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -777,7 +790,15 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void Refresh()
     {
-        SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLibrary")} (Ctrl+K)";
+        var searchPrompt = _mediaTypeFilter switch
+        {
+            "shows" => LocalizationService.Text("SearchTvShows"),
+            "movies" => LocalizationService.Text("SearchLibrary"),
+            _ => LocalizationService.Text("SearchAllLibrary") is var allPrompt && allPrompt != "SearchAllLibrary"
+                ? allPrompt
+                : (LocalizationService.FlowDirection == FlowDirection.RightToLeft ? "ابحث في مكتبتك" : "Search your library"),
+        };
+        SearchBox.PlaceholderText = $"{searchPrompt} (Ctrl+K)";
         var activeFilterParts = new List<string>();
         if (_filterLocal != LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "NotLocal"));
@@ -797,12 +818,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             activeFilterParts.Add(_filterCollection);
         if (!string.IsNullOrWhiteSpace(_filterRuntime))
             activeFilterParts.Add(RuntimeFilterLabel(_filterRuntime));
-        FilterButtonText.Text = activeFilterParts.Count > 0
-            ? string.Join(" · ", activeFilterParts.Take(2)) + (activeFilterParts.Count > 2 ? $" (+{activeFilterParts.Count - 2})" : string.Empty)
-            : LocalizationService.Text("Filter");
+        FilterButtonText.Text = LocalizationService.Text("Filter");
+        var hasActiveFilters = activeFilterParts.Count > 0;
         if (FilterCountBadge is not null && FilterCountBadgeText is not null)
         {
-            if (activeFilterParts.Count > 0)
+            if (hasActiveFilters)
             {
                 FilterCountBadgeText.Text = LocalizationService.Digits(activeFilterParts.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 FilterCountBadge.Visibility = Visibility.Visible;
@@ -810,6 +830,24 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             else
             {
                 FilterCountBadge.Visibility = Visibility.Collapsed;
+            }
+        }
+        if (FilterButton is not null)
+        {
+            if (hasActiveFilters &&
+                XamlApplication.Current.Resources.TryGetValue("AccentFillColorDefaultBrush", out var accentObj) &&
+                accentObj is Brush accentBrush)
+            {
+                FilterButton.BorderBrush = accentBrush;
+                if (FilterIcon is not null)
+                {
+                    FilterIcon.Foreground = accentBrush;
+                }
+            }
+            else
+            {
+                FilterButton.ClearValue(Control.BorderBrushProperty);
+                FilterIcon?.ClearValue(IconElement.ForegroundProperty);
             }
         }
         if (ClearFiltersButton is not null)
@@ -1417,6 +1455,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         };
         var direction = LocalizationService.Text(_sortDescending ? "SortDescending" : "SortAscending");
         var label = $"{criterion} · {direction}";
+        if (SortDirectionIcon is not null)
+        {
+            SortDirectionIcon.Glyph = _sortDescending ? "\uE74B" : "\uE74A";
+        }
         ToolTipService.SetToolTip(SortButton, label);
         SortButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, label);
     }
