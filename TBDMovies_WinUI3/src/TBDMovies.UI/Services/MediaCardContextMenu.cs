@@ -453,7 +453,7 @@ public static class MediaCardContextMenu
     }
 
     private static void AddShowPlayNextItem(MenuFlyout menu, FrameworkElement owner, TVShowRecord details,
-        NextEpisodeTarget next, string path)
+        EpisodeSelectionRecord next, string path)
     {
         var playNext = new MenuFlyoutItem
         {
