@@ -524,30 +524,36 @@
                                                                 <Border Visibility="{x:Bind ArabicVisibility}"
                                                                         Height="24"
                                                                         VerticalAlignment="Center"
-                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                        CornerRadius="4"
                                                                         Padding="8,0"
                                                                         Background="{ThemeResource BadgeSuccessBackgroundBrush}"
                                                                         BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
                                                                         BorderThickness="1">
-                                                                    <TextBlock Text="{x:Bind BadgeText}"
-                                                                               FontSize="11"
-                                                                               FontWeight="SemiBold"
-                                                                               VerticalAlignment="Center"
-                                                                               Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                        <FontIcon Glyph="&#xE190;" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
+                                                                        <TextBlock Text="{x:Bind BadgeText}"
+                                                                                   FontSize="11"
+                                                                                   FontWeight="SemiBold"
+                                                                                   VerticalAlignment="Center"
+                                                                                   Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
+                                                                    </StackPanel>
                                                                 </Border>
                                                                 <Border Visibility="{x:Bind OtherVisibility}"
                                                                         Height="24"
                                                                         VerticalAlignment="Center"
-                                                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                                        CornerRadius="4"
                                                                         Padding="8,0"
                                                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                                         BorderThickness="1">
-                                                                    <TextBlock Text="{x:Bind BadgeText}"
-                                                                               FontSize="11"
-                                                                               FontWeight="SemiBold"
-                                                                               VerticalAlignment="Center"
-                                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                        <FontIcon Glyph="&#xE190;" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                        <TextBlock Text="{x:Bind BadgeText}"
+                                                                                   FontSize="11"
+                                                                                   FontWeight="SemiBold"
+                                                                                   VerticalAlignment="Center"
+                                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                                    </StackPanel>
                                                                 </Border>
                                                             </Grid>
                                                         </DataTemplate>
@@ -557,14 +563,14 @@
                                                     Height="24"
                                                     MinHeight="24"
                                                     VerticalAlignment="Center"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    CornerRadius="4"
                                                     Padding="8,0"
                                                     Style="{StaticResource SubtleControlButtonStyle}"
                                                     Click="EpisodeDownloadSubtitles_Click"
                                                     Tag="{x:Bind}"
                                                     Visibility="{x:Bind CanDownloadSubtitlesVisibility, Mode=OneWay}">
                                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                        <FontIcon Glyph="&#xE190;" FontSize="13" VerticalAlignment="Center" />
+                                                        <FontIcon Glyph="&#xE190;" FontSize="12" VerticalAlignment="Center" />
                                                         <TextBlock Text="{x:Bind local:TVShowDetailsPage.AddSubtitleLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
@@ -572,7 +578,7 @@
                                                     Height="24"
                                                     MinHeight="24"
                                                     VerticalAlignment="Center"
-                                                    CornerRadius="{ThemeResource ControlCornerRadius}"
+                                                    CornerRadius="4"
                                                     Padding="8,0"
                                                     Style="{StaticResource SubtleControlButtonStyle}"
                                                     Click="EpisodeRate_Click"

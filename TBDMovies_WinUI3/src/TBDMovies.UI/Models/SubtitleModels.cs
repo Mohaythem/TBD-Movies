@@ -13,7 +13,7 @@ public sealed record SubtitleBadgeModel(
     string FileName,
     string FilePath)
 {
-    public string BadgeText => $"[ {(!string.IsNullOrWhiteSpace(LanguageCode) ? LanguageCode.ToUpperInvariant() : "SUB")} ]";
+    public string BadgeText => !string.IsNullOrWhiteSpace(LanguageCode) ? LanguageCode.ToUpperInvariant() : "SUB";
     public string ToolTip => !string.IsNullOrWhiteSpace(LanguageName) ? $"{LanguageName} ({FileName})" : FileName;
     public bool IsArabic => string.Equals(LanguageCode, "AR", StringComparison.OrdinalIgnoreCase);
     public Visibility ArabicVisibility => IsArabic ? Visibility.Visible : Visibility.Collapsed;

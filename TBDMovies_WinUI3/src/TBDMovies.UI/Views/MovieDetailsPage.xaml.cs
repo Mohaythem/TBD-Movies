@@ -495,8 +495,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MatchButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         RefreshMetadataMenuItem.IsEnabled = isLocalCatalogEntry;
         ChangeMatchButton.IsEnabled = isLocalCatalogEntry;
-        MoveToSeriesButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        RemoveFromLibraryButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        MoveToSeriesItem.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        RemoveFromLibraryItem.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchlistButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -939,8 +939,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MoveMovieText.Text = LocalizationService.Text("MovieMoveAction");
         RefreshMetadataMenuItem.Text = LocalizationService.Text("RefreshMetadata");
         ChangeMatchButton.Text = LocalizationService.Text("DetailsChangeMatch");
-        MoveToSeriesButton.Content = LocalizationService.Text("AddOrMoveToSeries");
-        RemoveFromLibraryButton.Content = LocalizationService.Text("RemoveFromLibrary");
+        MoveToSeriesItem.Text = LocalizationService.Text("AddOrMoveToSeries");
+        RemoveFromLibraryItem.Text = LocalizationService.Text("RemoveFromLibrary");
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
         ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
         OpenOnTmdbItem.Text = LocalizationService.Text("OpenOnTmdb");
@@ -1312,7 +1312,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MatchButton.IsEnabled = !isOrganizing && !_isMatching;
         RefreshMetadataMenuItem.IsEnabled = !isOrganizing && !_isMatching;
         ChangeMatchButton.IsEnabled = !isOrganizing && !_isMatching;
-        MoveToSeriesButton.IsEnabled = !isOrganizing;
+        MoveToSeriesItem.IsEnabled = !isOrganizing;
     }
 
     /// <summary>Reviews the exact validated operation. Back retains the editor values.</summary>
@@ -2358,10 +2358,16 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void UpdateExternalLinksVisibility()
     {
-        var visibility = ResolveMovieTmdbId() is > 0 ? Visibility.Visible : Visibility.Collapsed;
-        OpenOnTmdbItem.Visibility = visibility;
-        OpenOnLetterboxdItem.Visibility = visibility;
-        MoreButton.Visibility = OpenOnTmdbItem.Visibility == Visibility.Visible || OpenOnLetterboxdItem.Visibility == Visibility.Visible
+        var externalVisibility = ResolveMovieTmdbId() is > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OpenOnTmdbItem.Visibility = externalVisibility;
+        OpenOnLetterboxdItem.Visibility = externalVisibility;
+        var hasExternal = externalVisibility == Visibility.Visible;
+        var hasLocal = _movie.Id > 0;
+        MoveToSeriesItem.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
+        RemoveFromLibraryItem.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
+        MoreExternalSeparator.Visibility = hasExternal && hasLocal ? Visibility.Visible : Visibility.Collapsed;
+        MoreDangerSeparator.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
+        MoreButton.Visibility = hasExternal || hasLocal
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
