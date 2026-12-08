@@ -800,7 +800,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 ? allPrompt
                 : (LocalizationService.FlowDirection == FlowDirection.RightToLeft ? "ابحث في مكتبتك" : "Search your library"),
         };
-        SearchBox.PlaceholderText = $"{searchPrompt} (Ctrl+K)";
+        SearchBox.PlaceholderText = $"{searchPrompt} (Ctrl+F)";
         var activeFilterParts = new List<string>();
         if (_filterLocal != LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "NotLocal"));

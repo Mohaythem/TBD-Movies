@@ -134,13 +134,16 @@ public sealed class NavigationPaneStateTests
         Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "settings" },
             navigation.Descendants().Where(e => e.Name.LocalName == "NavigationViewItem")
                 .Select(e => (string?)e.Attribute("Tag")).ToArray());
-        Assert.Single(navigation.Descendants().Where(e => e.Name.LocalName == "NavigationView.FooterMenuItems")
-            .Single().Elements());
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var footerElements = navigation.Descendants().Where(e => e.Name.LocalName == "NavigationView.FooterMenuItems")
+            .Single().Elements().ToArray();
+        Assert.Equal(2, footerElements.Length);
+        Assert.Equal("QuickSearchHintButton", (string?)footerElements[0].Attribute(x + "Name"));
+        Assert.Equal("SettingsNavItem", (string?)footerElements[1].Attribute(x + "Name"));
         Assert.DoesNotContain(shell.Descendants().Where(e => e.Name.LocalName == "Setter"),
             e => ((string?)e.Attribute("Target"))?.StartsWith("ShellNavigation.", StringComparison.Ordinal) == true);
 
         var themes = XDocument.Load(Path.Combine(directory.FullName, "src", "TBDMovies.UI", "Resources", "ThemeResources.xaml"));
-        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var paneBrushes = themes.Descendants().Where(e => (string?)e.Attribute(x + "Key") == "NavigationViewDefaultPaneBackground").ToArray();
         Assert.Equal(3, paneBrushes.Length);
         Assert.All(paneBrushes, brush => Assert.Contains("{ThemeResource ", (string?)brush.Attribute("Color")));
@@ -217,5 +220,34 @@ public sealed class NavigationPaneStateTests
         Assert.Contains("inline.ClearValue(SolidColorBrush.ColorProperty)", applyTheme);
         Assert.DoesNotContain("ColorHelper.FromArgb", applyTheme);
         Assert.DoesNotContain("Application.Current.Resources", applyTheme);
+    }
+
+    [Fact]
+    public void Settings_uses_sticky_tabs_with_shortcuts_tab_and_in_page_search_uses_ctrl_f()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "src", "TBDMovies.UI")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var uiRoot = Path.Combine(directory!.FullName, "src", "TBDMovies.UI");
+        var settingsDoc = XDocument.Load(Path.Combine(uiRoot, "Views", "SettingsPage.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var selectorBar = Assert.Single(settingsDoc.Descendants(), e => e.Name.LocalName == "SelectorBar" && (string?)e.Attribute(x + "Name") == "SettingsTabs");
+        Assert.DoesNotContain(selectorBar.Ancestors(), e => e.Name.LocalName == "ScrollViewer");
+        Assert.Equal(new[] { "general", "library", "integrations", "data", "shortcuts" },
+            selectorBar.Elements().Select(e => (string?)e.Attribute("Tag")).ToArray());
+        Assert.Single(settingsDoc.Descendants(), e => e.Name.LocalName == "StackPanel" && (string?)e.Attribute(x + "Name") == "ShortcutsSectionPanel");
+
+        var settingsCode = File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml.cs"));
+        Assert.Contains("Root.ChangeView(null, 0, null, disableAnimation: true);", settingsCode, StringComparison.Ordinal);
+
+        var libraryCode = File.ReadAllText(Path.Combine(uiRoot, "Views", "LibraryPage.xaml.cs"));
+        var listsCode = File.ReadAllText(Path.Combine(uiRoot, "Views", "MyListsPage.xaml.cs"));
+        Assert.Contains("(Ctrl+F)", libraryCode, StringComparison.Ordinal);
+        Assert.DoesNotContain("(Ctrl+K)", libraryCode, StringComparison.Ordinal);
+        Assert.Contains("(Ctrl+F)", listsCode, StringComparison.Ordinal);
+        Assert.DoesNotContain("(Ctrl+K)", listsCode, StringComparison.Ordinal);
     }
 }

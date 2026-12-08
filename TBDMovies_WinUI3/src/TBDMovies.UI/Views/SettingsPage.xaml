@@ -7,13 +7,16 @@
     Background="Transparent">
 
     <Grid>
-        <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
-        <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Padding="24,24,24,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="{StaticResource PageContentMaxWidth}" />
             </Grid.ColumnDefinitions>
-
-            <StackPanel Spacing="24">
+            <StackPanel Spacing="16">
                 <StackPanel Spacing="4">
                     <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
                     <TextBlock x:Name="AppVersionText" Style="{StaticResource SecondaryCaptionTextStyle}" FlowDirection="LeftToRight" TextWrapping="Wrap" />
@@ -24,8 +27,24 @@
                     <SelectorBarItem x:Name="TabLibraryItem" Tag="library" />
                     <SelectorBarItem x:Name="TabIntegrationsItem" Tag="integrations" />
                     <SelectorBarItem x:Name="TabDataItem" Tag="data" />
+                    <SelectorBarItem x:Name="TabShortcutsItem" Tag="shortcuts" />
                 </SelectorBar>
+            </StackPanel>
+        </Grid>
 
+        <ScrollViewer
+            x:Name="Root"
+            Grid.Row="1"
+            Padding="24,12,24,32"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalScrollMode="Disabled"
+            VerticalScrollBarVisibility="Auto">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MaxWidth="{StaticResource PageContentMaxWidth}" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Spacing="24">
                 <StackPanel x:Name="GeneralSectionPanel" Spacing="24">
                 <!--  Appearance: the section heading sits above its card, like the design source.  -->
                 <StackPanel Spacing="12">
@@ -825,11 +844,134 @@
                     </Border>
                 </StackPanel>
                 </StackPanel>
+
+                <StackPanel x:Name="ShortcutsSectionPanel" Spacing="24" Visibility="Collapsed">
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="ShortcutsSearchHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutQuickSearchDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + K" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutPageSearchDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + F" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="ShortcutsNavigationHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutSwitchPagesDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + 1 – 6" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutOpenSettingsDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + ," Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutGoBackDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Esc / Backspace" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutSwitchSeasonsDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="← / →" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Spacing="12">
+                        <TextBlock x:Name="ShortcutsActionsHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutPlayDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + P" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutSelectAllDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + A" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutRenameDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="F2" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
             </StackPanel>
         </Grid>
     </ScrollViewer>
         <InfoBar
             x:Name="SettingsStatusInfoBar"
+            Grid.RowSpan="2"
             IsClosable="True"
             IsOpen="False"
             Severity="Success"

@@ -874,6 +874,7 @@ public sealed partial class MainWindow : Window
                 _ => NavigationViewPaneDisplayMode.LeftMinimal,
             };
             ShellNavigation.IsPaneOpen = isPaneOpen;
+            QuickSearchHintButton.Visibility = isPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         }
         finally
         {
@@ -883,6 +884,7 @@ public sealed partial class MainWindow : Window
 
     private void ShellNavigation_IsPaneOpenChanged(DependencyObject sender, DependencyProperty property)
     {
+        QuickSearchHintButton.Visibility = ShellNavigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         if (ShellNavigation.PaneDisplayMode == NavigationViewPaneDisplayMode.Left
             && _navigationPane.RememberWidePreference(ShellNavigation.ActualWidth,
                 ShellNavigation.IsPaneOpen, _isApplyingResponsiveChange))
@@ -1131,8 +1133,10 @@ public sealed partial class MainWindow : Window
         QuickSearchBox.FontFamily = family;
         QuickSearchEmptyText.FontFamily = family;
         QuickSearchHintText.FontFamily = family;
+        QuickSearchHintLabel.FontFamily = family;
 
         Title = LocalizationService.Text("WindowTitle");
+        QuickSearchHintLabel.Text = LocalizationService.Text("QuickSearchTitle");
         SetNavigationItemText(HomeNavItem, "Home");
         SetNavigationItemText(LibraryNavItem, "Library");
         SetNavigationItemText(MyListsNavItem, "MyLists");
@@ -1505,6 +1509,15 @@ public sealed partial class MainWindow : Window
         if (QuickSearchOverlay.Visibility != Visibility.Visible) return;
         QuickSearchOverlay.Visibility = Visibility.Collapsed;
         QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
+    }
+
+    private void QuickSearchHintButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+        {
+            return;
+        }
+        OpenQuickSearch();
     }
 
     private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)

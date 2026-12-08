@@ -293,7 +293,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         SortDescendingItem.Text = LocalizationService.Text("SortDescending");
         UpdateSortSelectionUI();
         UpdateSortButtonText();
-        SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+K)";
+        SearchBox.PlaceholderText = $"{LocalizationService.Text("SearchLists")} (Ctrl+F)";
         LocalizeSystemTabs();
         RebuildTabs();
         Refresh();

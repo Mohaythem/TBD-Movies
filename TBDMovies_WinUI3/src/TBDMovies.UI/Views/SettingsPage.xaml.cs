@@ -110,6 +110,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         TabLibraryItem.Text = LocalizationService.Text("SettingsTabLibrary");
         TabIntegrationsItem.Text = LocalizationService.Text("SettingsTabIntegrations");
         TabDataItem.Text = LocalizationService.Text("SettingsTabData");
+        TabShortcutsItem.Text = LocalizationService.Text("SettingsTabShortcuts");
+
+        ShortcutsSearchHeadingText.Text = LocalizationService.Text("ShortcutsSearchHeading");
+        ShortcutQuickSearchDescText.Text = LocalizationService.Text("ShortcutQuickSearchDesc");
+        ShortcutPageSearchDescText.Text = LocalizationService.Text("ShortcutPageSearchDesc");
+        ShortcutsNavigationHeadingText.Text = LocalizationService.Text("ShortcutsNavigationHeading");
+        ShortcutSwitchPagesDescText.Text = LocalizationService.Text("ShortcutSwitchPagesDesc");
+        ShortcutOpenSettingsDescText.Text = LocalizationService.Text("ShortcutOpenSettingsDesc");
+        ShortcutGoBackDescText.Text = LocalizationService.Text("ShortcutGoBackDesc");
+        ShortcutSwitchSeasonsDescText.Text = LocalizationService.Text("ShortcutSwitchSeasonsDesc");
+        ShortcutsActionsHeadingText.Text = LocalizationService.Text("ShortcutsActionsHeading");
+        ShortcutPlayDescText.Text = LocalizationService.Text("ShortcutPlayDesc");
+        ShortcutSelectAllDescText.Text = LocalizationService.Text("ShortcutSelectAllDesc");
+        ShortcutRenameDescText.Text = LocalizationService.Text("ShortcutRenameDesc");
         LoadVersionInfo();
 
         AppearanceHeadingText.Text = LocalizationService.Text("Appearance");
@@ -238,6 +252,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         LibrarySectionPanel.Visibility = activeTag == "library" ? Visibility.Visible : Visibility.Collapsed;
         IntegrationsSectionPanel.Visibility = activeTag == "integrations" ? Visibility.Visible : Visibility.Collapsed;
         DataSectionPanel.Visibility = activeTag == "data" ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutsSectionPanel.Visibility = activeTag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        Root.ChangeView(null, 0, null, disableAnimation: true);
     }
 
     private void LoadVersionInfo()

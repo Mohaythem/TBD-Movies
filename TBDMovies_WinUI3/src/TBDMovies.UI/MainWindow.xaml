@@ -186,6 +186,48 @@
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
+                <Button
+                    x:Name="QuickSearchHintButton"
+                    Margin="8,0,8,4"
+                    Padding="12,8"
+                    CornerRadius="4"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="QuickSearchHintButton_Click">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="12"
+                                Glyph="&#xE721;"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock
+                                x:Name="QuickSearchHintLabel"
+                                Style="{StaticResource SecondaryCaptionTextStyle}"
+                                TextTrimming="CharacterEllipsis"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Border
+                            Grid.Column="1"
+                            Padding="8,2"
+                            CornerRadius="4"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                            <TextBlock
+                                Text="Ctrl+K"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
+                </Button>
                 <NavigationViewItem x:Name="SettingsNavItem" Tag="settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" />
