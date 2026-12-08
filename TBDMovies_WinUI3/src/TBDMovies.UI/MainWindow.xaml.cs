@@ -1165,13 +1165,13 @@ public sealed partial class MainWindow : Window
         QuickSearchHintText.FontFamily = family;
 
         Title = LocalizationService.Text("WindowTitle");
-        SetNavigationItemText(QuickSearchNavItem, "QuickSearchTitle");
-        SetNavigationItemText(HomeNavItem, "Home");
-        SetNavigationItemText(LibraryNavItem, "Library");
-        SetNavigationItemText(MyListsNavItem, "MyLists");
-        SetNavigationItemText(StatsNavItem, "StatsNav");
-        SetNavigationItemText(CheckLibraryNavItem, "CheckLibrary");
-        SetNavigationItemText(SettingsNavItem, "Settings");
+        SetNavigationItemText(QuickSearchNavItem, QuickSearchNavLabel, "QuickSearchTitle", "Ctrl+K");
+        SetNavigationItemText(HomeNavItem, HomeNavLabel, "Home");
+        SetNavigationItemText(LibraryNavItem, LibraryNavLabel, "Library");
+        SetNavigationItemText(MyListsNavItem, MyListsNavLabel, "MyLists");
+        SetNavigationItemText(StatsNavItem, StatsNavLabel, "StatsNav");
+        SetNavigationItemText(CheckLibraryNavItem, CheckLibraryNavLabel, "CheckLibrary");
+        SetNavigationItemText(SettingsNavItem, SettingsNavLabel, "Settings");
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
@@ -1196,16 +1196,15 @@ public sealed partial class MainWindow : Window
         MyListsShortcutBadge.Visibility = target;
         StatsShortcutBadge.Visibility = target;
         CheckLibraryShortcutBadge.Visibility = target;
-        QuickSearchShortcutBadge.Visibility = target;
         SettingsShortcutBadge.Visibility = target;
     }
 
-    private static void SetNavigationItemText(NavigationViewItem item, string key)
+    private static void SetNavigationItemText(NavigationViewItem item, TextBlock label, string key, string? shortcutHint = null)
     {
         var text = LocalizationService.Text(key);
-        item.Content = text;
+        label.Text = text;
         item.SetValue(AutomationProperties.NameProperty, text);
-        ToolTipService.SetToolTip(item, text);
+        ToolTipService.SetToolTip(item, shortcutHint is null ? text : $"{text} ({shortcutHint})");
     }
 
     /// <summary>

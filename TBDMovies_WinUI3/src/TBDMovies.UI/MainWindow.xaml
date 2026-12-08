@@ -138,6 +138,7 @@
 
                 <Style TargetType="NavigationViewItem">
                     <Setter Property="MinHeight" Value="40" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 </Style>
                 </ResourceDictionary>
             </NavigationView.Resources>
@@ -147,41 +148,76 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE80F;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="HomeShortcutBadge" Value="1" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="HomeNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="HomeShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+1" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="LibraryNavItem" Tag="library">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8F1;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="LibraryShortcutBadge" Value="2" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LibraryNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="LibraryShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+2" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="MyListsNavItem" Tag="lists">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8FD;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="MyListsShortcutBadge" Value="3" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="MyListsNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="MyListsShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+3" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="StatsNavItem" Tag="stats">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE9D2;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="StatsShortcutBadge" Value="4" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="StatsNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="StatsShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+4" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="CheckLibraryNavItem" Tag="check">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE73E;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="CheckLibraryShortcutBadge" Value="5" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CheckLibraryNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="CheckLibraryShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+5" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
@@ -190,21 +226,31 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE721;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="QuickSearchShortcutBadge" Visibility="Collapsed">
-                            <InfoBadge.IconSource>
-                                <FontIconSource Glyph="K" FontFamily="Segoe UI Variable Text" FontWeight="SemiBold" FontSize="10" />
-                            </InfoBadge.IconSource>
-                        </InfoBadge>
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="QuickSearchNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="QuickSearchShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+K" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
                 <NavigationViewItem x:Name="SettingsNavItem" Tag="settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" />
                     </NavigationViewItem.Icon>
-                    <NavigationViewItem.InfoBadge>
-                        <InfoBadge x:Name="SettingsShortcutBadge" Value="6" Visibility="Collapsed" />
-                    </NavigationViewItem.InfoBadge>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="SettingsNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="SettingsShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+6" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
 

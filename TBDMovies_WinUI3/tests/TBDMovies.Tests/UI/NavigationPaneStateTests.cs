@@ -245,6 +245,26 @@ public sealed class NavigationPaneStateTests
         Assert.Contains("VirtualKey.F2", mainWindowCode, StringComparison.Ordinal);
         Assert.Contains("TriggerRenameFromShortcut()", mainWindowCode, StringComparison.Ordinal);
 
+        var shellDoc = XDocument.Load(Path.Combine(uiRoot, "MainWindow.xaml"));
+        var quickBadge = Assert.Single(shellDoc.Descendants(), e => (string?)e.Attribute(x + "Name") == "QuickSearchShortcutBadge");
+        Assert.Null(quickBadge.Attribute("Visibility"));
+        Assert.Equal("Ctrl+K", (string?)quickBadge.Elements().Single().Attribute("Text"));
+
+        foreach (var (badgeName, expectedText) in new[]
+        {
+            ("HomeShortcutBadge", "Ctrl+1"),
+            ("LibraryShortcutBadge", "Ctrl+2"),
+            ("MyListsShortcutBadge", "Ctrl+3"),
+            ("StatsShortcutBadge", "Ctrl+4"),
+            ("CheckLibraryShortcutBadge", "Ctrl+5"),
+            ("SettingsShortcutBadge", "Ctrl+6"),
+        })
+        {
+            var badge = Assert.Single(shellDoc.Descendants(), e => (string?)e.Attribute(x + "Name") == badgeName);
+            Assert.Equal("Collapsed", (string?)badge.Attribute("Visibility"));
+            Assert.Equal(expectedText, (string?)badge.Elements().Single().Attribute("Text"));
+        }
+
         var settingsCode = File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml.cs"));
         Assert.Contains("Root.ChangeView(null, 0, null, disableAnimation: true);", settingsCode, StringComparison.Ordinal);
 
