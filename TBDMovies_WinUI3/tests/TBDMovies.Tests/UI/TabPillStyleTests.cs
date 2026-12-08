@@ -93,12 +93,16 @@ public sealed class TabPillStyleTests
 
         var newListButton = myListsDoc.Descendants(XamlNs + "Button")
             .Single(b => (string?)b.Attribute(XNs + "Name") == "NewListButton");
-        Assert.Equal("36", (string?)newListButton.Attribute("Height"));
+        Assert.Null(newListButton.Attribute("Height"));
+
+        var newListMoreButton = myListsDoc.Descendants(XamlNs + "Button")
+            .Single(b => (string?)b.Attribute(XNs + "Name") == "NewListMoreButton");
+        Assert.Equal("32", (string?)newListMoreButton.Attribute("Height"));
 
         var tabsSeparator = myListsDoc.Descendants(XamlNs + "Rectangle")
             .Single(r => (string?)r.Attribute(XNs + "Name") == "TabsSeparator");
         Assert.Equal("20", (string?)tabsSeparator.Attribute("Height"));
-        Assert.Equal("4,8,4,8", (string?)tabsSeparator.Attribute("Margin"));
+        Assert.Null(tabsSeparator.Attribute("Margin"));
 
         var countBadgeNames = new[] { "WatchLaterCount", "FavoritesCount", "ContinueWatchingCount", "RecentlyWatchedCount" };
         foreach (var name in countBadgeNames)

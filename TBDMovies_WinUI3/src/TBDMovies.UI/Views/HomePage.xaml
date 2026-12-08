@@ -282,7 +282,7 @@
                     MaxWidth="640"
                     HorizontalAlignment="Center"
                     Padding="32"
-                    CornerRadius="12"
+                    CornerRadius="8"
                     Style="{StaticResource CardBorderStyle}"
                     Visibility="Collapsed">
                     <StackPanel Spacing="20">
@@ -332,7 +332,7 @@
 
                 <!-- State 2: Continue Watching Shelf -->
                 <StackPanel x:Name="ContinueSection" Spacing="12" Visibility="Collapsed">
-                    <Grid>
+                    <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -443,7 +443,7 @@
 
                 <!-- Watch History Shelf -->
                 <StackPanel x:Name="HistorySection" Spacing="12" Visibility="Collapsed">
-                    <Grid>
+                    <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

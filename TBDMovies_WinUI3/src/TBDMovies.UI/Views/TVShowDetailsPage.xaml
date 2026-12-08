@@ -38,7 +38,6 @@
             <Setter Property="Background" Value="{ThemeResource FigmaSurfaceControlBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource FigmaBorderDefaultBrush}" />
             <Setter Property="Foreground" Value="{ThemeResource FigmaTextSecondaryBrush}" />
-            <Setter Property="MinHeight" Value="38" />
             <Setter Property="Padding" Value="16,8" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="CornerRadius" Value="8" />
@@ -52,7 +51,6 @@
         <Style TargetType="Button" x:Key="TvDetailsAccentButtonStyle" BasedOn="{StaticResource AccentControlButtonStyle}">
             <Setter Property="Background" Value="{ThemeResource FigmaAccentButtonBrush}" />
             <Setter Property="Foreground" Value="{ThemeResource FigmaAccentForegroundBrush}" />
-            <Setter Property="MinHeight" Value="42" />
             <Setter Property="Padding" Value="16,8" />
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -125,7 +123,7 @@
         </VisualStateManager.VisualStateGroups>
         <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid x:Name="PageContent">
-            <StackPanel>
+            <StackPanel Spacing="16">
                 <Border BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,16">
                     <Grid x:Name="HeroGrid" ColumnSpacing="32" RowSpacing="16">
                         <Grid.ColumnDefinitions>
@@ -305,8 +303,8 @@
                         <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <StackPanel Margin="0,16,0,0" Spacing="24">
-                    <Grid ColumnSpacing="12">
+                <StackPanel Spacing="24">
+                    <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -410,7 +408,7 @@
                     </InfoBar>
 
                     <!-- Episode Cards List -->
-                    <ItemsRepeater x:Name="EpisodesRepeater" Margin="0,16,0,0">
+                    <ItemsRepeater x:Name="EpisodesRepeater">
                         <ItemsRepeater.Layout>
                             <StackLayout Spacing="16" />
                         </ItemsRepeater.Layout>
@@ -492,12 +490,10 @@
                                                 TextWrapping="Wrap"
                                                 MaxLines="3"
                                                 TextTrimming="CharacterEllipsis"
-                                                Margin="0,4,0,0"
                                                 Visibility="{x:Bind OverviewVisibility}" />
 
                                             <!-- Status Badges (wrapped cleanly under overview) -->
                                             <controls:WrapPanel
-                                                Margin="0,4,0,0"
                                                 Orientation="Horizontal"
                                                 RowSpacing="4"
                                                 ColumnSpacing="8">

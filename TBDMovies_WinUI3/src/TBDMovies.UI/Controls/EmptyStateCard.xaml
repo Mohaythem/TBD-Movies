@@ -87,17 +87,18 @@
                     </Grid>
                 </Border>
 
-                <StackPanel Grid.Column="1" Spacing="4">
-                    <TextBlock
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind Title, Mode=OneWay}"
-                        TextWrapping="Wrap" />
-                    <TextBlock
-                        Style="{StaticResource SecondaryBodyTextStyle}"
-                        Text="{x:Bind Message, Mode=OneWay}"
-                        TextWrapping="Wrap" />
+                <StackPanel Grid.Column="1" Spacing="12">
+                    <StackPanel Spacing="4">
+                        <TextBlock
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind Title, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Style="{StaticResource SecondaryBodyTextStyle}"
+                            Text="{x:Bind Message, Mode=OneWay}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
                     <Button
-                        Margin="0,8,0,0"
                         Click="ActionButton_Click"
                         Content="{x:Bind ActionText, Mode=OneWay}"
                         Style="{StaticResource SubtleControlButtonStyle}"
@@ -111,10 +112,10 @@
             x:Name="FramelessState"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
-            Spacing="8"
+            Spacing="16"
             Visibility="Collapsed">
 
-            <Grid HorizontalAlignment="Center" Margin="0,0,0,12">
+            <Grid HorizontalAlignment="Center">
                 <!-- 1. Empty Library: Cinema Film Reel & Poster Outline with Subtle Theme Stroke -->
                 <Viewbox x:Name="FramelessLibraryView" Width="64" Height="64" Visibility="Collapsed">
                     <Canvas Width="48" Height="48">
@@ -252,21 +253,22 @@
                     Visibility="Collapsed" />
             </Grid>
 
-            <TextBlock
-                HorizontalAlignment="Center"
-                Style="{StaticResource BodyStrongTextBlockStyle}"
-                Text="{x:Bind Title, Mode=OneWay}"
-                TextAlignment="Center"
-                TextWrapping="Wrap" />
-            <TextBlock
-                MaxWidth="480"
-                HorizontalAlignment="Center"
-                Style="{StaticResource SecondaryBodyTextStyle}"
-                Text="{x:Bind Message, Mode=OneWay}"
-                TextAlignment="Center"
-                TextWrapping="Wrap" />
+            <StackPanel Spacing="8">
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind Title, Mode=OneWay}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+                <TextBlock
+                    MaxWidth="480"
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SecondaryBodyTextStyle}"
+                    Text="{x:Bind Message, Mode=OneWay}"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap" />
+            </StackPanel>
             <Button
-                Margin="0,8,0,0"
                 HorizontalAlignment="Center"
                 Click="ActionButton_Click"
                 Content="{x:Bind ActionText, Mode=OneWay}"

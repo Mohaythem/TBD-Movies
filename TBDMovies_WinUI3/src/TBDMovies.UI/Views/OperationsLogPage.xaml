@@ -34,20 +34,25 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel
+                    <Grid
                         VerticalAlignment="Bottom"
-                        Orientation="Horizontal"
-                        Spacing="12">
+                        HorizontalAlignment="Left"
+                        ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <TextBlock
                             x:Name="PageTitleText"
                             Style="{StaticResource TitleTextBlockStyle}"
                             TextTrimming="CharacterEllipsis" />
                         <TextBlock
                             x:Name="EntriesCountText"
+                            Grid.Column="1"
                             Margin="0,0,0,4"
                             VerticalAlignment="Bottom"
                             Style="{StaticResource SecondaryBodyTextStyle}" />
-                    </StackPanel>
+                    </Grid>
 
                     <StackPanel
                         Grid.Column="1"
@@ -157,13 +162,18 @@
                                             Grid.Column="1"
                                             VerticalAlignment="Center"
                                             Spacing="2">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
                                                 <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Operation}" />
                                                 <TextBlock
+                                                    Grid.Column="1"
                                                     Style="{StaticResource SecondaryBodyTextStyle}"
                                                     Text="{x:Bind Target}"
                                                     TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
+                                            </Grid>
                                             <TextBlock
                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                 Text="{x:Bind Detail}"

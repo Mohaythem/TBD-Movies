@@ -93,7 +93,7 @@
                 </Grid>
             </Border>
             <TextBlock
-                Margin="4,0,4,16"
+                Margin="4,0,4,0"
                 Height="{StaticResource MediaCardTitleHeight}"
                 MaxLines="2"
                 Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -133,7 +133,7 @@
                     </Border>
                 </Grid>
             </Border>
-            <StackPanel Margin="4,0,4,16" Spacing="2">
+            <StackPanel Margin="4,0,4,0" Spacing="2">
                 <TextBlock
                     Height="{StaticResource MediaCardTitleHeight}"
                     MaxLines="2"
@@ -151,7 +151,7 @@
     </DataTemplate>
 
     <DataTemplate x:Key="HorizontalMovieCardTemplate" x:DataType="models:MovieRecord">
-        <Border CornerRadius="{ThemeResource ControlCornerRadius}">
+        <Border CornerRadius="8">
             <Grid Background="{ThemeResource PosterMoviePlaceholderBrush}">
                 <FontIcon Margin="0,0,0,64" FontSize="36" Glyph="&#xE8B2;"
                           Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
@@ -161,14 +161,6 @@
                        Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="Uniform"
                        Visibility="{x:Bind HorizontalPosterVisibility, Mode=OneWay}" FlowDirection="LeftToRight" />
                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                <Border Margin="8" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                        Background="#332510" BorderBrush="#664515" BorderThickness="1"
-                        CornerRadius="8" Canvas.ZIndex="5"
-                        Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
-                    <TextBlock Foreground="#DDA020" FontWeight="Medium"
-                               Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
-                               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
-                </Border>
                 <StackPanel Margin="16" VerticalAlignment="Bottom" Spacing="2">
                     <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title}"
@@ -178,10 +170,25 @@
                                Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind YearText}"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                ToolTipService.ToolTip="{x:Bind YearText}" Visibility="{x:Bind YearVisibility}" />
-                    <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
-                               Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind HorizontalSummaryLine}"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               ToolTipService.ToolTip="{x:Bind HorizontalSummaryLine}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center"
+                                   Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
+                                   Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind HorizontalSummaryLine}"
+                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                   ToolTipService.ToolTip="{x:Bind HorizontalSummaryLine}" />
+                        <Border Grid.Column="1" Padding="8,2" VerticalAlignment="Center"
+                                Background="#332510" BorderBrush="#664515" BorderThickness="1"
+                                CornerRadius="4" Canvas.ZIndex="5"
+                                Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
+                            <TextBlock Foreground="#DDA020" FontWeight="Medium"
+                                       Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
+                                       TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
+                        </Border>
+                    </Grid>
                 </StackPanel>
             </Grid>
         </Border>
@@ -198,13 +205,6 @@
                        Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="Uniform"
                        Visibility="{x:Bind HorizontalPosterVisibility, Mode=OneWay}" FlowDirection="LeftToRight" />
                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                <Border Margin="12" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                        Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
-                        CornerRadius="{ThemeResource ControlCornerRadius}">
-                    <TextBlock Foreground="{ThemeResource ArtworkBadgeForegroundBrush}"
-                               Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind LocalEpisodesLine}"
-                               TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind LocalEpisodesLine}" />
-                </Border>
                 <StackPanel Margin="16" VerticalAlignment="Bottom" Spacing="2">
                     <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title}"
@@ -214,10 +214,24 @@
                                Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind YearText}"
                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                ToolTipService.ToolTip="{x:Bind YearText}" Visibility="{x:Bind YearVisibility}" />
-                    <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
-                               Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind SeasonLine}" Margin="0,0,96,0"
-                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               ToolTipService.ToolTip="{x:Bind SeasonLine}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock VerticalAlignment="Center"
+                                   Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
+                                   Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind SeasonLine}"
+                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                   ToolTipService.ToolTip="{x:Bind SeasonLine}" />
+                        <Border Grid.Column="1" Padding="8,2" VerticalAlignment="Center"
+                                Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
+                                CornerRadius="{ThemeResource ControlCornerRadius}">
+                            <TextBlock Foreground="{ThemeResource ArtworkBadgeForegroundBrush}"
+                                       Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind LocalEpisodesLine}"
+                                       TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind LocalEpisodesLine}" />
+                        </Border>
+                    </Grid>
                 </StackPanel>
             </Grid>
         </Border>
@@ -280,7 +294,7 @@
                     </Border>
                 </Grid>
             </Border>
-            <StackPanel Margin="4,0,4,16" Spacing="2">
+            <StackPanel Margin="4,0,4,0" Spacing="2">
                 <TextBlock
                     Height="{StaticResource MediaCardTitleHeight}"
                     MaxLines="2"

@@ -28,7 +28,7 @@ public sealed class TraktSyncCapsuleTests
         Assert.Equal("Transparent", GetSetterValue(style, "Background"));
         Assert.Equal("Transparent", GetSetterValue(style, "BorderBrush"));
         Assert.Equal("0", GetSetterValue(style, "BorderThickness"));
-        Assert.Equal("6", GetSetterValue(style, "CornerRadius"));
+        Assert.Equal("4", GetSetterValue(style, "CornerRadius"));
         Assert.Null(GetSetterValue(style, "IsTabStop"));
         Assert.Null(GetSetterValue(style, "AllowFocusOnInteraction"));
     }
@@ -47,7 +47,7 @@ public sealed class TraktSyncCapsuleTests
         Assert.Equal("36", (string?)border.Attribute("Height"));
         Assert.Equal("8", (string?)border.Attribute("CornerRadius"));
         Assert.Equal("1", (string?)border.Attribute("BorderThickness"));
-        Assert.Equal("10,0,6,0", (string?)border.Attribute("Padding"));
+        Assert.Equal("12,0,4,0", (string?)border.Attribute("Padding"));
         Assert.Equal("{ThemeResource SubtleFillColorSecondaryBrush}", (string?)border.Attribute("Background"));
         Assert.Equal("{ThemeResource CardStrokeColorDefaultBrush}", (string?)border.Attribute("BorderBrush"));
 

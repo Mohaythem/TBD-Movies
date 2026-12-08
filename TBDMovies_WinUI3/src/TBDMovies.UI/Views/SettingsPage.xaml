@@ -2,6 +2,7 @@
     x:Class="TBDMovies.UI.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TBDMovies.UI.Controls"
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
@@ -227,11 +228,11 @@
 
                             <ItemsRepeater x:Name="MediaFoldersRepeater">
                                 <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="8" />
+                                    <StackLayout Spacing="0" />
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="models:MediaFolderRow">
-                                        <Border Style="{StaticResource RowDividerStyle}">
+                                        <Border Style="{StaticResource RowDividerStyle}" Padding="0,8">
                                             <Grid ColumnSpacing="12" MinHeight="48">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -243,10 +244,11 @@
                                                     Style="{StaticResource SecondaryBodyTextStyle}"
                                                     Text="{x:Bind Path}"
                                                     TextWrapping="Wrap" />
-                                                <StackPanel
+                                                <controls:WrapPanel
                                                     Grid.Column="1"
                                                     Orientation="Horizontal"
-                                                    Spacing="8"
+                                                    ColumnSpacing="4"
+                                                    RowSpacing="4"
                                                     VerticalAlignment="Center">
                                                     <ComboBox
                                                         MinWidth="120"
@@ -283,7 +285,7 @@
                                                         Content="{x:Bind RemoveLabel}"
                                                         Tag="{x:Bind Path}"
                                                         Style="{StaticResource SubtleControlButtonStyle}" />
-                                                </StackPanel>
+                                                </controls:WrapPanel>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -734,7 +736,7 @@
                                 </Button>
                             </Grid>
 
-                            <MenuFlyoutSeparator />
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <!-- Restore backup row -->
                             <Grid ColumnSpacing="16">

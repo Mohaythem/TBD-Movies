@@ -224,7 +224,8 @@ public sealed class LibraryViewModeTests
             Assert.Contains("HorizontalArtworkSource", template.ToString(), StringComparison.Ordinal);
             Assert.Contains("PosterSource", template.ToString(), StringComparison.Ordinal);
             Assert.Contains("MaxLines=\"2\"", template.ToString(), StringComparison.Ordinal);
-            Assert.Contains("CornerRadius=\"{ThemeResource ControlCornerRadius}\"", template.ToString(), StringComparison.Ordinal);
+            Assert.Contains("CornerRadius=\"8\"", template.ToString(), StringComparison.Ordinal);
+            Assert.Contains(key.Contains("Movie", StringComparison.Ordinal) ? "CornerRadius=\"4\"" : "CornerRadius=\"{ThemeResource ControlCornerRadius}\"", template.ToString(), StringComparison.Ordinal);
             Assert.Contains("YearVisibility", template.ToString(), StringComparison.Ordinal);
             Assert.Contains(key.Contains("Movie", StringComparison.Ordinal) ? "HorizontalSummaryLine" : "SeasonLine", template.ToString(), StringComparison.Ordinal);
         }

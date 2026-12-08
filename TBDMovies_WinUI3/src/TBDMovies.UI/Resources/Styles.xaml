@@ -60,14 +60,14 @@
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="12,4,12,4" />
         <Setter Property="HorizontalAlignment" Value="Left" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style x:Key="AccentControlButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="Padding" Value="12,4,12,4" />
         <Setter Property="HorizontalAlignment" Value="Left" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style x:Key="DangerControlButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleControlButtonStyle}">
         <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
@@ -82,7 +82,7 @@
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Foreground" Value="{ThemeResource FigmaTextSecondaryBrush}" />
         <Setter Property="HorizontalAlignment" Value="Left" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style x:Key="IconActionButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="MinWidth" Value="32" />
@@ -90,7 +90,7 @@
         <Setter Property="Width" Value="32" />
         <Setter Property="Height" Value="32" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style x:Key="SubtleIconActionButtonStyle" TargetType="Button" BasedOn="{StaticResource IconActionButtonStyle}">
         <Setter Property="Background" Value="Transparent" />
@@ -107,7 +107,7 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style x:Key="BackNavigationButtonStyle" TargetType="Button" BasedOn="{StaticResource TextActionButtonStyle}">
         <Setter Property="Margin" Value="0,0,0,24" />
@@ -197,7 +197,7 @@
         <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
         <Setter Property="FontFamily" Value="{ThemeResource ContentControlThemeFontFamily}" />
         <Setter Property="FontSize" Value="{ThemeResource ControlContentThemeFontSize}" />
         <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Auto" />
@@ -397,7 +397,7 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="Height" Value="{StaticResource ControlRowHeight}" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
         <Setter Property="TextBoxStyle" Value="{StaticResource SearchBoxTextBoxStyle}" />
@@ -446,7 +446,7 @@
                     <Grid
                         x:Name="TabRoot"
                         Background="{TemplateBinding Background}"
-                        CornerRadius="8">
+                        CornerRadius="4">
                         <VisualStateManager.VisualStateGroups>
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />

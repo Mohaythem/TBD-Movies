@@ -53,7 +53,7 @@
     <x:Double x:Key="LibraryHorizontalPosterWidth">96</x:Double>
     <x:Double x:Key="LibraryHorizontalPosterHeight">144</x:Double>
 
-    <Thickness x:Key="PageContentPadding">32,32,32,48</Thickness>
+    <Thickness x:Key="PageContentPadding">24,24,24,32</Thickness>
 
     <!--
         Shell surfaces and NavigationView selected-state strength.

@@ -119,7 +119,7 @@
                             Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="4"
                             Padding="8,2"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
@@ -139,7 +139,7 @@
                             Background="{ThemeResource BadgeCautionBackgroundBrush}"
                             BorderBrush="{ThemeResource BadgeCautionBorderBrush}"
                             BorderThickness="1"
-                            CornerRadius="8"
+                            CornerRadius="4"
                             Padding="8,2"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
@@ -232,7 +232,7 @@
                         Background="{ThemeResource ArtworkBadgeBackgroundBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="8"
+                        CornerRadius="4"
                         Padding="8,2"
                         Canvas.ZIndex="5"
                         Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
@@ -280,7 +280,7 @@
                     </ContentControl>
                     <Border Margin="8" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                             Background="{ThemeResource BadgeCautionBackgroundBrush}" BorderBrush="{ThemeResource BadgeCautionBorderBrush}" BorderThickness="1"
-                            CornerRadius="8" Canvas.ZIndex="5"
+                            CornerRadius="4" Canvas.ZIndex="5"
                             Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
                         <TextBlock Foreground="{ThemeResource BadgeCautionForegroundBrush}" FontWeight="Medium"
                                    Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
@@ -309,7 +309,7 @@
         was a primary cause of the large-library hang. The header and tabs sit in a fixed Auto row; the
         grids fill the * row and scroll internally.
     -->
-    <Grid Background="Transparent">
+    <Grid Background="Transparent" RowSpacing="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -317,7 +317,7 @@
 
         <StackPanel
             Grid.Row="0"
-            Padding="32,32,32,0"
+            Padding="24,24,24,0"
             Spacing="16">
             <!--
                 Page header command bar: the title and result count on the leading edge, and one
@@ -327,8 +327,8 @@
             -->
             <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
@@ -378,14 +378,13 @@
                     Grid.Column="2"
                     VerticalAlignment="Center"
                     Orientation="Horizontal"
-                    Spacing="12">
+                    Spacing="8">
                     <controls:TraktSyncCapsule
                         x:Name="TraktSync"
                         VerticalAlignment="Center" />
                     <Rectangle
                         Width="1"
                         Height="20"
-                        Margin="4,0,4,0"
                         VerticalAlignment="Center"
                         Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Opacity="0.4" />
@@ -401,10 +400,9 @@
                     -->
                     <DropDownButton
                         x:Name="SortButton"
-                        Height="32"
                         MinHeight="32"
                         Padding="12,4,12,4"
-                        CornerRadius="8"
+                        CornerRadius="4"
                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1">
@@ -497,7 +495,7 @@
                         </StackPanel>
                         <Button.Flyout>
                             <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedRight">
-                                <StackPanel Spacing="12" Padding="8" Width="320">
+                                <StackPanel Spacing="12" Padding="0" Width="320">
                                     <TextBlock
                                         x:Name="FilterStatusHeader"
                                         Style="{StaticResource CaptionTextBlockStyle}"
@@ -586,7 +584,6 @@
                                     <Button
                                         x:Name="ClearFiltersButton"
                                         HorizontalAlignment="Stretch"
-                                        Margin="0,2,0,0"
                                         Click="EmptyStateAction_Click"
                                         Visibility="Collapsed"
                                         Style="{StaticResource SubtleControlButtonStyle}" />
@@ -645,7 +642,6 @@
                     <Rectangle
                         Width="1"
                         Height="20"
-                        Margin="4,0,4,0"
                         VerticalAlignment="Center"
                         Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Opacity="0.4" />
@@ -665,8 +661,8 @@
                                 AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
                                 Click="QuickChip_Click"
                                 BorderThickness="0"
-                                CornerRadius="8"
-                                Height="32"
+                                CornerRadius="4"
+                                MinHeight="32"
                                 Padding="12,0,12,0"
                                 FontSize="12"
                                 VerticalAlignment="Center" />
@@ -675,8 +671,8 @@
                                 AutomationProperties.AutomationId="LibraryQuickLocalChip"
                                 Click="QuickChip_Click"
                                 BorderThickness="0"
-                                CornerRadius="8"
-                                Height="32"
+                                CornerRadius="4"
+                                MinHeight="32"
                                 Padding="12,0,12,0"
                                 FontSize="12"
                                 VerticalAlignment="Center" />
@@ -685,8 +681,8 @@
                                 AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
                                 Click="QuickChip_Click"
                                 BorderThickness="0"
-                                CornerRadius="8"
-                                Height="32"
+                                CornerRadius="4"
+                                MinHeight="32"
                                 Padding="12,0,12,0"
                                 FontSize="12"
                                 VerticalAlignment="Center" />
@@ -734,7 +730,7 @@
                                 MinWidth="32"
                                 MinHeight="32"
                                 Padding="0"
-                                CornerRadius="8"
+                                CornerRadius="4"
                                 BorderThickness="0"
                                 VerticalAlignment="Center">
                                 <FontIcon
@@ -752,7 +748,7 @@
                                 MinWidth="32"
                                 MinHeight="32"
                                 Padding="0"
-                                CornerRadius="8"
+                                CornerRadius="4"
                                 BorderThickness="0"
                                 VerticalAlignment="Center">
                                 <FontIcon
@@ -798,7 +794,7 @@
                 Visibility="Collapsed" />
         </StackPanel>
 
-        <Grid Grid.Row="1" Margin="0,16,0,0">
+        <Grid Grid.Row="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -810,16 +806,15 @@
                 Grid.Row="0"
                 Visibility="Collapsed"
                 HorizontalAlignment="Stretch"
-                Margin="32,0,32,12"
+                Margin="24,0,24,12"
                 Padding="16,8"
                 Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="8"
                 Canvas.ZIndex="100">
-                <Grid>
+                <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -836,12 +831,12 @@
                     <TextBlock
                         x:Name="SelectedCountText"
                         Grid.Column="1"
-                        Margin="12,0,16,0"
                         VerticalAlignment="Center"
+                        TextTrimming="CharacterEllipsis"
                         Style="{StaticResource BodyStrongTextBlockStyle}" />
 
                     <StackPanel
-                        Grid.Column="3"
+                        Grid.Column="2"
                         Orientation="Horizontal"
                         Spacing="8">
                         <Button
@@ -883,7 +878,7 @@
             <Grid Grid.Row="1">
                 <controls:EmptyStateCard
                     x:Name="EmptyState"
-                    Margin="32,24,32,40"
+                    Margin="24,24,24,32"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     IsFrameless="True"
@@ -893,7 +888,7 @@
 
                 <GridView
                     x:Name="MoviesGrid"
-                    Padding="32,12,32,48"
+                    Padding="24,8,24,32"
                     HorizontalAlignment="Stretch"
                     ScrollViewer.VerticalScrollBarVisibility="Auto"
                     ScrollViewer.VerticalScrollMode="Enabled"

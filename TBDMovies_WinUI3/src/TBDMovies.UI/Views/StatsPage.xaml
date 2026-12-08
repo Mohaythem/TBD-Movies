@@ -6,8 +6,12 @@
     Background="Transparent">
 
     <Page.Resources>
+        <ItemsPanelTemplate x:Key="StatBarItemsPanel">
+            <StackPanel Spacing="12" />
+        </ItemsPanelTemplate>
+
         <DataTemplate x:Key="StatBarRowTemplate" x:DataType="views:StatBarDisplayItem">
-            <StackPanel Spacing="8" Margin="0,0,0,12">
+            <StackPanel Spacing="8">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -52,7 +56,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Total Watch Time -->
-                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE823;" />
@@ -64,7 +68,7 @@
                 </Border>
 
                 <!-- Movies Watched -->
-                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
@@ -76,7 +80,7 @@
                 </Border>
 
                 <!-- Episodes Watched -->
-                <Border Grid.Column="2" Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE7F4;" />
@@ -88,7 +92,7 @@
                 </Border>
 
                 <!-- Average Personal Rating -->
-                <Border Grid.Column="3" Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
@@ -108,7 +112,7 @@
                 </Grid.ColumnDefinitions>
 
                 <!-- Current Watch Streak -->
-                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE787;" />
@@ -120,7 +124,7 @@
                 </Border>
 
                 <!-- Longest Watch Streak -->
-                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
@@ -133,14 +137,14 @@
             </Grid>
 
             <!-- Two-Column Breakdown: Top Genres & Monthly Activity -->
-            <Grid ColumnSpacing="20">
+            <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Top Genres -->
-                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="TopGenresTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -161,14 +165,14 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="TopGenresList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="TopGenresList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
 
                 <!-- Monthly Activity -->
-                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
-                        <Grid>
+                        <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -200,20 +204,20 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="MonthlyActivityList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="MonthlyActivityList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
             </Grid>
 
             <!-- Two-Column Breakdown: Decade Breakdown & 1-10 Rating Distribution -->
-            <Grid ColumnSpacing="20">
+            <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Decade Breakdown -->
-                <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="DecadeBreakdownTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -234,12 +238,12 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="DecadeBreakdownList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="DecadeBreakdownList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
 
                 <!-- 1-10 Rating Distribution -->
-                <Border Grid.Column="1" Padding="20" Style="{StaticResource CardBorderStyle}">
+                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="RatingDistributionTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -260,13 +264,13 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="RatingDistributionList" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="RatingDistributionList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
             </Grid>
 
             <!-- Library & Lists Overview Card -->
-            <Border Padding="20" Style="{StaticResource CardBorderStyle}">
+            <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="LibraryOverviewTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Grid ColumnSpacing="16">

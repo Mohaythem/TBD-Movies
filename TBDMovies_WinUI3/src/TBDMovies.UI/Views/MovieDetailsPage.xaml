@@ -406,7 +406,7 @@
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
-                            Padding="20"
+                            Padding="16"
                             VerticalAlignment="Top">
                     <StackPanel Spacing="16" x:Name="WatchPane">
                             <Grid ColumnSpacing="8">
@@ -472,7 +472,7 @@
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1"
                                 CornerRadius="8"
-                                Padding="20"
+                                Padding="16"
                                 VerticalAlignment="Top">
                         <StackPanel Spacing="16" x:Name="FilesPane">
                             <Grid ColumnSpacing="8">
@@ -490,7 +490,7 @@
                             </Grid>
                             <StackPanel x:Name="FilePresentPanel" Spacing="4">
                                 <TextBlock x:Name="FileNameText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" />
-                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" Margin="0,4,0,4">
+                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4">
                                     <ItemsRepeater x:Name="MovieSubtitlesRepeater" VerticalAlignment="Center">
                                         <ItemsRepeater.Layout>
                                             <StackLayout Orientation="Horizontal" Spacing="4" />
@@ -593,8 +593,8 @@
                                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="8"
-                                                    Padding="12,8">
-                                                <Grid RowSpacing="8">
+                                                    Padding="16,12">
+                                                <Grid RowSpacing="8" ColumnSpacing="8">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="Auto" />
@@ -606,7 +606,7 @@
                                                     </Grid.ColumnDefinitions>
 
                                                     <!-- Row 0: File Name + Primary Badge + Subtitle Badges + Availability -->
-                                                    <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <controls:WrapPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="8" VerticalAlignment="Center">
                                                         <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind FileName}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                         <Border Visibility="{x:Bind PrimaryBadgeVisibility}"
                                                                 Background="{ThemeResource AccentFillColorDefaultBrush}"
@@ -690,7 +690,7 @@
                                                                 <TextBlock Text="{x:Bind local:MovieDetailsPage.AddSubtitleLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                             </StackPanel>
                                                         </Button>
-                                                    </StackPanel>
+                                                    </controls:WrapPanel>
 
                                                     <TextBlock Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource TertiaryCaptionTextStyle}" Text="{x:Bind Availability}" />
 

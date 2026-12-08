@@ -384,7 +384,7 @@
                             <DataTemplate x:DataType="models:TvShowRelinkGroupRecord">
                                 <Border Style="{StaticResource ListSurfaceBorderStyle}">
                                     <StackPanel Spacing="0">
-                                        <Grid ColumnSpacing="8" MinHeight="48">
+                                        <Grid ColumnSpacing="8" Padding="0,0,12,0" MinHeight="48">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -429,7 +429,6 @@
                                             <Button
                                                 Grid.Column="1"
                                                 VerticalAlignment="Center"
-                                                Margin="0,0,4,0"
                                                 Click="ShowGroupView_Click"
                                                 Tag="{x:Bind ShowId}"
                                                 Style="{StaticResource SubtleControlButtonStyle}">
@@ -441,7 +440,6 @@
                                             <Button
                                                 Grid.Column="2"
                                                 VerticalAlignment="Center"
-                                                Margin="0,0,8,0"
                                                 Click="ShowGroupToggle_Click"
                                                 Tag="{x:Bind}"
                                                 Style="{StaticResource SubtleIconActionButtonStyle}"
@@ -464,7 +462,7 @@
                                             </ItemsRepeater.Layout>
                                             <ItemsRepeater.ItemTemplate>
                                                 <DataTemplate x:DataType="models:TvEpisodeRelinkRow">
-                                                    <Border Style="{StaticResource RowDividerStyle}" Padding="40,8,12,8">
+                                                    <Border Style="{StaticResource RowDividerStyle}" Padding="32,8,12,8">
                                                         <Grid ColumnSpacing="12" MinHeight="48">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto" />
@@ -570,7 +568,6 @@
 
                 <controls:EmptyStateCard
                     x:Name="NoIssuesState"
-                    Margin="0,24,0,0"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     IsFrameless="True"
