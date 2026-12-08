@@ -306,17 +306,12 @@
             MaxWidth="480"
             Margin="0,0,24,24"
             Canvas.ZIndex="90"
-            Translation="0,0,24"
-            Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
-            BorderBrush="{ThemeResource ControlStrokeColorStrongBrush}"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
             BorderThickness="1"
             CornerRadius="8"
             Visibility="Collapsed"
-            Closed="GlobalStatusInfoBar_Closed">
-            <InfoBar.Shadow>
-                <ThemeShadow />
-            </InfoBar.Shadow>
-        </InfoBar>
+            Closed="GlobalStatusInfoBar_Closed" />
 
         <!--
             Startup Splash Overlay: Displayed immediately upon window activation while
