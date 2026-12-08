@@ -67,7 +67,7 @@
                 Margin="16,0,0,0"
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
-                Spacing="10">
+                Spacing="8">
                 <FontIcon
                     FontFamily="{StaticResource SymbolThemeFontFamily}"
                     FontSize="14"
@@ -228,7 +228,7 @@
             <Border
                 Width="560"
                 MaxHeight="480"
-                Margin="24,56,24,24"
+                Margin="24,48,24,24"
                 Padding="16"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Top"
@@ -256,7 +256,7 @@
                         SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:QuickSearchRow">
-                                <Grid Padding="8,6" ColumnSpacing="12">
+                                <Grid Padding="8,8" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />

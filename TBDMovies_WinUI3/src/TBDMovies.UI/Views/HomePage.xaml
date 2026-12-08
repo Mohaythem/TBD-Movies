@@ -86,7 +86,7 @@
                                            Stretch="UniformToFill" />
                                 </Border>
                                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                                <Grid Margin="16,68,16,16" ColumnSpacing="12" VerticalAlignment="Bottom">
+                                <Grid Margin="16,64,16,16" ColumnSpacing="12" VerticalAlignment="Bottom">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -113,7 +113,7 @@
                                     <!-- Reserves the real Play button's space in both LTR and RTL. -->
                                     <Border Grid.Column="1" MinWidth="76" />
                                 </Grid>
-                                <ProgressBar Height="3"
+                                <ProgressBar Height="4"
                                              VerticalAlignment="Bottom"
                                              Minimum="0"
                                              Maximum="100"
@@ -128,7 +128,7 @@
                             IsEnabled="{x:Bind PlayEnabled, Mode=OneWay}"
                             Style="{StaticResource AccentControlButtonStyle}"
                             Tag="{x:Bind}" ToolTipService.ToolTip="{x:Bind PlayLabel}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
                             <FontIcon FontSize="12" Glyph="&#xE768;" />
                             <TextBlock Text="{x:Bind PlayLabel}" />
                         </StackPanel>
@@ -153,7 +153,7 @@
                                 <Image Height="196" Source="{x:Bind ArtworkSource, Mode=OneWay}"
                                        Stretch="UniformToFill" />
                                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                                <Grid Margin="16,68,16,16" VerticalAlignment="Bottom">
+                                <Grid Margin="16,64,16,16" VerticalAlignment="Bottom">
                                     <StackPanel Spacing="4">
                                         <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -196,7 +196,7 @@
                                 <Image Height="196" Source="{x:Bind ArtworkSource, Mode=OneWay}"
                                        Stretch="UniformToFill" />
                                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                                <Border Margin="12" Padding="8,3"
+                                <Border Margin="12" Padding="8,4"
                                         HorizontalAlignment="Right" VerticalAlignment="Top"
                                         CornerRadius="4"
                                         Background="{ThemeResource AccentFillColorDefaultBrush}">
@@ -205,7 +205,7 @@
                                                FontWeight="SemiBold"
                                                Text="{x:Bind AirDateBadge}" />
                                 </Border>
-                                <Grid Margin="16,68,16,16" VerticalAlignment="Bottom">
+                                <Grid Margin="16,64,16,16" VerticalAlignment="Bottom">
                                     <StackPanel Spacing="4">
                                         <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -286,7 +286,7 @@
                     Style="{StaticResource CardBorderStyle}"
                     Visibility="Collapsed">
                     <StackPanel Spacing="20">
-                        <StackPanel Spacing="6">
+                        <StackPanel Spacing="8">
                             <TextBlock x:Name="OnboardingTitleText" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
                             <TextBlock x:Name="OnboardingSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
                         </StackPanel>
@@ -395,7 +395,7 @@
                 <!-- State 4: Compact Fluent Action Strip -->
                 <Border
                     x:Name="CompactStripCard"
-                    MinHeight="54"
+                    MinHeight="48"
                     Padding="16,12"
                     Style="{StaticResource CardBorderStyle}"
                     Visibility="Collapsed">

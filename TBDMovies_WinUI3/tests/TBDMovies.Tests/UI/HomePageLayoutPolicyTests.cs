@@ -143,9 +143,9 @@ public sealed class HomePageLayoutPolicyTests
         Assert.Contains("PersonalLibrarySection.Watchlist", codeBehind, StringComparison.Ordinal);
         Assert.Contains("\"watch-later\"", myLists[myLists.IndexOf("public void SelectSystemList", StringComparison.Ordinal)..][..220], StringComparison.Ordinal);
 
-        // Compact 22x22 review match indicator in Templates.xaml
-        Assert.Contains("Width=\"22\"", templates, StringComparison.Ordinal);
-        Assert.Contains("Height=\"22\"", templates, StringComparison.Ordinal);
+        // Compact 24x24 review match indicator in Templates.xaml
+        Assert.Contains("Width=\"24\"", templates, StringComparison.Ordinal);
+        Assert.Contains("Height=\"24\"", templates, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"{x:Bind ReviewMatchLabel, Mode=OneWay}\"", templates, StringComparison.Ordinal);
     }
 }

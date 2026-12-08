@@ -500,10 +500,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchlistButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        RateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         QuickRateStripContainer.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _userRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("MOVIE", movie.Id) : null;
-        UpdateRateVisuals();
+        UpdateQuickRateStripVisuals();
         MarkWatchedButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchedDatePicker.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         MarkOnDateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -942,8 +941,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         ChangeMatchButton.Text = LocalizationService.Text("DetailsChangeMatch");
         MoveToSeriesButton.Content = LocalizationService.Text("AddOrMoveToSeries");
         RemoveFromLibraryButton.Content = LocalizationService.Text("RemoveFromLibrary");
-        OpenOnTmdbText.Text = LocalizationService.Text("OpenOnTmdb");
-        OpenOnLetterboxdText.Text = LocalizationService.Text("OpenOnLetterboxd");
+        MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
+        ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
+        OpenOnTmdbItem.Text = LocalizationService.Text("OpenOnTmdb");
+        OpenOnLetterboxdItem.Text = LocalizationService.Text("OpenOnLetterboxd");
         CloudOnlyNoticeText.Text = LocalizationService.Text("CloudOnlyDetailsNotice");
         UpdateExternalLinksVisibility();
         FileDetailsTitleText.Text = LocalizationService.Text(_movie.FileCount > 1 ? "DetailsLocalFiles" : "DetailsLocalFile");
@@ -972,7 +973,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         UpdatePreferenceVisuals();
         UpdateWatchlistVisuals();
-        UpdateRateVisuals();
+        UpdateQuickRateStripVisuals();
         RelabelHistory();
         UpdateMatchButtonVisuals();
     }
@@ -1364,9 +1365,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             int score = i + 1;
             var btn = new Button
             {
-                Height = 30,
-                MinHeight = 30,
-                MinWidth = 30,
+                Width = 32,
+                Height = 32,
+                MinHeight = 32,
+                MinWidth = 32,
                 Padding = new Thickness(0),
                 Margin = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1402,9 +1404,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         _quickRateClearButton = new Button
         {
-            Height = 30,
-            MinHeight = 30,
-            MinWidth = 30,
+            Width = 32,
+            Height = 32,
+            MinHeight = 32,
+            MinWidth = 32,
             Padding = new Thickness(0),
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -1413,7 +1416,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
-            Visibility = Visibility.Collapsed
+            Visibility = Visibility.Visible
         };
         _quickRateClearButton.Click += (_, _) =>
         {
@@ -1450,24 +1453,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             AutomationProperties.SetName(_quickRateClearButton, clearLabel);
             ToolTipService.SetToolTip(_quickRateClearButton, clearLabel);
             _quickRateClearButton.Style = baseStyle;
-            _quickRateClearButton.Visibility = _userRating is > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _quickRateClearButton.Visibility = Visibility.Visible;
+            _quickRateClearButton.IsEnabled = _userRating is not null;
+            _quickRateClearButton.Opacity = _userRating is not null ? 1.0 : 0.45;
         }
-    }
-
-    private void UpdateRateVisuals()
-    {
-        if (RateGlyph is null || RateText is null) return;
-        RateGlyph.Glyph = _userRating is > 0 ? "\uE735" : "\uE734";
-        RateText.Text = _userRating is > 0
-            ? LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", _userRating.Value))
-            : LocalizationService.Text("RateTitle");
-        UpdateQuickRateStripVisuals();
-    }
-
-    private void RateButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
-        RatingFlyoutHelper.Show(RateButton, _userRating, ApplyPersonalRating);
     }
 
     private void ApplyPersonalRating(int? rating)
@@ -1475,7 +1464,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
         _userRating = rating;
         AppServices.SetPersonalRating("MOVIE", _movie.Id, rating);
-        UpdateRateVisuals();
+        UpdateQuickRateStripVisuals();
 
         var tmdbId = (int.TryParse(_movie.ExternalId, out var parsed) && parsed > 0 ? (int?)parsed : null) ?? AppServices.GetMovieTmdbId(_movie.Id);
         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -2370,8 +2359,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private void UpdateExternalLinksVisibility()
     {
         var visibility = ResolveMovieTmdbId() is > 0 ? Visibility.Visible : Visibility.Collapsed;
-        OpenOnTmdbButton.Visibility = visibility;
-        OpenOnLetterboxdButton.Visibility = visibility;
+        OpenOnTmdbItem.Visibility = visibility;
+        OpenOnLetterboxdItem.Visibility = visibility;
+        MoreButton.Visibility = OpenOnTmdbItem.Visibility == Visibility.Visible || OpenOnLetterboxdItem.Visibility == Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void OpenOnTmdbButton_Click(object sender, RoutedEventArgs e)

@@ -421,7 +421,7 @@
                                     x:Name="TmdbStatusPill"
                                     HorizontalAlignment="Left"
                                     Style="{StaticResource StatusPillStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
                                         <Grid Width="8" Height="8" VerticalAlignment="Center">
                                             <Ellipse x:Name="TmdbConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" />
                                             <Ellipse x:Name="TmdbMissingDot" Fill="{ThemeResource SystemFillColorCautionBrush}" />
@@ -438,7 +438,7 @@
 
                             <Border Style="{StaticResource HairlineDividerStyle}" />
 
-                            <StackPanel x:Name="TokenInputPanel" Visibility="Collapsed" Spacing="6">
+                            <StackPanel x:Name="TokenInputPanel" Visibility="Collapsed" Spacing="8">
                                 <TextBlock x:Name="TokenLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
                                     x:Name="TokenHelpText"
@@ -493,7 +493,7 @@
                                     x:Name="TraktStatusPill"
                                     HorizontalAlignment="Left"
                                     Style="{StaticResource StatusPillStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
                                         <Grid Width="8" Height="8" VerticalAlignment="Center">
                                             <Ellipse x:Name="TraktConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
                                             <Ellipse x:Name="TraktSyncingDot" Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="Collapsed" />
@@ -513,7 +513,7 @@
                             <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <!-- Registration parameters stay hidden after saving. They are shown only for first-time setup or explicit edit. -->
-                            <StackPanel x:Name="TraktConfigSummaryPanel" Spacing="6" Visibility="Collapsed">
+                            <StackPanel x:Name="TraktConfigSummaryPanel" Spacing="8" Visibility="Collapsed">
                                 <TextBlock x:Name="TraktConfigSummaryText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="TraktClientIdMaskedText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
                                 <Button x:Name="TraktEditConfigButton" Click="TraktEditConfigButton_Click" Style="{StaticResource SubtleControlButtonStyle}" HorizontalAlignment="Left" />
@@ -579,7 +579,7 @@
                                     x:Name="SubDlStatusPill"
                                     HorizontalAlignment="Left"
                                     Style="{StaticResource StatusPillStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
                                         <Grid Width="8" Height="8" VerticalAlignment="Center">
                                             <Ellipse x:Name="SubDlConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
                                             <Ellipse x:Name="SubDlMissingDot" Fill="{ThemeResource SystemFillColorCautionBrush}" Visibility="Visible" />
@@ -619,7 +619,7 @@
                                     x:Name="GetSubDlKeyButton"
                                     Click="GetSubDlKeyButton_Click"
                                     Style="{StaticResource TextActionButtonStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
                                         <FontIcon Glyph="&#xE8A7;" FontSize="13" MirroredWhenRightToLeft="True" />
                                         <TextBlock x:Name="GetSubDlKeyButtonText" />
                                     </StackPanel>

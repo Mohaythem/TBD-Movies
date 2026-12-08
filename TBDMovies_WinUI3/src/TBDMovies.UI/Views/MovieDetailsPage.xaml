@@ -44,7 +44,7 @@
                 <Setter Property="Background" Value="{ThemeResource FigmaSurfaceControlBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource FigmaBorderDefaultBrush}" />
                 <Setter Property="Foreground" Value="{ThemeResource FigmaTextPrimaryBrush}" />
-                <Setter Property="Padding" Value="14,4,14,4" />
+                <Setter Property="Padding" Value="16,4,16,4" />
             </Style>
             <Style TargetType="Button" BasedOn="{StaticResource DetailsButtonStyle}" x:Key="DetailsAccentButtonStyle">
                 <Setter Property="Background" Value="{ThemeResource FigmaAccentButtonBrush}" />
@@ -186,7 +186,7 @@
                 <StackPanel Spacing="16" x:Name="HeroCopyPanel" Grid.Column="1" Grid.Row="0">
                     <TextBlock x:Name="KindText" Style="{StaticResource DetailsCaptionStyle}" />
                         <Grid x:Name="MovieTitleContainer" VerticalAlignment="Center">
-                            <controls:WrapPanel x:Name="MovieTitleViewPanel" Orientation="Horizontal" RowSpacing="6" ColumnSpacing="10" VerticalAlignment="Center">
+                            <controls:WrapPanel x:Name="MovieTitleViewPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" VerticalAlignment="Center">
                                 <TextBlock x:Name="MovieTitleText"
                                            Style="{StaticResource DetailsTitleStyle}"
                                            TextWrapping="Wrap"
@@ -199,7 +199,7 @@
                                 <Border x:Name="MovieTitleCopiedBadge"
                                         Background="{ThemeResource SystemFillColorSuccessBrush}"
                                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                                        Padding="6,2"
+                                        Padding="8,2"
                                         VerticalAlignment="Center"
                                         Visibility="Collapsed">
                                     <TextBlock x:Name="MovieTitleCopiedText"
@@ -217,14 +217,14 @@
                                      KeyDown="MovieTitleEditBox_KeyDown"
                                      LostFocus="MovieTitleEditBox_LostFocus" />
                         </Grid>
-                        <controls:WrapPanel x:Name="MovieIdentityPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="14" VerticalAlignment="Center">
+                        <controls:WrapPanel x:Name="MovieIdentityPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="16" VerticalAlignment="Center">
                             <Button x:Name="YearButton"
                                     Click="YearButton_Click"
                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                     BorderThickness="1"
                                     CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Padding="10,2"
+                                    Padding="8,2"
                                     Visibility="Collapsed"
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="YearButtonText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
@@ -237,9 +237,9 @@
                                     BorderThickness="1"
                                     Padding="8,2"
                                     VerticalAlignment="Center">
-                                <StackPanel Spacing="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE735;" FontSize="14" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" VerticalAlignment="Center" />
-                                <TextBlock Style="{StaticResource DetailsBodyStyle}" x:Name="RatingText" />
+                                <TextBlock Style="{StaticResource DetailsBodyStyle}" x:Name="RatingText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                             <Border x:Name="MissingBadge"
@@ -250,16 +250,16 @@
                                     Padding="8,2"
                                     VerticalAlignment="Center"
                                     Visibility="Collapsed">
-                                <StackPanel Spacing="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="MissingBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                    <TextBlock x:Name="MissingBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                         </controls:WrapPanel>
                         <ItemsControl x:Name="GenresControl" Visibility="Collapsed">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
-                                    <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="6" />
+                                    <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" />
                                 </ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
@@ -270,8 +270,9 @@
                                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                             BorderThickness="1"
                                             CornerRadius="{ThemeResource ControlCornerRadius}"
-                                            Padding="10,3">
-                                        <TextBlock Text="{x:Bind}" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
+                                            Padding="8,4"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{x:Bind}" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
                                     </Button>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -286,13 +287,13 @@
                             </StackPanel>
                         </Border>
                         <controls:WrapPanel x:Name="CommandsPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" HorizontalAlignment="Left">
-                            <Button x:Name="PlayButton" Click="PlayButton_Click" Style="{StaticResource DetailsAccentButtonStyle}" MinHeight="40">
+                            <Button x:Name="PlayButton" Click="PlayButton_Click" Style="{StaticResource DetailsAccentButtonStyle}" MinHeight="40" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon x:Name="PlayGlyph" Glyph="&#xE768;" FontSize="16" VerticalAlignment="Center" />
                                     <TextBlock x:Name="PlayText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <DropDownButton x:Name="AddToListButton" Style="{StaticResource DetailsButtonStyle}" MinHeight="40">
+                            <DropDownButton x:Name="AddToListButton" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon Glyph="&#xE710;" FontSize="16" VerticalAlignment="Center" />
                                     <TextBlock x:Name="AddToListText" VerticalAlignment="Center" />
@@ -301,10 +302,10 @@
                                     <MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" Placement="BottomEdgeAlignedLeft" />
                                 </DropDownButton.Flyout>
                             </DropDownButton>
-                            <DropDownButton x:Name="MatchButton" Style="{StaticResource DetailsButtonStyle}" MinHeight="40">
+                            <DropDownButton x:Name="MatchButton" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon x:Name="MatchGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE72C;" />
-                                    <ProgressRing x:Name="MatchProgress" Width="14" Height="14" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" />
+                                    <ProgressRing x:Name="MatchProgress" Width="16" Height="16" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" />
                                     <TextBlock x:Name="MatchText" VerticalAlignment="Center" />
                                 </StackPanel>
                                 <DropDownButton.Flyout>
@@ -322,35 +323,34 @@
                                     </MenuFlyout>
                                 </DropDownButton.Flyout>
                             </DropDownButton>
-                            <Button x:Name="FavoriteButton" Click="FavoriteButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40">
+                            <Button x:Name="FavoriteButton" Click="FavoriteButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon x:Name="FavoriteGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xEB51;" />
                                     <TextBlock x:Name="FavoriteText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="WatchlistButton" Click="WatchlistButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40">
+                            <Button x:Name="WatchlistButton" Click="WatchlistButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <FontIcon x:Name="WatchlistGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE8FD;" />
                                     <TextBlock x:Name="WatchlistText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="RateButton" Click="RateButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon x:Name="RateGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE734;" />
-                                    <TextBlock x:Name="RateText" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="OpenOnTmdbButton" Click="OpenOnTmdbButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon VerticalAlignment="Center" FontSize="14" Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" />
-                                    <TextBlock x:Name="OpenOnTmdbText" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="OpenOnLetterboxdButton" Click="OpenOnLetterboxdButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon VerticalAlignment="Center" FontSize="14" Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" />
-                                    <TextBlock x:Name="OpenOnLetterboxdText" VerticalAlignment="Center" />
-                                </StackPanel>
+                            <Button x:Name="MoreButton" Width="40" MinHeight="40" Padding="4" VerticalAlignment="Center" Style="{StaticResource DetailsButtonStyle}" Visibility="Collapsed">
+                                <FontIcon FontSize="16" Glyph="&#xE712;" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="Bottom">
+                                        <MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbButton_Click" Visibility="Collapsed">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem x:Name="OpenOnLetterboxdItem" Click="OpenOnLetterboxdButton_Click" Visibility="Collapsed">
+                                            <MenuFlyoutItem.Icon>
+                                                <FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" />
+                                            </MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
                             </Button>
                         </controls:WrapPanel>
                         <Border
@@ -371,9 +371,9 @@
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="16,12"
+                        Padding="16,8"
                         Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
                         <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
@@ -478,14 +478,14 @@
                             </Grid>
                             <StackPanel x:Name="FilePresentPanel" Spacing="4">
                                 <TextBlock x:Name="FileNameText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" />
-                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="6" Margin="0,2,0,2">
+                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4" Margin="0,2,0,2">
                                     <ItemsRepeater x:Name="MovieSubtitlesRepeater">
                                         <ItemsRepeater.Layout>
                                             <StackLayout Orientation="Horizontal" Spacing="0" />
                                         </ItemsRepeater.Layout>
                                         <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="models:SubtitleBadgeModel">
-                                                <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
+                                                <Grid Margin="0,0,4,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
                                                     <Grid.ContextFlyout>
                                                         <MenuFlyout Opening="SubtitleContextFlyout_Opening">
                                                             <MenuFlyoutItem Tag="{x:Bind}" Click="SubtitleOpenFolder_Click">
@@ -502,7 +502,7 @@
                                                     </Grid.ContextFlyout>
                                                     <Border Visibility="{x:Bind ArabicVisibility}"
                                                             CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                            Padding="6,2"
+                                                            Padding="8,2"
                                                             Background="{ThemeResource BadgeSuccessBackgroundBrush}"
                                                             BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
                                                             BorderThickness="1">
@@ -513,7 +513,7 @@
                                                     </Border>
                                                     <Border Visibility="{x:Bind OtherVisibility}"
                                                             CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                            Padding="6,2"
+                                                            Padding="8,2"
                                                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                             BorderThickness="1">
@@ -528,9 +528,9 @@
                                     </ItemsRepeater>
                                     <Button x:Name="DownloadMovieSubtitlesButton"
                                             Click="DownloadMovieSubtitlesButton_Click"
-                                            Height="28"
+                                            Height="24"
                                             CornerRadius="{ThemeResource ControlCornerRadius}"
-                                            Padding="6,0"
+                                            Padding="8,0"
                                             Style="{StaticResource SubtleControlButtonStyle}">
                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                             <FontIcon Glyph="&#xE190;" FontSize="13" />
@@ -555,7 +555,7 @@
                                 </Grid>
                                 <TextBlock x:Name="FileFactsText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <StackPanel x:Name="AllFilesPanel" Spacing="6" Visibility="Collapsed">
+                            <StackPanel x:Name="AllFilesPanel" Spacing="8" Visibility="Collapsed">
                                 <TextBlock x:Name="AllFilesHeadingText" Style="{StaticResource TertiaryCaptionTextStyle}" />
                                 <ItemsRepeater x:Name="MediaFilesRepeater">
                                     <ItemsRepeater.Layout>
@@ -567,8 +567,8 @@
                                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="8"
-                                                    Padding="12,10">
-                                                <Grid RowSpacing="6">
+                                                    Padding="12,8">
+                                                <Grid RowSpacing="8">
                                                     <Grid.RowDefinitions>
                                                         <RowDefinition Height="Auto" />
                                                         <RowDefinition Height="Auto" />
@@ -585,7 +585,7 @@
                                                         <Border Visibility="{x:Bind PrimaryBadgeVisibility}"
                                                                 Background="{ThemeResource AccentFillColorDefaultBrush}"
                                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                Padding="6,2"
+                                                                Padding="8,2"
                                                                 VerticalAlignment="Center">
                                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                                 <FontIcon Glyph="&#xE735;" FontSize="10" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" VerticalAlignment="Center" />
@@ -598,7 +598,7 @@
                                                             </ItemsRepeater.Layout>
                                                             <ItemsRepeater.ItemTemplate>
                                                                 <DataTemplate x:DataType="models:SubtitleBadgeModel">
-                                                                    <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
+                                                                    <Grid Margin="0,0,4,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
                                                                         <Grid.ContextFlyout>
                                                                             <MenuFlyout Opening="SubtitleContextFlyout_Opening">
                                                                                 <MenuFlyoutItem Tag="{x:Bind}" Click="SubtitleOpenFolder_Click">
@@ -615,7 +615,7 @@
                                                                         </Grid.ContextFlyout>
                                                                         <Border Visibility="{x:Bind ArabicVisibility}"
                                                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                                Padding="6,2"
+                                                                                Padding="8,2"
                                                                                 Background="{ThemeResource BadgeSuccessBackgroundBrush}"
                                                                                 BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
                                                                                 BorderThickness="1">
@@ -626,7 +626,7 @@
                                                                         </Border>
                                                                         <Border Visibility="{x:Bind OtherVisibility}"
                                                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                                Padding="6,2"
+                                                                                Padding="8,2"
                                                                                 Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                                                 BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                                                 BorderThickness="1">
@@ -641,9 +641,9 @@
                                                         </ItemsRepeater>
                                                         <Button Click="DownloadFileSubtitlesButton_Click"
                                                                 Tag="{x:Bind}"
-                                                                Height="28"
+                                                                Height="24"
                                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                Padding="6,0"
+                                                                Padding="8,0"
                                                                 Style="{StaticResource SubtleControlButtonStyle}">
                                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                                 <FontIcon Glyph="&#xE190;" FontSize="12" />
@@ -666,7 +666,7 @@
                                                     <!-- Row 2: Facts on left, Action Buttons on right -->
                                                     <TextBlock Grid.Row="2" Grid.Column="0" VerticalAlignment="Center" Text="{x:Bind Facts}" Style="{StaticResource TertiaryCaptionTextStyle}" TextWrapping="Wrap" />
 
-                                                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                         <Button Click="PlayFile_Click" Tag="{x:Bind}"
                                                                 IsEnabled="{x:Bind CanPlayOrOpen}"
                                                                 Style="{StaticResource DetailsIconButtonStyle}"
@@ -716,14 +716,14 @@
                                 <Button x:Name="OrganizeButton" Click="OrganizeButton_Click" Style="{StaticResource DetailsButtonStyle}">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon x:Name="OrganizeGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE8AC;" />
-                                        <ProgressRing x:Name="OrganizeProgress" Width="14" Height="14" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" />
+                                        <ProgressRing x:Name="OrganizeProgress" Width="16" Height="16" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" />
                                         <TextBlock x:Name="OrganizeText" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="MoveMovieButton" Click="MoveMovieButton_Click" Style="{StaticResource DetailsButtonStyle}">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon x:Name="MoveMovieGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE8DE;" MirroredWhenRightToLeft="True" />
-                                        <ProgressRing x:Name="MoveMovieProgress" Width="14" Height="14" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" />
+                                        <ProgressRing x:Name="MoveMovieProgress" Width="16" Height="16" VerticalAlignment="Center" IsActive="False" Visibility="Collapsed" />
                                         <TextBlock x:Name="MoveMovieText" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
@@ -734,14 +734,14 @@
                         </Border>
                     </Grid>
                     <StackPanel x:Name="CollectionSection" Spacing="12" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="CollectionHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
                             <Border x:Name="CollectionCountPill"
                                     Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                     BorderThickness="1"
                                     CornerRadius="{ThemeResource ControlCornerRadius}"
-                                    Padding="10,2"
+                                    Padding="8,2"
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="CollectionCountText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
                             </Border>
@@ -761,12 +761,12 @@
                                                 BorderBrush="{x:Bind CardBorderBrush}"
                                                 CornerRadius="8"
                                                 VerticalAlignment="Top">
-                                            <StackPanel Width="124" Spacing="6" Padding="4">
+                                            <StackPanel Width="124" Spacing="4" Padding="4">
                                                 <Border Width="116" Height="174" CornerRadius="{ThemeResource ControlCornerRadius}" Background="{ThemeResource PosterMoviePlaceholderBrush}">
                                                     <Grid>
                                                         <FontIcon Glyph="&#xE714;" FontSize="28" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
                                                         <Image Source="{x:Bind Record.PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                                                        <Border Margin="6" Padding="6,2" CornerRadius="{ThemeResource ControlCornerRadius}" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                        <Border Margin="4" Padding="8,2" CornerRadius="{ThemeResource ControlCornerRadius}" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                                                                 Background="{x:Bind BadgeBackground}">
                                                             <TextBlock Text="{x:Bind StatusLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{x:Bind BadgeForeground}" />
                                                         </Border>
@@ -782,7 +782,7 @@
                         </ScrollViewer>
                     </StackPanel>
                     <Border BorderBrush="{ThemeResource FigmaBorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0" x:Name="MetadataFooter">
-                        <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="12">
+                        <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="12">
                             <TextBlock x:Name="MetadataStatusText" Style="{StaticResource DetailsStatusStyle}" TextWrapping="Wrap" />
                             <TextBlock x:Name="MatchedIdentityText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" />
                             <TextBlock x:Name="DateAddedText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" />

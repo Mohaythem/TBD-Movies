@@ -20,8 +20,8 @@
                 </Grid.ColumnDefinitions>
 
                 <Border
-                    Width="36"
-                    Height="36"
+                    Width="40"
+                    Height="40"
                     VerticalAlignment="Top"
                     Style="{StaticResource TileSurfaceStyle}">
                     <Grid HorizontalAlignment="Center" VerticalAlignment="Center">

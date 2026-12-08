@@ -543,7 +543,6 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        ShowRateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         QuickRateStripContainer.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _showRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("SHOW", show.Id) : null;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
@@ -557,6 +556,16 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     }
 
     public static string AddSubtitleLabel => LocalizationService.Text("AddSubtitleShort");
+
+    public static Brush EpisodeRatingBrush(int? rating)
+    {
+        var key = rating is > 0 ? "FigmaStatusStorageGoldBrush" : "FigmaTextSecondaryBrush";
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue(key, out var res) && res is Brush brush)
+        {
+            return brush;
+        }
+        return new SolidColorBrush(Microsoft.UI.Colors.Gray);
+    }
 
     private bool _overviewExpanded;
 
@@ -812,7 +821,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ShowWatchLaterButton.Style = (Style)Resources[_showWatchLater ? "TvDetailsSelectedButtonStyle" : "TvDetailsButtonStyle"];
         ToolTipService.SetToolTip(ShowFavoriteButton, LocalizationService.Text(_showFavorite ? "RemoveFromFavorites" : "AddToFavorites"));
         ToolTipService.SetToolTip(ShowWatchLaterButton, LocalizationService.Text(_showWatchLater ? "RemoveFromWatchLater" : "AddToWatchLater"));
-        UpdateShowRateVisuals();
+        UpdateQuickRateStripVisuals();
     }
 
     private void InitializeQuickRateStrip()
@@ -825,9 +834,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             int score = i + 1;
             var btn = new Button
             {
-                Height = 30,
-                MinHeight = 30,
-                MinWidth = 30,
+                Width = 32,
+                Height = 32,
+                MinHeight = 32,
+                MinWidth = 32,
                 Padding = new Thickness(0),
                 Margin = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -863,9 +873,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         _quickRateClearButton = new Button
         {
-            Height = 30,
-            MinHeight = 30,
-            MinWidth = 30,
+            Width = 32,
+            Height = 32,
+            MinHeight = 32,
+            MinWidth = 32,
             Padding = new Thickness(0),
             Margin = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center,
@@ -874,7 +885,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
-            Visibility = Visibility.Collapsed
+            Visibility = Visibility.Visible
         };
         _quickRateClearButton.Click += (_, _) =>
         {
@@ -911,24 +922,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             AutomationProperties.SetName(_quickRateClearButton, clearLabel);
             ToolTipService.SetToolTip(_quickRateClearButton, clearLabel);
             _quickRateClearButton.Style = baseStyle;
-            _quickRateClearButton.Visibility = _showRating is > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _quickRateClearButton.Visibility = Visibility.Visible;
+            _quickRateClearButton.IsEnabled = _showRating is not null;
+            _quickRateClearButton.Opacity = _showRating is not null ? 1.0 : 0.45;
         }
-    }
-
-    private void UpdateShowRateVisuals()
-    {
-        if (ShowRateGlyph is null || ShowRateText is null) return;
-        ShowRateGlyph.Glyph = _showRating is > 0 ? "\uE735" : "\uE734";
-        ShowRateText.Text = _showRating is > 0
-            ? LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", _showRating.Value))
-            : LocalizationService.Text("RateTitle");
-        UpdateQuickRateStripVisuals();
-    }
-
-    private void ShowRateButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_show.Id <= 0 || !AppServices.IsAvailable) return;
-        RatingFlyoutHelper.Show(ShowRateButton, _showRating, ApplyShowRating);
     }
 
     private void ApplyShowRating(int? rating)
@@ -936,7 +933,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (_show.Id <= 0 || !AppServices.IsAvailable) return;
         _showRating = rating;
         AppServices.SetPersonalRating("SHOW", _show.Id, rating);
-        UpdateShowRateVisuals();
+        UpdateQuickRateStripVisuals();
 
         int? showTmdbId = ResolveShowTmdbId();
         if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)

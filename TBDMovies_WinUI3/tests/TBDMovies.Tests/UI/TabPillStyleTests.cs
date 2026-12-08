@@ -18,8 +18,8 @@ public sealed class TabPillStyleTests
         var style = stylesDoc.Descendants(XamlNs + "Style")
             .Single(s => (string?)s.Attribute(XNs + "Key") == "TabPillItemStyle");
 
-        Assert.Equal("36", GetSetterValue(style, "MinHeight"));
-        Assert.Equal("16,6,16,6", GetSetterValue(style, "Padding"));
+        Assert.Equal("32", GetSetterValue(style, "MinHeight"));
+        Assert.Equal("16,4,16,4", GetSetterValue(style, "Padding"));
         Assert.Equal("14", GetSetterValue(style, "FontSize"));
         Assert.Equal("SemiBold", GetSetterValue(style, "FontWeight"));
     }

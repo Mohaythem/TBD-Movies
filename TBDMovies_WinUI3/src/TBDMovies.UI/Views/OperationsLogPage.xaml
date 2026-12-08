@@ -37,14 +37,14 @@
                     <StackPanel
                         VerticalAlignment="Bottom"
                         Orientation="Horizontal"
-                        Spacing="10">
+                        Spacing="12">
                         <TextBlock
                             x:Name="PageTitleText"
                             Style="{StaticResource TitleTextBlockStyle}"
                             TextTrimming="CharacterEllipsis" />
                         <TextBlock
                             x:Name="EntriesCountText"
-                            Margin="0,0,0,5"
+                            Margin="0,0,0,4"
                             VerticalAlignment="Bottom"
                             Style="{StaticResource SecondaryBodyTextStyle}" />
                     </StackPanel>
@@ -119,7 +119,7 @@
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="models:OperationLogRecord">
                                 <Border Style="{StaticResource RowDividerStyle}">
-                                    <Grid ColumnSpacing="12" MinHeight="56">
+                                    <Grid ColumnSpacing="12" MinHeight="48">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="24" />
                                             <ColumnDefinition Width="*" />
@@ -186,7 +186,7 @@
                                             ToolTipService.ToolTip="{x:Bind UndoToolTip}"
                                             Style="{StaticResource SubtleControlButtonStyle}"
                                             VerticalAlignment="Center"
-                                            Padding="6">
+                                            Padding="8">
                                             <FontIcon
                                                 FontFamily="{StaticResource SymbolThemeFontFamily}"
                                                 FontSize="14"

@@ -32,10 +32,10 @@
                     HorizontalAlignment="Stretch" SizeChanged="PosterSurface_SizeChanged" Style="{StaticResource PosterSurfaceStyle}">
                     <Grid>
                         <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                        <!-- Selection Circle (26x26, CornerRadius 13) -->
+                        <!-- Selection Circle (24x24, CornerRadius 12) -->
                         <ContentControl
-                            Width="26"
-                            Height="26"
+                            Width="24"
+                            Height="24"
                             Margin="8"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Top"
@@ -51,12 +51,12 @@
                             PointerPressed="SelectionCircle_PointerPressed"
                             Tapped="SelectionCircle_Tapped">
                             <Border
-                                Width="26"
-                                Height="26"
-                                CornerRadius="13"
+                                Width="24"
+                                Height="24"
+                                CornerRadius="12"
                                 Background="{x:Bind SelectionCircleBackground, Mode=OneWay}"
                                 BorderBrush="{x:Bind SelectionCircleBorderBrush, Mode=OneWay}"
-                                BorderThickness="1.5"
+                                BorderThickness="2"
                                 Opacity="{x:Bind SelectionCircleOpacity, Mode=OneWay}">
                                 <FontIcon
                                     FontFamily="{StaticResource SymbolThemeFontFamily}"
@@ -120,7 +120,7 @@
                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
-                            Padding="7,3"
+                            Padding="8,2"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
                             <TextBlock
@@ -140,7 +140,7 @@
                             BorderBrush="{ThemeResource BadgeCautionBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
-                            Padding="6,2"
+                            Padding="8,2"
                             Canvas.ZIndex="5"
                             Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
                             <TextBlock
@@ -151,7 +151,7 @@
                         </Border>
                     </Grid>
                 </Border>
-                <StackPanel Margin="6,0,6,14" Spacing="2">
+                <StackPanel Margin="4,0,4,12" Spacing="2">
                     <TextBlock
                         Height="{StaticResource MediaCardTitleHeight}"
                         MaxLines="2"
@@ -196,7 +196,7 @@
                         </Border>
                     </Grid>
                 </Border>
-                <StackPanel Margin="6,0,6,14" Spacing="2">
+                <StackPanel Margin="4,0,4,12" Spacing="2">
                     <TextBlock
                         Height="{StaticResource MediaCardTitleHeight}"
                         MaxLines="2"
@@ -216,7 +216,7 @@
         <DataTemplate x:Key="LibraryHorizontalCardTemplate" x:DataType="models:LibraryCardItem">
             <Border CornerRadius="8" PointerEntered="Card_PointerEntered" PointerExited="Card_PointerExited">
                 <Grid Background="{ThemeResource PosterMoviePlaceholderBrush}">
-                    <FontIcon Margin="0,0,0,60" FontSize="36" Glyph="&#xE8B2;"
+                    <FontIcon Margin="0,0,0,64" FontSize="36" Glyph="&#xE8B2;"
                               Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
                     <Image Source="{x:Bind HorizontalArtworkSource, Mode=OneWay}" Stretch="UniformToFill" FlowDirection="LeftToRight" />
                     <Image Width="88" Height="132" Margin="12,8,12,0"
@@ -233,7 +233,7 @@
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="7,3"
+                        Padding="8,2"
                         Canvas.ZIndex="5"
                         Visibility="{x:Bind UserRatingBadgeVisibility, Mode=OneWay}">
                         <TextBlock
@@ -242,11 +242,11 @@
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Text="{x:Bind UserRatingBadgeText, Mode=OneWay}" />
                     </Border>
-                    <!-- Selection Circle (26x26, CornerRadius 13), offset left of the 88px inset poster -->
+                    <!-- Selection Circle (24x24, CornerRadius 12), offset left of the 88px inset poster -->
                     <ContentControl
-                        Width="26"
-                        Height="26"
-                        Margin="12,12,108,0"
+                        Width="24"
+                        Height="24"
+                        Margin="12,12,96,0"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
                         Padding="0"
@@ -261,12 +261,12 @@
                         PointerPressed="SelectionCircle_PointerPressed"
                         Tapped="SelectionCircle_Tapped">
                         <Border
-                            Width="26"
-                            Height="26"
-                            CornerRadius="13"
+                            Width="24"
+                            Height="24"
+                            CornerRadius="12"
                             Background="{x:Bind SelectionCircleBackground, Mode=OneWay}"
                             BorderBrush="{x:Bind SelectionCircleBorderBrush, Mode=OneWay}"
-                            BorderThickness="1.5"
+                            BorderThickness="2"
                             Opacity="{x:Bind SelectionCircleOpacity, Mode=OneWay}">
                             <FontIcon
                                 FontFamily="{StaticResource SymbolThemeFontFamily}"
@@ -278,7 +278,7 @@
                                 Visibility="{x:Bind SelectionCheckmarkVisibility, Mode=OneWay}" />
                         </Border>
                     </ContentControl>
-                    <Border Margin="8" Padding="6,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    <Border Margin="8" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                             Background="{ThemeResource BadgeCautionBackgroundBrush}" BorderBrush="{ThemeResource BadgeCautionBorderBrush}" BorderThickness="1"
                             CornerRadius="8" Canvas.ZIndex="5"
                             Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
@@ -286,7 +286,7 @@
                                    Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
                                    TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
                     </Border>
-                    <StackPanel Margin="14,14,104,14" VerticalAlignment="Bottom" Spacing="2">
+                    <StackPanel Margin="16,16,96,16" VerticalAlignment="Bottom" Spacing="2">
                         <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                    Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title}"
                                    MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"
@@ -359,7 +359,7 @@
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="16,6">
+                    Padding="16,8">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon
                             x:Name="HeaderNotificationIcon"
@@ -408,7 +408,7 @@
                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
                             <FontIcon
                                 FontFamily="{StaticResource SymbolThemeFontFamily}"
                                 FontSize="14"
@@ -479,12 +479,12 @@
                             <TextBlock x:Name="FilterButtonText" />
                             <Border
                                 x:Name="FilterCountBadge"
-                                MinWidth="18"
-                                Height="18"
-                                Padding="5,0,5,0"
+                                MinWidth="20"
+                                Height="20"
+                                Padding="4,0,4,0"
                                 VerticalAlignment="Center"
                                 Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                CornerRadius="9"
+                                CornerRadius="12"
                                 Visibility="Collapsed">
                                 <TextBlock
                                     x:Name="FilterCountBadgeText"
@@ -606,16 +606,16 @@
                 <controls:WrapPanel
                     Grid.Column="0"
                     Orientation="Horizontal"
-                    ColumnSpacing="6"
-                    RowSpacing="6"
+                    ColumnSpacing="8"
+                    RowSpacing="8"
                     VerticalAlignment="Center">
                     <Border
                         VerticalAlignment="Center"
                         Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="3">
+                        CornerRadius="12"
+                        Padding="4">
                         <StackPanel
                             x:Name="MediaTypeSelector"
                             VerticalAlignment="Center"
@@ -654,8 +654,8 @@
                         Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="10"
-                        Padding="3">
+                        CornerRadius="12"
+                        Padding="4">
                         <StackPanel
                             VerticalAlignment="Center"
                             Orientation="Horizontal"
@@ -665,8 +665,8 @@
                                 AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
                                 Click="QuickChip_Click"
                                 BorderThickness="0"
-                                CornerRadius="7"
-                                Height="30"
+                                CornerRadius="8"
+                                Height="32"
                                 Padding="12,0,12,0"
                                 FontSize="12"
                                 VerticalAlignment="Center" />
@@ -675,8 +675,8 @@
                                 AutomationProperties.AutomationId="LibraryQuickLocalChip"
                                 Click="QuickChip_Click"
                                 BorderThickness="0"
-                                CornerRadius="7"
-                                Height="30"
+                                CornerRadius="8"
+                                Height="32"
                                 Padding="12,0,12,0"
                                 FontSize="12"
                                 VerticalAlignment="Center" />
@@ -685,8 +685,8 @@
                                 AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
                                 Click="QuickChip_Click"
                                 BorderThickness="0"
-                                CornerRadius="7"
-                                Height="30"
+                                CornerRadius="8"
+                                Height="32"
                                 Padding="12,0,12,0"
                                 FontSize="12"
                                 VerticalAlignment="Center" />
@@ -708,7 +708,7 @@
                         Style="{StaticResource SubtleControlButtonStyle}"
                         CornerRadius="8"
                         Height="32"
-                        Width="36"
+                        Width="32"
                         Padding="0"
                         VerticalAlignment="Center">
                         <FontIcon
@@ -730,11 +730,11 @@
                                 Click="ViewModeSegmentButton_Click"
                                 Tag="grid"
                                 Width="32"
-                                Height="28"
+                                Height="32"
                                 MinWidth="32"
-                                MinHeight="28"
+                                MinHeight="32"
                                 Padding="0"
-                                CornerRadius="6"
+                                CornerRadius="8"
                                 BorderThickness="0"
                                 VerticalAlignment="Center">
                                 <FontIcon
@@ -748,11 +748,11 @@
                                 Click="ViewModeSegmentButton_Click"
                                 Tag="compact"
                                 Width="32"
-                                Height="28"
+                                Height="32"
                                 MinWidth="32"
-                                MinHeight="28"
+                                MinHeight="32"
                                 Padding="0"
-                                CornerRadius="6"
+                                CornerRadius="8"
                                 BorderThickness="0"
                                 VerticalAlignment="Center">
                                 <FontIcon
@@ -829,7 +829,7 @@
                         x:Name="ClearSelectionButton"
                         Click="ClearSelectionButton_Click"
                         Style="{StaticResource SubtleControlButtonStyle}"
-                        Padding="8,6">
+                        Padding="8,4">
                         <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE711;" />
                     </Button>
 

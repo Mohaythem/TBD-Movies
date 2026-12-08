@@ -39,7 +39,7 @@
             <Setter Property="BorderBrush" Value="{ThemeResource FigmaBorderDefaultBrush}" />
             <Setter Property="Foreground" Value="{ThemeResource FigmaTextSecondaryBrush}" />
             <Setter Property="MinHeight" Value="38" />
-            <Setter Property="Padding" Value="16,6" />
+            <Setter Property="Padding" Value="16,8" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="CornerRadius" Value="8" />
         </Style>
@@ -53,7 +53,7 @@
             <Setter Property="Background" Value="{ThemeResource FigmaAccentButtonBrush}" />
             <Setter Property="Foreground" Value="{ThemeResource FigmaAccentForegroundBrush}" />
             <Setter Property="MinHeight" Value="42" />
-            <Setter Property="Padding" Value="20,6" />
+            <Setter Property="Padding" Value="16,8" />
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -146,9 +146,9 @@
 
                         <StackPanel x:Name="HeroCopyPanel" Grid.Column="1" Grid.Row="0" Spacing="16">
                             <TextBlock x:Name="KindText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                            <StackPanel x:Name="ReadingPane" Spacing="12">
+                            <StackPanel x:Name="ReadingPane" Spacing="8">
                                 <Grid x:Name="ShowTitleContainer" VerticalAlignment="Center">
-                                    <controls:WrapPanel x:Name="ShowTitleViewPanel" Orientation="Horizontal" RowSpacing="6" ColumnSpacing="10" VerticalAlignment="Center">
+                                    <controls:WrapPanel x:Name="ShowTitleViewPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="8" VerticalAlignment="Center">
                                         <TextBlock x:Name="ShowTitleText"
                                                    Style="{StaticResource TvDetailsTitleStyle}"
                                                    TextWrapping="Wrap"
@@ -161,7 +161,7 @@
                                         <Border x:Name="ShowTitleCopiedBadge"
                                                 Background="{ThemeResource SystemFillColorSuccessBrush}"
                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                Padding="6,2"
+                                                Padding="8,2"
                                                 VerticalAlignment="Center"
                                                 Visibility="Collapsed">
                                             <TextBlock x:Name="ShowTitleCopiedText"
@@ -179,14 +179,14 @@
                                              KeyDown="ShowTitleEditBox_KeyDown"
                                              LostFocus="ShowTitleEditBox_LostFocus" />
                                 </Grid>
-                                <controls:WrapPanel x:Name="ShowIdentityPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="14" VerticalAlignment="Center">
+                                <controls:WrapPanel x:Name="ShowIdentityPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="16" VerticalAlignment="Center">
                                     <Button x:Name="YearButton"
                                             Click="YearButton_Click"
                                             Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                             BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                             BorderThickness="1"
                                             CornerRadius="{ThemeResource ControlCornerRadius}"
-                                            Padding="10,2"
+                                            Padding="8,2"
                                             Visibility="Collapsed"
                                             VerticalAlignment="Center">
                                         <TextBlock x:Name="YearButtonText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
@@ -200,7 +200,7 @@
                                             Padding="8,2"
                                             VerticalAlignment="Center"
                                             Visibility="Collapsed">
-                                        <StackPanel Spacing="6" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                             <FontIcon Glyph="&#xE735;" FontSize="14" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" VerticalAlignment="Center" />
                                             <TextBlock Style="{StaticResource SecondaryBodyTextStyle}" x:Name="RatingText" VerticalAlignment="Center" />
                                         </StackPanel>
@@ -209,7 +209,7 @@
                                 <ItemsControl x:Name="GenresControl" Visibility="Collapsed">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="6" ColumnSpacing="6" />
+                                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
@@ -220,7 +220,7 @@
                                                     BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                     BorderThickness="1"
                                                     CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                    Padding="10,3">
+                                                    Padding="8,4">
                                                 <TextBlock Text="{x:Bind}" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
                                             </Button>
                                         </DataTemplate>
@@ -257,7 +257,7 @@
                                     <Button x:Name="MatchButton" HorizontalAlignment="Left" Click="MatchButton_Click" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <FontIcon x:Name="MatchGlyph" FontSize="14" Glyph="&#xE721;" VerticalAlignment="Center" />
-                                            <ProgressRing x:Name="MatchProgress" Width="14" Height="14" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
+                                            <ProgressRing x:Name="MatchProgress" Width="16" Height="16" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
                                             <TextBlock x:Name="MatchText" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -271,12 +271,6 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <FontIcon x:Name="ShowWatchLaterGlyph" FontSize="14" Glyph="&#xE8FD;" VerticalAlignment="Center" />
                                             <TextBlock x:Name="ShowWatchLaterText" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
-                                    <Button x:Name="ShowRateButton" HorizontalAlignment="Left" Click="ShowRateButton_Click" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon x:Name="ShowRateGlyph" FontSize="14" Glyph="&#xE734;" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="ShowRateText" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="MoreButton" Width="40" MinHeight="40" Padding="4" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}">
@@ -306,7 +300,7 @@
                         CornerRadius="8"
                         Padding="16,12"
                         Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
                         <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
@@ -372,11 +366,11 @@
                                             Style="{StaticResource TvDetailsSelectedButtonStyle}"
                                             Visibility="{x:Bind IsSelected, Mode=OneWay}">
                                             <StackPanel Spacing="4" MinWidth="72">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" />
                                                     <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Opacity="0.85" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
                                                 </StackPanel>
-                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="3" CornerRadius="1.5" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="4" CornerRadius="2" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
                                             </StackPanel>
                                         </Button>
                                         <Button
@@ -387,11 +381,11 @@
                                             Style="{StaticResource TvDetailsButtonStyle}"
                                             Visibility="{x:Bind IsUnselected, Mode=OneWay}">
                                             <StackPanel Spacing="4" MinWidth="72">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="Normal" />
                                                     <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
                                                 </StackPanel>
-                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="3" CornerRadius="1.5" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="4" CornerRadius="2" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
                                             </StackPanel>
                                         </Button>
                                     </Grid>
@@ -467,7 +461,7 @@
                                                     Stretch="UniformToFill"
                                                     Visibility="{x:Bind ArtworkVisibility, Mode=OneWay}" />
                                                 <ProgressBar
-                                                    Height="3"
+                                                    Height="4"
                                                     VerticalAlignment="Bottom"
                                                     Minimum="0"
                                                     Maximum="100"
@@ -504,15 +498,15 @@
                                             <controls:WrapPanel
                                                 Margin="0,4,0,0"
                                                 Orientation="Horizontal"
-                                                RowSpacing="6"
-                                                ColumnSpacing="6">
-                                                <ItemsRepeater ItemsSource="{x:Bind SubtitleBadges, Mode=OneWay}" Visibility="{x:Bind SubtitleBadgesVisibility, Mode=OneWay}">
+                                                RowSpacing="4"
+                                                ColumnSpacing="8">
+                                                <ItemsRepeater ItemsSource="{x:Bind SubtitleBadges, Mode=OneWay}" Visibility="{x:Bind SubtitleBadgesVisibility, Mode=OneWay}" VerticalAlignment="Center">
                                                     <ItemsRepeater.Layout>
-                                                        <StackLayout Orientation="Horizontal" Spacing="0" />
+                                                        <StackLayout Orientation="Horizontal" Spacing="8" />
                                                     </ItemsRepeater.Layout>
                                                     <ItemsRepeater.ItemTemplate>
                                                         <DataTemplate x:DataType="models:SubtitleBadgeModel">
-                                                            <Grid Margin="0,0,6,0" ToolTipService.ToolTip="{x:Bind ToolTip}">
+                                                            <Grid VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind ToolTip}">
                                                                 <Grid.ContextFlyout>
                                                                     <MenuFlyout Opening="SubtitleContextFlyout_Opening">
                                                                         <MenuFlyoutItem Tag="{x:Bind}" Click="SubtitleOpenFolder_Click">
@@ -528,25 +522,31 @@
                                                                     </MenuFlyout>
                                                                 </Grid.ContextFlyout>
                                                                 <Border Visibility="{x:Bind ArabicVisibility}"
+                                                                        Height="24"
+                                                                        VerticalAlignment="Center"
                                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                        Padding="6,2"
+                                                                        Padding="8,0"
                                                                         Background="{ThemeResource BadgeSuccessBackgroundBrush}"
                                                                         BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
                                                                         BorderThickness="1">
                                                                     <TextBlock Text="{x:Bind BadgeText}"
                                                                                FontSize="11"
                                                                                FontWeight="SemiBold"
+                                                                               VerticalAlignment="Center"
                                                                                Foreground="{ThemeResource BadgeSuccessForegroundBrush}" />
                                                                 </Border>
                                                                 <Border Visibility="{x:Bind OtherVisibility}"
+                                                                        Height="24"
+                                                                        VerticalAlignment="Center"
                                                                         CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                                        Padding="6,2"
+                                                                        Padding="8,0"
                                                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                                                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                                                                         BorderThickness="1">
                                                                     <TextBlock Text="{x:Bind BadgeText}"
                                                                                FontSize="11"
                                                                                FontWeight="SemiBold"
+                                                                               VerticalAlignment="Center"
                                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                                                 </Border>
                                                             </Grid>
@@ -554,32 +554,36 @@
                                                     </ItemsRepeater.ItemTemplate>
                                                 </ItemsRepeater>
                                                 <Button
-                                                    Height="28"
+                                                    Height="24"
+                                                    MinHeight="24"
+                                                    VerticalAlignment="Center"
                                                     CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                    Padding="6,0"
+                                                    Padding="8,0"
                                                     Style="{StaticResource SubtleControlButtonStyle}"
                                                     Click="EpisodeDownloadSubtitles_Click"
                                                     Tag="{x:Bind}"
                                                     Visibility="{x:Bind CanDownloadSubtitlesVisibility, Mode=OneWay}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                                        <FontIcon Glyph="&#xE190;" FontSize="13" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="&#xE190;" FontSize="13" VerticalAlignment="Center" />
                                                         <TextBlock Text="{x:Bind local:TVShowDetailsPage.AddSubtitleLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
                                                 <Button
-                                                    Height="28"
+                                                    Height="24"
+                                                    MinHeight="24"
+                                                    VerticalAlignment="Center"
                                                     CornerRadius="{ThemeResource ControlCornerRadius}"
-                                                    Padding="6,0"
+                                                    Padding="8,0"
                                                     Style="{StaticResource SubtleControlButtonStyle}"
                                                     Click="EpisodeRate_Click"
                                                     Tag="{x:Bind}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                                        <FontIcon Glyph="{x:Bind UserRatingGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" />
-                                                        <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <FontIcon Glyph="{x:Bind UserRatingGlyph, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" Foreground="{x:Bind local:TVShowDetailsPage.EpisodeRatingBrush(UserRating), Mode=OneWay}" />
+                                                        <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{x:Bind local:TVShowDetailsPage.EpisodeRatingBrush(UserRating), Mode=OneWay}" />
                                                     </StackPanel>
                                                 </Button>
-                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind ResumeProgressVisibility, Mode=OneWay}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Border Style="{StaticResource StatusPillStyle}" Height="24" MinHeight="24" VerticalAlignment="Center" Padding="8,0" Visibility="{x:Bind ResumeProgressVisibility, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                         <FontIcon
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
@@ -591,8 +595,8 @@
                                                             Text="{x:Bind ResumeBadgeText, Mode=OneWay}" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind Watched, Mode=OneWay}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Border Style="{StaticResource StatusPillStyle}" Height="24" MinHeight="24" VerticalAlignment="Center" Padding="8,0" Visibility="{x:Bind Watched, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                         <FontIcon
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
@@ -604,8 +608,8 @@
                                                             Text="{x:Bind Labels.Watched}" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind IsMissing, Mode=OneWay}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Border Style="{StaticResource StatusPillStyle}" Height="24" MinHeight="24" VerticalAlignment="Center" Padding="8,0" Visibility="{x:Bind IsMissing, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                         <FontIcon
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
@@ -618,8 +622,8 @@
                                                             Text="{x:Bind Labels.Missing}" />
                                                     </StackPanel>
                                                 </Border>
-                                                <Border Style="{StaticResource StatusPillStyle}" Visibility="{x:Bind StorageUnavailable, Mode=OneWay}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Border Style="{StaticResource StatusPillStyle}" Height="24" MinHeight="24" VerticalAlignment="Center" Padding="8,0" Visibility="{x:Bind StorageUnavailable, Mode=OneWay}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                         <FontIcon
                                                             VerticalAlignment="Center"
                                                             FontSize="12"
@@ -639,7 +643,7 @@
                                         <StackPanel
                                             Grid.Column="2"
                                             Orientation="Horizontal"
-                                            Spacing="6"
+                                            Spacing="8"
                                             VerticalAlignment="Center"
                                             Visibility="{x:Bind HasActions}">
                                             <Button
@@ -647,12 +651,12 @@
                                                 Click="EpisodePlay_Click"
                                                 IsEnabled="{x:Bind CanPlayOrRelink, Mode=OneWay}"
                                                 Style="{StaticResource TvDetailsAccentButtonStyle}"
-                                                Padding="12,6"
-                                                MinHeight="36"
+                                                Padding="16,8"
+                                                MinHeight="32"
                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
                                                 Tag="{x:Bind}"
                                                 ToolTipService.ToolTip="{x:Bind PlayOrRelinkLabel, Mode=OneWay}">
-                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                     <FontIcon FontSize="12" Glyph="{x:Bind PlayOrRelinkGlyph, Mode=OneWay}" />
                                                     <TextBlock Text="{x:Bind PlayOrRelinkLabel, Mode=OneWay}" FontSize="13" />
                                                 </StackPanel>

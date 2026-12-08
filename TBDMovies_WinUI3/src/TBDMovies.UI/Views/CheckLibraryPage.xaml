@@ -199,7 +199,7 @@
                                         <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="local:OrphanedSubtitleRow">
                                                 <Border Style="{StaticResource RowDividerStyle}">
-                                                    <Grid ColumnSpacing="12" MinHeight="52">
+                                                    <Grid ColumnSpacing="12" MinHeight="48">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
@@ -245,7 +245,7 @@
                                         <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="local:DuplicateMediaRow">
                                                 <Border Style="{StaticResource RowDividerStyle}">
-                                                    <Grid ColumnSpacing="12" MinHeight="56">
+                                                    <Grid ColumnSpacing="12" MinHeight="48">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
@@ -315,7 +315,7 @@
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:LibraryIssueDisplayRecord">
                                     <Border Style="{StaticResource RowDividerStyle}">
-                                        <Grid ColumnSpacing="12" MinHeight="56">
+                                        <Grid ColumnSpacing="12" MinHeight="48">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -364,7 +364,7 @@
                                                     Click="IssueAction_Click"
                                                     Tag="{x:Bind}"
                                                     Style="{StaticResource SubtleControlButtonStyle}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                         <FontIcon Glyph="&#xE890;" FontSize="12" FontFamily="{StaticResource SymbolThemeFontFamily}" VerticalAlignment="Center" />
                                                         <TextBlock Text="{x:Bind ActionLabel}" VerticalAlignment="Center" />
                                                     </StackPanel>
@@ -384,7 +384,7 @@
                             <DataTemplate x:DataType="models:TvShowRelinkGroupRecord">
                                 <Border Style="{StaticResource ListSurfaceBorderStyle}">
                                     <StackPanel Spacing="0">
-                                        <Grid ColumnSpacing="8" MinHeight="56">
+                                        <Grid ColumnSpacing="8" MinHeight="48">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -396,7 +396,7 @@
                                                 Background="Transparent"
                                                 BorderBrush="Transparent"
                                                 BorderThickness="0"
-                                                Padding="12,10"
+                                                Padding="12,8"
                                                 Click="ShowGroupToggle_Click"
                                                 Tag="{x:Bind}"
                                                 AutomationProperties.Name="{x:Bind ExpandLabel, Mode=OneWay}">
@@ -433,7 +433,7 @@
                                                 Click="ShowGroupView_Click"
                                                 Tag="{x:Bind ShowId}"
                                                 Style="{StaticResource SubtleControlButtonStyle}">
-                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                     <FontIcon Glyph="&#xE890;" FontSize="12" FontFamily="{StaticResource SymbolThemeFontFamily}" VerticalAlignment="Center" />
                                                     <TextBlock Text="{x:Bind ViewLabel, Mode=OneTime}" VerticalAlignment="Center" />
                                                 </StackPanel>
@@ -465,7 +465,7 @@
                                             <ItemsRepeater.ItemTemplate>
                                                 <DataTemplate x:DataType="models:TvEpisodeRelinkRow">
                                                     <Border Style="{StaticResource RowDividerStyle}" Padding="40,8,12,8">
-                                                        <Grid ColumnSpacing="12" MinHeight="44">
+                                                        <Grid ColumnSpacing="12" MinHeight="48">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="*" />
@@ -515,7 +515,7 @@
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:UnregisteredReviewRow">
                                     <Border Style="{StaticResource RowDividerStyle}">
-                                        <Grid ColumnSpacing="12" MinHeight="56">
+                                        <Grid ColumnSpacing="12" MinHeight="48">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
