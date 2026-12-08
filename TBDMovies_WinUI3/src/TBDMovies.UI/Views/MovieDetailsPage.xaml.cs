@@ -1282,7 +1282,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (!IsLoadedSuccessfully || _movie.Id != movieId) return;
             // In-place reload cancels the old lifetime. Guard focus during the success dialog with a fresh one.
             if (IsLoadedSuccessfully && _movie.Id == movieId) request = _organizationRequests.Begin();
-            var destination = result.Record.DestinationPath ?? preview.Plan.Destination;
+            var destination = preview.Plan.Destination;
             AppToastService.Show(move
                 ? LocalizationService.Format("MovedToFormat", destination)
                 : LocalizationService.Format("RenamedToFormat", Path.GetFileName(destination)));
