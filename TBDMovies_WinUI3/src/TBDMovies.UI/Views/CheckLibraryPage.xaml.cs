@@ -556,6 +556,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 _unregisteredRows.Remove(row);
                 RefreshUnregisteredSection();
                 MediaRegistered?.Invoke(this, EventArgs.Empty);
+                AppToastService.Show(LocalizationService.Format("AddedToLibraryToastFormat", batch.AddedCount), InfoBarSeverity.Success);
             }
         }
         catch (Exception error)
@@ -627,6 +628,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 if (registeredCount > 0)
                 {
                     MediaRegistered?.Invoke(this, EventArgs.Empty);
+                    AppToastService.Show(LocalizationService.Format("AddedToLibraryToastFormat", registeredCount), InfoBarSeverity.Success);
                 }
             }
 
@@ -718,6 +720,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 if (addedCount > 0)
                 {
                     MediaRegistered?.Invoke(this, EventArgs.Empty);
+                    AppToastService.Show(LocalizationService.Format("AddedToLibraryToastFormat", addedCount), InfoBarSeverity.Success);
                 }
             }
 

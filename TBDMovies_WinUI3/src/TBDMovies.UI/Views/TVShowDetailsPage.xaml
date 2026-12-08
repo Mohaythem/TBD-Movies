@@ -399,6 +399,7 @@
                         x:Name="UpNextInfoBar"
                         IsOpen="False"
                         IsClosable="True"
+                        Closed="UpNextInfoBar_Closed"
                         Severity="Informational">
                         <InfoBar.ActionButton>
                             <Button
@@ -703,19 +704,5 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
-        <InfoBar
-            x:Name="PathCopiedInfoBar"
-            IsOpen="False"
-            Severity="Success"
-            IsClosable="True"
-            VerticalAlignment="Bottom"
-            HorizontalAlignment="Right"
-            MaxWidth="520"
-            Canvas.ZIndex="100"
-            Margin="0,0,24,24"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1"
-            CornerRadius="8" />
     </Grid>
 </Page>

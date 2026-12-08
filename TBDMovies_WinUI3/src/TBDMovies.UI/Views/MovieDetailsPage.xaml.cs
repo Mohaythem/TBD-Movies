@@ -1147,7 +1147,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
             if (!request.IsCurrent) return;
-            if (!started)
+            if (started)
+            {
+                AppToastService.Show(
+                    LocalizationService.Format("StartedPlayingFormat", _movie.Title),
+                    InfoBarSeverity.Informational);
+            }
+            else
             {
                 var result = await AppServices.PlayMediaFileAsync(_movie.FilePath, request.Token);
                 if (!request.IsCurrent) return;
@@ -1155,6 +1161,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 {
                     await ShowMessageAsync(LocalizationService.Text("Failed"), LocalizationService.Text("PlaybackActivityNotSaved"));
                     return;
+                }
+                if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present &&
+                    string.IsNullOrEmpty(result.ErrorCode))
+                {
+                    AppToastService.Show(
+                        LocalizationService.Format("StartedPlayingFormat", _movie.Title),
+                        InfoBarSeverity.Informational);
                 }
                 await PresentActionResultAsync(result.Status);
             }
@@ -1269,7 +1282,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (!IsLoadedSuccessfully || _movie.Id != movieId) return;
             // In-place reload cancels the old lifetime. Guard focus during the success dialog with a fresh one.
             if (IsLoadedSuccessfully && _movie.Id == movieId) request = _organizationRequests.Begin();
-            ShowStatusToast(LocalizationService.Text("OrganizationDone"));
+            var destination = result.Record.DestinationPath ?? preview.Plan.Destination;
+            AppToastService.Show(move
+                ? LocalizationService.Format("MovedToFormat", destination)
+                : LocalizationService.Format("RenamedToFormat", Path.GetFileName(destination)));
         }
         catch (Exception)
         {
@@ -1318,28 +1334,48 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         var rename = preview.Plan.OperationType == TBDMovies.Domain.Core.Operations.OperationType.Rename;
         var renameDuringMove = !rename && !StringComparer.Ordinal.Equals(Path.GetFileName(preview.Plan.Source), Path.GetFileName(preview.Plan.Destination));
-        var body = new StackPanel { Spacing = 12, MaxWidth = 560 };
-        body.Children.Add(new TextBlock { Text = LocalizationService.Text(rename ? "OrganizationRenameReview" : renameDuringMove ? "MovieMoveRenameReview" : "MovieMoveReview"), TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(new TextBlock { Text = LocalizationService.Text("OrganizationSource") });
-        var source = MovieOrganizationDialog.PathText();
-        source.Text = preview.Plan.Source;
-        body.Children.Add(source);
-        body.Children.Add(new TextBlock { Text = LocalizationService.Text("OrganizationDestination") });
-        var destination = MovieOrganizationDialog.PathText();
-        destination.Text = preview.Plan.Destination;
-        body.Children.Add(destination);
-        body.Children.Add(new TextBlock { Text = LocalizationService.Text("OrganizationNoOverwrite"), TextWrapping = TextWrapping.Wrap });
+        var oldFileName = Path.GetFileName(preview.Plan.Source);
+        var newFileName = Path.GetFileName(preview.Plan.Destination);
+
+        object content;
+        if (rename)
+        {
+            var stack = new StackPanel { Spacing = 8, MaxWidth = 440 };
+            stack.Children.Add(new TextBlock
+            {
+                Text = oldFileName,
+                Opacity = 0.7,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"\u2192 {newFileName}",
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            content = stack;
+        }
+        else
+        {
+            content = new TextBlock
+            {
+                Text = LocalizationService.Format("OrganizationMoveSimple", oldFileName, preview.Plan.Destination),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 520,
+            };
+        }
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
             RequestedTheme = ThemeService.ElementTheme,
             FlowDirection = LocalizationService.FlowDirection,
             Title = LocalizationService.Text(rename ? "OrganizationConfirmRename" : renameDuringMove ? "MovieMoveRenameConfirm" : "MovieMoveConfirm"),
-            Content = new ScrollViewer { Content = body, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(16, 0, 16, 0), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            Content = content,
             PrimaryButtonText = LocalizationService.Text(rename ? "OrganizationRename" : renameDuringMove ? "MovieMoveAndRename" : "MovieMoveAction"),
-            SecondaryButtonText = LocalizationService.Text("MovieOrganizationBack"),
+            SecondaryButtonText = rename ? string.Empty : LocalizationService.Text("MovieOrganizationBack"),
             CloseButtonText = LocalizationService.Text("Cancel"),
-            DefaultButton = ContentDialogButton.Close,
+            DefaultButton = ContentDialogButton.Primary,
         };
         AutomationProperties.SetAutomationId(dialog, "MovieOrganizationConfirmation");
 
@@ -1493,6 +1529,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         try
         {
+            var wasLiked = _preference == "liked";
             var snapshot = preference switch
             {
                 "liked" => AppServices.Personal.SetPersonalPreference(_movie.Id, PersonalPreference.Liked),
@@ -1506,6 +1543,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 PersonalPreference.Blacklisted => "blacklisted",
                 _ => null,
             };
+
+            if (_preference == "liked")
+            {
+                AppToastService.Show(LocalizationService.Text("AddedToFavoritesToast"), InfoBarSeverity.Success);
+            }
+            else if (wasLiked && _preference is null)
+            {
+                AppToastService.Show(LocalizationService.Text("RemovedFromFavoritesToast"), InfoBarSeverity.Informational);
+            }
         }
         catch (Exception error)
         {
@@ -1545,8 +1591,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 ? AppServices.Personal.RemoveFromWatchlist(_movie.Id)
                 : AppServices.Personal.AddToWatchlist(_movie.Id);
             _inWatchlist = snapshot.Watchlisted;
-            ShowStatusToast(
-                _inWatchlist ? LocalizationService.Text("InWatchlist") : LocalizationService.Text("RemoveFromWatchlist"),
+            AppToastService.Show(
+                LocalizationService.Text(_inWatchlist ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
                 _inWatchlist ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
@@ -1620,7 +1666,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void ToggleCustomListFromMenu(object sender, RoutedEventArgs e)
     {
-        if (_movie.Id <= 0 || sender is not ToggleMenuFlyoutItem { Tag: int listId }) return;
+        if (_movie.Id <= 0 || sender is not ToggleMenuFlyoutItem { Tag: int listId } item) return;
         try
         {
             // Decide from the stored membership, not the toggle's new visual state, so a stale menu
@@ -1629,10 +1675,16 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (isMember)
             {
                 AppServices.Personal.RemoveMovieFromCustomList(listId, _movie.Id);
+                AppToastService.Show(
+                    LocalizationService.Format("RemovedFromListToastFormat", _movie.Title, item.Text),
+                    InfoBarSeverity.Informational);
             }
             else
             {
                 AppServices.Personal.AddMovieToCustomList(listId, _movie.Id);
+                AppToastService.Show(
+                    LocalizationService.Format("AddedToListToastFormat", _movie.Title, item.Text),
+                    InfoBarSeverity.Success);
             }
 
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
@@ -1659,10 +1711,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void MarkWatchedButton_Click(object sender, RoutedEventArgs e)
     {
-        if (AddWatch(DateTimeOffset.Now))
-        {
-            ShowStatusToast(LocalizationService.Text("DetailsWatched"));
-        }
+        AddWatch(DateTimeOffset.Now);
     }
 
     private void MarkOnDateButton_Click(object sender, RoutedEventArgs e)
@@ -1693,6 +1742,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         try
         {
             AppServices.Personal.RemoveWatchEvent(eventId);
+            AppToastService.Show(
+                LocalizationService.Format("MarkedUnwatchedToastFormat", _movie.Title),
+                InfoBarSeverity.Informational);
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
@@ -1731,6 +1783,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             AppServices.Personal.RecordWatch(_movie.Id, date);
             recorded = true;
+            AppToastService.Show(
+                LocalizationService.Format("MarkedWatchedToastFormat", _movie.Title),
+                InfoBarSeverity.Success);
             UpdatePlayButtonVisuals(PlayButton.IsEnabled, _isRelinkMode);
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -1882,6 +1937,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         ToolTipService.SetToolTip(CopyPathButton, LocalizationService.Text("DetailsCopyPath"));
         ToolTipService.SetToolTip(ExpandPathButton,
             LocalizationService.Text(_pathExpanded ? "DetailsCollapsePath" : "DetailsExpandPath"));
+        ExpandPathButton.Visibility = !string.IsNullOrWhiteSpace(_movie.FilePath) && _movie.FilePath.Length > 72
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void ExpandPathButton_Click(object sender, RoutedEventArgs e)
@@ -1927,6 +1985,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             {
                 await ShowMessageAsync(LocalizationService.Text("Failed"), LocalizationService.Text("PlaybackActivityNotSaved"));
                 return;
+            }
+            if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present &&
+                string.IsNullOrEmpty(result.ErrorCode))
+            {
+                AppToastService.Show(
+                    LocalizationService.Format("StartedPlayingFormat", _movie.Title),
+                    InfoBarSeverity.Informational);
             }
             await PresentActionResultAsync(result.Status);
         }
@@ -1997,6 +2062,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         FileNameText.Text = _movie.FileName ?? string.Empty;
         FilePathText.Text = _movie.FilePath ?? string.Empty;
+        UpdatePathActionLabels();
         FileFactsText.Text = _movie.FileFacts ?? string.Empty;
         FileFactsText.Visibility = string.IsNullOrWhiteSpace(_movie.FileFacts) ? Visibility.Collapsed : Visibility.Visible;
 
@@ -2401,11 +2467,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         try
         {
             var movieId = _movie.Id;
+            var movieTitle = _movie.Title;
             var pathsToIgnore = AppServices.MediaFilesForMovie(movieId)
                 .Select(file => file.CurrentPath)
                 .ToArray();
             await Task.Run(() => AppServices.Repair.RemoveMovieFromLibrary(movieId));
             AppSettingsStore.AddInboundIgnoredPathsIfUnderInbound(pathsToIgnore);
+            AppToastService.Show(
+                LocalizationService.Format("RemovedFromLibraryToastFormat", movieTitle),
+                InfoBarSeverity.Informational);
             BackRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception error)

@@ -63,7 +63,6 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private IReadOnlyList<SeasonDisplayRecord> _seasons = [];
     private IReadOnlyList<SeasonTabItem> _seasonTabs = [];
     private readonly TitleInteractionController _titleController;
-    private DispatcherTimer? _pathCopiedTimer;
     private (int SeasonNumber, EpisodeRecord? Episode) _nextMissingEpisode;
     private EpisodeRecord? _upNextEpisode;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
@@ -170,7 +169,6 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpNextInfoBar.IsOpen = false;
         _activePosterReference = null;
         _inFlightPosterReference = null;
-        _pathCopiedTimer?.Stop();
         _activeSeasonTransitionStoryboard?.Stop();
         _activeSeasonTransitionStoryboard = null;
         EpisodesRepeater.Opacity = 1.0;
@@ -275,6 +273,12 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             await PlayEpisodeAsync(episode);
         }
+    }
+
+    private void UpNextInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _upNextEpisode = null;
+        UpNextInfoBar.IsOpen = false;
     }
 
     public void SetReturnDestination(string destination)
@@ -993,6 +997,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             _showPersonalAvailable = true;
             UpdateShowPersonalVisuals();
 
+            AppToastService.Show(LocalizationService.Text(favorite
+                ? (_showFavorite ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast")
+                : (_showWatchLater ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast")));
+
             int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
             if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
@@ -1198,7 +1206,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private void ToggleCustomListFromMenu(object sender, RoutedEventArgs e)
     {
-        if (_show.Id <= 0 || sender is not ToggleMenuFlyoutItem { Tag: int listId }) return;
+        if (_show.Id <= 0 || sender is not ToggleMenuFlyoutItem { Tag: int listId } menuItem) return;
         try
         {
             // Decide from stored membership, not the toggle's new visual state, so a stale menu is safe.
@@ -1211,6 +1219,11 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 AppServices.Personal.AddShowToCustomList(listId, _show.Id);
             }
+
+            AppToastService.Show(LocalizationService.Format(
+                isMember ? "RemovedFromListToastFormat" : "AddedToListToastFormat",
+                _show.Title,
+                menuItem.Text));
 
             var tmdbId = AppServices.GetShowTmdbId(_show.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -1289,6 +1302,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 .ToArray();
             await Task.Run(() => AppServices.Repair.RemoveShowFromLibrary(showId));
             AppSettingsStore.AddInboundIgnoredPathsIfUnderInbound(pathsToIgnore);
+            AppToastService.Show(LocalizationService.Format("RemovedFromLibraryToastFormat", _show.Title));
             if (request.IsCurrent) BackRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception error)
@@ -1338,6 +1352,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 }
             }
             RefreshEpisodeProgress();
+            AppToastService.Show(LocalizationService.Format(
+                targetWatched ? "MarkedWatchedToastFormat" : "MarkedUnwatchedToastFormat",
+                _show.Title));
 
             var totalEpisodes = _seasons.Sum(s => s.Episodes.Count);
             int? showTmdbId = ResolveShowTmdbId();
@@ -1414,6 +1431,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             }
 
             RefreshEpisodeProgress();
+            AppToastService.Show(LocalizationService.Format(
+                targetWatched ? "MarkedWatchedToastFormat" : "MarkedUnwatchedToastFormat",
+                $"{_show.Title} — {activeSeason.Title}"));
 
             int? showTmdbId = ResolveShowTmdbId();
             if (showTmdbId is > 0 && episodeNumbers.Length > 0 && AppServices.Trakt is { } trakt && trakt.GetSyncState().AuthState.IsConnected)
@@ -2280,6 +2300,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 AppServices.WatchHistory.RemoveEpisodeWatch(episode.Id);
                 row.Watched = false;
                 UpdateShowEpisodeWatched(episode.Id, isWatched: false);
+                AppToastService.Show(LocalizationService.Format(
+                    "MarkedUnwatchedToastFormat",
+                    $"{_show.Title} S{row.SeasonNumber:D2}E{episode.Number:D2}"));
 
                 if (showTmdbId is > 0 && season is not null && AppServices.Trakt is { } trakt && trakt.GetSyncState().AuthState.IsConnected)
                 {
@@ -2302,6 +2325,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 row.Watched = true;
                 UpdateShowEpisodeWatched(episode.Id, isWatched: true);
                 UpdateShowSummary();
+                AppToastService.Show(LocalizationService.Format(
+                    "MarkedWatchedToastFormat",
+                    $"{_show.Title} S{row.SeasonNumber:D2}E{episode.Number:D2}"));
 
                 if (showTmdbId is > 0 && season is not null && AppServices.Trakt is { } trakt && trakt.GetSyncState().AuthState.IsConnected)
                 {
@@ -2470,11 +2496,37 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         if (paths.Count > 0)
         {
+            var multiple = paths.Count > 1;
             foreach (var path in paths)
             {
+                var fileName = Path.GetFileName(path);
+                var openItem = new MenuFlyoutItem
+                {
+                    Text = multiple
+                        ? $"{LocalizationService.Text("OpenFolder")} ({fileName})"
+                        : LocalizationService.Text("OpenFolder"),
+                    Icon = new FontIcon { Glyph = "\uE8B7" }
+                };
+                ToolTipService.SetToolTip(openItem, path);
+                openItem.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        var result = await AppServices.MediaFileActions.OpenContainingFolderAsync(path, CancellationToken.None);
+                        await PresentActionResultAsync(result.Status);
+                    }
+                    catch (Exception error)
+                    {
+                        _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+                    }
+                };
+                flyout.Items.Add(openItem);
+
                 var copyItem = new MenuFlyoutItem
                 {
-                    Text = path,
+                    Text = multiple
+                        ? $"{LocalizationService.Text("CopyPath")} ({fileName})"
+                        : LocalizationService.Text("CopyPath"),
                     Icon = new FontIcon { Glyph = "\uE8C8" }
                 };
                 ToolTipService.SetToolTip(copyItem, path);
@@ -2498,19 +2550,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private void ShowStatusInfoBar(string message, InfoBarSeverity severity = InfoBarSeverity.Success)
     {
-        if (PathCopiedInfoBar is null) return;
-        PathCopiedInfoBar.Severity = severity;
-        PathCopiedInfoBar.Message = message;
-        PathCopiedInfoBar.IsOpen = true;
-
-        _pathCopiedTimer?.Stop();
-        _pathCopiedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _pathCopiedTimer.Tick += (_, _) =>
-        {
-            PathCopiedInfoBar.IsOpen = false;
-            _pathCopiedTimer?.Stop();
-        };
-        _pathCopiedTimer.Start();
+        AppToastService.Show(message, severity);
     }
 
     private void CopyPathToClipboard(string path)
@@ -2543,6 +2583,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         int mediaFileId = mediaFile?.Id ?? 0;
         int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
 
+        var seasonNumber = row?.SeasonNumber
+            ?? _show.Seasons.FirstOrDefault(s => s.Episodes.Any(ep => ep.Id == episode.Id))?.Number
+            ?? 1;
+
         var target = new PlaybackMediaTarget(
             MediaFileId: mediaFileId,
             FilePath: path,
@@ -2552,7 +2596,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             ShowTmdbId: showTmdbId,
             ShowTitle: _show.Title,
             ShowYear: _show.Year > 0 ? _show.Year : null,
-            SeasonNumber: row?.SeasonNumber ?? 1,
+            SeasonNumber: seasonNumber,
             EpisodeNumber: episode.Number,
             EpisodeTitle: episode.Title);
 
@@ -2561,7 +2605,13 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
             if (!request.IsCurrent) return;
-            if (!started)
+            if (started)
+            {
+                AppToastService.Show(
+                    LocalizationService.Format("StartedPlayingFormat", $"{_show.Title} S{seasonNumber:D2}E{episode.Number:D2}"),
+                    InfoBarSeverity.Informational);
+            }
+            else
             {
                 var result = await AppServices.PlayMediaFileAsync(path, request.Token);
                 if (!request.IsCurrent) return;
@@ -2573,6 +2623,12 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Missing && row is not null)
                 {
                     HandleEpisodeFileMissing(row, episode);
+                }
+                if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present)
+                {
+                    AppToastService.Show(
+                        LocalizationService.Format("StartedPlayingFormat", $"{_show.Title} S{seasonNumber:D2}E{episode.Number:D2}"),
+                        InfoBarSeverity.Informational);
                 }
                 await PresentActionResultAsync(result.Status);
             }

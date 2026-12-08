@@ -1373,26 +1373,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _mediaTypeFilter = state.MediaTypeFilter;
         _sort = state.Sort;
         _sortDescending = state.SortDescending;
-        _filterLocal = state.Local;
-        _filterWatched = state.Watched;
-        _filterExcluded = state.Excluded;
-        _filterGenre = state.Genre;
-        _filterYear = state.Year;
-        _filterMatch = state.Match;
-        _filterRatedOnly = state.RatedOnly;
 
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = _mediaTypeFilter == "all";
         if (MediaTypeMoviesItem != null) MediaTypeMoviesItem.IsChecked = _mediaTypeFilter == "movies";
         if (MediaTypeShowsItem != null) MediaTypeShowsItem.IsChecked = _mediaTypeFilter == "shows";
-
-        if (FilterLocalCheckBox != null)
-            FilterLocalCheckBox.IsChecked = _filterLocal switch { LibraryTriFilter.Include => true, LibraryTriFilter.Exclude => null, _ => false };
-        if (FilterWatchedCheckBox != null)
-            FilterWatchedCheckBox.IsChecked = _filterWatched switch { LibraryTriFilter.Include => true, LibraryTriFilter.Exclude => null, _ => false };
-        if (FilterExcludedCheckBox != null)
-            FilterExcludedCheckBox.IsChecked = _filterExcluded == LibraryTriFilter.All;
-        if (FilterRatedCheckBox != null)
-            FilterRatedCheckBox.IsChecked = _filterRatedOnly;
 
         UpdateSortSelectionUI();
     }
@@ -1404,13 +1388,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _mediaTypeFilter,
             _sort,
             _sortDescending,
-            _filterLocal,
-            _filterWatched,
-            _filterExcluded,
-            _filterGenre,
-            _filterYear,
-            _filterMatch,
-            _filterRatedOnly));
+            LibraryTriFilter.All,
+            LibraryTriFilter.All,
+            LibraryTriFilter.Exclude,
+            null,
+            LibraryYearRange.All,
+            LibraryMatchFilter.All,
+            false));
     }
 
     private void UpdateSortSelectionUI()

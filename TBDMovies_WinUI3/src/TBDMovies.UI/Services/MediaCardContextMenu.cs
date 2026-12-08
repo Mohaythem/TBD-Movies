@@ -24,7 +24,8 @@ public static class MediaCardContextMenu
 {
     public static bool ShowForContext(FrameworkElement owner, ContextRequestedEventArgs e,
         bool horizontalMovies = false, Action? onChanged = null, Action? removeFromList = null,
-        Action<MovieRecord>? onOpenMovie = null, Action<TVShowRecord>? onOpenShow = null)
+        Action<MovieRecord>? onOpenMovie = null, Action<TVShowRecord>? onOpenShow = null,
+        string? listName = null)
     {
         _ = horizontalMovies;
         var source = ResolveSource(owner, e);
@@ -35,14 +36,14 @@ public static class MediaCardContextMenu
         {
             switch (source)
             {
-                case MovieRecord movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
-                case ShowCardItem show: BuildShowRecordMenu(menu, owner, show.Show, null, onChanged, removeFromList, onOpenShow); break;
-                case LibraryCardItem card when card.Movie is { } movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, onOpenMovie: onOpenMovie); break;
+                case MovieRecord movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, onOpenMovie: onOpenMovie, listName: listName); break;
+                case ShowCardItem show: BuildShowRecordMenu(menu, owner, show.Show, null, onChanged, removeFromList, onOpenShow, listName); break;
+                case LibraryCardItem card when card.Movie is { } movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, onOpenMovie: onOpenMovie, listName: listName); break;
                 case LibraryCardItem card when card.Show is { } show:
-                    BuildShowRecordMenu(menu, owner, show, null, onChanged, removeFromList, onOpenShow); break;
-                case ListMediaItem list when list.Movie is { } movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, list.TmdbId, onOpenMovie); break;
+                    BuildShowRecordMenu(menu, owner, show, null, onChanged, removeFromList, onOpenShow, listName); break;
+                case ListMediaItem list when list.Movie is { } movie: BuildMovieMenu(menu, owner, movie, onChanged, removeFromList, list.TmdbId, onOpenMovie, listName); break;
                 case ListMediaItem list when list.Show is { } show:
-                    BuildShowRecordMenu(menu, owner, show, list.TmdbId, onChanged, removeFromList, onOpenShow); break;
+                    BuildShowRecordMenu(menu, owner, show, list.TmdbId, onChanged, removeFromList, onOpenShow, listName); break;
                 case HomeActivityCard activity: BuildActivityMenu(menu, owner, activity, onChanged, onOpenMovie, onOpenShow); break;
                 case WatchHistoryCardRecord history: BuildHistoryMenu(menu, owner, history, onChanged, onOpenMovie, onOpenShow); break;
                 case UpcomingEpisodeCardRecord upcoming: BuildUpcomingMenu(menu, owner, upcoming, onChanged, onOpenShow); break;
@@ -84,7 +85,7 @@ public static class MediaCardContextMenu
     }
 
     private static void BuildMovieMenu(MenuFlyout menu, FrameworkElement owner, MovieRecord movie,
-        Action? changed, Action? remove, int? explicitTmdbId = null, Action<MovieRecord>? onOpenMovie = null)
+        Action? changed, Action? remove, int? explicitTmdbId = null, Action<MovieRecord>? onOpenMovie = null, string? listName = null)
     {
         var tmdbId = ResolveTmdbId(movie.Id, movie.ExternalId, explicitTmdbId, isShow: false);
 
@@ -108,7 +109,7 @@ public static class MediaCardContextMenu
             if (remove is not null)
             {
                 AddSeparatorIfNeeded(menu);
-                AddRemove(menu, owner, remove);
+                AddRemove(menu, owner, remove, movie.Title, listName);
             }
             return;
         }
@@ -116,11 +117,11 @@ public static class MediaCardContextMenu
         // Group 2: Watch & Curation
         AddSeparatorIfNeeded(menu);
         var state = AppServices.Personal.GetPersonalSnapshot(movie.Id);
-        AddMovieMarkWatchedItem(menu, owner, movie.Id, changed);
+        AddMovieMarkWatchedItem(menu, owner, movie.Id, movie.Title, changed);
         AddMovieFavoriteItem(menu, owner, movie.Id, state.Preference == PersonalPreference.Liked, changed);
         AddMovieWatchlistItem(menu, owner, movie.Id, state.Watchlisted, changed);
         AddQuickRateSubmenu(menu, owner, "MOVIE", movie.Id, tmdbId, changed);
-        AddCustomListsSubmenu(menu, owner, isShow: false, movie.Id, tmdbId, changed);
+        AddCustomListsSubmenu(menu, owner, isShow: false, movie.Id, tmdbId, movie.Title, changed);
 
         // Group 3: File & External
         var hasLocalFile = movie.HasLocalFile || !string.IsNullOrWhiteSpace(movie.FilePath);
@@ -139,11 +140,11 @@ public static class MediaCardContextMenu
         // Group 4: Destructive / Negative
         AddSeparatorIfNeeded(menu);
         AddMovieExcludeItem(menu, owner, movie.Id, state.Preference == PersonalPreference.Blacklisted, changed);
-        AddRemove(menu, owner, remove);
+        AddRemove(menu, owner, remove, movie.Title, listName);
     }
 
     private static void BuildShowRecordMenu(MenuFlyout menu, FrameworkElement owner, TVShowRecord show,
-        int? explicitTmdbId, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow)
+        int? explicitTmdbId, Action? changed, Action? remove, Action<TVShowRecord>? onOpenShow, string? listName = null)
     {
         var tmdbId = ResolveTmdbId(show.Id, show.ExternalId, explicitTmdbId, isShow: true);
 
@@ -161,7 +162,7 @@ public static class MediaCardContextMenu
             if (remove is not null)
             {
                 AddSeparatorIfNeeded(menu);
-                AddRemove(menu, owner, remove);
+                AddRemove(menu, owner, remove, show.Title, listName);
             }
             return;
         }
@@ -188,7 +189,7 @@ public static class MediaCardContextMenu
         AddShowFavoriteItem(menu, owner, show.Id, state.IsFavorite, changed);
         AddShowWatchlistItem(menu, owner, show.Id, state.WatchLater, changed);
         AddQuickRateSubmenu(menu, owner, "SHOW", show.Id, tmdbId, changed);
-        AddCustomListsSubmenu(menu, owner, isShow: true, show.Id, tmdbId, changed);
+        AddCustomListsSubmenu(menu, owner, isShow: true, show.Id, tmdbId, show.Title, changed);
 
         // Group 3: File & External
         var localEpisodePath = details.NextPlayableEpisode?.Episode.FilePath
@@ -207,7 +208,7 @@ public static class MediaCardContextMenu
         if (remove is not null)
         {
             AddSeparatorIfNeeded(menu);
-            AddRemove(menu, owner, remove);
+            AddRemove(menu, owner, remove, show.Title, listName);
         }
     }
 
@@ -339,7 +340,11 @@ public static class MediaCardContextMenu
                 MovieTitle: fullMovie.Title,
                 MovieYear: fullMovie.Year > 0 ? fullMovie.Year : null);
             var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
-            if (!started)
+            if (started)
+            {
+                AppToastService.Show(LocalizationService.Format("StartedPlayingFormat", fullMovie.Title), InfoBarSeverity.Informational);
+            }
+            else
             {
                 var result = await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
                 if (result.Status != AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
@@ -347,12 +352,16 @@ public static class MediaCardContextMenu
                     await ShowErrorAsync(owner, new InvalidOperationException(
                         string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
                 }
+                else
+                {
+                    AppToastService.Show(LocalizationService.Format("StartedPlayingFormat", fullMovie.Title), InfoBarSeverity.Informational);
+                }
             }
         });
         menu.Items.Add(play);
     }
 
-    private static void AddMovieMarkWatchedItem(MenuFlyout menu, FrameworkElement owner, int movieId, Action? changed)
+    private static void AddMovieMarkWatchedItem(MenuFlyout menu, FrameworkElement owner, int movieId, string title, Action? changed)
     {
         var watchEvents = AppServices.Personal.ListWatchEvents(movieId);
         var isWatched = watchEvents.Count > 0;
@@ -376,6 +385,9 @@ public static class MediaCardContextMenu
                 AppServices.Personal.RecordWatch(movieId);
             }
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Format(willBeWatched ? "MarkedWatchedToastFormat" : "MarkedUnwatchedToastFormat", title),
+                willBeWatched ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetMovieTmdbId(movieId);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -399,6 +411,9 @@ public static class MediaCardContextMenu
             if (isLiked) AppServices.Personal.ClearPersonalPreference(movieId);
             else AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Liked);
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Text(willBeLiked ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast"),
+                willBeLiked ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetMovieTmdbId(movieId);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -422,6 +437,9 @@ public static class MediaCardContextMenu
             if (isWatchlisted) AppServices.Personal.RemoveFromWatchlist(movieId);
             else AppServices.Personal.AddToWatchlist(movieId);
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Text(willBeWatchlisted ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
+                willBeWatchlisted ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetMovieTmdbId(movieId);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -478,13 +496,22 @@ public static class MediaCardContextMenu
                 EpisodeNumber: next.Episode.Number,
                 EpisodeTitle: next.Episode.Title);
             var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
-            if (!started)
+            var playingTitle = $"{details.Title} S{next.SeasonNumber:D2}E{next.Episode.Number:D2}";
+            if (started)
+            {
+                AppToastService.Show(LocalizationService.Format("StartedPlayingFormat", playingTitle), InfoBarSeverity.Informational);
+            }
+            else
             {
                 var result = await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
                 if (result.Status != AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
                 {
                     await ShowErrorAsync(owner, new InvalidOperationException(
                         string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                }
+                else
+                {
+                    AppToastService.Show(LocalizationService.Format("StartedPlayingFormat", playingTitle), InfoBarSeverity.Informational);
                 }
             }
         });
@@ -514,6 +541,9 @@ public static class MediaCardContextMenu
                 }
             }
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Format(willBeWatched ? "MarkedWatchedToastFormat" : "MarkedUnwatchedToastFormat", details.Title),
+                willBeWatched ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetShowTmdbId(details.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -536,6 +566,9 @@ public static class MediaCardContextMenu
             var willBeFavorite = !isFavorite;
             AppServices.ShowPersonal.SetFavorite(showId, willBeFavorite);
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Text(willBeFavorite ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast"),
+                willBeFavorite ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetShowTmdbId(showId);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -558,6 +591,9 @@ public static class MediaCardContextMenu
             var willBeWatchLater = !isWatchLater;
             AppServices.ShowPersonal.SetWatchLater(showId, willBeWatchLater);
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Text(willBeWatchLater ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
+                willBeWatchLater ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
             var tmdbId = AppServices.GetShowTmdbId(showId);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -606,6 +642,7 @@ public static class MediaCardContextMenu
             var package = new DataPackage();
             package.SetText(textToCopy);
             Clipboard.SetContent(package);
+            AppToastService.Show($"{LocalizationService.Text("PathCopied")}: {textToCopy}", InfoBarSeverity.Success);
         });
         menu.Items.Add(copyPath);
     }
@@ -621,7 +658,7 @@ public static class MediaCardContextMenu
         return full.FilePath;
     }
 
-    private static void AddRemove(MenuFlyout menu, FrameworkElement owner, Action? remove)
+    private static void AddRemove(MenuFlyout menu, FrameworkElement owner, Action? remove, string title, string? listName)
     {
         if (remove is null) return;
         var criticalBrush = ResolveCriticalBrush(owner);
@@ -631,7 +668,12 @@ public static class MediaCardContextMenu
             Foreground = criticalBrush,
             Icon = new FontIcon { Glyph = "\uE74D", Foreground = criticalBrush }
         };
-        item.Click += (_, _) => remove();
+        item.Click += (_, _) =>
+        {
+            remove();
+            var resolvedListName = string.IsNullOrWhiteSpace(listName) ? LocalizationService.Text("MyLists") : listName;
+            AppToastService.Show(LocalizationService.Format("RemovedFromListToastFormat", title, resolvedListName), InfoBarSeverity.Informational);
+        };
         menu.Items.Add(item);
     }
 
@@ -644,7 +686,7 @@ public static class MediaCardContextMenu
         return new SolidColorBrush(Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4));
     }
 
-    private static void AddCustomListsSubmenu(MenuFlyout menu, FrameworkElement owner, bool isShow, int id, int? tmdbId, Action? changed)
+    private static void AddCustomListsSubmenu(MenuFlyout menu, FrameworkElement owner, bool isShow, int id, int? tmdbId, string title, Action? changed)
     {
         var sub = new MenuFlyoutSubItem
         {
@@ -672,6 +714,7 @@ public static class MediaCardContextMenu
                             ? AppServices.Personal.GetCustomListIdsForShow(id)
                             : AppServices.Personal.GetCustomListIdsForMovie(id);
                         var isMember = currentMembers.Contains(list.Id);
+                        var added = !isMember;
                         if (isShow)
                         {
                             if (isMember) AppServices.Personal.RemoveShowFromCustomList(list.Id, id);
@@ -683,12 +726,15 @@ public static class MediaCardContextMenu
                             else AppServices.Personal.AddMovieToCustomList(list.Id, id);
                         }
                         changed?.Invoke();
+                        AppToastService.Show(
+                            LocalizationService.Format(added ? "AddedToListToastFormat" : "RemovedFromListToastFormat", title, list.Name),
+                            added ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
                         var resolvedTmdbId = tmdbId ?? (isShow ? AppServices.GetShowTmdbId(id) : AppServices.GetMovieTmdbId(id));
                         if (resolvedTmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
                             var kind = isShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
-                            await trakt.PushCustomListItemAsync(list.Id, kind, resolvedTmdbId.Value, !isMember).ConfigureAwait(false);
+                            await trakt.PushCustomListItemAsync(list.Id, kind, resolvedTmdbId.Value, added).ConfigureAwait(false);
                         }
                     });
                     sub.Items.Add(entry);
@@ -725,6 +771,9 @@ public static class MediaCardContextMenu
             if (isShow) AppServices.Personal.AddShowToCustomList(created.Id, id);
             else AppServices.Personal.AddMovieToCustomList(created.Id, id);
             changed?.Invoke();
+            AppToastService.Show(
+                LocalizationService.Format("AddedToListToastFormat", title, created.Name),
+                InfoBarSeverity.Success);
 
             var resolvedTmdbId = tmdbId ?? (isShow ? AppServices.GetShowTmdbId(id) : AppServices.GetMovieTmdbId(id));
             if (resolvedTmdbId is > 0 && AppServices.Trakt is { } trakt)
