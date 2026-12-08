@@ -292,6 +292,32 @@
             </Border>
         </Grid>
 
+        <!-- Global Toast Notification -->
+        <InfoBar
+            x:Name="GlobalStatusInfoBar"
+            Grid.Row="1"
+            IsOpen="False"
+            IsClosable="True"
+            Severity="Success"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Right"
+            FlowDirection="LeftToRight"
+            MinWidth="280"
+            MaxWidth="480"
+            Margin="0,0,24,24"
+            Canvas.ZIndex="90"
+            Translation="0,0,24"
+            Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource ControlStrokeColorStrongBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Visibility="Collapsed"
+            Closed="GlobalStatusInfoBar_Closed">
+            <InfoBar.Shadow>
+                <ThemeShadow />
+            </InfoBar.Shadow>
+        </InfoBar>
+
         <!--
             Startup Splash Overlay: Displayed immediately upon window activation while
             AppServices and catalog databases initialize in the background.

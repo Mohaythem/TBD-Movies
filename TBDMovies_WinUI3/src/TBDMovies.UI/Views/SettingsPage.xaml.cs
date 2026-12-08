@@ -690,7 +690,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
             if (!AppSettingsStore.AddMediaFolder(path))
             {
-                await ShowMessageAsync(LocalizationService.Text("MediaFolders"), LocalizationService.Text("FolderAlreadyAdded"));
+                AppToastService.Show(LocalizationService.Text("FolderAlreadyAdded"), InfoBarSeverity.Informational);
                 RefreshFolders();
                 return;
             }
@@ -776,7 +776,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
             if (!AppSettingsStore.ReplaceMediaFolder(oldPath, newPath))
             {
-                await ShowMessageAsync(LocalizationService.Text("MediaFolders"), LocalizationService.Text("FolderAlreadyAdded"));
+                AppToastService.Show(LocalizationService.Text("FolderAlreadyAdded"), InfoBarSeverity.Informational);
             }
 
             RefreshFolders();

@@ -1378,7 +1378,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
         catch (TBDMovies.Application.DuplicateCustomListNameException)
         {
-            await ShowMessageAsync(LocalizationService.Text("NewList"), LocalizationService.Text("DuplicateListName"));
+            AppToastService.Show(LocalizationService.Text("DuplicateListName"), InfoBarSeverity.Warning);
             return;
         }
         catch (Exception error)
@@ -1547,7 +1547,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
         catch (TBDMovies.Application.DuplicateCustomListNameException)
         {
-            await ShowMessageAsync(LocalizationService.Text("RenameList"), LocalizationService.Text("DuplicateListName"));
+            AppToastService.Show(LocalizationService.Text("DuplicateListName"), InfoBarSeverity.Warning);
             return;
         }
         catch (Exception error)

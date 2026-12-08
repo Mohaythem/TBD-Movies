@@ -1775,7 +1775,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         if (!AppSettingsStore.IsSubDlConfigured())
         {
-            await ShowMessageAsync(LocalizationService.Text("DownloadSubtitles"), LocalizationService.Text("SubDlKeyRequired"));
+            AppToastService.Show(LocalizationService.Text("SubDlKeyRequired"), InfoBarSeverity.Warning);
             return;
         }
 
@@ -1836,9 +1836,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
             if (missing.Count == 0)
             {
-                await ShowMessageAsync(
-                    LocalizationService.Text("DownloadSeasonSubtitles"),
-                    LocalizationService.Text("SeasonSubtitlesNoMissing"));
+                AppToastService.Show(LocalizationService.Text("SeasonSubtitlesNoMissing"), InfoBarSeverity.Informational);
                 return;
             }
 
@@ -1922,9 +1920,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
             if (request.IsCurrent && !request.Token.IsCancellationRequested && _show.Id == showId)
             {
-                await ShowMessageAsync(
-                    LocalizationService.Text("DownloadSeasonSubtitles"),
-                    LocalizationService.Format("SeasonSubtitlesSummary", downloaded, missing.Count));
+                if (downloaded == 0)
+                {
+                    AppToastService.Show(LocalizationService.Text("SeasonSubtitlesNoneFound"), InfoBarSeverity.Warning);
+                }
+                else
+                {
+                    AppToastService.Show(LocalizationService.Format("SeasonSubtitlesSummary", downloaded, missing.Count), InfoBarSeverity.Success);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -2611,9 +2614,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
-    private void ReportMissingFile() => _ = ShowMessageAsync(
-        LocalizationService.Text("NoLocalFile"),
-        LocalizationService.Text("NoLocalFileHelp"));
+    private void ReportMissingFile() => AppToastService.Show(
+        LocalizationService.Text("NoLocalFileHelp"),
+        InfoBarSeverity.Warning);
 
     private async Task ShowMessageAsync(string title, string message)
     {

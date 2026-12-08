@@ -64,7 +64,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private bool _watchingContrast;
     private string _currentVisualState = string.Empty;
-    private DispatcherTimer? _statusToastTimer;
     private readonly Button[] _quickRateButtons = new Button[10];
     private Button? _quickRateClearButton;
     private int? _quickRateHoverPreview;
@@ -120,7 +119,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         };
         Unloaded += (_, _) =>
         {
-            _statusToastTimer?.Stop();
             UnsubscribePlaybackTracking();
             if (_watchingContrast) _uiSettings.ColorValuesChanged -= DetailsHighContrastChanged;
             _watchingContrast = false;
@@ -1245,7 +1243,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (!request.IsCurrent) return;
             if (!details.MediaFiles.Any(f => f.Status == TBDMovies.Domain.Library.Movies.MediaFileStatus.Present))
             {
-                await ShowMessageAsync(LocalizationService.Text("NoLocalFile"), LocalizationService.Text("NoLocalFileHelp"));
+                AppToastService.Show(LocalizationService.Text("NoLocalFileHelp"), InfoBarSeverity.Warning);
                 return;
             }
             var editor = new MovieOrganizationDialog(details, move, () => request.IsCurrent) { XamlRoot = XamlRoot };
@@ -1348,9 +1346,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         return await ContentDialogCoordinator.ShowAsync(dialog);
     }
 
-    private void ReportMissingFile() => _ = ShowMessageAsync(
-        LocalizationService.Text("NoLocalFile"),
-        LocalizationService.Text("NoLocalFileHelp"));
+    private void ReportMissingFile() => AppToastService.Show(
+        LocalizationService.Text("NoLocalFileHelp"),
+        InfoBarSeverity.Warning);
 
     private void FavoriteButton_Click(object sender, RoutedEventArgs e) =>
         WritePreference(_preference == "liked" ? null : "liked");
@@ -1895,19 +1893,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void ShowStatusToast(string message, InfoBarSeverity severity = InfoBarSeverity.Success)
     {
-        if (StatusInfoBar is null) return;
-        StatusInfoBar.Severity = severity;
-        StatusInfoBar.Message = message;
-        StatusInfoBar.IsOpen = true;
-
-        _statusToastTimer?.Stop();
-        _statusToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _statusToastTimer.Tick += (_, _) =>
-        {
-            StatusInfoBar.IsOpen = false;
-            _statusToastTimer?.Stop();
-        };
-        _statusToastTimer.Start();
+        AppToastService.Show(message, severity);
     }
 
     private void CopyPathButton_Click(object sender, RoutedEventArgs e)

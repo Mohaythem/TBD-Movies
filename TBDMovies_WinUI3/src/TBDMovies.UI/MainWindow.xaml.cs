@@ -44,6 +44,7 @@ public sealed partial class MainWindow : Window
     private Storyboard? _splashStoryboard;
     private bool _isClosed;
     private bool _suppressShutdownOnClose;
+    private DispatcherTimer? _globalToastTimer;
 
     internal void PrepareForShellRestart() => _suppressShutdownOnClose = true;
 
@@ -57,6 +58,7 @@ public sealed partial class MainWindow : Window
         LocalizationService.Restore(language);
 
         InitializeComponent();
+        AppToastService.Register(ShowGlobalToast);
         var settingsShortcut = new KeyboardAccelerator
         {
             Key = (Windows.System.VirtualKey)0xBC, // VK_OEM_COMMA
@@ -1651,6 +1653,49 @@ public sealed partial class MainWindow : Window
         {
             deferral.Complete();
         }
+    }
+
+    private void ShowGlobalToast(string message, InfoBarSeverity severity)
+    {
+        if (_isClosed || GlobalStatusInfoBar is null) return;
+
+        void Present()
+        {
+            if (_isClosed || GlobalStatusInfoBar is null) return;
+            GlobalStatusInfoBar.FlowDirection = LocalizationService.FlowDirection;
+            GlobalStatusInfoBar.Severity = severity;
+            GlobalStatusInfoBar.Message = message;
+            GlobalStatusInfoBar.Visibility = Visibility.Visible;
+            GlobalStatusInfoBar.IsOpen = true;
+
+            _globalToastTimer?.Stop();
+            _globalToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+            _globalToastTimer.Tick += (_, _) =>
+            {
+                _globalToastTimer?.Stop();
+                if (GlobalStatusInfoBar is not null)
+                {
+                    GlobalStatusInfoBar.IsOpen = false;
+                    GlobalStatusInfoBar.Visibility = Visibility.Collapsed;
+                }
+            };
+            _globalToastTimer.Start();
+        }
+
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            Present();
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(Present);
+        }
+    }
+
+    private void GlobalStatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        _globalToastTimer?.Stop();
+        sender.Visibility = Visibility.Collapsed;
     }
 }
 
