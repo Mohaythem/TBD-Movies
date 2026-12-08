@@ -24,10 +24,10 @@
 
                 <SelectorBar x:Name="SettingsTabs" SelectionChanged="SettingsTabs_SelectionChanged">
                     <SelectorBarItem x:Name="TabGeneralItem" Tag="general" />
+                    <SelectorBarItem x:Name="TabShortcutsItem" Tag="shortcuts" />
                     <SelectorBarItem x:Name="TabLibraryItem" Tag="library" />
                     <SelectorBarItem x:Name="TabIntegrationsItem" Tag="integrations" />
                     <SelectorBarItem x:Name="TabDataItem" Tag="data" />
-                    <SelectorBarItem x:Name="TabShortcutsItem" Tag="shortcuts" />
                 </SelectorBar>
             </StackPanel>
         </Grid>

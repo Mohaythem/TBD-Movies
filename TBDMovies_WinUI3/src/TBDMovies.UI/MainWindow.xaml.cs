@@ -193,6 +193,30 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(playShortcut);
 
+        var renameShortcut = new KeyboardAccelerator
+        {
+            Key = Windows.System.VirtualKey.F2,
+        };
+        renameShortcut.Invoked += (_, args) =>
+        {
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable || QuickSearchOverlay.Visibility == Visibility.Visible)
+                return;
+            var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+            if (focused is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or ComboBox)
+                return;
+            if (_currentPage is MovieDetailsPage movieDetails)
+            {
+                movieDetails.TriggerRenameFromShortcut();
+                args.Handled = true;
+            }
+            else if (_currentPage is TVShowDetailsPage tvDetails)
+            {
+                tvDetails.TriggerRenameFromShortcut();
+                args.Handled = true;
+            }
+        };
+        RootGrid.KeyboardAccelerators.Add(renameShortcut);
+
         RootGrid.PreviewKeyDown += (_, e) =>
         {
             if (IsControlKey(e.Key))
@@ -813,6 +837,14 @@ public sealed partial class MainWindow : Window
     {
         if (args.InvokedItemContainer?.Tag is string destination)
         {
+            if (destination == "quick-search")
+            {
+                if (StartupSplashOverlay.Visibility != Visibility.Visible && AppServices.IsAvailable)
+                {
+                    OpenQuickSearch();
+                }
+                return;
+            }
             Navigate(destination);
         }
     }
@@ -874,7 +906,6 @@ public sealed partial class MainWindow : Window
                 _ => NavigationViewPaneDisplayMode.LeftMinimal,
             };
             ShellNavigation.IsPaneOpen = isPaneOpen;
-            QuickSearchHintButton.Visibility = isPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         }
         finally
         {
@@ -884,7 +915,6 @@ public sealed partial class MainWindow : Window
 
     private void ShellNavigation_IsPaneOpenChanged(DependencyObject sender, DependencyProperty property)
     {
-        QuickSearchHintButton.Visibility = ShellNavigation.IsPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         if (ShellNavigation.PaneDisplayMode == NavigationViewPaneDisplayMode.Left
             && _navigationPane.RememberWidePreference(ShellNavigation.ActualWidth,
                 ShellNavigation.IsPaneOpen, _isApplyingResponsiveChange))
@@ -1133,10 +1163,9 @@ public sealed partial class MainWindow : Window
         QuickSearchBox.FontFamily = family;
         QuickSearchEmptyText.FontFamily = family;
         QuickSearchHintText.FontFamily = family;
-        QuickSearchHintLabel.FontFamily = family;
 
         Title = LocalizationService.Text("WindowTitle");
-        QuickSearchHintLabel.Text = LocalizationService.Text("QuickSearchTitle");
+        SetNavigationItemText(QuickSearchNavItem, "QuickSearchTitle");
         SetNavigationItemText(HomeNavItem, "Home");
         SetNavigationItemText(LibraryNavItem, "Library");
         SetNavigationItemText(MyListsNavItem, "MyLists");
@@ -1167,6 +1196,7 @@ public sealed partial class MainWindow : Window
         MyListsShortcutBadge.Visibility = target;
         StatsShortcutBadge.Visibility = target;
         CheckLibraryShortcutBadge.Visibility = target;
+        QuickSearchShortcutBadge.Visibility = target;
         SettingsShortcutBadge.Visibility = target;
     }
 
@@ -1509,15 +1539,6 @@ public sealed partial class MainWindow : Window
         if (QuickSearchOverlay.Visibility != Visibility.Visible) return;
         QuickSearchOverlay.Visibility = Visibility.Collapsed;
         QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
-    }
-
-    private void QuickSearchHintButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
-        {
-            return;
-        }
-        OpenQuickSearch();
     }
 
     private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)

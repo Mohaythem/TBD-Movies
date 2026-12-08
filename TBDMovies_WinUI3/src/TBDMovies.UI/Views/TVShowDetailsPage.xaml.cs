@@ -3058,6 +3058,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _titleController.HandleDoubleClick();
     }
 
+    public void TriggerRenameFromShortcut() => _titleController.HandleKeyF2();
+
     private void ShowTitleText_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (e.Key == Windows.System.VirtualKey.F2)

@@ -131,14 +131,15 @@ public sealed class NavigationPaneStateTests
         Assert.Equal("240", (string?)navigation.Attribute("OpenPaneLength"));
         Assert.Equal("64", (string?)navigation.Attribute("CompactPaneLength"));
         Assert.Equal("Left", (string?)navigation.Attribute("PaneDisplayMode"));
-        Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "settings" },
+        Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "quick-search", "settings" },
             navigation.Descendants().Where(e => e.Name.LocalName == "NavigationViewItem")
                 .Select(e => (string?)e.Attribute("Tag")).ToArray());
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var footerElements = navigation.Descendants().Where(e => e.Name.LocalName == "NavigationView.FooterMenuItems")
             .Single().Elements().ToArray();
         Assert.Equal(2, footerElements.Length);
-        Assert.Equal("QuickSearchHintButton", (string?)footerElements[0].Attribute(x + "Name"));
+        Assert.Equal("QuickSearchNavItem", (string?)footerElements[0].Attribute(x + "Name"));
+        Assert.Equal("False", (string?)footerElements[0].Attribute("SelectsOnInvoked"));
         Assert.Equal("SettingsNavItem", (string?)footerElements[1].Attribute(x + "Name"));
         Assert.DoesNotContain(shell.Descendants().Where(e => e.Name.LocalName == "Setter"),
             e => ((string?)e.Attribute("Target"))?.StartsWith("ShellNavigation.", StringComparison.Ordinal) == true);
@@ -236,9 +237,13 @@ public sealed class NavigationPaneStateTests
 
         var selectorBar = Assert.Single(settingsDoc.Descendants(), e => e.Name.LocalName == "SelectorBar" && (string?)e.Attribute(x + "Name") == "SettingsTabs");
         Assert.DoesNotContain(selectorBar.Ancestors(), e => e.Name.LocalName == "ScrollViewer");
-        Assert.Equal(new[] { "general", "library", "integrations", "data", "shortcuts" },
+        Assert.Equal(new[] { "general", "shortcuts", "library", "integrations", "data" },
             selectorBar.Elements().Select(e => (string?)e.Attribute("Tag")).ToArray());
         Assert.Single(settingsDoc.Descendants(), e => e.Name.LocalName == "StackPanel" && (string?)e.Attribute(x + "Name") == "ShortcutsSectionPanel");
+
+        var mainWindowCode = File.ReadAllText(Path.Combine(uiRoot, "MainWindow.xaml.cs"));
+        Assert.Contains("VirtualKey.F2", mainWindowCode, StringComparison.Ordinal);
+        Assert.Contains("TriggerRenameFromShortcut()", mainWindowCode, StringComparison.Ordinal);
 
         var settingsCode = File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml.cs"));
         Assert.Contains("Root.ChangeView(null, 0, null, disableAnimation: true);", settingsCode, StringComparison.Ordinal);

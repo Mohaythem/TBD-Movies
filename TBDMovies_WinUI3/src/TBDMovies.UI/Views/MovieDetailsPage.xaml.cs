@@ -2501,6 +2501,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         _titleController.HandleDoubleClick();
     }
 
+    public void TriggerRenameFromShortcut() => _titleController.HandleKeyF2();
+
     private void MovieTitleText_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (e.Key == Windows.System.VirtualKey.F2)
