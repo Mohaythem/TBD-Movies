@@ -678,15 +678,6 @@
                                                 <FontIcon FontSize="14" Glyph="&#xE73E;" />
                                             </Button>
                                             <Button
-                                                AutomationProperties.Name="{x:Bind Labels.OpenFolder}"
-                                                Click="EpisodeOpenFolder_Click"
-                                                IsEnabled="{x:Bind CanOpenFile, Mode=OneWay}"
-                                                Style="{StaticResource SubtleIconActionButtonStyle}"
-                                                Tag="{x:Bind}"
-                                                ToolTipService.ToolTip="{x:Bind Labels.OpenFolder}">
-                                                <FontIcon FontSize="14" Glyph="&#xE8B7;" />
-                                            </Button>
-                                            <Button
                                                 AutomationProperties.Name="{x:Bind Labels.More}"
                                                 Click="EpisodeDetails_Click"
                                                 Style="{StaticResource SubtleIconActionButtonStyle}"

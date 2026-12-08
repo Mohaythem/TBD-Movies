@@ -1929,6 +1929,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private bool _pathExpanded;
 
+    private void FilePathText_IsTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args) =>
+        UpdatePathActionLabels();
+
     private void UpdatePathActionLabels()
     {
         CopyPathButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("DetailsCopyPath"));
@@ -1937,7 +1940,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         ToolTipService.SetToolTip(CopyPathButton, LocalizationService.Text("DetailsCopyPath"));
         ToolTipService.SetToolTip(ExpandPathButton,
             LocalizationService.Text(_pathExpanded ? "DetailsCollapsePath" : "DetailsExpandPath"));
-        ExpandPathButton.Visibility = !string.IsNullOrWhiteSpace(_movie.FilePath) && _movie.FilePath.Length > 72
+        ExpandPathGlyph.Glyph = _pathExpanded ? "\uE70E" : "\uE70D";
+        ExpandPathButton.Visibility = (_pathExpanded || FilePathText.IsTextTrimmed)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }

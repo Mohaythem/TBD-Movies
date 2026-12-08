@@ -2440,42 +2440,6 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateMarkSeasonWatchedButton(activeSeason);
     }
 
-    private async void EpisodeOpenFolder_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: EpisodeDisplayRecord row })
-        {
-            return;
-        }
-
-        if (!row.CanOpenFile) return;
-
-        var episode = FindEpisode(row);
-
-        if (episode?.FilePath is not { Length: > 0 } path)
-        {
-            ReportMissingFile();
-            return;
-        }
-
-        var request = _actionRequests.Begin();
-        try
-        {
-            var result = await AppServices.MediaFileActions.OpenContainingFolderAsync(path, request.Token);
-            if (!request.IsCurrent) return;
-            if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Missing)
-            {
-                HandleEpisodeFileMissing(row, episode);
-            }
-            await PresentActionResultAsync(result.Status);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error)
-        {
-            if (request.IsCurrent)
-                _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
-        }
-    }
-
     private void EpisodeDetails_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button button || button.Tag is not EpisodeDisplayRecord row)

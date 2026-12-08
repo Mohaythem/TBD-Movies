@@ -569,12 +569,12 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="FilePathText" FlowDirection="LeftToRight" IsTextSelectionEnabled="True" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" />
+                                    <TextBlock x:Name="FilePathText" FlowDirection="LeftToRight" IsTextSelectionEnabled="True" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" IsTextTrimmedChanged="FilePathText_IsTextTrimmedChanged" />
                                     <StackPanel Spacing="8" x:Name="PathActionsPanel" Orientation="Horizontal" Grid.Column="1">
                                         <Button Click="CopyPathButton_Click" Style="{StaticResource DetailsIconButtonStyle}" x:Name="CopyPathButton">
                                             <FontIcon Glyph="&#xE8C8;" FontSize="14" Foreground="{ThemeResource FigmaTextPrimaryBrush}" />
                                         </Button>
-                                        <Button Click="ExpandPathButton_Click" Style="{StaticResource DetailsIconButtonStyle}" x:Name="ExpandPathButton">
+                                        <Button Click="ExpandPathButton_Click" Style="{StaticResource DetailsIconButtonStyle}" x:Name="ExpandPathButton" Visibility="Collapsed">
                                             <FontIcon x:Name="ExpandPathGlyph" Glyph="&#xE70D;" FontSize="14" Foreground="{ThemeResource FigmaTextPrimaryBrush}" />
                                         </Button>
                                     </StackPanel>
