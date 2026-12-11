@@ -47,6 +47,9 @@ public sealed class TvLibraryService(
     public IReadOnlyDictionary<int, IReadOnlyList<string>> ListShowFilePaths() =>
         episodes.ListMediaFilePathsByShow();
 
+    public IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles() =>
+        episodes.ListDuplicateEpisodeFiles();
+
     private IReadOnlyList<TvShowListItem> ListShowsCore(bool includeCloudOnly)
     {
         var watchedCounts = history?.GetWatchedEpisodeCountsByShow() ?? (IReadOnlyDictionary<int, int>)ImmutableDictionary<int, int>.Empty;

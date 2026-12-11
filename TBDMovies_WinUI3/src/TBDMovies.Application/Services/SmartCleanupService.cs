@@ -244,6 +244,18 @@ public static class SmartCleanupService
     public static Task<SmartCleanupDeleteResult> DeleteFilesSafelyAsync(
         IEnumerable<string> paths,
         IReadOnlyList<string> approvedRoots,
+        CancellationToken ct = default) =>
+        DeleteFilesSafelyAsync(paths, approvedRoots, batchDeleter: null, ct);
+
+    /// <summary>
+    /// Validates each path against <paramref name="approvedRoots"/> (canonicalization, ADS/DOS-device check,
+    /// protected DB file guard, reparse-point check, root containment, and file existence) before invoking
+    /// <paramref name="batchDeleter"/> (or permanent <see cref="File.Delete(string)"/> when null) off the UI thread.
+    /// </summary>
+    public static Task<SmartCleanupDeleteResult> DeleteFilesSafelyAsync(
+        IEnumerable<string> paths,
+        IReadOnlyList<string> approvedRoots,
+        Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
@@ -257,6 +269,8 @@ public static class SmartCleanupService
             var normalizedRoots = NormalizeApprovedRoots(rootList);
             var deleted = new List<string>();
             var errors = new List<string>();
+            var validatedPaths = new List<string>();
+            var seenValidated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var rawPath in pathList)
             {
@@ -268,24 +282,61 @@ public static class SmartCleanupService
                     continue;
                 }
 
-                try
+                if (!File.Exists(canonicalPath))
                 {
-                    if (!File.Exists(canonicalPath))
-                    {
-                        errors.Add($"File not found: {canonicalPath}");
-                        continue;
-                    }
-
-                    File.Delete(canonicalPath);
-                    deleted.Add(canonicalPath);
+                    errors.Add($"File not found: {canonicalPath}");
+                    continue;
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+                if (batchDeleter is null)
                 {
-                    errors.Add($"{canonicalPath}: {ex.Message}");
+                    try
+                    {
+                        File.Delete(canonicalPath);
+                        deleted.Add(canonicalPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        errors.Add($"{canonicalPath}: {ex.Message}");
+                    }
+                }
+                else if (seenValidated.Add(canonicalPath))
+                {
+                    validatedPaths.Add(canonicalPath);
                 }
             }
 
-            return new SmartCleanupDeleteResult(deleted.Count, deleted, errors);
+            if (batchDeleter is not null && validatedPaths.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                try
+                {
+                    var batchResult = batchDeleter(validatedPaths.ToArray());
+                    if (batchResult is not null)
+                    {
+                        if (batchResult.DeletedPaths is not null)
+                        {
+                            deleted.AddRange(batchResult.DeletedPaths);
+                        }
+
+                        if (batchResult.Errors is not null)
+                        {
+                            errors.AddRange(batchResult.Errors);
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    errors.Add($"Batch delete failed: {ex.Message}");
+                }
+            }
+
+            return new SmartCleanupDeleteResult(deleted.Count, deleted.ToArray(), errors.ToArray());
         }, ct);
     }
 

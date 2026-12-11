@@ -1029,6 +1029,12 @@ public static class LocalizationService
         ["NoDuplicateMediaFiles"] = "No duplicate media files found.",
         ["DuplicateFilesCount"] = "{0} files",
         ["CleanupErrorsFormat"] = "{0} file(s) could not be deleted.",
+        ["MoveToRecycleBin"] = "Move to Recycle Bin",
+        ["MoveTempFilesToRecycleBinConfirm"] = "Move {0} stale temporary file(s) to the Recycle Bin?",
+        ["TempFilesRecycled"] = "Moved {0} temporary file(s) to the Recycle Bin.",
+        ["MoveOrphanedSubtitlesToRecycleBinConfirm"] = "Move {0} orphaned subtitle file(s) to the Recycle Bin?",
+        ["OrphanedSubtitlesRecycled"] = "Moved {0} orphaned subtitle file(s) to the Recycle Bin.",
+        ["DeleteNetworkPermanentNote"] = "Note: Files on network shares cannot be moved to the Recycle Bin and will be permanently deleted.",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2055,6 +2061,12 @@ public static class LocalizationService
         ["NoDuplicateMediaFiles"] = "لم يُعثر على ملفات وسائط مكررة.",
         ["DuplicateFilesCount"] = "{0} ملفات",
         ["CleanupErrorsFormat"] = "تعذّر حذف {0} ملف(ات).",
+        ["MoveToRecycleBin"] = "نقل إلى سلة المحذوفات",
+        ["MoveTempFilesToRecycleBinConfirm"] = "هل تريد نقل {0} ملفاً مؤقتاً قديماً إلى سلة المحذوفات؟",
+        ["TempFilesRecycled"] = "تم نقل {0} ملفاً مؤقتاً إلى سلة المحذوفات.",
+        ["MoveOrphanedSubtitlesToRecycleBinConfirm"] = "هل تريد نقل {0} ملف ترجمة يتيم إلى سلة المحذوفات؟",
+        ["OrphanedSubtitlesRecycled"] = "تم نقل {0} ملف ترجمة يتيم إلى سلة المحذوفات.",
+        ["DeleteNetworkPermanentNote"] = "ملاحظة: لا يمكن نقل الملفات الموجودة على الشبكة إلى سلة المحذوفات وسيتم حذفها نهائياً.",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

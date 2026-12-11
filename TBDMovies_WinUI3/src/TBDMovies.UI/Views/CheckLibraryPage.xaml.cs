@@ -5,6 +5,7 @@ using TBDMovies.Domain.Library.Movies;
 using TBDMovies.Domain.Media;
 using TBDMovies.Domain.Media.Discovery;
 using TBDMovies.Domain.Media.Matcher;
+using TBDMovies.FileSystem.Safety;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
@@ -1378,14 +1379,21 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         var request = _cleanupRequests.Begin();
         try
         {
+            var targets = _staleTemps.Select(t => t.FilePath).ToArray();
+            var allSupportRecycleBin = targets.All(RecycleBinFileDeleter.IsRecycleBinSupportedPath);
+
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
                 RequestedTheme = ThemeService.ElementTheme,
                 FlowDirection = LocalizationService.FlowDirection,
                 Title = LocalizationService.Text("DeleteTempFiles"),
-                Content = LocalizationService.Format("DeleteTempFilesConfirm", _staleTemps.Count),
-                PrimaryButtonText = LocalizationService.Text("Delete"),
+                Content = allSupportRecycleBin
+                    ? LocalizationService.Format("MoveTempFilesToRecycleBinConfirm", targets.Length)
+                    : LocalizationService.Format("DeleteTempFilesConfirm", targets.Length)
+                      + "\n\n"
+                      + LocalizationService.Text("DeleteNetworkPermanentNote"),
+                PrimaryButtonText = LocalizationService.Text(allSupportRecycleBin ? "MoveToRecycleBin" : "Delete"),
                 CloseButtonText = LocalizationService.Text("Cancel"),
                 DefaultButton = ContentDialogButton.Close,
             };
@@ -1397,7 +1405,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             DeleteTempFilesButton.IsEnabled = false;
-            var targets = _staleTemps.Select(t => t.FilePath).ToArray();
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
@@ -1405,7 +1412,16 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     verifyDirectoryExists: true),
                 request.Token);
 
-            var result = await SmartCleanupService.DeleteFilesSafelyAsync(targets, approvedRoots, request.Token);
+            var result = allSupportRecycleBin
+                ? await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    RecycleBinFileDeleter.RecycleFiles,
+                    request.Token)
+                : await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    request.Token);
             if (!request.IsCurrent)
             {
                 return;
@@ -1415,7 +1431,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _staleTemps = _staleTemps.Where(t => !deletedSet.Contains(t.FilePath)).ToArray();
             Refresh();
 
-            var status = LocalizationService.Format("TempFilesDeleted", result.DeletedCount);
+            var status = LocalizationService.Format(
+                allSupportRecycleBin ? "TempFilesRecycled" : "TempFilesDeleted",
+                result.DeletedCount);
             if (result.Errors.Count > 0)
             {
                 status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
@@ -1466,27 +1484,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     .ToDictionary(m => m.Id, m => m.Title);
                 duplicateItems.AddRange(SmartCleanupService.FindDuplicateMovies(movieFilePaths, movieTitles));
 
-                foreach (var show in AppServices.Tv.ListShows())
+                request.Token.ThrowIfCancellationRequested();
+                foreach (var group in AppServices.Tv.ListDuplicateEpisodeFiles())
                 {
-                    request.Token.ThrowIfCancellationRequested();
-                    var details = AppServices.Tv.GetShowDetails(show.Id);
-                    foreach (var season in details.Seasons)
-                    {
-                        foreach (var episode in season.Episodes)
-                        {
-                            var files = episode.MediaFiles.Count > 0
-                                ? episode.MediaFiles
-                                : AppServices.Tv.ListEpisodeFiles(episode.Id);
-                            if (files.Count > 1)
-                            {
-                                duplicateItems.Add(new DuplicateMediaItem(
-                                    "Episode",
-                                    show.Id,
-                                    $"{show.Title} · S{season.Number:D2}E{episode.Number:D2}",
-                                    files.Select(f => f.CurrentPath).ToArray()));
-                            }
-                        }
-                    }
+                    duplicateItems.Add(new DuplicateMediaItem(
+                        "Episode",
+                        group.ShowId,
+                        $"{group.ShowTitle} · S{group.SeasonNumber:D2}E{group.EpisodeNumber:D2}",
+                        group.FilePaths));
                 }
 
                 return (IReadOnlyList<DuplicateMediaItem>)duplicateItems.ToArray();
@@ -1529,14 +1534,21 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         var request = _cleanupRequests.Begin();
         try
         {
+            var targets = _orphanedSubtitles.Select(s => s.FilePath).ToArray();
+            var allSupportRecycleBin = targets.All(RecycleBinFileDeleter.IsRecycleBinSupportedPath);
+
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
                 RequestedTheme = ThemeService.ElementTheme,
                 FlowDirection = LocalizationService.FlowDirection,
                 Title = LocalizationService.Text("DeleteOrphanedSubtitles"),
-                Content = LocalizationService.Format("DeleteOrphanedSubtitlesConfirm", _orphanedSubtitles.Count),
-                PrimaryButtonText = LocalizationService.Text("Delete"),
+                Content = allSupportRecycleBin
+                    ? LocalizationService.Format("MoveOrphanedSubtitlesToRecycleBinConfirm", targets.Length)
+                    : LocalizationService.Format("DeleteOrphanedSubtitlesConfirm", targets.Length)
+                      + "\n\n"
+                      + LocalizationService.Text("DeleteNetworkPermanentNote"),
+                PrimaryButtonText = LocalizationService.Text(allSupportRecycleBin ? "MoveToRecycleBin" : "Delete"),
                 CloseButtonText = LocalizationService.Text("Cancel"),
                 DefaultButton = ContentDialogButton.Close,
             };
@@ -1548,7 +1560,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             DeleteOrphanedSubtitlesButton.IsEnabled = false;
-            var targets = _orphanedSubtitles.Select(s => s.FilePath).ToArray();
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
@@ -1556,7 +1567,16 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     verifyDirectoryExists: true),
                 request.Token);
 
-            var result = await SmartCleanupService.DeleteFilesSafelyAsync(targets, approvedRoots, request.Token);
+            var result = allSupportRecycleBin
+                ? await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    RecycleBinFileDeleter.RecycleFiles,
+                    request.Token)
+                : await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    request.Token);
             if (!request.IsCurrent)
             {
                 return;
@@ -1566,7 +1586,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _orphanedSubtitles = _orphanedSubtitles.Where(s => !deletedSet.Contains(s.FilePath)).ToArray();
             RefreshSmartCleanupSection();
 
-            var status = LocalizationService.Format("OrphanedSubtitlesDeleted", result.DeletedCount);
+            var status = LocalizationService.Format(
+                allSupportRecycleBin ? "OrphanedSubtitlesRecycled" : "OrphanedSubtitlesDeleted",
+                result.DeletedCount);
             if (result.Errors.Count > 0)
             {
                 status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);

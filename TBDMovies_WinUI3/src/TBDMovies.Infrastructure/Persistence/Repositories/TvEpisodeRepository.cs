@@ -298,6 +298,84 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
             pair => (IReadOnlyList<string>)pair.Value.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
+    public IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles()
+    {
+        using var command = Command("""
+            SELECT e.id,
+                   sh.id,
+                   COALESCE(NULLIF(TRIM(sh.custom_display_title), ''), sh.title) AS show_title,
+                   se.season_number,
+                   e.episode_number,
+                   f.current_path
+              FROM episode_media_files l
+              JOIN media_files f ON f.id = l.media_file_id
+              JOIN tv_episodes e ON e.id = l.episode_id
+              JOIN tv_seasons se ON se.id = e.season_id
+              JOIN tv_shows sh ON sh.id = se.show_id
+             WHERE l.episode_id IN (
+                   SELECT l2.episode_id
+                     FROM episode_media_files l2
+                     JOIN media_files f2 ON f2.id = l2.media_file_id
+                    WHERE f2.current_path IS NOT NULL
+                      AND length(trim(f2.current_path)) > 0
+                    GROUP BY l2.episode_id
+                   HAVING COUNT(*) > 1
+             )
+               AND f.current_path IS NOT NULL
+               AND length(trim(f.current_path)) > 0
+             ORDER BY show_title COLLATE NOCASE, sh.id, se.season_number, e.episode_number, f.id;
+            """);
+
+        var groups = new List<DuplicateEpisodeFileGroup>();
+        int? currentEpisodeId = null;
+        var currentShowId = 0;
+        var currentShowTitle = string.Empty;
+        var currentSeasonNumber = 0;
+        var currentEpisodeNumber = 0;
+        var currentPaths = new List<string>();
+
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var episodeId = reader.GetInt32(0);
+            if (currentEpisodeId.HasValue && currentEpisodeId.Value != episodeId)
+            {
+                groups.Add(new DuplicateEpisodeFileGroup(
+                    currentShowId,
+                    currentShowTitle,
+                    currentSeasonNumber,
+                    currentEpisodeNumber,
+                    currentPaths.ToArray()));
+                currentPaths.Clear();
+            }
+
+            if (!currentEpisodeId.HasValue || currentEpisodeId.Value != episodeId)
+            {
+                currentEpisodeId = episodeId;
+                currentShowId = reader.GetInt32(1);
+                currentShowTitle = reader.GetString(2);
+                currentSeasonNumber = reader.GetInt32(3);
+                currentEpisodeNumber = reader.GetInt32(4);
+            }
+
+            currentPaths.Add(reader.GetString(5));
+        }
+
+        if (currentEpisodeId.HasValue && currentPaths.Count > 0)
+        {
+            groups.Add(new DuplicateEpisodeFileGroup(
+                currentShowId,
+                currentShowTitle,
+                currentSeasonNumber,
+                currentEpisodeNumber,
+                currentPaths.ToArray()));
+        }
+
+        return groups.Count == 0
+            ? Array.Empty<DuplicateEpisodeFileGroup>()
+            : groups.ToArray();
+    }
+
     /// <summary>The media-file columns in the order <see cref="MediaFileRepository.Map" /> expects.</summary>
     private const string MediaFileColumns =
         "f.id, f.movie_id, f.current_path, f.file_size, f.extension, f.resolution, f.codec, f.source, "

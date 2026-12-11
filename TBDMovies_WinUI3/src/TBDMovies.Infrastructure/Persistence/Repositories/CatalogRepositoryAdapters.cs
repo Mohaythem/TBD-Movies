@@ -341,4 +341,7 @@ public sealed class UnitOfWorkTvEpisodeRepository(ICatalogUnitOfWorkFactory fact
 
     public IReadOnlyList<UpcomingEpisodeInfo> ListUpcoming(DateTimeOffset fromUtcDate, DateTimeOffset toUtcDate, int limit = 30) =>
         Read(episodes => episodes.ListUpcoming(fromUtcDate, toUtcDate, limit));
+
+    public IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles() =>
+        Read(episodes => episodes.ListDuplicateEpisodeFiles());
 }

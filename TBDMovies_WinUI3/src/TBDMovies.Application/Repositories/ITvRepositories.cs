@@ -141,7 +141,21 @@ public interface ITvEpisodeRepository
     /// <summary>Lists upcoming episodes whose air date falls within the inclusive UTC date window, ordered soonest first.</summary>
     IReadOnlyList<UpcomingEpisodeInfo> ListUpcoming(DateTimeOffset fromUtcDate, DateTimeOffset toUtcDate, int limit = 30) =>
         Array.Empty<UpcomingEpisodeInfo>();
+
+    /// <summary>
+    /// Lists episodes linked to more than one registered media file, in one query, ordered
+    /// deterministically by show title (case-insensitive), season number, episode number, and media file id.
+    /// </summary>
+    IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles() =>
+        Array.Empty<DuplicateEpisodeFileGroup>();
 }
+
+public sealed record DuplicateEpisodeFileGroup(
+    int ShowId,
+    string ShowTitle,
+    int SeasonNumber,
+    int EpisodeNumber,
+    IReadOnlyList<string> FilePaths);
 
 public sealed record UpcomingEpisodeInfo(
     int EpisodeId,

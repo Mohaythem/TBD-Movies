@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.Dto;
 using TBDMovies.Application.External;
+using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Configuration;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.Domain.Media.Discovery;
@@ -216,6 +217,13 @@ public interface ITvLibraryUiActions
 
     IReadOnlyDictionary<int, IReadOnlyList<string>> ListShowFilePaths()
         => new Dictionary<int, IReadOnlyList<string>>();
+
+    /// <summary>
+    /// Lists episodes linked to more than one registered media file, ordered deterministically by
+    /// show title (case-insensitive), season number, episode number, and media file id.
+    /// </summary>
+    IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles()
+        => Array.Empty<DuplicateEpisodeFileGroup>();
 }
 
 public interface ISettingsUiActions
