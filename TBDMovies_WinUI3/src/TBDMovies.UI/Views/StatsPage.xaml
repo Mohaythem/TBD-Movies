@@ -300,6 +300,64 @@
                     </Grid>
                 </StackPanel>
             </Border>
+
+            <!-- Local Storage Summary Card -->
+            <Border Style="{StaticResource CardBorderStyle}">
+                <StackPanel Spacing="16">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="16"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xEDA2;" />
+                            <TextBlock
+                                x:Name="StorageSummaryTitleText"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button
+                            x:Name="AnalyzeStorageButton"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource SubtleControlButtonStyle}"
+                            Click="AnalyzeStorageButton_Click" />
+                    </Grid>
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="StorageTotalLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="StorageTotalValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="StorageTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="StorageMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="StorageMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="StorageMoviesSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock x:Name="StorageTvLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="StorageTvValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="StorageTvSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Spacing="4">
+                            <TextBlock x:Name="StorageReclaimableLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="StorageReclaimableValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="StorageReclaimableSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </Page>

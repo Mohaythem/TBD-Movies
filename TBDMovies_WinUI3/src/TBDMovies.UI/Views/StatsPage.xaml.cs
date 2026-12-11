@@ -1,7 +1,9 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using TBDMovies.Application.Dto;
 using TBDMovies.Application.Repositories;
+using TBDMovies.Application.Services;
 using TBDMovies.UI.Services;
 
 namespace TBDMovies.UI.Views;
@@ -11,6 +13,9 @@ public sealed record StatBarDisplayItem(string Label, string CountText, double P
 public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 {
     private LibraryStatistics _stats = LibraryStatistics.Empty;
+    private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
+
+    public event EventHandler? CheckLibraryRequested;
 
     public StatsPage()
     {
@@ -21,6 +26,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     public void Activate()
     {
         _stats = AppServices.GetLibraryStatistics();
+        _storageSummary = AppServices.GetStorageAnalysisSummary();
         RenderStats();
     }
 
@@ -52,6 +58,12 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         LocalShowsLabelText.Text = LocalizationService.Text("StatsLocalShowsLabel");
         FavoritesLabelText.Text = LocalizationService.Text("StatsFavoritesLabel");
         WatchlistLabelText.Text = LocalizationService.Text("StatsWatchlistLabel");
+        StorageSummaryTitleText.Text = LocalizationService.Text("StatsStorageTitle");
+        AnalyzeStorageButton.Content = LocalizationService.Text("StatsStorageAnalyzeAction");
+        StorageTotalLabelText.Text = LocalizationService.Text("StatsStorageTotalLabel");
+        StorageMoviesLabelText.Text = LocalizationService.Text("StatsStorageMoviesLabel");
+        StorageTvLabelText.Text = LocalizationService.Text("StatsStorageTvLabel");
+        StorageReclaimableLabelText.Text = LocalizationService.Text("StatsStorageReclaimableLabel");
         RenderStats();
     }
 
@@ -172,5 +184,24 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         LocalShowsValueText.Text = LocalizationService.Number(_stats.LocalShows);
         FavoritesValueText.Text = LocalizationService.Number(_stats.TotalFavorites);
         WatchlistValueText.Text = LocalizationService.Number(_stats.TotalWatchlist);
+
+        StorageTotalValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(_storageSummary.TotalBytes));
+        StorageTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsStorageFilesCountFormat", _storageSummary.TotalFileCount));
+
+        StorageMoviesValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(_storageSummary.MoviesBytes));
+        StorageMoviesSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsStorageFilesCountFormat", _storageSummary.MovieFileCount));
+
+        StorageTvValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(_storageSummary.TvBytes));
+        StorageTvSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsStorageFilesCountFormat", _storageSummary.TvFileCount));
+
+        StorageReclaimableValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(_storageSummary.ReclaimableDuplicateBytes));
+        StorageReclaimableSubText.Text = _storageSummary.DuplicateGroupCount > 0
+            ? LocalizationService.Digits(LocalizationService.Format("StatsStorageDuplicatesCountFormat", _storageSummary.DuplicateGroupCount))
+            : LocalizationService.Text("StatsStorageNoDuplicates");
+    }
+
+    private void AnalyzeStorageButton_Click(object sender, RoutedEventArgs e)
+    {
+        CheckLibraryRequested?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -486,6 +486,57 @@ internal static class AppServices
         catch { return LibraryStatistics.Empty; }
     }
 
+    public static (
+        TBDMovies.Application.Dto.StorageAnalysisSummary Summary,
+        IReadOnlyList<TBDMovies.Application.Dto.DuplicateGroup> LibraryDuplicates,
+        IReadOnlyList<TBDMovies.Application.Dto.MediaFileStorageRow> Rows) GetStorageAnalysisSnapshot()
+    {
+        if (!IsAvailable)
+        {
+            return (
+                TBDMovies.Application.Dto.StorageAnalysisSummary.Empty,
+                Array.Empty<TBDMovies.Application.Dto.DuplicateGroup>(),
+                Array.Empty<TBDMovies.Application.Dto.MediaFileStorageRow>());
+        }
+
+        try
+        {
+            var connectionString = _connectionString ?? LibraryConnectionString();
+            var repo = new StorageAnalysisRepository(connectionString);
+            var rows = repo.ReadAllMediaFileRows();
+            var dupes = StorageAnalysisService.FindLibraryDuplicates(rows);
+            var summary = StorageAnalysisService.BuildStorageAnalysis(rows, dupes);
+            return (summary, dupes, rows);
+        }
+        catch
+        {
+            return (
+                TBDMovies.Application.Dto.StorageAnalysisSummary.Empty,
+                Array.Empty<TBDMovies.Application.Dto.DuplicateGroup>(),
+                Array.Empty<TBDMovies.Application.Dto.MediaFileStorageRow>());
+        }
+    }
+
+    public static TBDMovies.Application.Dto.StorageAnalysisSummary GetStorageAnalysisSummary() =>
+        GetStorageAnalysisSnapshot().Summary;
+
+    public static int RemoveDeletedMediaFilesFromCatalog(IReadOnlyList<string> deletedCanonicalPaths)
+    {
+        if (!IsAvailable || deletedCanonicalPaths is null || deletedCanonicalPaths.Count == 0)
+        {
+            return 0;
+        }
+
+        var connectionString = _connectionString ?? LibraryConnectionString();
+        var removed = new StorageAnalysisRepository(connectionString).RemoveDeletedMediaFiles(deletedCanonicalPaths);
+        if (removed > 0)
+        {
+            _revisionTracker?.IncrementCatalog();
+        }
+
+        return removed;
+    }
+
     public static IReadOnlyDictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>> ListEpisodeMediaFilesByShow(int showId)
     {
         if (showId <= 0 || _tvEpisodes is null)

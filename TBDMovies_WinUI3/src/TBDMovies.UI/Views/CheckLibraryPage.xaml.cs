@@ -68,8 +68,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private DispatcherTimer? _scanStatusTimer;
     private bool _hasCleanupScan;
     private bool _isScanningCleanup;
+    private bool _hasDeepDuplicateScan;
+    private bool _isScanningDeepDuplicates;
     private IReadOnlyList<OrphanedSubtitleInfo> _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
-    private IReadOnlyList<DuplicateMediaItem> _duplicateMedia = Array.Empty<DuplicateMediaItem>();
+    private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
+    private IReadOnlyList<MediaFileStorageRow> _storageRows = Array.Empty<MediaFileStorageRow>();
+    private IReadOnlyList<DuplicateGroup> _libraryDuplicates = Array.Empty<DuplicateGroup>();
+    private IReadOnlyList<DuplicateGroup> _exactDuplicates = Array.Empty<DuplicateGroup>();
+    private IReadOnlyList<DuplicateGroup> _mergedDuplicates = Array.Empty<DuplicateGroup>();
 
     public CheckLibraryPage()
     {
@@ -88,7 +94,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     public event EventHandler? MediaRegistered;
 
     /// <summary>Navigating here must not start a check; only the button does.</summary>
-    public void Activate() => Refresh();
+    public void Activate()
+    {
+        ReloadStorageAnalysisFromCatalog();
+        Refresh();
+    }
 
     public void Deactivate()
     {
@@ -126,6 +136,15 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         DeleteOrphanedSubtitlesButton.Content = LocalizationService.Text("DeleteOrphanedSubtitles");
         DuplicateMediaHeadingText.Text = LocalizationService.Text("DuplicateMediaFiles");
         DuplicateMediaEmptyText.Text = LocalizationService.Text("NoDuplicateMediaFiles");
+        StorageAnalysisHeadingText.Text = LocalizationService.Text("StorageAnalysisHeading");
+        StorageAnalysisHelpText.Text = LocalizationService.Text("StorageAnalysisHelp");
+        StorageTotalLabelText.Text = LocalizationService.Text("StorageTotalLibrarySize");
+        StorageReclaimableLabelText.Text = LocalizationService.Text("StorageReclaimableSpace");
+        StorageFilesLabelText.Text = LocalizationService.Text("StorageTotalRegisteredFiles");
+        StorageEmptyText.Text = LocalizationService.Text("StorageNoFilesYet");
+        StorageResolutionHeadingText.Text = LocalizationService.Text("StorageByResolution");
+        StorageDriveHeadingText.Text = LocalizationService.Text("StorageByDrive");
+        StorageLargestHeadingText.Text = LocalizationService.Text("StorageLargestTitles");
         Refresh();
     }
 
@@ -154,6 +173,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         CancelCheckButton.IsEnabled = isChecking && _cancellation is { IsCancellationRequested: false };
         CheckProgressPanel.Visibility = isChecking ? Visibility.Visible : Visibility.Collapsed;
 
+        RefreshStorageAnalysisSection();
         RefreshUnregisteredSection();
         RefreshSmartCleanupSection();
 
@@ -1322,51 +1342,427 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         await ContentDialogCoordinator.ShowAsync(dialog);
     }
 
-    private void RefreshSmartCleanupSection()
+    private void ReloadStorageAnalysisFromCatalog()
     {
-        ScanCleanupButton.IsEnabled = !_isScanningCleanup;
-        ScanCleanupButton.Content = LocalizationService.Text(_isScanningCleanup ? "ScanningCleanup" : "ScanCleanup");
-        SmartCleanupProgressBar.Visibility = _isScanningCleanup ? Visibility.Visible : Visibility.Collapsed;
-        SmartCleanupResultsPanel.Visibility = _hasCleanupScan ? Visibility.Visible : Visibility.Collapsed;
+        var (_, libraryDuplicates, rows) = AppServices.GetStorageAnalysisSnapshot();
+        _storageRows = rows;
+        _libraryDuplicates = libraryDuplicates;
+        RebuildMergedDuplicatesAndSummary();
+    }
 
-        if (!_hasCleanupScan)
+    private void RebuildMergedDuplicatesAndSummary()
+    {
+        _mergedDuplicates = MergeDuplicateGroups(_libraryDuplicates, _exactDuplicates);
+        _storageSummary = StorageAnalysisService.BuildStorageAnalysis(_storageRows, _mergedDuplicates);
+    }
+
+    private static IReadOnlyList<DuplicateGroup> MergeDuplicateGroups(
+        IReadOnlyList<DuplicateGroup> libraryGroups,
+        IReadOnlyList<DuplicateGroup> exactGroups)
+    {
+        if (exactGroups.Count == 0)
         {
-            OrphanedSubtitlesRepeater.ItemsSource = Array.Empty<OrphanedSubtitleRow>();
-            DuplicateMediaRepeater.ItemsSource = Array.Empty<DuplicateMediaRow>();
-            OrphanedSubtitlesSurface.Visibility = Visibility.Collapsed;
-            OrphanedSubtitlesEmptyText.Visibility = Visibility.Collapsed;
-            DeleteOrphanedSubtitlesButton.Visibility = Visibility.Collapsed;
-            DuplicateMediaSurface.Visibility = Visibility.Collapsed;
-            DuplicateMediaEmptyText.Visibility = Visibility.Collapsed;
+            return libraryGroups;
+        }
+
+        var libraryPathSets = libraryGroups
+            .Select(g => new HashSet<string>(
+                g.Files.Select(f => NormalizePathForCompare(f.FilePath)).Where(p => !string.IsNullOrEmpty(p)),
+                StringComparer.OrdinalIgnoreCase))
+            .ToArray();
+
+        var merged = new List<DuplicateGroup>(libraryGroups.Count + exactGroups.Count);
+        merged.AddRange(libraryGroups);
+
+        foreach (var exact in exactGroups)
+        {
+            if (exact.Files.Count < 2)
+            {
+                continue;
+            }
+
+            var exactPaths = exact.Files
+                .Select(f => NormalizePathForCompare(f.FilePath))
+                .Where(p => !string.IsNullOrEmpty(p))
+                .ToArray();
+
+            if (exactPaths.Length < 2)
+            {
+                continue;
+            }
+
+            var alreadyCovered = libraryPathSets.Any(set => exactPaths.All(set.Contains));
+            if (!alreadyCovered)
+            {
+                merged.Add(exact);
+            }
+        }
+
+        return merged
+            .OrderByDescending(g => g.ReclaimableBytes)
+            .ThenBy(g => g.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(g => g.Kind)
+            .ToArray();
+    }
+
+    private static string NormalizePathForCompare(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        return path.Trim().Replace('/', '\\');
+    }
+
+    private void PruneDeletedFromExactDuplicates(IReadOnlyList<string> deletedPaths)
+    {
+        if (_exactDuplicates.Count == 0 || deletedPaths.Count == 0)
+        {
             return;
         }
+
+        var deletedSet = new HashSet<string>(
+            deletedPaths.Select(NormalizePathForCompare).Where(p => !string.IsNullOrEmpty(p)),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (deletedSet.Count == 0)
+        {
+            return;
+        }
+
+        var updated = new List<DuplicateGroup>(_exactDuplicates.Count);
+        foreach (var group in _exactDuplicates)
+        {
+            var remaining = group.Files
+                .Where(f => !deletedSet.Contains(NormalizePathForCompare(f.FilePath)))
+                .ToArray();
+
+            if (remaining.Length < 2)
+            {
+                continue;
+            }
+
+            // Ensure at least one file remains recommended to keep.
+            if (!remaining.Any(f => f.IsRecommendedToKeep))
+            {
+                remaining[0] = remaining[0] with { IsRecommendedToKeep = true };
+            }
+
+            long totalBytes = 0;
+            long reclaimableBytes = 0;
+            foreach (var file in remaining)
+            {
+                var size = Math.Max(0L, file.FileSizeBytes);
+                totalBytes += size;
+                if (!file.IsRecommendedToKeep)
+                {
+                    reclaimableBytes += size;
+                }
+            }
+
+            updated.Add(group with
+            {
+                TotalBytes = totalBytes,
+                ReclaimableBytes = reclaimableBytes,
+                Files = remaining,
+            });
+        }
+
+        _exactDuplicates = updated.ToArray();
+    }
+
+    private DuplicateFileCandidate[] CollectReclaimableDuplicateFiles()
+    {
+        var keepPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in _mergedDuplicates)
+        {
+            foreach (var file in group.Files)
+            {
+                if (file.IsRecommendedToKeep && !string.IsNullOrWhiteSpace(file.FilePath))
+                {
+                    keepPaths.Add(NormalizePathForCompare(file.FilePath));
+                }
+            }
+        }
+
+        var extras = new List<DuplicateFileCandidate>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in _mergedDuplicates)
+        {
+            foreach (var file in group.Files)
+            {
+                if (file.IsRecommendedToKeep || string.IsNullOrWhiteSpace(file.FilePath))
+                {
+                    continue;
+                }
+
+                var key = NormalizePathForCompare(file.FilePath);
+                if (!keepPaths.Contains(key) && seen.Add(key))
+                {
+                    extras.Add(file);
+                }
+            }
+        }
+
+        return extras.ToArray();
+    }
+
+    private void RefreshStorageAnalysisSection()
+    {
+        var summary = _storageSummary;
+
+        StorageTotalValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(summary.TotalBytes));
+        StorageTotalSplitText.Text = LocalizationService.Format(
+            "StorageMoviesVsTvSplitFormat",
+            StorageAnalysisService.FormatBytes(summary.MoviesBytes),
+            StorageAnalysisService.FormatBytes(summary.TvBytes));
+
+        StorageReclaimableValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(summary.ReclaimableDuplicateBytes));
+        StorageReclaimableSubText.Text = summary.DuplicateGroupCount > 0
+            ? LocalizationService.Format("StatsStorageDuplicatesCountFormat", summary.DuplicateGroupCount)
+            : LocalizationService.Text("StatsStorageNoDuplicates");
+
+        StorageFilesValueText.Text = LocalizationService.Number(summary.TotalFileCount);
+        StorageFilesSplitText.Text = LocalizationService.Format(
+            "StorageFilesSplitFormat",
+            summary.MovieFileCount,
+            summary.TvFileCount);
+
+        if (summary.TotalFileCount == 0)
+        {
+            StorageEmptyText.Visibility = Visibility.Visible;
+            StorageBreakdownGrid.Visibility = Visibility.Collapsed;
+            StorageLargestSection.Visibility = Visibility.Collapsed;
+            StorageResolutionRepeater.ItemsSource = Array.Empty<StorageBucketRow>();
+            StorageDriveRepeater.ItemsSource = Array.Empty<StorageBucketRow>();
+            StorageLargestRepeater.ItemsSource = Array.Empty<StorageLargestItemRow>();
+            return;
+        }
+
+        StorageEmptyText.Visibility = Visibility.Collapsed;
+        StorageBreakdownGrid.Visibility = Visibility.Visible;
+
+        var otherLabel = LocalizationService.Text("StorageResolutionOther");
+        var resolutionRows = summary.ResolutionBreakdown
+            .Select(bucket => new StorageBucketRow(
+                string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase)
+                    ? otherLabel
+                    : LocalizationService.Digits(bucket.Label),
+                FormatBucketValue(bucket),
+                bucket.Percent))
+            .ToArray();
+        StorageResolutionRepeater.ItemsSource = resolutionRows;
+
+        var driveRows = summary.DriveBreakdown
+            .Select(bucket => new StorageBucketRow(
+                string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase)
+                    ? otherLabel
+                    : bucket.Label,
+                FormatBucketValue(bucket),
+                bucket.Percent))
+            .ToArray();
+        StorageDriveRepeater.ItemsSource = driveRows;
+
+        var movieKindLabel = LocalizationService.Text("StorageKindMovie");
+        var showKindLabel = LocalizationService.Text("StorageKindShow");
+        var openDetailsLabel = LocalizationService.Text("OpenDetails");
+        var largestRows = summary.LargestItems
+            .Select(item =>
+            {
+                var kindLabel = string.Equals(item.Kind, "Show", StringComparison.OrdinalIgnoreCase)
+                    ? showKindLabel
+                    : movieKindLabel;
+                var metaText = item.FileCount == 1
+                    ? LocalizationService.Format("StorageLargestItemSingleMetaFormat", kindLabel)
+                    : LocalizationService.Format("StorageLargestItemMetaFormat", kindLabel, item.FileCount);
+
+                return new StorageLargestItemRow(
+                    item.Kind,
+                    item.ItemId,
+                    item.Title,
+                    metaText,
+                    LocalizationService.Digits(StorageAnalysisService.FormatBytes(item.TotalBytes)),
+                    openDetailsLabel);
+            })
+            .ToArray();
+
+        StorageLargestRepeater.ItemsSource = largestRows;
+        StorageLargestSection.Visibility = largestRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string FormatBucketValue(StorageBreakdownBucket bucket)
+    {
+        var size = StorageAnalysisService.FormatBytes(bucket.TotalBytes);
+        return bucket.FileCount == 1
+            ? LocalizationService.Format("StorageBucketValueSingleFormat", size)
+            : LocalizationService.Format("StorageBucketValueFormat", size, bucket.FileCount);
+    }
+
+    private void RefreshSmartCleanupSection()
+    {
+        var isBusy = _isScanningCleanup || _isScanningDeepDuplicates;
+        ScanCleanupButton.IsEnabled = !isBusy;
+        ScanCleanupButton.Content = LocalizationService.Text(_isScanningCleanup ? "ScanningCleanup" : "ScanCleanup");
+        DeepDuplicateScanButton.IsEnabled = !isBusy;
+        DeepDuplicateScanButton.Content = LocalizationService.Text(_isScanningDeepDuplicates ? "DeepExactScanning" : "DeepExactScan");
+        SmartCleanupProgressBar.Visibility = isBusy ? Visibility.Visible : Visibility.Collapsed;
 
         var openFolderLabel = LocalizationService.Text("OpenFolder");
         var openDetailsLabel = LocalizationService.Text("OpenDetails");
 
-        var orphanRows = _orphanedSubtitles
-            .Select(item => new OrphanedSubtitleRow(item.FileName, item.FilePath, openFolderLabel))
-            .ToArray();
-        OrphanedSubtitlesRepeater.ItemsSource = orphanRows;
-        OrphanedSubtitlesSurface.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        OrphanedSubtitlesEmptyText.Visibility = orphanRows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        DeleteOrphanedSubtitlesButton.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DeleteOrphanedSubtitlesButton.IsEnabled = orphanRows.Length > 0 && !_isScanningCleanup;
+        if (_hasCleanupScan)
+        {
+            OrphanedSubtitlesSection.Visibility = Visibility.Visible;
+            var orphanRows = _orphanedSubtitles
+                .Select(item => new OrphanedSubtitleRow(item.FileName, item.FilePath, openFolderLabel))
+                .ToArray();
+            OrphanedSubtitlesRepeater.ItemsSource = orphanRows;
+            OrphanedSubtitlesSurface.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            OrphanedSubtitlesEmptyText.Visibility = orphanRows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            DeleteOrphanedSubtitlesButton.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            DeleteOrphanedSubtitlesButton.IsEnabled = orphanRows.Length > 0 && !isBusy;
+        }
+        else
+        {
+            OrphanedSubtitlesSection.Visibility = Visibility.Collapsed;
+            OrphanedSubtitlesRepeater.ItemsSource = Array.Empty<OrphanedSubtitleRow>();
+            OrphanedSubtitlesSurface.Visibility = Visibility.Collapsed;
+            OrphanedSubtitlesEmptyText.Visibility = Visibility.Collapsed;
+            DeleteOrphanedSubtitlesButton.Visibility = Visibility.Collapsed;
+        }
 
-        var duplicateRows = _duplicateMedia
-            .Select(item => new DuplicateMediaRow(
-                item.Kind,
-                item.ItemId,
-                item.Title,
-                LocalizationService.Format("DuplicateFilesCount", item.FilePaths.Count),
-                string.Join(Environment.NewLine, item.FilePaths),
-                item.FilePaths.FirstOrDefault() ?? string.Empty,
-                openDetailsLabel,
-                openFolderLabel))
+        var showDuplicateSection = _mergedDuplicates.Count > 0 || _hasCleanupScan || _hasDeepDuplicateScan;
+        SmartCleanupResultsPanel.Visibility = (_hasCleanupScan || showDuplicateSection)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        var reclaimableExtras = CollectReclaimableDuplicateFiles();
+        var reclaimableBytes = reclaimableExtras.Sum(f => Math.Max(0L, f.FileSizeBytes));
+        CleanRecommendedDuplicatesButton.Visibility = reclaimableExtras.Length > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        CleanRecommendedDuplicatesButton.IsEnabled = reclaimableExtras.Length > 0 && !isBusy;
+        CleanRecommendedDuplicatesButton.Content = reclaimableBytes > 0
+            ? LocalizationService.Format("CleanRecommendedDuplicatesFormat", StorageAnalysisService.FormatBytes(reclaimableBytes))
+            : LocalizationService.Text("CleanRecommendedDuplicates");
+
+        if (!showDuplicateSection)
+        {
+            DuplicateMediaRepeater.ItemsSource = Array.Empty<DuplicateGroupRow>();
+            DuplicateMediaRepeater.Visibility = Visibility.Collapsed;
+            DuplicateMediaEmptyText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var rowsByPath = new Dictionary<string, MediaFileStorageRow>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in _storageRows)
+        {
+            var normalized = NormalizePathForCompare(row.FilePath);
+            if (!string.IsNullOrEmpty(normalized))
+            {
+                rowsByPath[normalized] = row;
+            }
+        }
+
+        var keepBestLabel = LocalizationService.Text("KeepBestBadge");
+        var missingBadgeLabel = LocalizationService.Text("DuplicateFileMissingBadge");
+        var recycleLabel = LocalizationService.Text("RecycleAction");
+        var deleteLabel = LocalizationService.Text("Delete");
+
+        var duplicateGroupRows = _mergedDuplicates
+            .Select(group =>
+            {
+                var kindBadge = group.Kind switch
+                {
+                    DuplicateGroupKind.MultiFileMovie => LocalizationService.Text("DuplicateKindMultiFileMovie"),
+                    DuplicateGroupKind.MultiFileEpisode => LocalizationService.Text("DuplicateKindMultiFileEpisode"),
+                    DuplicateGroupKind.SameExternalIdMovie => LocalizationService.Text("DuplicateKindSameExternalId"),
+                    DuplicateGroupKind.ExactBinaryMatch => LocalizationService.Text("DuplicateKindExactCopy"),
+                    _ => LocalizationService.Text("DuplicateKindMultiFileMovie"),
+                };
+
+                var summaryText = LocalizationService.Format(
+                    "DuplicateGroupSummaryFormat",
+                    group.Files.Count,
+                    StorageAnalysisService.FormatBytes(group.TotalBytes),
+                    StorageAnalysisService.FormatBytes(group.ReclaimableBytes));
+
+                var primaryFile = group.Files.FirstOrDefault();
+                MediaFileStorageRow? primaryRow = null;
+                if (primaryFile is not null)
+                {
+                    rowsByPath.TryGetValue(NormalizePathForCompare(primaryFile.FilePath), out primaryRow);
+                }
+
+                var isShow = group.Kind == DuplicateGroupKind.MultiFileEpisode
+                    || (group.Kind == DuplicateGroupKind.ExactBinaryMatch
+                        && primaryRow is { ShowId: > 0, MovieId: null });
+
+                var canOpenDetails = group.PrimaryItemId is > 0
+                    && (group.Kind != DuplicateGroupKind.ExactBinaryMatch
+                        || primaryRow is { MovieId: > 0 } or { ShowId: > 0 });
+
+                var fileRows = group.Files
+                    .Select(file =>
+                    {
+                        var fileName = Path.GetFileName(file.FilePath);
+                        if (string.IsNullOrWhiteSpace(fileName))
+                        {
+                            fileName = file.FilePath;
+                        }
+
+                        var metaParts = new List<string>(4)
+                        {
+                            LocalizationService.Digits(StorageAnalysisService.FormatBytes(file.FileSizeBytes)),
+                        };
+                        if (!string.IsNullOrWhiteSpace(file.Resolution))
+                        {
+                            metaParts.Add(LocalizationService.Digits(file.Resolution));
+                        }
+                        if (!string.IsNullOrWhiteSpace(file.Codec))
+                        {
+                            metaParts.Add(file.Codec);
+                        }
+                        if (!string.IsNullOrWhiteSpace(file.Source))
+                        {
+                            metaParts.Add(file.Source);
+                        }
+
+                        var supportsRecycle = RecycleBinFileDeleter.IsRecycleBinSupportedPath(file.FilePath);
+                        return new DuplicateFileRow(
+                            file.MediaFileId,
+                            fileName,
+                            file.FilePath,
+                            file.FileSizeBytes,
+                            string.Join(" · ", metaParts),
+                            file.IsRecommendedToKeep,
+                            keepBestLabel,
+                            file.IsRecommendedToKeep ? Visibility.Visible : Visibility.Collapsed,
+                            missingBadgeLabel,
+                            file.IsPresent ? Visibility.Collapsed : Visibility.Visible,
+                            openFolderLabel,
+                            supportsRecycle ? recycleLabel : deleteLabel,
+                            file.IsRecommendedToKeep ? Visibility.Collapsed : Visibility.Visible);
+                    })
+                    .ToArray();
+
+                return new DuplicateGroupRow(
+                    group.Kind,
+                    group.PrimaryItemId,
+                    isShow,
+                    group.Title,
+                    kindBadge,
+                    summaryText,
+                    openDetailsLabel,
+                    canOpenDetails ? Visibility.Visible : Visibility.Collapsed,
+                    fileRows);
+            })
             .ToArray();
-        DuplicateMediaRepeater.ItemsSource = duplicateRows;
-        DuplicateMediaSurface.Visibility = duplicateRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        DuplicateMediaEmptyText.Visibility = duplicateRows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        DuplicateMediaRepeater.ItemsSource = duplicateGroupRows;
+        DuplicateMediaRepeater.Visibility = duplicateGroupRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DuplicateMediaEmptyText.Visibility = duplicateGroupRows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void DeleteTempFilesButton_Click(object sender, RoutedEventArgs e)
@@ -1455,7 +1851,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void ScanCleanupButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isScanningCleanup)
+        if (_isScanningCleanup || _isScanningDeepDuplicates)
         {
             return;
         }
@@ -1476,26 +1872,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             IReadOnlyList<OrphanedSubtitleInfo> orphans =
                 await SmartCleanupService.FindOrphanedSubtitlesAsync(approvedRoots, request.Token);
 
-            IReadOnlyList<DuplicateMediaItem> duplicates = await Task.Run(() =>
-            {
-                var duplicateItems = new List<DuplicateMediaItem>();
-                var movieFilePaths = AppServices.Library.ListMovieFilePaths();
-                var movieTitles = AppServices.Library.ListMovies()
-                    .ToDictionary(m => m.Id, m => m.Title);
-                duplicateItems.AddRange(SmartCleanupService.FindDuplicateMovies(movieFilePaths, movieTitles));
-
-                request.Token.ThrowIfCancellationRequested();
-                foreach (var group in AppServices.Tv.ListDuplicateEpisodeFiles())
-                {
-                    duplicateItems.Add(new DuplicateMediaItem(
-                        "Episode",
-                        group.ShowId,
-                        $"{group.ShowTitle} · S{group.SeasonNumber:D2}E{group.EpisodeNumber:D2}",
-                        group.FilePaths));
-                }
-
-                return (IReadOnlyList<DuplicateMediaItem>)duplicateItems.ToArray();
-            }, request.Token);
+            var (_, libraryDuplicates, rows) = await Task.Run(
+                () => AppServices.GetStorageAnalysisSnapshot(),
+                request.Token);
 
             if (!request.IsCurrent)
             {
@@ -1503,8 +1882,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             _orphanedSubtitles = orphans;
-            _duplicateMedia = duplicates;
+            _storageRows = rows;
+            _libraryDuplicates = libraryDuplicates;
             _hasCleanupScan = true;
+            RebuildMergedDuplicatesAndSummary();
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -1519,7 +1900,297 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             if (request.IsCurrent)
             {
                 _isScanningCleanup = false;
+                RefreshStorageAnalysisSection();
                 RefreshSmartCleanupSection();
+            }
+        }
+    }
+
+    private async void DeepDuplicateScanButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isScanningCleanup || _isScanningDeepDuplicates)
+        {
+            return;
+        }
+
+        var request = _cleanupRequests.Begin();
+        _isScanningDeepDuplicates = true;
+        RefreshSmartCleanupSection();
+
+        try
+        {
+            var approvedRoots = await Task.Run(
+                () => ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    AppServices.DataFolder,
+                    verifyDirectoryExists: true),
+                request.Token);
+
+            var (_, libraryDuplicates, rows) = await Task.Run(
+                () => AppServices.GetStorageAnalysisSnapshot(),
+                request.Token);
+
+            var registeredByPath = new Dictionary<string, MediaFileStorageRow>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows)
+            {
+                if (!string.IsNullOrWhiteSpace(row.FilePath))
+                {
+                    registeredByPath[row.FilePath] = row;
+                }
+                if (!string.IsNullOrWhiteSpace(row.PathKey))
+                {
+                    registeredByPath[row.PathKey] = row;
+                }
+            }
+
+            var exactGroups = await StorageAnalysisService.FindExactBinaryDuplicatesAsync(
+                approvedRoots,
+                registeredByPath,
+                request.Token);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            _storageRows = rows;
+            _libraryDuplicates = libraryDuplicates;
+            _exactDuplicates = exactGroups;
+            _hasDeepDuplicateScan = true;
+            RebuildMergedDuplicatesAndSummary();
+
+            var addedExactCount = _mergedDuplicates.Count(g => g.Kind == DuplicateGroupKind.ExactBinaryMatch);
+            ShowScanStatus(
+                addedExactCount > 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Success,
+                addedExactCount > 0
+                    ? LocalizationService.Format("DeepExactScanCompleteFormat", addedExactCount)
+                    : LocalizationService.Text("DeepExactScanNoneFound"),
+                autoDismiss: true);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+        finally
+        {
+            if (request.IsCurrent)
+            {
+                _isScanningDeepDuplicates = false;
+                RefreshStorageAnalysisSection();
+                RefreshSmartCleanupSection();
+            }
+        }
+    }
+
+    private async void CleanRecommendedDuplicatesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var extras = CollectReclaimableDuplicateFiles();
+        if (extras.Length == 0)
+        {
+            return;
+        }
+
+        var request = _cleanupRequests.Begin();
+        try
+        {
+            var targets = extras.Select(f => f.FilePath).ToArray();
+            var totalBytes = extras.Sum(f => Math.Max(0L, f.FileSizeBytes));
+            var formattedSize = StorageAnalysisService.FormatBytes(totalBytes);
+            var allSupportRecycleBin = targets.All(RecycleBinFileDeleter.IsRecycleBinSupportedPath);
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("CleanDuplicatesTitle"),
+                Content = allSupportRecycleBin
+                    ? LocalizationService.Format("CleanDuplicatesRecycleConfirmFormat", targets.Length, formattedSize)
+                    : LocalizationService.Format("CleanDuplicatesPermanentConfirmFormat", targets.Length, formattedSize)
+                      + "\n\n"
+                      + LocalizationService.Text("DeleteNetworkPermanentNote"),
+                PrimaryButtonText = LocalizationService.Text(allSupportRecycleBin ? "MoveToRecycleBin" : "Delete"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent)
+            {
+                return;
+            }
+
+            CleanRecommendedDuplicatesButton.IsEnabled = false;
+            var approvedRoots = await Task.Run(
+                () => ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    AppServices.DataFolder,
+                    verifyDirectoryExists: true),
+                request.Token);
+
+            var result = allSupportRecycleBin
+                ? await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    RecycleBinFileDeleter.RecycleFiles,
+                    request.Token)
+                : await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    request.Token);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            if (result.DeletedPaths.Count > 0)
+            {
+                await Task.Run(
+                    () => AppServices.RemoveDeletedMediaFilesFromCatalog(result.DeletedPaths),
+                    request.Token);
+            }
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            PruneDeletedFromExactDuplicates(result.DeletedPaths);
+            ReloadStorageAnalysisFromCatalog();
+            RefreshStorageAnalysisSection();
+            RefreshSmartCleanupSection();
+
+            if (result.DeletedCount > 0)
+            {
+                MediaRegistered?.Invoke(this, EventArgs.Empty);
+            }
+
+            var status = LocalizationService.Format(
+                allSupportRecycleBin ? "DuplicatesRecycledStatusFormat" : "DuplicatesDeletedStatusFormat",
+                result.DeletedCount);
+            if (result.Errors.Count > 0)
+            {
+                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
+            }
+
+            ShowScanStatus(
+                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                status);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+    }
+
+    private async void RecycleSingleDuplicate_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DuplicateFileRow row } || string.IsNullOrWhiteSpace(row.FilePath))
+        {
+            return;
+        }
+
+        var request = _cleanupRequests.Begin();
+        try
+        {
+            var supportsRecycleBin = RecycleBinFileDeleter.IsRecycleBinSupportedPath(row.FilePath);
+            var formattedSize = StorageAnalysisService.FormatBytes(Math.Max(0L, row.FileSizeBytes));
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("RecycleSingleDuplicateTitle"),
+                Content = supportsRecycleBin
+                    ? LocalizationService.Format("RecycleSingleDuplicateConfirmFormat", row.FileName, formattedSize)
+                    : LocalizationService.Format("DeleteSingleDuplicateConfirmFormat", row.FileName, formattedSize)
+                      + "\n\n"
+                      + LocalizationService.Text("DeleteNetworkPermanentNote"),
+                PrimaryButtonText = LocalizationService.Text(supportsRecycleBin ? "MoveToRecycleBin" : "Delete"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent)
+            {
+                return;
+            }
+
+            var approvedRoots = await Task.Run(
+                () => ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    AppServices.DataFolder,
+                    verifyDirectoryExists: true),
+                request.Token);
+
+            var targets = new[] { row.FilePath };
+            var result = supportsRecycleBin
+                ? await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    RecycleBinFileDeleter.RecycleFiles,
+                    request.Token)
+                : await SmartCleanupService.DeleteFilesSafelyAsync(
+                    targets,
+                    approvedRoots,
+                    request.Token);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            if (result.DeletedPaths.Count > 0)
+            {
+                await Task.Run(
+                    () => AppServices.RemoveDeletedMediaFilesFromCatalog(result.DeletedPaths),
+                    request.Token);
+            }
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            PruneDeletedFromExactDuplicates(result.DeletedPaths);
+            ReloadStorageAnalysisFromCatalog();
+            RefreshStorageAnalysisSection();
+            RefreshSmartCleanupSection();
+
+            if (result.DeletedCount > 0)
+            {
+                MediaRegistered?.Invoke(this, EventArgs.Empty);
+            }
+
+            var status = LocalizationService.Format(
+                supportsRecycleBin ? "DuplicatesRecycledStatusFormat" : "DuplicatesDeletedStatusFormat",
+                result.DeletedCount);
+            if (result.Errors.Count > 0)
+            {
+                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
+            }
+
+            ShowScanStatus(
+                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                status);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                ShowScanStatus(InfoBarSeverity.Error, error.Message);
             }
         }
     }
@@ -1630,14 +2301,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
     }
 
-    private void DuplicateOpenDetails_Click(object sender, RoutedEventArgs e)
+    private void StorageLargestOpenDetails_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: DuplicateMediaRow row })
+        if (sender is not Button { Tag: StorageLargestItemRow row })
         {
             return;
         }
 
-        if (string.Equals(row.Kind, "Episode", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(row.Kind, "Show", StringComparison.OrdinalIgnoreCase))
         {
             ShowReviewRequested?.Invoke(this, row.ItemId);
         }
@@ -1646,19 +2317,65 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             MovieReviewRequested?.Invoke(this, row.ItemId);
         }
     }
+
+    private void DuplicateOpenDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DuplicateGroupRow row } || row.PrimaryItemId is not int itemId || itemId <= 0)
+        {
+            return;
+        }
+
+        if (row.IsShow)
+        {
+            ShowReviewRequested?.Invoke(this, itemId);
+        }
+        else
+        {
+            MovieReviewRequested?.Invoke(this, itemId);
+        }
+    }
 }
+
+public sealed record StorageBucketRow(
+    string Label,
+    string ValueText,
+    double Percent);
+
+public sealed record StorageLargestItemRow(
+    string Kind,
+    int ItemId,
+    string Title,
+    string MetaText,
+    string SizeText,
+    string OpenDetailsLabel);
 
 public sealed record OrphanedSubtitleRow(
     string FileName,
     string FilePath,
     string OpenFolderLabel);
 
-public sealed record DuplicateMediaRow(
-    string Kind,
-    int ItemId,
+public sealed record DuplicateFileRow(
+    int? MediaFileId,
+    string FileName,
+    string FilePath,
+    long FileSizeBytes,
+    string MetadataSummary,
+    bool IsRecommendedToKeep,
+    string KeepBadgeLabel,
+    Visibility KeepBadgeVisibility,
+    string MissingBadgeLabel,
+    Visibility MissingBadgeVisibility,
+    string OpenFolderLabel,
+    string DeleteActionLabel,
+    Visibility DeleteButtonVisibility);
+
+public sealed record DuplicateGroupRow(
+    DuplicateGroupKind Kind,
+    int? PrimaryItemId,
+    bool IsShow,
     string Title,
-    string CountLabel,
-    string PathsSummary,
-    string PrimaryFilePath,
+    string KindBadge,
+    string SummaryText,
     string OpenDetailsLabel,
-    string OpenFolderLabel);
+    Visibility OpenDetailsVisibility,
+    DuplicateFileRow[] Files);

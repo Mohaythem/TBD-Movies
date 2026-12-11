@@ -470,6 +470,7 @@ public sealed partial class MainWindow : Window
         if (_statsPage is null)
         {
             _statsPage = new StatsPage();
+            _statsPage.CheckLibraryRequested += (_, _) => Navigate("check");
             HostLazyPage(_statsPage);
         }
         return _statsPage;
