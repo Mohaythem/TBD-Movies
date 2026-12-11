@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.External;
+using TBDMovies.Domain.Core.Safety;
 
 namespace TBDMovies.Infrastructure.Metadata.Cache;
 
@@ -472,23 +473,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         return deleted;
     }
 
-    private static bool IsReparsePoint(FileSystemInfo info)
-    {
-        try
-        {
-            if (info.LinkTarget is not null)
-            {
-                return true;
-            }
-
-            var attrs = info.Attributes;
-            return attrs != (FileAttributes)(-1) && (attrs & FileAttributes.ReparsePoint) != 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    private static bool IsReparsePoint(FileSystemInfo info) => PathSafetyGuards.IsReparsePoint(info);
 
     private string? GetTargetPath(string? reference)
     {

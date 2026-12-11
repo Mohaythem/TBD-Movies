@@ -33,7 +33,7 @@ public record MovieListItem(int Id, string Title, int? Year, string? PosterRefer
             && Watched == other.Watched
             && string.Equals(ExternalId, other.ExternalId, StringComparison.Ordinal)
             && Nullable.Equals(Rating, other.Rating)
-            && GenresSequenceEqual(Genres, other.Genres)
+            && DtoEquality.GenresSequenceEqual(Genres, other.Genres)
             && CollectionId == other.CollectionId
             && string.Equals(CollectionName, other.CollectionName, StringComparison.Ordinal)
             && RuntimeMinutes == other.RuntimeMinutes;
@@ -68,7 +68,11 @@ public record MovieListItem(int Id, string Title, int? Year, string? PosterRefer
         return hash.ToHashCode();
     }
 
-    private static bool GenresSequenceEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
+}
+
+internal static class DtoEquality
+{
+    internal static bool GenresSequenceEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
         ReferenceEquals(left, right) ||
         (left is not null && right is not null && left.SequenceEqual(right, StringComparer.Ordinal));
 }

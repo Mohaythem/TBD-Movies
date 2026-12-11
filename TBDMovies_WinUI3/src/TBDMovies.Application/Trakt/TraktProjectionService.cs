@@ -612,11 +612,5 @@ public sealed class TraktProjectionService : ITraktProjectionService
         return (traktId, tmdbId, imdbId, tvdbId);
     }
 
-    private static bool ValidImdb(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        var id = value.Trim();
-        return id.Length >= 9 && id.StartsWith("tt", StringComparison.OrdinalIgnoreCase) &&
-            id.AsSpan(2).IndexOfAnyExceptInRange('0', '9') < 0 && id.AsSpan(2).ContainsAnyInRange('1', '9');
-    }
+    private static bool ValidImdb(string? value) => TraktIdentity.IsValidImdbId(value);
 }

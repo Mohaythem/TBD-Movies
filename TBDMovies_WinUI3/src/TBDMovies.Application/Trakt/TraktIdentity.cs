@@ -76,13 +76,15 @@ public sealed record TraktIdentity(
 
     private static bool Same<T>(T? left, T? right) where T : struct => left.HasValue && right.HasValue && left.Value.Equals(right.Value);
     private static bool Different<T>(T? left, T? right) where T : struct => left.HasValue && right.HasValue && !left.Value.Equals(right.Value);
-    private static bool ValidImdb(string? value)
+    public static bool IsValidImdbId(string? value)
     {
-        if (value is null) return true;
+        if (string.IsNullOrWhiteSpace(value)) return false;
         var id = value.Trim();
         return id.Length >= 9 && id.StartsWith("tt", StringComparison.OrdinalIgnoreCase) &&
             id.AsSpan(2).IndexOfAnyExceptInRange('0', '9') < 0 && id.AsSpan(2).ContainsAnyInRange('1', '9');
     }
+
+    private static bool ValidImdb(string? value) => value is null || IsValidImdbId(value);
 
     private static bool Same(string? left, string? right) => !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right) && string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
     private static bool Different(string? left, string? right) => !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right) && !string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);

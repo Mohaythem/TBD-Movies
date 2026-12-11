@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using TBDMovies.Domain.Core.Safety;
 
 namespace TBDMovies.Application.Diagnostics;
 
@@ -114,40 +115,7 @@ public static partial class SecurityDiagnostics
         }
     }
 
-    internal static bool IsReparsePoint(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        try
-        {
-            var fi = new FileInfo(path);
-            if (fi.LinkTarget is not null)
-            {
-                return true;
-            }
-
-            var di = new DirectoryInfo(path);
-            if (di.LinkTarget is not null)
-            {
-                return true;
-            }
-
-            if (fi.Exists || di.Exists)
-            {
-                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-            }
-
-            var attrs = fi.Attributes;
-            return attrs != (FileAttributes)(-1) && (attrs & FileAttributes.ReparsePoint) != 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    internal static bool IsReparsePoint(string path) => PathSafetyGuards.IsReparsePoint(path);
 
     internal static void ClearReadOnlyIfSafe(string path)
     {

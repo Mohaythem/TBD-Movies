@@ -7,27 +7,9 @@
     Geometry comes from ControlCornerRadius / OverlayCornerRadius, never from scattered
     literal radii.
 -->
-<ResourceDictionary
+    <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-
-    <Style x:Key="ArtworkViewerPresenterStyle" TargetType="FlyoutPresenter">
-        <Setter Property="IsTabStop" Value="True" />
-        <Setter Property="MinWidth" Value="0" />
-        <Setter Property="MinHeight" Value="0" />
-        <Setter Property="MaxWidth" Value="1100" />
-        <Setter Property="MaxHeight" Value="760" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="HorizontalContentAlignment" Value="Center" />
-        <Setter Property="VerticalContentAlignment" Value="Center" />
-        <Setter Property="Background" Value="{ThemeResource ArtworkViewerFrameBrush}" />
-        <Setter Property="BorderBrush" Value="{ThemeResource ArtworkViewerFrameBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style x:Key="ArtworkViewerCanvasStyle" TargetType="Border">
-        <Setter Property="Background" Value="{ThemeResource ArtworkViewerCanvasBrush}" />
-        <Setter Property="CornerRadius" Value="0" />
-    </Style>
 
     <!--
         Text.

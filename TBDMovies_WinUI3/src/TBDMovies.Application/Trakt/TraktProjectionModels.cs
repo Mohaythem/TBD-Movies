@@ -824,13 +824,7 @@ public sealed class TraktWatchedContext
         return id.IsValid ? id : null;
     }
 
-    private static bool ValidImdb(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        var id = value.Trim();
-        return id.Length >= 9 && id.StartsWith("tt", StringComparison.OrdinalIgnoreCase) &&
-            id.AsSpan(2).IndexOfAnyExceptInRange('0', '9') < 0 && id.AsSpan(2).ContainsAnyInRange('1', '9');
-    }
+    private static bool ValidImdb(string? value) => TraktIdentity.IsValidImdbId(value);
 
     public (bool IsWatched, int Plays, DateTimeOffset? LastWatchedAt) GetMovieWatchStatus(TraktIdentity identity)
     {

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.Repositories;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Media;
 
 namespace TBDMovies.Application.Services;
@@ -396,7 +397,7 @@ public static class SmartCleanupService
             return false;
         }
 
-        if (HasAlternateDataStream(rawPath) || HasDosDeviceName(rawPath))
+        if (PathSafetyGuards.HasAlternateDataStream(rawPath) || HasDosDeviceName(rawPath))
         {
             error = $"Unsafe path rejected: {rawPath}";
             return false;
@@ -412,7 +413,7 @@ public static class SmartCleanupService
             return false;
         }
 
-        if (HasAlternateDataStream(canonicalPath) || HasDosDeviceName(canonicalPath))
+        if (PathSafetyGuards.HasAlternateDataStream(canonicalPath) || HasDosDeviceName(canonicalPath))
         {
             error = $"Unsafe path rejected: {canonicalPath}";
             return false;
@@ -473,30 +474,6 @@ public static class SmartCleanupService
 
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                 return true;
-        }
-
-        return false;
-    }
-
-    private static bool HasAlternateDataStream(string path)
-    {
-        int allowedDriveColonIndex = -1;
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length >= 6 && char.IsLetter(path[4]) && path[5] == ':')
-        {
-            allowedDriveColonIndex = 5;
-        }
-        else if (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':')
-        {
-            allowedDriveColonIndex = 1;
-        }
-
-        int colonIndex = path.IndexOf(':');
-        while (colonIndex != -1)
-        {
-            if (colonIndex != allowedDriveColonIndex)
-                return true;
-
-            colonIndex = path.IndexOf(':', colonIndex + 1);
         }
 
         return false;

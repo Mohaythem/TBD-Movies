@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using TBDMovies.Application.External;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Library.Availability;
 using TBDMovies.Domain.Media;
 
@@ -34,7 +35,7 @@ public sealed class MediaFileActions
             token.ThrowIfCancellationRequested();
             try
             {
-                if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || HasAlternateDataStream(path))
+                if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || PathSafetyGuards.HasAlternateDataStream(path))
                     return new FileActionResult(AvailabilityInspectionStatus.Error, "InvalidPath");
 
                 string fullPath;
@@ -47,7 +48,7 @@ public sealed class MediaFileActions
                     return new FileActionResult(AvailabilityInspectionStatus.Error, "InvalidPath");
                 }
 
-                if (HasAlternateDataStream(fullPath))
+                if (PathSafetyGuards.HasAlternateDataStream(fullPath))
                     return new FileActionResult(AvailabilityInspectionStatus.Error, "InvalidPath");
 
                 if (!selectFile && !directory && !MediaFormatPolicy.IsSupportedVideoPath(fullPath))
@@ -99,31 +100,6 @@ public sealed class MediaFileActions
         },
         () => AvailabilityInspectionStatus.StorageUnavailable,
         () => token.IsCancellationRequested);
-
-    private static bool HasAlternateDataStream(string path)
-    {
-        int allowedDriveColonIndex = -1;
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length >= 6 && char.IsLetter(path[4]) && path[5] == ':')
-        {
-            allowedDriveColonIndex = 5;
-        }
-        else if (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':')
-        {
-            allowedDriveColonIndex = 1;
-        }
-
-        int colonIndex = path.IndexOf(':');
-        while (colonIndex != -1)
-        {
-            if (colonIndex != allowedDriveColonIndex)
-            {
-                return true;
-            }
-            colonIndex = path.IndexOf(':', colonIndex + 1);
-        }
-
-        return false;
-    }
 
     private static readonly string WindowsDirectory =
         Environment.GetFolderPath(Environment.SpecialFolder.Windows);

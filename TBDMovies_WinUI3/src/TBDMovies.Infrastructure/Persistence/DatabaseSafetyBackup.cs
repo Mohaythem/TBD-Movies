@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.Data.Sqlite;
 using TBDMovies.Application.Diagnostics;
+using TBDMovies.Domain.Core.Safety;
 
 namespace TBDMovies.Infrastructure.Persistence;
 
@@ -1088,38 +1089,5 @@ public static class DatabaseSafetyBackup
         return false;
     }
 
-    private static bool IsReparsePoint(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        try
-        {
-            var fi = new FileInfo(path);
-            if (fi.LinkTarget is not null)
-            {
-                return true;
-            }
-
-            var di = new DirectoryInfo(path);
-            if (di.LinkTarget is not null)
-            {
-                return true;
-            }
-
-            if (fi.Exists || di.Exists)
-            {
-                return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
-            }
-
-            var attrs = fi.Attributes;
-            return attrs != (FileAttributes)(-1) && (attrs & FileAttributes.ReparsePoint) != 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    private static bool IsReparsePoint(string path) => PathSafetyGuards.IsReparsePoint(path);
 }

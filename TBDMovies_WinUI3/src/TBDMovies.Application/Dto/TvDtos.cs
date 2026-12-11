@@ -47,7 +47,7 @@ public record TvShowListItem(
             && WatchedEpisodeCount == other.WatchedEpisodeCount
             && string.Equals(ExternalId, other.ExternalId, StringComparison.Ordinal)
             && Nullable.Equals(Rating, other.Rating)
-            && GenresSequenceEqual(Genres, other.Genres);
+            && DtoEquality.GenresSequenceEqual(Genres, other.Genres);
     }
 
     public override int GetHashCode()
@@ -77,9 +77,6 @@ public record TvShowListItem(
         return hash.ToHashCode();
     }
 
-    private static bool GenresSequenceEqual(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
-        ReferenceEquals(left, right) ||
-        (left is not null && right is not null && System.Linq.Enumerable.SequenceEqual(left, right, StringComparer.Ordinal));
 }
 
 /// <summary>The whole hierarchy of one show, read in one call.</summary>

@@ -93,18 +93,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     public event EventHandler<TVShowRecord>? ShowSelected;
 
-    private static ScrollViewer? FindDescendantScrollViewer(DependencyObject element)
-    {
-        if (element is ScrollViewer sv) return sv;
-        var count = VisualTreeHelper.GetChildrenCount(element);
-        for (var i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(element, i);
-            var result = FindDescendantScrollViewer(child);
-            if (result is not null) return result;
-        }
-        return null;
-    }
+    private ScrollViewer? FindDescendantScrollViewer(DependencyObject element) => UiVisualTreeHelper.FindDescendantScrollViewer(element);
 
     private double GetCurrentScrollOffset()
     {

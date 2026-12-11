@@ -134,30 +134,7 @@ public sealed class PathPolicy
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
-    internal static bool HasAlternateDataStream(string path)
-    {
-        int allowedDriveColonIndex = -1;
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) && path.Length >= 6 && char.IsLetter(path[4]) && path[5] == ':')
-        {
-            allowedDriveColonIndex = 5;
-        }
-        else if (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':')
-        {
-            allowedDriveColonIndex = 1;
-        }
-
-        int colonIndex = path.IndexOf(':');
-        while (colonIndex != -1)
-        {
-            if (colonIndex != allowedDriveColonIndex)
-            {
-                return true;
-            }
-            colonIndex = path.IndexOf(':', colonIndex + 1);
-        }
-
-        return false;
-    }
+    internal static bool HasAlternateDataStream(string path) => PathSafetyGuards.HasAlternateDataStream(path);
 
     private static bool IsDosDeviceName(string segment)
     {
