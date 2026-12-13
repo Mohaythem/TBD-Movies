@@ -71,7 +71,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private bool _hasDeepDuplicateScan;
     private bool _isScanningDeepDuplicates;
     private IReadOnlyList<OrphanedSubtitleInfo> _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
-    private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
     private IReadOnlyList<MediaFileStorageRow> _storageRows = Array.Empty<MediaFileStorageRow>();
     private IReadOnlyList<DuplicateGroup> _libraryDuplicates = Array.Empty<DuplicateGroup>();
     private IReadOnlyList<DuplicateGroup> _exactDuplicates = Array.Empty<DuplicateGroup>();
@@ -146,15 +145,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         DeleteOrphanedSubtitlesButton.Content = LocalizationService.Text("DeleteOrphanedSubtitles");
         DuplicateMediaHeadingText.Text = LocalizationService.Text("DuplicateMediaFiles");
         DuplicateMediaEmptyText.Text = LocalizationService.Text("NoDuplicateMediaFiles");
-        StorageAnalysisHeadingText.Text = LocalizationService.Text("StorageAnalysisHeading");
-        StorageAnalysisHelpText.Text = LocalizationService.Text("StorageAnalysisHelp");
-        StorageTotalLabelText.Text = LocalizationService.Text("StorageTotalLibrarySize");
-        StorageReclaimableLabelText.Text = LocalizationService.Text("StorageReclaimableSpace");
-        StorageFilesLabelText.Text = LocalizationService.Text("StorageTotalRegisteredFiles");
-        StorageEmptyText.Text = LocalizationService.Text("StorageNoFilesYet");
-        StorageResolutionHeadingText.Text = LocalizationService.Text("StorageByResolution");
-        StorageDriveHeadingText.Text = LocalizationService.Text("StorageByDrive");
-        StorageLargestHeadingText.Text = LocalizationService.Text("StorageLargestTitles");
         MissingEpisodeGapsHeadingText.Text = LocalizationService.Text("MissingEpisodeGapsHeading");
         MissingEpisodeGapsHelpText.Text = LocalizationService.Text("MissingEpisodeGapsHelp");
         MissingEpisodeGapsEmptyText.Text = LocalizationService.Text("MissingEpisodeGapsEmpty");
@@ -186,7 +176,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         CancelCheckButton.IsEnabled = isChecking && _cancellation is { IsCancellationRequested: false };
         CheckProgressPanel.Visibility = isChecking ? Visibility.Visible : Visibility.Collapsed;
 
-        RefreshStorageAnalysisSection();
         RefreshMissingEpisodeGapsSection();
         RefreshUnregisteredSection();
         RefreshSmartCleanupSection();
@@ -1341,24 +1330,17 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private void ReloadStorageAnalysisFromCatalog()
     {
-        var (summary, libraryDuplicates, rows) = AppServices.GetStorageAnalysisSnapshot();
+        var (_, libraryDuplicates, rows) = AppServices.GetStorageAnalysisSnapshot();
         _storageRows = rows;
         _libraryDuplicates = libraryDuplicates;
-        if (_exactDuplicates.Count == 0)
-        {
-            _mergedDuplicates = libraryDuplicates;
-            _storageSummary = summary;
-        }
-        else
-        {
-            RebuildMergedDuplicatesAndSummary();
-        }
+        RebuildMergedDuplicates();
     }
 
-    private void RebuildMergedDuplicatesAndSummary()
+    private void RebuildMergedDuplicates()
     {
-        _mergedDuplicates = MergeDuplicateGroups(_libraryDuplicates, _exactDuplicates);
-        _storageSummary = StorageAnalysisService.BuildStorageAnalysis(_storageRows, _mergedDuplicates);
+        _mergedDuplicates = _exactDuplicates.Count == 0
+            ? _libraryDuplicates
+            : MergeDuplicateGroups(_libraryDuplicates, _exactDuplicates);
     }
 
     private static IReadOnlyList<DuplicateGroup> MergeDuplicateGroups(
@@ -1497,7 +1479,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         {
             foreach (var file in group.Files)
             {
-                if (file.IsRecommendedToKeep || string.IsNullOrWhiteSpace(file.FilePath))
+                if (file.IsRecommendedToKeep || !file.IsPresent || string.IsNullOrWhiteSpace(file.FilePath))
                 {
                     continue;
                 }
@@ -1511,101 +1493,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
 
         return extras.ToArray();
-    }
-
-    private void RefreshStorageAnalysisSection()
-    {
-        var summary = _storageSummary;
-
-        StorageTotalValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(summary.TotalBytes));
-        StorageTotalSplitText.Text = LocalizationService.Format(
-            "StorageMoviesVsTvSplitFormat",
-            StorageAnalysisService.FormatBytes(summary.MoviesBytes),
-            StorageAnalysisService.FormatBytes(summary.TvBytes));
-
-        StorageReclaimableValueText.Text = LocalizationService.Digits(StorageAnalysisService.FormatBytes(summary.ReclaimableDuplicateBytes));
-        StorageReclaimableSubText.Text = summary.DuplicateGroupCount > 0
-            ? LocalizationService.Format("StatsStorageDuplicatesCountFormat", summary.DuplicateGroupCount)
-            : LocalizationService.Text("StatsStorageNoDuplicates");
-
-        StorageFilesValueText.Text = LocalizationService.Number(summary.TotalFileCount);
-        StorageFilesSplitText.Text = LocalizationService.Format(
-            "StorageFilesSplitFormat",
-            summary.MovieFileCount,
-            summary.TvFileCount);
-
-        if (summary.TotalFileCount == 0)
-        {
-            StorageEmptyText.Visibility = Visibility.Visible;
-            StorageBreakdownGrid.Visibility = Visibility.Collapsed;
-            StorageLargestSection.Visibility = Visibility.Collapsed;
-            StorageResolutionRepeater.ItemsSource = Array.Empty<StorageBucketRow>();
-            StorageDriveRepeater.ItemsSource = Array.Empty<StorageBucketRow>();
-            StorageLargestRepeater.ItemsSource = Array.Empty<StorageLargestItemRow>();
-            return;
-        }
-
-        StorageEmptyText.Visibility = Visibility.Collapsed;
-        StorageBreakdownGrid.Visibility = Visibility.Visible;
-
-        var otherLabel = LocalizationService.Text("StorageResolutionOther");
-        var resolutionRows = summary.ResolutionBreakdown
-            .Select(bucket => new StorageBucketRow(
-                string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase)
-                    ? otherLabel
-                    : LocalizationService.Digits(bucket.Label),
-                FormatBucketValue(bucket),
-                bucket.Percent,
-                LocalizationService.FlowDirection))
-            .ToArray();
-        StorageResolutionRepeater.ItemsSource = resolutionRows;
-
-        var driveRows = summary.DriveBreakdown
-            .Select(bucket =>
-            {
-                var isOther = string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase);
-                return new StorageBucketRow(
-                    isOther ? otherLabel : bucket.Label,
-                    FormatBucketValue(bucket),
-                    bucket.Percent,
-                    isOther ? LocalizationService.FlowDirection : FlowDirection.LeftToRight);
-            })
-            .ToArray();
-        StorageDriveRepeater.ItemsSource = driveRows;
-
-        var movieKindLabel = LocalizationService.Text("StorageKindMovie");
-        var showKindLabel = LocalizationService.Text("StorageKindShow");
-        var openDetailsLabel = LocalizationService.Text("OpenDetails");
-        var largestRows = summary.LargestItems
-            .Select(item =>
-            {
-                var kindLabel = string.Equals(item.Kind, "Show", StringComparison.OrdinalIgnoreCase)
-                    ? showKindLabel
-                    : movieKindLabel;
-                var metaText = item.FileCount == 1
-                    ? LocalizationService.Format("StorageLargestItemSingleMetaFormat", kindLabel)
-                    : LocalizationService.Format("StorageLargestItemMetaFormat", kindLabel, item.FileCount);
-
-                return new StorageLargestItemRow(
-                    item.Kind,
-                    item.ItemId,
-                    item.Title,
-                    metaText,
-                    LocalizationService.Digits(StorageAnalysisService.FormatBytes(item.TotalBytes)),
-                    openDetailsLabel);
-            })
-            .ToArray();
-
-        StorageLargestRepeater.ItemsSource = largestRows;
-        StorageLargestSection.Visibility = largestRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private static string FormatBucketValue(StorageBreakdownBucket bucket)
-    {
-        var size = StorageAnalysisService.FormatBytes(bucket.TotalBytes);
-        return bucket.FileCount == 1
-            ? LocalizationService.Format("StorageBucketValueSingleFormat", size)
-            : LocalizationService.Format("StorageBucketValueFormat", size, bucket.FileCount);
     }
 
     private void RefreshMissingEpisodeGapsSection()
@@ -1678,10 +1565,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         var reclaimableExtras = CollectReclaimableDuplicateFiles();
         var reclaimableBytes = reclaimableExtras.Sum(f => Math.Max(0L, f.FileSizeBytes));
-        CleanRecommendedDuplicatesButton.Visibility = reclaimableExtras.Length > 0
+        var canCleanRecommended = reclaimableExtras.Length > 0 && reclaimableBytes > 0;
+        CleanRecommendedDuplicatesButton.Visibility = canCleanRecommended
             ? Visibility.Visible
             : Visibility.Collapsed;
-        CleanRecommendedDuplicatesButton.IsEnabled = reclaimableExtras.Length > 0 && !isBusy;
+        CleanRecommendedDuplicatesButton.IsEnabled = canCleanRecommended && !isBusy;
         CleanRecommendedDuplicatesButton.Content = reclaimableBytes > 0
             ? LocalizationService.Format("CleanRecommendedDuplicatesFormat", StorageAnalysisService.FormatBytes(reclaimableBytes))
             : LocalizationService.Text("CleanRecommendedDuplicates");
@@ -1705,14 +1593,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
 
         var keepBestLabel = LocalizationService.Text("KeepBestBadge");
-        var missingBadgeLabel = LocalizationService.Text("DuplicateFileMissingBadge");
+        var missingLabel = LocalizationService.Text("DuplicateFileMissingBadge");
         var recycleLabel = LocalizationService.Text("RecycleAction");
         var deleteLabel = LocalizationService.Text("Delete");
 
         var duplicateGroupRows = _mergedDuplicates
             .Select(group =>
             {
-                var kindBadge = group.Kind switch
+                var kindLabel = group.Kind switch
                 {
                     DuplicateGroupKind.MultiFileMovie => LocalizationService.Text("DuplicateKindMultiFileMovie"),
                     DuplicateGroupKind.MultiFileEpisode => LocalizationService.Text("DuplicateKindMultiFileEpisode"),
@@ -1721,11 +1609,12 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     _ => LocalizationService.Text("DuplicateKindMultiFileMovie"),
                 };
 
-                var summaryText = LocalizationService.Format(
+                var summaryBase = LocalizationService.Format(
                     "DuplicateGroupSummaryFormat",
                     group.Files.Count,
                     StorageAnalysisService.FormatBytes(group.TotalBytes),
                     StorageAnalysisService.FormatBytes(group.ReclaimableBytes));
+                var summaryText = $"{kindLabel} · {summaryBase}";
 
                 var primaryFile = group.Files.FirstOrDefault();
                 MediaFileStorageRow? primaryRow = null;
@@ -1751,7 +1640,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                             fileName = file.FilePath;
                         }
 
-                        var metaParts = new List<string>(4)
+                        var metaParts = new List<string>(5)
                         {
                             LocalizationService.Digits(StorageAnalysisService.FormatBytes(file.FileSizeBytes)),
                         };
@@ -1767,8 +1656,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                         {
                             metaParts.Add(file.Source);
                         }
+                        if (!file.IsPresent)
+                        {
+                            metaParts.Add(missingLabel);
+                        }
 
                         var supportsRecycle = RecycleBinFileDeleter.IsRecycleBinSupportedPath(file.FilePath);
+                        var showActions = !file.IsRecommendedToKeep && file.IsPresent;
                         return new DuplicateFileRow(
                             file.MediaFileId,
                             fileName,
@@ -1778,11 +1672,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                             file.IsRecommendedToKeep,
                             keepBestLabel,
                             file.IsRecommendedToKeep ? Visibility.Visible : Visibility.Collapsed,
-                            missingBadgeLabel,
-                            file.IsPresent ? Visibility.Collapsed : Visibility.Visible,
                             openFolderLabel,
                             supportsRecycle ? recycleLabel : deleteLabel,
-                            file.IsRecommendedToKeep ? Visibility.Collapsed : Visibility.Visible);
+                            showActions ? Visibility.Visible : Visibility.Collapsed);
                     })
                     .ToArray();
 
@@ -1791,7 +1683,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     group.PrimaryItemId,
                     isShow,
                     group.Title,
-                    kindBadge,
                     summaryText,
                     openDetailsLabel,
                     canOpenDetails ? Visibility.Visible : Visibility.Collapsed,
@@ -1928,7 +1819,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _storageRows = rows;
             _libraryDuplicates = libraryDuplicates;
             _hasCleanupScan = true;
-            RebuildMergedDuplicatesAndSummary();
+            RebuildMergedDuplicates();
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -1943,7 +1834,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             if (request.IsCurrent)
             {
                 _isScanningCleanup = false;
-                RefreshStorageAnalysisSection();
                 RefreshSmartCleanupSection();
             }
         }
@@ -2000,7 +1890,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _libraryDuplicates = libraryDuplicates;
             _exactDuplicates = exactGroups;
             _hasDeepDuplicateScan = true;
-            RebuildMergedDuplicatesAndSummary();
+            RebuildMergedDuplicates();
 
             var addedExactCount = _mergedDuplicates.Count(g => g.Kind == DuplicateGroupKind.ExactBinaryMatch);
             ShowScanStatus(
@@ -2023,7 +1913,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             if (request.IsCurrent)
             {
                 _isScanningDeepDuplicates = false;
-                RefreshStorageAnalysisSection();
                 RefreshSmartCleanupSection();
             }
         }
@@ -2101,7 +1990,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
             _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
-            RefreshStorageAnalysisSection();
             RefreshSmartCleanupSection();
 
             if (result.DeletedCount > 0)
@@ -2200,7 +2088,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
             _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
-            RefreshStorageAnalysisSection();
             RefreshSmartCleanupSection();
 
             if (result.DeletedCount > 0)
@@ -2337,23 +2224,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
     }
 
-    private void StorageLargestOpenDetails_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: StorageLargestItemRow row })
-        {
-            return;
-        }
-
-        if (string.Equals(row.Kind, "Show", StringComparison.OrdinalIgnoreCase))
-        {
-            ShowReviewRequested?.Invoke(this, row.ItemId);
-        }
-        else
-        {
-            MovieReviewRequested?.Invoke(this, row.ItemId);
-        }
-    }
-
     private void DuplicateOpenDetails_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: DuplicateGroupRow row } || row.PrimaryItemId is not int itemId || itemId <= 0)
@@ -2388,20 +2258,6 @@ public sealed record MissingEpisodeGapRow(
     string MissingLabel,
     string OpenDetailsLabel);
 
-public sealed record StorageBucketRow(
-    string Label,
-    string ValueText,
-    double Percent,
-    FlowDirection LabelFlowDirection = FlowDirection.LeftToRight);
-
-public sealed record StorageLargestItemRow(
-    string Kind,
-    int ItemId,
-    string Title,
-    string MetaText,
-    string SizeText,
-    string OpenDetailsLabel);
-
 public sealed record OrphanedSubtitleRow(
     string FileName,
     string FilePath,
@@ -2414,20 +2270,17 @@ public sealed record DuplicateFileRow(
     long FileSizeBytes,
     string MetadataSummary,
     bool IsRecommendedToKeep,
-    string KeepBadgeLabel,
-    Visibility KeepBadgeVisibility,
-    string MissingBadgeLabel,
-    Visibility MissingBadgeVisibility,
+    string KeepLabel,
+    Visibility KeepLabelVisibility,
     string OpenFolderLabel,
     string DeleteActionLabel,
-    Visibility DeleteButtonVisibility);
+    Visibility ActionsVisibility);
 
 public sealed record DuplicateGroupRow(
     DuplicateGroupKind Kind,
     int? PrimaryItemId,
     bool IsShow,
     string Title,
-    string KindBadge,
     string SummaryText,
     string OpenDetailsLabel,
     Visibility OpenDetailsVisibility,

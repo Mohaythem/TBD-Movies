@@ -33,6 +33,8 @@ public sealed partial class MainWindow : Window
     private MinimumWindowSize? _minimumWindowSize;
     private WindowBoundsState? _lastRestoredBounds;
     private Page? _currentPage;
+    private string _currentSection = "home";
+    internal string ActiveSectionName => _currentSection;
     private NavigationPaneState _navigationPane = new(true);
     private long _paneOpenCallbackToken;
     private bool _isApplyingResponsiveChange;
@@ -476,6 +478,8 @@ public sealed partial class MainWindow : Window
         {
             _statsPage = new StatsPage();
             _statsPage.CheckLibraryRequested += (_, _) => Navigate("check");
+            _statsPage.MovieReviewRequested += OpenMovieForReview;
+            _statsPage.ShowReviewRequested += OpenShowForReview;
             HostLazyPage(_statsPage);
         }
         return _statsPage;
@@ -810,18 +814,20 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void OpenMovieForReview(object? sender, int movieId)
     {
-        _detailsReturnDestination = "check";
+        var returnDestination = ReturnDestinationFor(sender);
+        _detailsReturnDestination = returnDestination;
         var detailsPage = GetMovieDetailsPage();
-        detailsPage.SetReturnDestination("check");
+        detailsPage.SetReturnDestination(returnDestination);
         detailsPage.LoadMovie(movieId);
         Navigate("details");
     }
 
     private void OpenShowForReview(object? sender, int showId)
     {
-        _detailsReturnDestination = "check";
+        var returnDestination = ReturnDestinationFor(sender);
+        _detailsReturnDestination = returnDestination;
         var detailsPage = GetShowDetailsPage();
-        detailsPage.SetReturnDestination("check");
+        detailsPage.SetReturnDestination(returnDestination);
         detailsPage.LoadShow(showId);
         Navigate("show");
     }
@@ -830,6 +836,8 @@ public sealed partial class MainWindow : Window
     {
         _ when ReferenceEquals(sender, _homePage) => "home",
         _ when ReferenceEquals(sender, _myListsPage) => "lists",
+        _ when ReferenceEquals(sender, _statsPage) => "stats",
+        _ when ReferenceEquals(sender, _checkLibraryPage) => "check",
         _ => "library",
     };
 
@@ -963,6 +971,7 @@ public sealed partial class MainWindow : Window
     private void Navigate(string destination)
     {
         if (destination == "trakt") destination = "lists";
+        _currentSection = destination;
 
         Page page = destination switch
         {
@@ -1012,6 +1021,7 @@ public sealed partial class MainWindow : Window
             {
                 "home" => HomeNavItem,
                 "lists" => MyListsNavItem,
+                "stats" => StatsNavItem,
                 "check" => CheckLibraryNavItem,
                 _ => LibraryNavItem,
             };
@@ -1558,9 +1568,19 @@ public sealed partial class MainWindow : Window
         QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
         var previousFocus = _quickSearchPreviousFocus;
         _quickSearchPreviousFocus = null;
-        if (restoreFocus && previousFocus is UIElement element && element.XamlRoot is not null)
+        if (restoreFocus
+            && previousFocus is FrameworkElement fe
+            && fe.IsLoaded
+            && fe.Visibility == Visibility.Visible
+            && fe.XamlRoot is not null)
         {
-            element.Focus(FocusState.Programmatic);
+            try
+            {
+                fe.Focus(FocusState.Programmatic);
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+            }
         }
     }
 

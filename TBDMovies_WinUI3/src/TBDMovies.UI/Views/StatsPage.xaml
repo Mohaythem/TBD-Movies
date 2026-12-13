@@ -36,6 +36,34 @@
                     CornerRadius="2" />
             </StackPanel>
         </DataTemplate>
+
+        <DataTemplate x:Key="StorageBucketRowTemplate" x:DataType="views:StorageBucketRow">
+            <StackPanel Spacing="8">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        FlowDirection="{x:Bind LabelFlowDirection, Mode=OneTime}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Label, Mode=OneTime}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="{x:Bind ValueText, Mode=OneTime}" />
+                </Grid>
+                <ProgressBar
+                    Minimum="0"
+                    Maximum="100"
+                    Value="{x:Bind Percent, Mode=OneTime}"
+                    Height="4"
+                    CornerRadius="2" />
+            </StackPanel>
+        </DataTemplate>
     </Page.Resources>
 
     <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
@@ -387,6 +415,85 @@
                             </StackPanel>
                         </Border>
                     </Grid>
+
+                    <TextBlock
+                        x:Name="StorageEmptyText"
+                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                        Visibility="Collapsed" />
+
+                    <Grid x:Name="StorageBreakdownGrid" ColumnSpacing="16" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Spacing="12">
+                            <TextBlock x:Name="StorageResolutionHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <ItemsRepeater
+                                x:Name="StorageResolutionRepeater"
+                                ItemTemplate="{StaticResource StorageBucketRowTemplate}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="12" />
+                                </ItemsRepeater.Layout>
+                            </ItemsRepeater>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Spacing="12">
+                            <TextBlock x:Name="StorageDriveHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <ItemsRepeater
+                                x:Name="StorageDriveRepeater"
+                                ItemTemplate="{StaticResource StorageBucketRowTemplate}">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="12" />
+                                </ItemsRepeater.Layout>
+                            </ItemsRepeater>
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel x:Name="StorageLargestSection" Spacing="8" Visibility="Collapsed">
+                        <Border Style="{StaticResource HairlineDividerStyle}" />
+                        <TextBlock x:Name="StorageLargestHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <Border Style="{StaticResource ListSurfaceBorderStyle}">
+                            <ItemsRepeater x:Name="StorageLargestRepeater">
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="views:StorageLargestItemRow">
+                                        <Border Style="{StaticResource RowDividerStyle}">
+                                            <Grid ColumnSpacing="12" MinHeight="48">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                    <TextBlock
+                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                        Text="{x:Bind Title, Mode=OneTime}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock
+                                                        Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                        Text="{x:Bind MetaText, Mode=OneTime}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="{x:Bind SizeText, Mode=OneTime}" />
+                                                <Button
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    Click="StorageLargestOpenDetails_Click"
+                                                    Content="{x:Bind OpenDetailsLabel, Mode=OneTime}"
+                                                    Tag="{x:Bind}"
+                                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </StackPanel>

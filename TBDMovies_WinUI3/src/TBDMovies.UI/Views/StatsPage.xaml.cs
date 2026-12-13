@@ -10,6 +10,20 @@ namespace TBDMovies.UI.Views;
 
 public sealed record StatBarDisplayItem(string Label, string CountText, double Percent);
 
+public sealed record StorageBucketRow(
+    string Label,
+    string ValueText,
+    double Percent,
+    FlowDirection LabelFlowDirection = FlowDirection.LeftToRight);
+
+public sealed record StorageLargestItemRow(
+    string Kind,
+    int ItemId,
+    string Title,
+    string MetaText,
+    string SizeText,
+    string OpenDetailsLabel);
+
 public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 {
     private LibraryStatistics _stats = LibraryStatistics.Empty;
@@ -17,6 +31,8 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     private LibrarySnapshotToken? _lastLoadedSnapshot;
 
     public event EventHandler? CheckLibraryRequested;
+    public event EventHandler<int>? MovieReviewRequested;
+    public event EventHandler<int>? ShowReviewRequested;
 
     public StatsPage()
     {
@@ -72,6 +88,10 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         StorageMoviesLabelText.Text = LocalizationService.Text("StatsStorageMoviesLabel");
         StorageTvLabelText.Text = LocalizationService.Text("StatsStorageTvLabel");
         StorageReclaimableLabelText.Text = LocalizationService.Text("StatsStorageReclaimableLabel");
+        StorageEmptyText.Text = LocalizationService.Text("StorageNoFilesYet");
+        StorageResolutionHeadingText.Text = LocalizationService.Text("StorageByResolution");
+        StorageDriveHeadingText.Text = LocalizationService.Text("StorageByDrive");
+        StorageLargestHeadingText.Text = LocalizationService.Text("StorageLargestTitles");
         RenderStats();
     }
 
@@ -206,10 +226,106 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         StorageReclaimableSubText.Text = _storageSummary.DuplicateGroupCount > 0
             ? LocalizationService.Digits(LocalizationService.Format("StatsStorageDuplicatesCountFormat", _storageSummary.DuplicateGroupCount))
             : LocalizationService.Text("StatsStorageNoDuplicates");
+
+        RenderStorageAnalysisDetails();
+    }
+
+    private void RenderStorageAnalysisDetails()
+    {
+        var summary = _storageSummary;
+        if (summary.TotalFileCount == 0)
+        {
+            StorageEmptyText.Visibility = Visibility.Visible;
+            StorageBreakdownGrid.Visibility = Visibility.Collapsed;
+            StorageLargestSection.Visibility = Visibility.Collapsed;
+            StorageResolutionRepeater.ItemsSource = Array.Empty<StorageBucketRow>();
+            StorageDriveRepeater.ItemsSource = Array.Empty<StorageBucketRow>();
+            StorageLargestRepeater.ItemsSource = Array.Empty<StorageLargestItemRow>();
+            return;
+        }
+
+        StorageEmptyText.Visibility = Visibility.Collapsed;
+        StorageBreakdownGrid.Visibility = Visibility.Visible;
+
+        var otherLabel = LocalizationService.Text("StorageResolutionOther");
+        var resolutionRows = summary.ResolutionBreakdown
+            .Select(bucket => new StorageBucketRow(
+                string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase)
+                    ? otherLabel
+                    : LocalizationService.Digits(bucket.Label),
+                FormatBucketValue(bucket),
+                bucket.Percent,
+                LocalizationService.FlowDirection))
+            .ToArray();
+        StorageResolutionRepeater.ItemsSource = resolutionRows;
+
+        var driveRows = summary.DriveBreakdown
+            .Select(bucket =>
+            {
+                var isOther = string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase);
+                return new StorageBucketRow(
+                    isOther ? otherLabel : bucket.Label,
+                    FormatBucketValue(bucket),
+                    bucket.Percent,
+                    isOther ? LocalizationService.FlowDirection : FlowDirection.LeftToRight);
+            })
+            .ToArray();
+        StorageDriveRepeater.ItemsSource = driveRows;
+
+        var movieKindLabel = LocalizationService.Text("StorageKindMovie");
+        var showKindLabel = LocalizationService.Text("StorageKindShow");
+        var openDetailsLabel = LocalizationService.Text("OpenDetails");
+        var largestRows = summary.LargestItems
+            .Select(item =>
+            {
+                var kindLabel = string.Equals(item.Kind, "Show", StringComparison.OrdinalIgnoreCase)
+                    ? showKindLabel
+                    : movieKindLabel;
+                var metaText = item.FileCount == 1
+                    ? LocalizationService.Format("StorageLargestItemSingleMetaFormat", kindLabel)
+                    : LocalizationService.Format("StorageLargestItemMetaFormat", kindLabel, item.FileCount);
+
+                return new StorageLargestItemRow(
+                    item.Kind,
+                    item.ItemId,
+                    item.Title,
+                    metaText,
+                    LocalizationService.Digits(StorageAnalysisService.FormatBytes(item.TotalBytes)),
+                    openDetailsLabel);
+            })
+            .ToArray();
+
+        StorageLargestRepeater.ItemsSource = largestRows;
+        StorageLargestSection.Visibility = largestRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string FormatBucketValue(StorageBreakdownBucket bucket)
+    {
+        var size = StorageAnalysisService.FormatBytes(bucket.TotalBytes);
+        return bucket.FileCount == 1
+            ? LocalizationService.Format("StorageBucketValueSingleFormat", size)
+            : LocalizationService.Format("StorageBucketValueFormat", size, bucket.FileCount);
     }
 
     private void AnalyzeStorageButton_Click(object sender, RoutedEventArgs e)
     {
         CheckLibraryRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void StorageLargestOpenDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: StorageLargestItemRow row })
+        {
+            return;
+        }
+
+        if (string.Equals(row.Kind, "Show", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowReviewRequested?.Invoke(this, row.ItemId);
+        }
+        else
+        {
+            MovieReviewRequested?.Invoke(this, row.ItemId);
+        }
     }
 }

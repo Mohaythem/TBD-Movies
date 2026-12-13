@@ -62,8 +62,12 @@ public static class StorageAnalysisService
             return Array.Empty<DuplicateGroup>();
         }
 
-        var distinctRows = DeduplicateRows(rows);
-        if (distinctRows.Count == 0)
+        // Only files currently present on disk can be real duplicates; missing/offline paths
+        // must never inflate duplicate counts or be suggested for recycling.
+        var distinctRows = DeduplicateRows(rows)
+            .Where(r => r.IsPresent)
+            .ToList();
+        if (distinctRows.Count < 2)
         {
             return Array.Empty<DuplicateGroup>();
         }
@@ -279,7 +283,7 @@ public static class StorageAnalysisService
 
             foreach (var file in group.Files)
             {
-                if (file.IsRecommendedToKeep)
+                if (file.IsRecommendedToKeep || !file.IsPresent)
                 {
                     continue;
                 }

@@ -138,7 +138,7 @@ public sealed class StorageAnalysisServiceTests
     {
         var rows = new[]
         {
-            // MultiFileMovie: 1080p present, 4K missing, 720p present -> 1080p present wins (present > missing, 1080p > 720p)
+            // MultiFileMovie: 1080p present, 4K missing, 720p present -> missing 4K is excluded; 1080p present wins over 720p present
             MakeMovieRow(1, @"C:\Movies\Dune.720p.mkv", 2_000_000_000L, "720p", true, 10, "Dune", "tmdb", "438631"),
             MakeMovieRow(2, @"C:\Movies\Dune.4K.mkv", 20_000_000_000L, "2160p", false, 10, "Dune", "tmdb", "438631"),
             MakeMovieRow(3, @"C:\Movies\Dune.1080p.mkv", 5_000_000_000L, "1080p", true, 10, "Dune", "tmdb", "438631"),
@@ -163,25 +163,106 @@ public sealed class StorageAnalysisServiceTests
         Assert.Equal(3, groups.Count);
         Assert.DoesNotContain(groups, g => g.PrimaryItemId == 30);
 
-        // Ordered by ReclaimableBytes desc: Dune (22 GB) > The Matrix (4 GB) > Severance S01E02 (3 GB)
-        Assert.Equal(DuplicateGroupKind.MultiFileMovie, groups[0].Kind);
-        Assert.Equal("Dune", groups[0].Title);
-        Assert.Equal(27_000_000_000L, groups[0].TotalBytes);
-        Assert.Equal(22_000_000_000L, groups[0].ReclaimableBytes);
-        Assert.Single(groups[0].Files, f => f.IsRecommendedToKeep);
-        Assert.Equal(3, groups[0].Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
+        // Ordered by ReclaimableBytes desc: The Matrix (4 GB) > Severance S01E02 (3 GB) > Dune (2 GB; missing 4K excluded)
+        Assert.Equal(DuplicateGroupKind.SameExternalIdMovie, groups[0].Kind);
+        Assert.Equal("The Matrix", groups[0].Title);
+        Assert.Equal(22_000_000_000L, groups[0].TotalBytes);
+        Assert.Equal(4_000_000_000L, groups[0].ReclaimableBytes);
+        Assert.Equal(8, groups[0].Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
 
-        Assert.Equal(DuplicateGroupKind.SameExternalIdMovie, groups[1].Kind);
-        Assert.Equal("The Matrix", groups[1].Title);
-        Assert.Equal(22_000_000_000L, groups[1].TotalBytes);
-        Assert.Equal(4_000_000_000L, groups[1].ReclaimableBytes);
-        Assert.Equal(8, groups[1].Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
+        Assert.Equal(DuplicateGroupKind.MultiFileEpisode, groups[1].Kind);
+        Assert.Equal("Severance · S01E02", groups[1].Title);
+        Assert.Equal(10_000_000_000L, groups[1].TotalBytes);
+        Assert.Equal(3_000_000_000L, groups[1].ReclaimableBytes);
+        Assert.Equal(5, groups[1].Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
 
-        Assert.Equal(DuplicateGroupKind.MultiFileEpisode, groups[2].Kind);
-        Assert.Equal("Severance · S01E02", groups[2].Title);
-        Assert.Equal(10_000_000_000L, groups[2].TotalBytes);
-        Assert.Equal(3_000_000_000L, groups[2].ReclaimableBytes);
-        Assert.Equal(5, groups[2].Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
+        Assert.Equal(DuplicateGroupKind.MultiFileMovie, groups[2].Kind);
+        Assert.Equal("Dune", groups[2].Title);
+        Assert.Equal(7_000_000_000L, groups[2].TotalBytes);
+        Assert.Equal(2_000_000_000L, groups[2].ReclaimableBytes);
+        Assert.Equal(2, groups[2].Files.Count);
+        Assert.All(groups[2].Files, f => Assert.True(f.IsPresent));
+        Assert.DoesNotContain(groups[2].Files, f => f.MediaFileId == 2);
+        Assert.Single(groups[2].Files, f => f.IsRecommendedToKeep);
+        Assert.Equal(3, groups[2].Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
+    }
+
+    [Fact]
+    public void FindLibraryDuplicates_ExcludesMissingAndOfflineFiles_WhileBuildStorageAnalysisKeepsFullTotals()
+    {
+        var rows = new[]
+        {
+            // 1 present + 1 missing on same movie => NOT a duplicate
+            MakeMovieRow(1, @"C:\Movies\Arrival.1080p.mkv", 4_000_000_000L, "1080p", true, 100, "Arrival", "tmdb", "329865"),
+            MakeMovieRow(2, @"E:\OldDrive\Arrival.720p.mkv", 1_500_000_000L, "720p", false, 100, "Arrival", "tmdb", "329865"),
+
+            // 2 missing files on same movie (offline remote drive) => NOT a duplicate
+            MakeMovieRow(3, @"Z:\Movies\Interstellar.4K.mkv", 25_000_000_000L, "2160p", false, 101, "Interstellar", "tmdb", "157336"),
+            MakeMovieRow(4, @"Z:\Movies\Interstellar.1080p.mkv", 8_000_000_000L, "1080p", false, 101, "Interstellar", "tmdb", "157336"),
+
+            // 1 present + 1 missing on same episode => NOT a duplicate
+            MakeEpisodeRow(5, @"D:\TV\Andor\S01E01.1080p.mkv", 3_000_000_000L, "1080p", true, 200, "Andor", 1, 1),
+            MakeEpisodeRow(6, @"Z:\TV\Andor\S01E01.720p.mkv", 1_000_000_000L, "720p", false, 200, "Andor", 1, 1),
+
+            // 2 distinct MovieIds sharing external ID, but one is missing => NOT a duplicate
+            MakeMovieRow(7, @"C:\Movies\BladeRunner.mkv", 6_000_000_000L, "1080p", true, 102, "Blade Runner", "tmdb", "78"),
+            MakeMovieRow(8, @"Z:\Movies\BladeRunner.4K.mkv", 20_000_000_000L, "2160p", false, 103, "Blade Runner", "tmdb", "78"),
+
+            // 2 present + 1 missing on same movie => duplicate group with ONLY the 2 present files
+            MakeMovieRow(9, @"C:\Movies\Tenet.1080p.mkv", 5_000_000_000L, "1080p", true, 104, "Tenet", "tmdb", "577922"),
+            MakeMovieRow(10, @"C:\Movies\Tenet.720p.mkv", 2_000_000_000L, "720p", true, 104, "Tenet", "tmdb", "577922"),
+            MakeMovieRow(11, @"Z:\Movies\Tenet.4K.mkv", 22_000_000_000L, "2160p", false, 104, "Tenet", "tmdb", "577922")
+        };
+
+        var groups = StorageAnalysisService.FindLibraryDuplicates(rows);
+
+        var group = Assert.Single(groups);
+        Assert.Equal(DuplicateGroupKind.MultiFileMovie, group.Kind);
+        Assert.Equal(104, group.PrimaryItemId);
+        Assert.Equal("Tenet", group.Title);
+        Assert.Equal(2, group.Files.Count);
+        Assert.All(group.Files, f => Assert.True(f.IsPresent));
+        Assert.DoesNotContain(group.Files, f => f.MediaFileId == 11);
+        Assert.Equal(7_000_000_000L, group.TotalBytes);
+        Assert.Equal(2_000_000_000L, group.ReclaimableBytes);
+        Assert.Equal(9, group.Files.Single(f => f.IsRecommendedToKeep).MediaFileId);
+
+        // BuildStorageAnalysis still counts ALL registered files (present + offline/missing) in totals,
+        // while duplicate metrics reflect ONLY real present duplicates.
+        var summary = StorageAnalysisService.BuildStorageAnalysis(rows, groups);
+        Assert.Equal(97_500_000_000L, summary.TotalBytes);
+        Assert.Equal(93_500_000_000L, summary.MoviesBytes);
+        Assert.Equal(4_000_000_000L, summary.TvBytes);
+        Assert.Equal(11, summary.TotalFileCount);
+        Assert.Equal(1, summary.DuplicateGroupCount);
+        Assert.Equal(1, summary.DuplicateExtraFileCount);
+        Assert.Equal(2_000_000_000L, summary.ReclaimableDuplicateBytes);
+        Assert.Contains(summary.DriveBreakdown, d => d.Key == @"Z:\");
+    }
+
+    [Fact]
+    public void FindLibraryDuplicates_OnlyMissingOrSinglePresentPerItem_ReturnsEmptyAndZeroReclaimableBytes()
+    {
+        var rows = new[]
+        {
+            // 1 present + 1 missing on same movie
+            MakeMovieRow(1, @"C:\Movies\Heat.1080p.mkv", 4_000_000_000L, "1080p", true, 301, "Heat", "tmdb", "949"),
+            MakeMovieRow(2, @"E:\Stale\Heat.720p.mkv", 1_500_000_000L, "720p", false, 301, "Heat", "tmdb", "949"),
+
+            // 2 missing files on same movie (offline drive)
+            MakeMovieRow(3, @"Z:\Movies\Drive.4K.mkv", 18_000_000_000L, "2160p", false, 302, "Drive", "tmdb", "64690"),
+            MakeMovieRow(4, @"Z:\Movies\Drive.1080p.mkv", 5_000_000_000L, "1080p", false, 302, "Drive", "tmdb", "64690")
+        };
+
+        var groups = StorageAnalysisService.FindLibraryDuplicates(rows);
+        Assert.Empty(groups);
+
+        var summary = StorageAnalysisService.BuildStorageAnalysis(rows, groups);
+        Assert.Equal(0, summary.DuplicateGroupCount);
+        Assert.Equal(0, summary.DuplicateExtraFileCount);
+        Assert.Equal(0L, summary.ReclaimableDuplicateBytes);
+        Assert.Equal(28_500_000_000L, summary.TotalBytes);
+        Assert.Equal(4, summary.TotalFileCount);
     }
 
     [Fact]

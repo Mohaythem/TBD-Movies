@@ -367,11 +367,13 @@ public partial class App : Microsoft.UI.Xaml.Application
     /// XAML load failures surface as a stowed exception with no message in the event log, so the
     /// real exception is written to the private diagnostics log in AppData before the process dies.
     /// </summary>
-    private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         try
         {
-            AppDiagnosticsLog.RecordCrash(e.Exception, AppServices.DataFolder);
+            var section = (_window as MainWindow)?.ActiveSectionName;
+            var context = $"Section={(string.IsNullOrWhiteSpace(section) ? "none" : section)}; EventMessage={e.Message}";
+            AppDiagnosticsLog.RecordCrash(e.Exception, AppServices.DataFolder, context);
         }
         catch
         {

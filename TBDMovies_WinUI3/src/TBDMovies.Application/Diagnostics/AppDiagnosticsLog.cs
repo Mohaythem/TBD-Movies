@@ -15,17 +15,33 @@ public static class AppDiagnosticsLog
     private const long MaxLogBytes = 1024 * 1024; // 1 MiB bounded log
     private static readonly object SyncGate = new();
 
-    public static void RecordCrash(Exception exception, string? dataFolder = null)
+    public static void RecordCrash(Exception exception, string? dataFolder = null, string? context = null)
     {
         if (exception is null)
         {
             return;
         }
 
+        var sanitizedContext = string.IsNullOrWhiteSpace(context)
+            ? null
+            : SecurityDiagnostics.Redact(context).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var redactedMessage = SecurityDiagnostics.Redact(exception.Message).Replace('\r', ' ').Replace('\n', ' ');
         var redactedDetails = SecurityDiagnostics.Redact(exception.ToString());
+
         var sb = new StringBuilder();
         sb.AppendLine("===========================================================");
         sb.AppendLine($"[UI CRASH REPORT - {DateTimeOffset.UtcNow:O}]");
+        if (!string.IsNullOrEmpty(sanitizedContext))
+        {
+            sb.AppendLine($"Context: {sanitizedContext}");
+        }
+        sb.AppendLine($"HResult: 0x{exception.HResult:X8}");
+        sb.AppendLine($"Message: {redactedMessage}");
+        if (exception.InnerException is { } inner)
+        {
+            var redactedInnerMessage = SecurityDiagnostics.Redact(inner.Message).Replace('\r', ' ').Replace('\n', ' ');
+            sb.AppendLine($"InnerException: {inner.GetType().FullName} (HResult: 0x{inner.HResult:X8}): {redactedInnerMessage}");
+        }
         sb.AppendLine(redactedDetails);
         sb.AppendLine("===========================================================");
         sb.AppendLine();
