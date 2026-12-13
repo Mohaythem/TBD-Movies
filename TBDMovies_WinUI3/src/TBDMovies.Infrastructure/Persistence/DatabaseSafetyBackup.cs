@@ -346,6 +346,11 @@ public static class DatabaseSafetyBackup
                 using var live = new SqliteConnection(liveConnString);
                 openedLive = live;
                 live.Open();
+                using (var busyCmd = live.CreateCommand())
+                {
+                    busyCmd.CommandText = "PRAGMA busy_timeout = 10000;";
+                    busyCmd.ExecuteNonQuery();
+                }
                 using var snapshot = new SqliteConnection(snapshotConnString);
                 openedSnapshot = snapshot;
                 snapshot.Open();
@@ -361,10 +366,31 @@ public static class DatabaseSafetyBackup
                     modeCmd.ExecuteNonQuery();
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // The current database is not a usable SQLite file; keep a raw copy as best-effort evidence.
                 DeleteFileAndSidecarsOrThrow(preRestore);
+                var walPath = target + "-wal";
+                if (File.Exists(walPath))
+                {
+                    long walLength;
+                    try
+                    {
+                        walLength = new FileInfo(walPath).Length;
+                    }
+                    catch
+                    {
+                        walLength = -1;
+                    }
+
+                    if (walLength != 0)
+                    {
+                        throw new DatabaseBackupException(
+                            "Failed to create a WAL-safe pre-restore snapshot while a non-empty WAL file exists.",
+                            ex);
+                    }
+                }
+
+                // The current database is not a usable SQLite file and has no active WAL; keep a raw copy as best-effort evidence.
                 if (IsReparsePoint(target))
                     throw new DatabaseBackupException($"Refusing to copy reparse-point target '{target}'.");
                 File.Copy(target, preRestore, overwrite: true);

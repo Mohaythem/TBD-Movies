@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using TBDMovies.Domain.Core.Safety;
 
 namespace TBDMovies.UI.Services;
 
@@ -45,9 +47,31 @@ internal static class StartupTelemetry
 
         try
         {
-            var logDir = Path.Combine(AppServices.DataFolder, "logs");
+            var dataFolder = AppServices.DataFolder;
+            if (PathSafetyGuards.IsReparsePoint(dataFolder))
+            {
+                return;
+            }
+
+            var logDir = Path.Combine(dataFolder, "logs");
+            if (PathSafetyGuards.IsReparsePoint(logDir))
+            {
+                return;
+            }
+
             Directory.CreateDirectory(logDir);
-            File.WriteAllText(Path.Combine(logDir, "startup_telemetry.log"), report);
+            if (PathSafetyGuards.IsReparsePoint(logDir))
+            {
+                return;
+            }
+
+            var logPath = Path.Combine(logDir, "startup_telemetry.log");
+            if (PathSafetyGuards.IsReparsePoint(logPath))
+            {
+                return;
+            }
+
+            File.WriteAllText(logPath, report);
         }
         catch { }
     }

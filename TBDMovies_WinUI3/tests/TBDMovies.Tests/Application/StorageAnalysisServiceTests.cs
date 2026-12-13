@@ -368,6 +368,94 @@ public sealed class StorageAnalysisServiceTests
         }
     }
 
+    [Fact]
+    public void StorageAnalysisRepository_RemoveDeletedMediaFiles_SkipsFilesWithNonTerminalFileOperationsAndDeletesSafeRows()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"tbd_storage_pending_op_{Guid.NewGuid():N}.db");
+        var connStr = $"Data Source={dbPath}";
+        var rootDir = Path.Combine(Path.GetTempPath(), $"tbd_storage_pending_files_{Guid.NewGuid():N}");
+
+        try
+        {
+            new DatabaseMigrator(connStr).Migrate();
+            var now = DateTimeOffset.UtcNow;
+
+            var activeOpPath = Path.GetFullPath(Path.Combine(rootDir, "ActiveRecovery.mkv"));
+            var committedOpPath = Path.GetFullPath(Path.Combine(rootDir, "CommittedDone.mkv"));
+            var cleanPath = Path.GetFullPath(Path.Combine(rootDir, "CleanDelete.mkv"));
+
+            int activeMediaFileId;
+
+            using (var connection = SqliteConnections.Open(connStr))
+            {
+                var mediaRepo = new MediaFileRepository(connection);
+                var activeFile = mediaRepo.Add(new VerifiedMediaFileFacts(activeOpPath, 4_000_000_000L, ".mkv", "1080p", "HEVC", "WEB-DL", now));
+                var committedFile = mediaRepo.Add(new VerifiedMediaFileFacts(committedOpPath, 2_000_000_000L, ".mkv", "720p", "H264", "WEB-DL", now));
+                mediaRepo.Add(new VerifiedMediaFileFacts(cleanPath, 1_500_000_000L, ".mkv", "720p", "H264", "WEB-DL", now));
+                activeMediaFileId = activeFile.Id;
+
+                using var insertActiveOp = connection.CreateCommand();
+                insertActiveOp.CommandText = """
+                    INSERT INTO file_operations (
+                        id, operation_type, source_path, destination_path, state,
+                        media_file_id, created_at, updated_at
+                    ) VALUES (
+                        'op-recovery-1', 'MOVE', $src, $dst, 'RECOVERY_REQUIRED',
+                        $mediaFileId, $ts, $ts
+                    );
+                    """;
+                insertActiveOp.Parameters.AddWithValue("$src", activeOpPath);
+                insertActiveOp.Parameters.AddWithValue("$dst", Path.Combine(rootDir, "Moved", "ActiveRecovery.mkv"));
+                insertActiveOp.Parameters.AddWithValue("$mediaFileId", activeFile.Id);
+                insertActiveOp.Parameters.AddWithValue("$ts", now.ToString("O"));
+                insertActiveOp.ExecuteNonQuery();
+
+                using var insertCommittedOp = connection.CreateCommand();
+                insertCommittedOp.CommandText = """
+                    INSERT INTO file_operations (
+                        id, operation_type, source_path, destination_path, state,
+                        media_file_id, created_at, updated_at
+                    ) VALUES (
+                        'op-committed-1', 'RENAME', $src, $dst, 'COMMITTED',
+                        $mediaFileId, $ts, $ts
+                    );
+                    """;
+                insertCommittedOp.Parameters.AddWithValue("$src", Path.Combine(rootDir, "OldName.mkv"));
+                insertCommittedOp.Parameters.AddWithValue("$dst", committedOpPath);
+                insertCommittedOp.Parameters.AddWithValue("$mediaFileId", committedFile.Id);
+                insertCommittedOp.Parameters.AddWithValue("$ts", now.ToString("O"));
+                insertCommittedOp.ExecuteNonQuery();
+            }
+
+            var repo = new StorageAnalysisRepository(connStr);
+            var deleted = repo.RemoveDeletedMediaFiles(new[] { activeOpPath, committedOpPath, cleanPath });
+
+            Assert.Equal(2, deleted);
+
+            var remaining = repo.ReadAllMediaFileRows();
+            var surviving = Assert.Single(remaining);
+            Assert.Equal(activeMediaFileId, surviving.MediaFileId);
+            Assert.Equal(activeOpPath, surviving.FilePath);
+            Assert.DoesNotContain(remaining, r => r.FilePath == committedOpPath || r.FilePath == cleanPath);
+
+            // Verify crash-recovery reference on file_operations remains intact
+            using (var verifyConn = SqliteConnections.Open(connStr))
+            {
+                using var cmd = verifyConn.CreateCommand();
+                cmd.CommandText = "SELECT media_file_id FROM file_operations WHERE id = 'op-recovery-1';";
+                Assert.Equal((long)activeMediaFileId, (long)cmd.ExecuteScalar()!);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(dbPath))
+            {
+                File.Delete(dbPath);
+            }
+        }
+    }
+
     private static MediaFileStorageRow MakeMovieRow(
         int mediaFileId,
         string path,

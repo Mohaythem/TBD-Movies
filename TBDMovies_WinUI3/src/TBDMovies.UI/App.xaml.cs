@@ -176,41 +176,45 @@ public partial class App : Microsoft.UI.Xaml.Application
                 }
             }
 
-            // Step 4: Guard against startup races (e.g. double-click launch).
-            // If any verified process was launched recently (< 10 seconds), it is in the startup/migration phase.
-            // Poll for its window across a capped duration (max 1 second, 5 iterations * 200ms) rather than killing it
-            // in the middle of database migrations, preventing severe UI-thread blocking.
-            var now = DateTime.UtcNow;
-            foreach (var target in verifiedProcesses)
+            // Step 4: Poll briefly for a visible window on any verified running instance (e.g., double-click launch
+            // during startup/migration or an instance in the middle of shutdown). Never forcibly kill another
+            // verified instance — if it is shutting down, the caller will retry claiming ownership; if it is still
+            // running, the caller will exit cleanly without corrupting the live database or WAL.
+            for (var i = 0; i < 5; i++)
             {
-                try
+                var anyAlive = false;
+                foreach (var target in verifiedProcesses)
                 {
-                    var uptime = now - target.StartTime.ToUniversalTime();
-                    if (uptime < TimeSpan.FromSeconds(10))
+                    try
                     {
-                        for (var i = 0; i < 5; i++)
+                        if (target.HasExited)
                         {
-                            System.Threading.Thread.Sleep(200);
-                            var hWnd = FindApplicationMainWindow(target.Id);
-                            if (hWnd != IntPtr.Zero)
-                            {
-                                RestoreAndForegroundWindow(hWnd, target.Id);
-                                return true;
-                            }
+                            continue;
+                        }
 
-                            if (target.HasExited)
-                                break;
+                        anyAlive = true;
+                        var hWnd = FindApplicationMainWindow(target.Id);
+                        if (hWnd != IntPtr.Zero)
+                        {
+                            RestoreAndForegroundWindow(hWnd, target.Id);
+                            return true;
                         }
                     }
+                    catch
+                    {
+                        // Ignore transient process inspection errors
+                    }
                 }
-                catch
+
+                if (!anyAlive)
                 {
-                    // Ignore StartTime read errors
+                    return false;
                 }
+
+                System.Threading.Thread.Sleep(200);
             }
 
-            // Step 5: Secondary pass - clean up verified stale zombie processes.
-            // A verified process with matching path & session that has no visible window and exceeded the grace period.
+            // Step 5: Final activation check without ever terminating the existing process.
             foreach (var target in verifiedProcesses)
             {
                 try
@@ -223,13 +227,10 @@ public partial class App : Microsoft.UI.Xaml.Application
                         RestoreAndForegroundWindow(finalWnd, target.Id);
                         return true;
                     }
-
-                    target.Kill();
-                    target.WaitForExit(1500);
                 }
                 catch
                 {
-                    // Best effort cleanup: never crash startup
+                    // Best effort activation: never crash startup
                 }
             }
 

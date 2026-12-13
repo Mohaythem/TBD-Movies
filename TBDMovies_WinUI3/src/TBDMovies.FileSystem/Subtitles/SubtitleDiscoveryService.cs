@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using TBDMovies.Application.Subtitles;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Media;
 
 namespace TBDMovies.FileSystem.Subtitles;
@@ -41,9 +42,9 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
         int? seasonNumber = null,
         int? episodeNumber = null)
     {
-        if (string.IsNullOrWhiteSpace(mediaFilePath))
+        if (string.IsNullOrWhiteSpace(mediaFilePath) || PathSafetyGuards.HasAlternateDataStream(mediaFilePath))
         {
-            return [];
+            return Array.Empty<DetectedSubtitle>();
         }
 
         string? directory;
@@ -53,29 +54,29 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
         }
         catch
         {
-            return [];
+            return Array.Empty<DetectedSubtitle>();
         }
 
-        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory) || PathSafetyGuards.IsReparsePoint(directory))
         {
-            return [];
+            return Array.Empty<DetectedSubtitle>();
         }
 
         string mediaBaseName = Path.GetFileNameWithoutExtension(mediaFilePath);
         if (string.IsNullOrEmpty(mediaBaseName))
         {
-            return [];
+            return Array.Empty<DetectedSubtitle>();
         }
 
-        // Locate scan directories: parent directory, plus Subs and Subtitles if they exist
+        // Locate scan directories: parent directory, plus non-reparse Subs and Subtitles if they exist
         var scanDirs = new List<string> { directory };
         var subsDir = Path.Combine(directory, "Subs");
-        if (Directory.Exists(subsDir))
+        if (Directory.Exists(subsDir) && !PathSafetyGuards.IsReparsePoint(subsDir))
         {
             scanDirs.Add(subsDir);
         }
         var subtitlesDir = Path.Combine(directory, "Subtitles");
-        if (Directory.Exists(subtitlesDir))
+        if (Directory.Exists(subtitlesDir) && !PathSafetyGuards.IsReparsePoint(subtitlesDir))
         {
             scanDirs.Add(subtitlesDir);
         }
@@ -84,9 +85,21 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
         bool isSingleVideoDirectory = false;
         try
         {
-            int videoCount = 0;
-            foreach (var file in Directory.EnumerateFiles(directory))
+            var topDirOptions = new EnumerationOptions
             {
+                RecurseSubdirectories = false,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+
+            int videoCount = 0;
+            foreach (var file in Directory.EnumerateFiles(directory, "*", topDirOptions))
+            {
+                if (PathSafetyGuards.HasAlternateDataStream(file) || PathSafetyGuards.IsReparsePoint(file))
+                {
+                    continue;
+                }
+
                 var ext = Path.GetExtension(file);
                 if (VideoExtensions.Contains(ext))
                 {
@@ -112,13 +125,17 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
             IEnumerable<string> files;
             try
             {
-                // In Subs / Subtitles, search all subdirectories so nested language folders are detected;
+                // In Subs / Subtitles, search all subdirectories (skipping reparse points) so nested language folders are detected;
                 // for the main directory, search only top directory.
-                var searchOption = string.Equals(dir, directory, StringComparison.OrdinalIgnoreCase)
-                    ? SearchOption.TopDirectoryOnly
-                    : SearchOption.AllDirectories;
+                var isMainDir = string.Equals(dir, directory, StringComparison.OrdinalIgnoreCase);
+                var enumOptions = new EnumerationOptions
+                {
+                    RecurseSubdirectories = !isMainDir,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                };
 
-                files = Directory.EnumerateFiles(dir, "*.*", searchOption);
+                files = Directory.EnumerateFiles(dir, "*.*", enumOptions);
             }
             catch
             {
@@ -127,6 +144,11 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
 
             foreach (var subPath in files)
             {
+                if (PathSafetyGuards.HasAlternateDataStream(subPath) || PathSafetyGuards.IsReparsePoint(subPath))
+                {
+                    continue;
+                }
+
                 string ext;
                 try
                 {
@@ -164,7 +186,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
             })
             .ThenBy(s => ExtractDuplicateOrdinal(s.FileName))
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            .ToArray();
     }
 
     public static string? SelectPreferredSubtitlePath(

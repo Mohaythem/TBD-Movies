@@ -1088,7 +1088,9 @@ internal static class AppServices
 
     public static void RestoreDatabaseBackup(string backupPath)
     {
-        TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.RestoreFromBackup(backupPath, LibraryConnectionString());
+        var connectionString = LibraryConnectionString();
+        TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.RestoreFromBackup(backupPath, connectionString);
+        new DatabaseMigrator(connectionString).Migrate();
         _revisionTracker?.IncrementAll();
     }
 

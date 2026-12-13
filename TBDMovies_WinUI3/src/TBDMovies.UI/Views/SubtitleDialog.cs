@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TBDMovies.Application.Subtitles;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.FileSystem.Subtitles;
 using TBDMovies.UI.Services;
 using XamlApplication = Microsoft.UI.Xaml.Application;
@@ -687,6 +688,29 @@ public sealed class SubtitleDialog : ContentDialog
 
             await Task.Run(() =>
             {
+                if (PathSafetyGuards.HasAlternateDataStream(sourcePath))
+                {
+                    throw new InvalidOperationException("Subtitle source path contains an unsupported alternate data stream.");
+                }
+
+                var canonicalSourcePath = Path.GetFullPath(sourcePath);
+                if (PathSafetyGuards.IsReparsePoint(canonicalSourcePath))
+                {
+                    throw new InvalidOperationException("Subtitle source path cannot be a symbolic link or reparse point.");
+                }
+
+                var sourceInfo = new FileInfo(canonicalSourcePath);
+                if (!sourceInfo.Exists)
+                {
+                    throw new FileNotFoundException("Selected subtitle file does not exist.", canonicalSourcePath);
+                }
+
+                const long maxSubtitleFileBytes = 25L * 1024 * 1024;
+                if (sourceInfo.Length > maxSubtitleFileBytes)
+                {
+                    throw new InvalidOperationException("Selected subtitle file exceeds the maximum allowed size (25 MB).");
+                }
+
                 var canonicalMediaPath = Path.GetFullPath(targetMediaPath);
                 var targetDir = Path.GetDirectoryName(canonicalMediaPath);
                 if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
@@ -694,7 +718,17 @@ public sealed class SubtitleDialog : ContentDialog
                     throw new DirectoryNotFoundException("Target media directory does not exist.");
                 }
 
-                var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+                if (PathSafetyGuards.IsReparsePoint(targetDir))
+                {
+                    throw new InvalidOperationException("Target media directory cannot be a symbolic link or reparse point.");
+                }
+
+                var ext = Path.GetExtension(canonicalSourcePath).ToLowerInvariant();
+                if (ext is not (".srt" or ".ass" or ".vtt" or ".sub" or ".ssa"))
+                {
+                    throw new InvalidOperationException("Unsupported subtitle file extension.");
+                }
+
                 var destPath = SubtitleDownloadService.GenerateSubtitlePath(canonicalMediaPath, langCode, ext);
                 var canonicalDestPath = Path.GetFullPath(destPath);
 
@@ -723,7 +757,13 @@ public sealed class SubtitleDialog : ContentDialog
                     }
                 }
 
-                File.Copy(sourcePath, canonicalDestPath, overwrite: false);
+                if (PathSafetyGuards.HasAlternateDataStream(canonicalDestPath) ||
+                    PathSafetyGuards.IsReparsePoint(canonicalDestPath))
+                {
+                    throw new InvalidOperationException("Subtitle destination path is unsafe.");
+                }
+
+                File.Copy(canonicalSourcePath, canonicalDestPath, overwrite: false);
             });
 
             if (_isClosing)

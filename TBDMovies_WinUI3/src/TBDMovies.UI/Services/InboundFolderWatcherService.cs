@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using TBDMovies.Application.Contracts;
 using TBDMovies.Application.Dto;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Media.Discovery;
 using TBDMovies.Domain.Media.Matcher;
 using TBDMovies.FileSystem.Inspection;
@@ -160,12 +161,16 @@ public sealed class InboundMonitorService : IDisposable
             return new InboundScanResult(false, 0, 0, 0);
         }
 
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifecycleToken);
-        var token = linkedCts.Token;
-
-        await _scanGate.WaitAsync(token).ConfigureAwait(false);
+        CancellationTokenSource? linkedCts = null;
+        var gateEntered = false;
         try
         {
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifecycleToken);
+            var token = linkedCts.Token;
+
+            await _scanGate.WaitAsync(token).ConfigureAwait(false);
+            gateEntered = true;
+
             var existingFolders = folders.Where(f => !token.IsCancellationRequested && _directoryExists(f)).ToList();
             if (token.IsCancellationRequested || existingFolders.Count == 0)
             {
@@ -281,12 +286,23 @@ public sealed class InboundMonitorService : IDisposable
 
             if (raiseEvent && (importedCount > 0 || lockedSkipped > 0 || needsReviewCount > 0))
             {
-                ScanCompleted?.Invoke(this, result);
+                try
+                {
+                    ScanCompleted?.Invoke(this, result);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"[InboundWatcher] ScanCompleted handler failed: {ex.Message}");
+                }
             }
 
             return result;
         }
         catch (OperationCanceledException)
+        {
+            return new InboundScanResult(false, 0, 0, 0);
+        }
+        catch (ObjectDisposedException)
         {
             return new InboundScanResult(false, 0, 0, 0);
         }
@@ -298,7 +314,18 @@ public sealed class InboundMonitorService : IDisposable
         }
         finally
         {
-            _scanGate.Release();
+            if (gateEntered)
+            {
+                try
+                {
+                    _scanGate.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+
+            linkedCts?.Dispose();
         }
     }
 
@@ -371,6 +398,10 @@ public sealed class InboundMonitorService : IDisposable
             {
                 // Replaced by newer event or stopped.
             }
+            catch (ObjectDisposedException)
+            {
+                // Disposed while unwinding.
+            }
         }, CancellationToken.None);
     }
 
@@ -396,7 +427,8 @@ public sealed class InboundMonitorService : IDisposable
         {
             if (string.IsNullOrWhiteSpace(raw)) return;
             var trimmed = raw.Trim();
-            if (!Path.IsPathRooted(trimmed)) return;
+            if (!Path.IsPathFullyQualified(trimmed)) return;
+            if (PathSafetyGuards.IsReparsePoint(trimmed)) return;
             if (seen.Add(trimmed))
             {
                 result.Add(trimmed);
@@ -501,7 +533,5 @@ public sealed class InboundMonitorService : IDisposable
             _enabled = false;
             StopWatcherLocked();
         }
-
-        _scanGate.Dispose();
     }
 }

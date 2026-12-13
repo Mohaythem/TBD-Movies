@@ -3,6 +3,7 @@ using TBDMovies.Application.External;
 using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Library.Availability;
 using TBDMovies.Domain.Media;
+using TBDMovies.FileSystem.Playback;
 
 namespace TBDMovies.FileSystem.Inspection;
 
@@ -110,12 +111,13 @@ public sealed class MediaFileActions
     private static void Launch(string path, bool selectFile)
     {
         var cleanPath = Path.GetFullPath(path).TrimEnd(' ', '.').Replace("\"", "");
+        var quotedPath = PlayerProcessLauncher.QuoteCommandLineArgument(cleanPath);
         ProcessStartInfo start;
         if (selectFile)
         {
             start = new ProcessStartInfo(SystemExplorerPath)
             {
-                Arguments = $"/select,\"{cleanPath}\"",
+                Arguments = $"/select,{quotedPath}",
                 UseShellExecute = true,
                 WorkingDirectory = string.IsNullOrWhiteSpace(WindowsDirectory) ? string.Empty : WindowsDirectory
             };
@@ -124,7 +126,7 @@ public sealed class MediaFileActions
         {
             start = new ProcessStartInfo(SystemExplorerPath)
             {
-                Arguments = $"\"{cleanPath}\"",
+                Arguments = quotedPath,
                 UseShellExecute = true,
                 WorkingDirectory = string.IsNullOrWhiteSpace(WindowsDirectory) ? string.Empty : WindowsDirectory
             };

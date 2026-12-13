@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.Repositories;
@@ -44,6 +46,21 @@ public static class SmartCleanupService
     {
         "forced", "sdh", "hi", "cc", "default"
     };
+
+    private static readonly HashSet<string> StandaloneSubtitleTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ar", "ara", "arabic", "العربية", "عربي",
+        "en", "eng", "english",
+        "sub", "subs", "subtitle", "subtitles",
+        "forced", "force", "sdh", "hi", "cc", "default"
+    };
+
+    private static readonly char[] SubtitleTokenDelimiters =
+        new[] { '.', '_', '-', ' ', '[', ']', '(', ')', '{', '}' };
+
+    private static readonly Regex EpisodeMarkerRegex = new(
+        @"(?i)(?:^|[^a-z0-9])S(\d{1,2})E(\d{1,3})(?:[^a-z0-9]|$)",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly HashSet<string> ProtectedDatabaseFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -132,7 +149,7 @@ public static class SmartCleanupService
                 foreach (var dir in dirsToCheck)
                 {
                     ct.ThrowIfCancellationRequested();
-                    ScanDirectoryForOrphanedSubtitles(dir, seenFiles, orphans, ct);
+                    ScanDirectoryForOrphanedSubtitles(dir, fullRoot, seenFiles, orphans, ct);
                 }
             }
 
@@ -143,11 +160,13 @@ public static class SmartCleanupService
 
     private static void ScanDirectoryForOrphanedSubtitles(
         string directory,
+        string root,
         HashSet<string> seenFiles,
         List<OrphanedSubtitleInfo> orphans,
         CancellationToken ct)
     {
         var videoBaseNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var episodeMarkers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var subtitleCandidates = new List<string>();
 
         try
@@ -162,6 +181,10 @@ public static class SmartCleanupService
                     if (!string.IsNullOrEmpty(baseName))
                     {
                         videoBaseNames.Add(baseName);
+                        if (TryExtractEpisodeMarker(baseName, out var marker))
+                        {
+                            episodeMarkers.Add(marker);
+                        }
                     }
                 }
                 else if (TargetSubtitleExtensions.Contains(ext))
@@ -179,6 +202,74 @@ public static class SmartCleanupService
             return;
         }
 
+        if (subtitleCandidates.Count == 0)
+        {
+            return;
+        }
+
+        var parentVideoCount = 0;
+        var nestedFolderMatchesParentVideo = false;
+        if (TryFindSubsParentDirectory(directory, root, out var parentMediaDir, out var nestedFolderNames))
+        {
+            var parentVideoBaseNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var parentEpisodeMarkers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                var parentEnumOptions = new EnumerationOptions
+                {
+                    IgnoreInaccessible = true,
+                    RecurseSubdirectories = false,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                };
+
+                foreach (var parentFile in Directory.EnumerateFiles(parentMediaDir, "*", parentEnumOptions))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var ext = Path.GetExtension(parentFile);
+                    if (!VideoExtensions.Contains(ext))
+                        continue;
+
+                    var baseName = Path.GetFileNameWithoutExtension(parentFile);
+                    if (string.IsNullOrEmpty(baseName))
+                        continue;
+
+                    parentVideoCount++;
+                    videoBaseNames.Add(baseName);
+                    parentVideoBaseNames.Add(baseName);
+
+                    if (TryExtractEpisodeMarker(baseName, out var marker))
+                    {
+                        episodeMarkers.Add(marker);
+                        parentEpisodeMarkers.Add(marker);
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Best effort parent inspection.
+            }
+
+            if (nestedFolderNames.Count > 0 && parentVideoCount > 0)
+            {
+                foreach (var folderName in nestedFolderNames)
+                {
+                    if (parentVideoBaseNames.Contains(folderName) ||
+                        (TryExtractEpisodeMarker(folderName, out var folderMarker) && parentEpisodeMarkers.Contains(folderMarker)))
+                    {
+                        nestedFolderMatchesParentVideo = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        var allowStandaloneSubsMatch = parentVideoCount == 1 && episodeMarkers.Count == 0;
+
         foreach (var subPath in subtitleCandidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -186,8 +277,12 @@ public static class SmartCleanupService
                 continue;
 
             var subBaseName = Path.GetFileNameWithoutExtension(subPath);
-            if (IsSubtitleMatched(subBaseName, videoBaseNames))
+            if (nestedFolderMatchesParentVideo ||
+                IsSubtitleMatched(subBaseName, videoBaseNames, episodeMarkers) ||
+                (allowStandaloneSubsMatch && !TryExtractEpisodeMarker(subBaseName, out _) && IsStandaloneLanguageSubtitle(subBaseName)))
+            {
                 continue;
+            }
 
             long sizeBytes = 0;
             try
@@ -207,34 +302,175 @@ public static class SmartCleanupService
         }
     }
 
-    private static bool IsSubtitleMatched(string subBaseName, HashSet<string> videoBaseNames)
+    private static bool TryFindSubsParentDirectory(
+        string directory,
+        string root,
+        out string parentMediaDir,
+        out List<string> nestedFolderNames)
     {
-        if (string.IsNullOrEmpty(subBaseName) || videoBaseNames.Count == 0)
-            return false;
+        parentMediaDir = string.Empty;
+        nestedFolderNames = new List<string>();
 
-        // Exact base name match: movie.srt <-> movie.mkv
-        if (videoBaseNames.Contains(subBaseName))
-            return true;
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
 
-        // base.lang.ext pattern: movie.en.srt <-> movie.mkv
-        var lastDot = subBaseName.LastIndexOf('.');
-        if (lastDot <= 0)
-            return false;
-
-        var withoutLastSegment = subBaseName[..lastDot];
-        if (videoBaseNames.Contains(withoutLastSegment))
-            return true;
-
-        // base.lang.forced.ext pattern: movie.en.forced.srt <-> movie.mkv
-        var lastSegment = subBaseName[(lastDot + 1)..];
-        if (LanguageQualifierTokens.Contains(lastSegment))
+        while (!string.IsNullOrEmpty(current) &&
+               !string.Equals(current, normalizedRoot, StringComparison.OrdinalIgnoreCase))
         {
-            var prevDot = withoutLastSegment.LastIndexOf('.');
-            if (prevDot > 0 && videoBaseNames.Contains(withoutLastSegment[..prevDot]))
-                return true;
+            var folderName = Path.GetFileName(current);
+            var parentInfo = Directory.GetParent(current);
+            if (parentInfo is null)
+            {
+                break;
+            }
+
+            var parentPath = Path.TrimEndingDirectorySeparator(parentInfo.FullName);
+            if (!IsWithinRoot(parentPath, normalizedRoot))
+            {
+                break;
+            }
+
+            if (string.Equals(folderName, "Subs", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(folderName, "Subtitles", StringComparison.OrdinalIgnoreCase))
+            {
+                if (Directory.Exists(parentPath) && !HasReparseComponents(parentPath))
+                {
+                    parentMediaDir = parentPath;
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(folderName))
+            {
+                nestedFolderNames.Add(folderName);
+            }
+
+            current = parentPath;
         }
 
         return false;
+    }
+
+    private static bool IsWithinRoot(string candidate, string normalizedRoot)
+    {
+        var relative = Path.GetRelativePath(normalizedRoot, candidate);
+        return relative == "." ||
+               (!relative.Equals("..", StringComparison.Ordinal) &&
+                !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+                !Path.IsPathRooted(relative));
+    }
+
+    private static bool IsSubtitleMatched(
+        string subBaseName,
+        HashSet<string> videoBaseNames,
+        HashSet<string>? episodeMarkers = null)
+    {
+        if (string.IsNullOrEmpty(subBaseName))
+            return false;
+
+        if (videoBaseNames.Count > 0)
+        {
+            // Exact base name match: movie.srt <-> movie.mkv
+            if (videoBaseNames.Contains(subBaseName))
+                return true;
+
+            // Strip optional trailing qualifier tokens (e.g. .forced, .sdh, .hi, .cc, .default).
+            var current = subBaseName;
+            for (var i = 0; i < 2; i++)
+            {
+                var dot = current.LastIndexOf('.');
+                if (dot <= 0)
+                    break;
+
+                var suffix = current[(dot + 1)..];
+                if (!LanguageQualifierTokens.Contains(suffix))
+                    break;
+
+                current = current[..dot];
+                if (videoBaseNames.Contains(current))
+                    return true;
+            }
+
+            // base.lang.ext or base.{n}.ext pattern: movie.en.srt, movie.2.srt
+            var lastDot = current.LastIndexOf('.');
+            if (lastDot > 0)
+            {
+                var withoutLastSegment = current[..lastDot];
+                var lastSegment = current[(lastDot + 1)..];
+
+                if (videoBaseNames.Contains(withoutLastSegment))
+                    return true;
+
+                // Numeric duplicate ordinals from SubtitleDownloadService:
+                // {videoBaseName}.{n}.{lang} (e.g. Film.2.ar.srt) or {videoBaseName}.{lang}.{n}
+                var prevDot = withoutLastSegment.LastIndexOf('.');
+                if (prevDot > 0)
+                {
+                    var withoutTwoSegments = withoutLastSegment[..prevDot];
+                    var prevSegment = withoutLastSegment[(prevDot + 1)..];
+                    if ((IsPositiveOrdinal(prevSegment) || IsPositiveOrdinal(lastSegment)) &&
+                        videoBaseNames.Contains(withoutTwoSegments))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        // TV episode marker fallback (e.g. Subs/S01E01.ar.srt matching parent Show.S01E01.mkv)
+        if (episodeMarkers is not null &&
+            episodeMarkers.Count > 0 &&
+            TryExtractEpisodeMarker(subBaseName, out var subEpisodeMarker) &&
+            episodeMarkers.Contains(subEpisodeMarker))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsPositiveOrdinal(string token)
+    {
+        return int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value > 0;
+    }
+
+    private static bool TryExtractEpisodeMarker(string name, out string normalizedMarker)
+    {
+        var match = EpisodeMarkerRegex.Match(name);
+        if (match.Success &&
+            int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var season) &&
+            int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var episode))
+        {
+            normalizedMarker = string.Create(CultureInfo.InvariantCulture, $"S{season:D2}E{episode:D2}");
+            return true;
+        }
+
+        normalizedMarker = string.Empty;
+        return false;
+    }
+
+    private static bool IsStandaloneLanguageSubtitle(string subBaseName)
+    {
+        var tokens = subBaseName.Split(
+            SubtitleTokenDelimiters,
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (tokens.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var token in tokens)
+        {
+            if (!StandaloneSubtitleTokens.Contains(token) && !IsPositiveOrdinal(token))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

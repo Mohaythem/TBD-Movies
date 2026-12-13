@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.External;
 using TBDMovies.Application.Repositories;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Library.Movies;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.Domain.Library.Shows;
@@ -97,6 +98,35 @@ public sealed class ExternalCsvListImportService
         return ImportFromTextAsync(csvText, options, tmdb, cancellationToken);
     }
 
+    private const long MaxCsvFileBytes = 25L * 1024L * 1024L;
+
+    private static readonly HashSet<string> ReservedDosDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static bool HasDosDeviceName(string path)
+    {
+        foreach (var segment in path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = segment.TrimEnd(' ', '.');
+            if (ReservedDosDeviceNames.Contains(trimmed))
+            {
+                return true;
+            }
+
+            var dotIndex = trimmed.IndexOf('.');
+            if (dotIndex > 0 && ReservedDosDeviceNames.Contains(trimmed[..dotIndex]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string ReadCsvFile(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))
@@ -104,7 +134,50 @@ public sealed class ExternalCsvListImportService
             throw new ArgumentException("File path is required.", nameof(filePath));
         }
 
-        using var reader = new StreamReader(filePath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        if (PathSafetyGuards.HasAlternateDataStream(filePath))
+        {
+            throw new InvalidOperationException("Alternate data streams are not permitted for CSV import.");
+        }
+
+        if (HasDosDeviceName(filePath))
+        {
+            throw new InvalidOperationException("Reserved DOS device names are not permitted for CSV import.");
+        }
+
+        if (PathSafetyGuards.IsReparsePoint(filePath))
+        {
+            throw new InvalidOperationException("Reparse points and symbolic links are not permitted for CSV import.");
+        }
+
+        var fullPath = Path.GetFullPath(filePath);
+        if (PathSafetyGuards.HasAlternateDataStream(fullPath) || HasDosDeviceName(fullPath) || PathSafetyGuards.IsReparsePoint(fullPath))
+        {
+            throw new InvalidOperationException("CSV file path failed safety validation.");
+        }
+
+        using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.CanSeek && stream.Length > MaxCsvFileBytes)
+        {
+            throw new InvalidOperationException("CSV file exceeds the maximum allowed size of 25 MiB.");
+        }
+
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        long totalBytesRead = 0;
+        int bytesRead;
+        while ((bytesRead = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            totalBytesRead += bytesRead;
+            if (totalBytesRead > MaxCsvFileBytes)
+            {
+                throw new InvalidOperationException("CSV file exceeds the maximum allowed size of 25 MiB.");
+            }
+
+            buffer.Write(chunk, 0, bytesRead);
+        }
+
+        buffer.Position = 0;
+        using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
     }
 

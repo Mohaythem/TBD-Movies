@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
@@ -558,11 +559,17 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         var formattedSeconds = Math.Floor(Math.Max(0, startPositionSeconds)).ToString(CultureInfo.InvariantCulture);
         var formattedHms = FormatHms(startPositionSeconds);
 
-        return customArgsTemplate
-            .Replace("\"{path}\"", quotedPath, StringComparison.OrdinalIgnoreCase)
-            .Replace("{path}", quotedPath, StringComparison.OrdinalIgnoreCase)
-            .Replace("{seconds}", formattedSeconds, StringComparison.OrdinalIgnoreCase)
-            .Replace("{time}", formattedHms, StringComparison.OrdinalIgnoreCase);
+        return Regex.Replace(
+            customArgsTemplate,
+            @"(""\{path\}""|\{path\}|\{seconds\}|\{time\})",
+            match => match.Value.ToLowerInvariant() switch
+            {
+                "\"{path}\"" or "{path}" => quotedPath,
+                "{seconds}" => formattedSeconds,
+                "{time}" => formattedHms,
+                _ => match.Value
+            },
+            RegexOptions.IgnoreCase);
     }
 
     public static string BuildVlcTrackingArguments(string mediaPath, double startPositionSeconds, int port, string password, string? subtitleFilePath = null)

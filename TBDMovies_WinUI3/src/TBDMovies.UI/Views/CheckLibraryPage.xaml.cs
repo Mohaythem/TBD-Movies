@@ -1839,10 +1839,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             DeleteTempFilesButton.IsEnabled = false;
+            var stagingRoot = string.IsNullOrWhiteSpace(AppServices.DataFolder)
+                ? null
+                : Path.Combine(AppServices.DataFolder, "staging");
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
-                    AppServices.DataFolder,
+                    dataFolder: stagingRoot,
                     verifyDirectoryExists: true),
                 request.Token);
 
@@ -1903,7 +1906,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
-                    AppServices.DataFolder,
+                    dataFolder: null,
                     verifyDirectoryExists: true),
                 request.Token);
 
@@ -1960,7 +1963,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
-                    AppServices.DataFolder,
+                    dataFolder: null,
                     verifyDirectoryExists: true),
                 request.Token);
 
@@ -2066,7 +2069,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
-                    AppServices.DataFolder,
+                    dataFolder: null,
                     verifyDirectoryExists: true),
                 request.Token);
 
@@ -2081,16 +2084,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     approvedRoots,
                     request.Token);
 
-            if (!request.IsCurrent)
-            {
-                return;
-            }
-
             if (result.DeletedPaths.Count > 0)
             {
                 await Task.Run(
                     () => AppServices.RemoveDeletedMediaFilesFromCatalog(result.DeletedPaths),
-                    request.Token);
+                    CancellationToken.None);
             }
 
             if (!request.IsCurrent)
@@ -2168,7 +2166,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
-                    AppServices.DataFolder,
+                    dataFolder: null,
                     verifyDirectoryExists: true),
                 request.Token);
 
@@ -2184,16 +2182,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     approvedRoots,
                     request.Token);
 
-            if (!request.IsCurrent)
-            {
-                return;
-            }
-
             if (result.DeletedPaths.Count > 0)
             {
                 await Task.Run(
                     () => AppServices.RemoveDeletedMediaFilesFromCatalog(result.DeletedPaths),
-                    request.Token);
+                    CancellationToken.None);
             }
 
             if (!request.IsCurrent)
@@ -2272,7 +2265,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
-                    AppServices.DataFolder,
+                    dataFolder: null,
                     verifyDirectoryExists: true),
                 request.Token);
 

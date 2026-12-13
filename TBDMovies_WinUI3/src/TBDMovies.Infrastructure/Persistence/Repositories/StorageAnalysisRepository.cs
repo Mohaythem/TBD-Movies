@@ -100,7 +100,16 @@ public sealed class StorageAnalysisRepository
         using var transaction = connection.BeginTransaction(deferred: false);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "DELETE FROM media_files WHERE path_key = $pathKey;";
+        command.CommandText = """
+            DELETE FROM media_files
+             WHERE path_key = $pathKey
+               AND NOT EXISTS (
+                   SELECT 1
+                     FROM file_operations fo
+                    WHERE fo.media_file_id = media_files.id
+                      AND fo.state IN ('PLANNED', 'VALIDATED', 'EXECUTING', 'FS_VERIFIED', 'RECOVERY_REQUIRED')
+               );
+            """;
         var param = command.CreateParameter();
         param.ParameterName = "$pathKey";
         command.Parameters.Add(param);

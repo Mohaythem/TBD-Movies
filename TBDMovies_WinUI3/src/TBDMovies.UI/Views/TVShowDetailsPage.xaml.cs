@@ -6,6 +6,7 @@ using TBDMovies.Application.Playback;
 using TBDMovies.Application.Services;
 using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Playback;
+using TBDMovies.FileSystem.Safety;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using TBDMovies.Domain.Media;
@@ -1759,13 +1760,37 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             }
 
             var pathToDelete = badge.FilePath;
-            await Task.Run(() =>
+            var extension = Path.GetExtension(pathToDelete).ToLowerInvariant();
+            if (extension is not (".srt" or ".ass" or ".vtt" or ".sub" or ".ssa"))
             {
-                if (File.Exists(pathToDelete))
-                {
-                    File.Delete(pathToDelete);
-                }
-            });
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    "Only subtitle files (.srt, .ass, .vtt, .sub, .ssa) can be removed.");
+                return;
+            }
+
+            var approvedRoots = await Task.Run(() =>
+                ApprovedRootsReader.ResolveApprovedRoots(
+                    AppServices.SettingsStore,
+                    dataFolder: null,
+                    verifyDirectoryExists: true));
+
+            Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter =
+                RecycleBinFileDeleter.IsRecycleBinSupportedPath(pathToDelete)
+                    ? RecycleBinFileDeleter.RecycleFiles
+                    : null;
+
+            var deleteResult = await SmartCleanupService.DeleteFilesSafelyAsync(
+                new[] { pathToDelete },
+                approvedRoots,
+                batchDeleter);
+
+            if (deleteResult.Errors.Count > 0)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    string.Join(Environment.NewLine, deleteResult.Errors));
+            }
 
             var matchingEpisode = _seasons
                 .SelectMany(s => s.Episodes)

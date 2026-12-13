@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -94,47 +95,12 @@ public sealed partial class MpcWebTimelineTracker : IPlayerTimelineTracker
                     if (File.Exists(iniPath))
                     {
                         var content = File.ReadAllText(iniPath);
-                        var portMatch = Regex.Match(content, @"WebServerPort\s*=\s*(\d+)", RegexOptions.IgnoreCase);
-                        if (portMatch.Success && int.TryParse(portMatch.Groups[1].Value, out var parsedPort) && parsedPort > 0)
+                        if (TryReadPortFromSettingsSection(content, out var parsedPort) && parsedPort > 0)
                         {
                             targetPort = parsedPort;
                         }
 
-                        var updated = content;
-                        // Ensure EnableWebServer=1
-                        if (!Regex.IsMatch(updated, @"EnableWebServer\s*=\s*1", RegexOptions.IgnoreCase))
-                        {
-                            if (Regex.IsMatch(updated, @"EnableWebServer\s*=\s*\d+", RegexOptions.IgnoreCase))
-                                updated = Regex.Replace(updated, @"EnableWebServer\s*=\s*\d+", "EnableWebServer=1", RegexOptions.IgnoreCase);
-                            else if (Regex.IsMatch(updated, @"\[Settings\]", RegexOptions.IgnoreCase))
-                                updated = Regex.Replace(updated, @"\[Settings\]", "[Settings]\nEnableWebServer=1", RegexOptions.IgnoreCase);
-                            else
-                                updated += "\n[Settings]\nEnableWebServer=1";
-                        }
-
-                        // Ensure WebServer=1 (compatibility with older/custom builds)
-                        if (!Regex.IsMatch(updated, @"WebServer\s*=\s*1", RegexOptions.IgnoreCase))
-                        {
-                            if (Regex.IsMatch(updated, @"WebServer\s*=\s*\d+", RegexOptions.IgnoreCase))
-                                updated = Regex.Replace(updated, @"WebServer\s*=\s*\d+", "WebServer=1", RegexOptions.IgnoreCase);
-                            else
-                                updated += "\nWebServer=1";
-                        }
-
-                        // Ensure WebServerLocalhostOnly=1
-                        if (!Regex.IsMatch(updated, @"WebServerLocalhostOnly\s*=\s*1", RegexOptions.IgnoreCase))
-                        {
-                            if (Regex.IsMatch(updated, @"WebServerLocalhostOnly\s*=\s*\d+", RegexOptions.IgnoreCase))
-                                updated = Regex.Replace(updated, @"WebServerLocalhostOnly\s*=\s*\d+", "WebServerLocalhostOnly=1", RegexOptions.IgnoreCase);
-                            else
-                                updated += "\nWebServerLocalhostOnly=1";
-                        }
-
-                        // Ensure WebServerPort
-                        if (!Regex.IsMatch(updated, @"WebServerPort\s*=", RegexOptions.IgnoreCase))
-                        {
-                            updated += $"\nWebServerPort={targetPort}";
-                        }
+                        var updated = UpdateIniSettingsSection(content, targetPort);
 
                         if (!string.Equals(content, updated, StringComparison.Ordinal))
                         {
@@ -202,6 +168,155 @@ public sealed partial class MpcWebTimelineTracker : IPlayerTimelineTracker
         }
 
         return targetPort;
+    }
+
+    private static bool TryReadPortFromSettingsSection(string iniContent, out int port)
+    {
+        port = 0;
+        if (string.IsNullOrEmpty(iniContent))
+        {
+            return false;
+        }
+
+        var inSettings = false;
+        var lines = iniContent.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                inSettings = string.Equals(trimmed, "[Settings]", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (!inSettings || trimmed.Length == 0 || trimmed.StartsWith(';') || trimmed.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var eqIdx = line.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..eqIdx].Trim();
+            if (string.Equals(key, "WebServerPort", StringComparison.OrdinalIgnoreCase))
+            {
+                var value = line[(eqIdx + 1)..].Trim();
+                return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out port) && port > 0;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string UpdateIniSettingsSection(string iniContent, int port)
+    {
+        var effectivePort = port > 0 ? port : 13579;
+        var lineEnding = iniContent.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
+        var requiredEntries = new (string Key, string Value)[]
+        {
+            ("EnableWebServer", "1"),
+            ("WebServer", "1"),
+            ("WebServerLocalhostOnly", "1"),
+            ("WebServerPort", effectivePort.ToString(CultureInfo.InvariantCulture))
+        };
+
+        if (string.IsNullOrEmpty(iniContent))
+        {
+            var freshLines = new List<string>(1 + requiredEntries.Length) { "[Settings]" };
+            foreach (var (key, value) in requiredEntries)
+            {
+                freshLines.Add($"{key}={value}");
+            }
+            return string.Join(lineEnding, freshLines);
+        }
+
+        var lines = new List<string>(iniContent.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'));
+        var settingsStart = -1;
+        var settingsEnd = lines.Count;
+
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+            {
+                if (settingsStart == -1)
+                {
+                    if (string.Equals(trimmed, "[Settings]", StringComparison.OrdinalIgnoreCase))
+                    {
+                        settingsStart = i;
+                    }
+                }
+                else
+                {
+                    settingsEnd = i;
+                    break;
+                }
+            }
+        }
+
+        if (settingsStart == -1)
+        {
+            if (lines.Count > 0 && !string.IsNullOrWhiteSpace(lines[^1]))
+            {
+                lines.Add(string.Empty);
+            }
+
+            lines.Add("[Settings]");
+            foreach (var (key, value) in requiredEntries)
+            {
+                lines.Add($"{key}={value}");
+            }
+
+            return string.Join(lineEnding, lines);
+        }
+
+        var foundKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = settingsStart + 1; i < settingsEnd; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith(';') || trimmed.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var eqIdx = lines[i].IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            var key = lines[i][..eqIdx].Trim();
+            foreach (var (reqKey, reqValue) in requiredEntries)
+            {
+                if (string.Equals(key, reqKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    foundKeys.Add(reqKey);
+                    lines[i] = $"{reqKey}={reqValue}";
+                    break;
+                }
+            }
+        }
+
+        var insertIndex = settingsEnd;
+        while (insertIndex > settingsStart + 1 && string.IsNullOrWhiteSpace(lines[insertIndex - 1]))
+        {
+            insertIndex--;
+        }
+
+        foreach (var (reqKey, reqValue) in requiredEntries)
+        {
+            if (!foundKeys.Contains(reqKey))
+            {
+                lines.Insert(insertIndex, $"{reqKey}={reqValue}");
+                insertIndex++;
+            }
+        }
+
+        return string.Join(lineEnding, lines);
     }
 
     public ValueTask DisposeAsync()

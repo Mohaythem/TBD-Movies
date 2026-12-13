@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using TBDMovies.Application.Services;
 using TBDMovies.FileSystem.Safety;
+using TBDMovies.FileSystem.Subtitles;
 using Xunit;
 
 namespace TBDMovies.Tests.Application;
@@ -263,5 +264,101 @@ public sealed class SmartCleanupRecycleBinTests : IDisposable
         Assert.Equal(2, result.Errors.Count);
         Assert.Contains(result.Errors, e => e.Contains("outside approved roots", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(result.Errors, e => e.Contains("Sharing violation", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task FindOrphanedSubtitlesAsync_keeps_subtitles_in_Subs_and_Subtitles_subfolders_and_flags_true_orphans()
+    {
+        var movieDir = Path.Combine(_tempRoot, "Movies", "Inception");
+        var movieSubsDir = Path.Combine(movieDir, "Subs");
+        var movieSubtitlesNestedDir = Path.Combine(movieDir, "Subtitles", "Arabic");
+        Directory.CreateDirectory(movieSubsDir);
+        Directory.CreateDirectory(movieSubtitlesNestedDir);
+
+        await File.WriteAllTextAsync(Path.Combine(movieDir, "Inception.2010.mkv"), "video");
+        await File.WriteAllTextAsync(Path.Combine(movieSubsDir, "Inception.2010.en.srt"), "matched in Subs");
+        await File.WriteAllTextAsync(Path.Combine(movieSubtitlesNestedDir, "Inception.2010.ar.srt"), "matched in nested Subtitles");
+        await File.WriteAllTextAsync(Path.Combine(movieSubsDir, "2_English.srt"), "matched standalone language in single-movie Subs");
+
+        var movieSubsOrphan = Path.Combine(movieSubsDir, "unrelated_other_movie.srt");
+        await File.WriteAllTextAsync(movieSubsOrphan, "true orphan in Subs");
+
+        var seasonDir = Path.Combine(_tempRoot, "Shows", "Dark", "Season 01");
+        var seasonSubsDir = Path.Combine(seasonDir, "Subs");
+        Directory.CreateDirectory(seasonSubsDir);
+
+        await File.WriteAllTextAsync(Path.Combine(seasonDir, "Dark.S01E01.1080p.mkv"), "episode");
+        await File.WriteAllTextAsync(Path.Combine(seasonSubsDir, "S01E01.ar.srt"), "matched episode marker");
+
+        var seasonSubsOrphan = Path.Combine(seasonSubsDir, "S01E99.ar.srt");
+        await File.WriteAllTextAsync(seasonSubsOrphan, "unmatched episode marker");
+
+        var orphans = await SmartCleanupService.FindOrphanedSubtitlesAsync(new[] { _tempRoot });
+
+        Assert.Equal(2, orphans.Count);
+        Assert.Contains(orphans, o => string.Equals(o.FilePath, movieSubsOrphan, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(orphans, o => string.Equals(o.FilePath, seasonSubsOrphan, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(orphans, o => o.FileName.Equals("Inception.2010.en.srt", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(orphans, o => o.FileName.Equals("Inception.2010.ar.srt", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(orphans, o => o.FileName.Equals("2_English.srt", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(orphans, o => o.FileName.Equals("S01E01.ar.srt", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task FindOrphanedSubtitlesAsync_keeps_numeric_duplicate_ordinal_subtitles_from_downloader()
+    {
+        var movieDir = Path.Combine(_tempRoot, "Movies", "Film");
+        Directory.CreateDirectory(movieDir);
+
+        await File.WriteAllTextAsync(Path.Combine(movieDir, "Film.mkv"), "video");
+        await File.WriteAllTextAsync(Path.Combine(movieDir, "Film.2.ar.srt"), "downloaded duplicate ar");
+        await File.WriteAllTextAsync(Path.Combine(movieDir, "Film.3.en.forced.srt"), "downloaded duplicate en forced");
+        await File.WriteAllTextAsync(Path.Combine(movieDir, "Film.2.srt"), "downloaded duplicate plain");
+
+        var orphanDuplicate = Path.Combine(movieDir, "OtherFilm.2.ar.srt");
+        await File.WriteAllTextAsync(orphanDuplicate, "orphan with numeric ordinal");
+
+        var orphans = await SmartCleanupService.FindOrphanedSubtitlesAsync(new[] { _tempRoot });
+
+        var orphan = Assert.Single(orphans);
+        Assert.Equal(Path.GetFullPath(orphanDuplicate), Path.GetFullPath(orphan.FilePath));
+        Assert.DoesNotContain(orphans, o => o.FileName.StartsWith("Film.", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task SubtitleDiscoveryService_skips_symlinked_Subs_directory_and_symlinked_subtitle_files()
+    {
+        var movieDir = Path.Combine(_tempRoot, "DiscoveryMovie");
+        var outsideDir = Path.Combine(_tempRoot, "OutsideSubs");
+        Directory.CreateDirectory(movieDir);
+        Directory.CreateDirectory(outsideDir);
+
+        var moviePath = Path.Combine(movieDir, "Inception.mkv");
+        var safeSubPath = Path.Combine(movieDir, "Inception.en.srt");
+        var outsideSubPath = Path.Combine(outsideDir, "Inception.ar.srt");
+        await File.WriteAllTextAsync(moviePath, "video");
+        await File.WriteAllTextAsync(safeSubPath, "1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+        await File.WriteAllTextAsync(outsideSubPath, "1\n00:00:01,000 --> 00:00:02,000\nمرحبا\n");
+
+        var symlinkSubsDir = Path.Combine(movieDir, "Subs");
+        var symlinkSubFile = Path.Combine(movieDir, "Inception.2.ar.srt");
+        try
+        {
+            Directory.CreateSymbolicLink(symlinkSubsDir, outsideDir);
+            File.CreateSymbolicLink(symlinkSubFile, outsideSubPath);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            // Some Windows environments disallow unprivileged symlink creation.
+            return;
+        }
+
+        var service = new SubtitleDiscoveryService();
+        var detected = service.DetectSubtitles(moviePath);
+
+        var only = Assert.Single(detected);
+        Assert.Equal(Path.GetFullPath(safeSubPath), Path.GetFullPath(only.FilePath));
+        Assert.DoesNotContain(detected, s => s.FilePath.Contains("Subs", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(detected, s => s.FileName.Equals("Inception.2.ar.srt", StringComparison.OrdinalIgnoreCase));
     }
 }
