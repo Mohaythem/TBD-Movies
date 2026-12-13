@@ -50,6 +50,9 @@ public sealed class TvLibraryService(
     public IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles() =>
         episodes.ListDuplicateEpisodeFiles();
 
+    public IReadOnlyList<SeasonEpisodeGap> ListMissingEpisodeGaps() =>
+        TvEpisodeGapDetector.FindGapsFromLocalEpisodes(episodes.ListPresentLocalEpisodeNumbers());
+
     private IReadOnlyList<TvShowListItem> ListShowsCore(bool includeCloudOnly)
     {
         var watchedCounts = history?.GetWatchedEpisodeCountsByShow() ?? (IReadOnlyDictionary<int, int>)ImmutableDictionary<int, int>.Empty;

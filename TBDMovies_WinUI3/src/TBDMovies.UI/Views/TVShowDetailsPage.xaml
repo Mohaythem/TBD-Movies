@@ -407,6 +407,13 @@
                         </InfoBar.ActionButton>
                     </InfoBar>
 
+                    <InfoBar
+                        x:Name="MissingEpisodeGapsInfoBar"
+                        Severity="Warning"
+                        IsClosable="False"
+                        IsOpen="False"
+                        Visibility="Collapsed" />
+
                     <!-- Episode Cards List -->
                     <ItemsRepeater x:Name="EpisodesRepeater">
                         <ItemsRepeater.Layout>

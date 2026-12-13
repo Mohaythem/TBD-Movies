@@ -148,7 +148,20 @@ public interface ITvEpisodeRepository
     /// </summary>
     IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles() =>
         Array.Empty<DuplicateEpisodeFileGroup>();
+
+    /// <summary>
+    /// Lists distinct (show, season, episode) tuples that have at least one PRESENT local media file
+    /// for regular seasons (<c>season_number &gt; 0</c>) and positive episode numbers, in one query.
+    /// </summary>
+    IReadOnlyList<LocalEpisodeNumberRow> ListPresentLocalEpisodeNumbers() =>
+        Array.Empty<LocalEpisodeNumberRow>();
 }
+
+public sealed record LocalEpisodeNumberRow(
+    int ShowId,
+    string ShowTitle,
+    int SeasonNumber,
+    int EpisodeNumber);
 
 public sealed record DuplicateEpisodeFileGroup(
     int ShowId,

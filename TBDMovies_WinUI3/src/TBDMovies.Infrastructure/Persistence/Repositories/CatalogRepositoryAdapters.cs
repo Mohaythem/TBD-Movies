@@ -344,4 +344,7 @@ public sealed class UnitOfWorkTvEpisodeRepository(ICatalogUnitOfWorkFactory fact
 
     public IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles() =>
         Read(episodes => episodes.ListDuplicateEpisodeFiles());
+
+    public IReadOnlyList<LocalEpisodeNumberRow> ListPresentLocalEpisodeNumbers() =>
+        Read(episodes => episodes.ListPresentLocalEpisodeNumbers());
 }

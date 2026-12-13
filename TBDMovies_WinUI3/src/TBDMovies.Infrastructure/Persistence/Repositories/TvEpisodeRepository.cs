@@ -376,6 +376,40 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
             : groups.ToArray();
     }
 
+    public IReadOnlyList<LocalEpisodeNumberRow> ListPresentLocalEpisodeNumbers()
+    {
+        using var command = Command("""
+            SELECT DISTINCT sh.id,
+                   COALESCE(NULLIF(TRIM(sh.custom_display_title), ''), sh.title) AS show_title,
+                   se.season_number,
+                   e.episode_number
+              FROM episode_media_files l
+              JOIN media_files f ON f.id = l.media_file_id
+              JOIN tv_episodes e ON e.id = l.episode_id
+              JOIN tv_seasons se ON se.id = e.season_id
+              JOIN tv_shows sh ON sh.id = se.show_id
+             WHERE f.status = 'PRESENT'
+               AND se.season_number > 0
+               AND e.episode_number > 0
+             ORDER BY show_title COLLATE NOCASE, sh.id, se.season_number, e.episode_number;
+            """);
+
+        var rows = new List<LocalEpisodeNumberRow>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            rows.Add(new LocalEpisodeNumberRow(
+                ShowId: reader.GetInt32(0),
+                ShowTitle: reader.GetString(1),
+                SeasonNumber: reader.GetInt32(2),
+                EpisodeNumber: reader.GetInt32(3)));
+        }
+
+        return rows.Count == 0
+            ? Array.Empty<LocalEpisodeNumberRow>()
+            : rows.ToArray();
+    }
+
     /// <summary>The media-file columns in the order <see cref="MediaFileRepository.Map" /> expects.</summary>
     private const string MediaFileColumns =
         "f.id, f.movie_id, f.current_path, f.file_size, f.extension, f.resolution, f.codec, f.source, "

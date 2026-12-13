@@ -76,6 +76,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private IReadOnlyList<DuplicateGroup> _libraryDuplicates = Array.Empty<DuplicateGroup>();
     private IReadOnlyList<DuplicateGroup> _exactDuplicates = Array.Empty<DuplicateGroup>();
     private IReadOnlyList<DuplicateGroup> _mergedDuplicates = Array.Empty<DuplicateGroup>();
+    private IReadOnlyList<SeasonEpisodeGap> _missingEpisodeGaps = Array.Empty<SeasonEpisodeGap>();
 
     public CheckLibraryPage()
     {
@@ -97,6 +98,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     public void Activate()
     {
         ReloadStorageAnalysisFromCatalog();
+        _missingEpisodeGaps = AppServices.IsAvailable
+            ? AppServices.Tv.ListMissingEpisodeGaps()
+            : Array.Empty<SeasonEpisodeGap>();
         Refresh();
     }
 
@@ -145,6 +149,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         StorageResolutionHeadingText.Text = LocalizationService.Text("StorageByResolution");
         StorageDriveHeadingText.Text = LocalizationService.Text("StorageByDrive");
         StorageLargestHeadingText.Text = LocalizationService.Text("StorageLargestTitles");
+        MissingEpisodeGapsHeadingText.Text = LocalizationService.Text("MissingEpisodeGapsHeading");
+        MissingEpisodeGapsHelpText.Text = LocalizationService.Text("MissingEpisodeGapsHelp");
+        MissingEpisodeGapsEmptyText.Text = LocalizationService.Text("MissingEpisodeGapsEmpty");
         Refresh();
     }
 
@@ -174,6 +181,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         CheckProgressPanel.Visibility = isChecking ? Visibility.Visible : Visibility.Collapsed;
 
         RefreshStorageAnalysisSection();
+        RefreshMissingEpisodeGapsSection();
         RefreshUnregisteredSection();
         RefreshSmartCleanupSection();
 
@@ -1599,6 +1607,36 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             : LocalizationService.Format("StorageBucketValueFormat", size, bucket.FileCount);
     }
 
+    private void RefreshMissingEpisodeGapsSection()
+    {
+        if (_missingEpisodeGaps.Count == 0)
+        {
+            MissingEpisodeGapsSummaryText.Visibility = Visibility.Collapsed;
+            MissingEpisodeGapsEmptyText.Visibility = Visibility.Visible;
+            MissingEpisodeGapsSurface.Visibility = Visibility.Collapsed;
+            MissingEpisodeGapsRepeater.ItemsSource = Array.Empty<MissingEpisodeGapRow>();
+            return;
+        }
+
+        MissingEpisodeGapsSummaryText.Text = LocalizationService.Format("MissingEpisodeGapsSummaryFormat", _missingEpisodeGaps.Count);
+        MissingEpisodeGapsSummaryText.Visibility = Visibility.Visible;
+        MissingEpisodeGapsEmptyText.Visibility = Visibility.Collapsed;
+        MissingEpisodeGapsSurface.Visibility = Visibility.Visible;
+
+        var openDetailsLabel = LocalizationService.Text("OpenDetails");
+        var rows = _missingEpisodeGaps
+            .Select(gap => new MissingEpisodeGapRow(
+                gap.ShowId,
+                LocalizationService.Digits($"{gap.ShowTitle} · S{gap.SeasonNumber:D2}"),
+                LocalizationService.Format(
+                    "SeasonMissingEpisodesMessageFormat",
+                    TvEpisodeGapDetector.FormatMissingEpisodes(gap.MissingEpisodeNumbers)),
+                openDetailsLabel))
+            .ToArray();
+
+        MissingEpisodeGapsRepeater.ItemsSource = rows;
+    }
+
     private void RefreshSmartCleanupSection()
     {
         var isBusy = _isScanningCleanup || _isScanningDeepDuplicates;
@@ -2334,7 +2372,23 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             MovieReviewRequested?.Invoke(this, itemId);
         }
     }
+
+    private void MissingEpisodeGapOpenDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: int showId } || showId <= 0)
+        {
+            return;
+        }
+
+        ShowReviewRequested?.Invoke(this, showId);
+    }
 }
+
+public sealed record MissingEpisodeGapRow(
+    int ShowId,
+    string Title,
+    string MissingLabel,
+    string OpenDetailsLabel);
 
 public sealed record StorageBucketRow(
     string Label,

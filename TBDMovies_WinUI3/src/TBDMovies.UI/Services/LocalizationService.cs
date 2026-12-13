@@ -1084,6 +1084,12 @@ public static class LocalizationService
         ["DeleteSingleDuplicateConfirmFormat"] = "Permanently delete \"{0}\" ({1}) from disk?",
         ["DuplicatesRecycledStatusFormat"] = "Moved {0} duplicate file(s) to the Recycle Bin.",
         ["DuplicatesDeletedStatusFormat"] = "Deleted {0} duplicate file(s).",
+        ["SeasonMissingEpisodesTitleFormat"] = "Missing local episodes in Season {0}",
+        ["SeasonMissingEpisodesMessageFormat"] = "Missing: {0}",
+        ["MissingEpisodeGapsHeading"] = "Missing Local Episodes",
+        ["MissingEpisodeGapsHelp"] = "Detects numbering gaps inside your local TV seasons.",
+        ["MissingEpisodeGapsEmpty"] = "No numbering gaps found in your local TV seasons.",
+        ["MissingEpisodeGapsSummaryFormat"] = "{0} season(s) with missing episodes",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2165,6 +2171,12 @@ public static class LocalizationService
         ["DeleteSingleDuplicateConfirmFormat"] = "هل تريد حذف \"{0}\" ({1}) نهائياً من القرص؟",
         ["DuplicatesRecycledStatusFormat"] = "تم نقل {0} ملف مكرر إلى سلة المحذوفات.",
         ["DuplicatesDeletedStatusFormat"] = "تم حذف {0} ملف مكرر.",
+        ["SeasonMissingEpisodesTitleFormat"] = "حلقات محلية ناقصة في الموسم {0}",
+        ["SeasonMissingEpisodesMessageFormat"] = "الناقص: {0}",
+        ["MissingEpisodeGapsHeading"] = "حلقات محلية ناقصة",
+        ["MissingEpisodeGapsHelp"] = "يكتشف الفجوات في ترقيم الحلقات داخل مواسم المسلسلات المحلية.",
+        ["MissingEpisodeGapsEmpty"] = "لم يتم العثور على أي فجوات في مواسم مسلسلاتك المحلية.",
+        ["MissingEpisodeGapsSummaryFormat"] = "{0} مواسم بها حلقات ناقصة",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

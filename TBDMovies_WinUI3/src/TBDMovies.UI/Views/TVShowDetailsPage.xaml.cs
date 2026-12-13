@@ -167,6 +167,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
         _upNextEpisode = null;
         UpNextInfoBar.IsOpen = false;
+        MissingEpisodeGapsInfoBar.IsOpen = false;
+        MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _activeSeasonTransitionStoryboard?.Stop();
@@ -510,6 +512,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
         _upNextEpisode = null;
         UpNextInfoBar.IsOpen = false;
+        MissingEpisodeGapsInfoBar.IsOpen = false;
+        MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _seasons = [];
@@ -1592,6 +1596,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             DownloadSeasonSubtitlesButton.Visibility = Visibility.Collapsed;
             EpisodesRepeater.ItemsSource = null;
             CurrentSeasonMetaText.Text = string.Empty;
+            UpdateMissingEpisodeGapsBanner(null);
             _seasonTabs = [];
             return;
         }
@@ -2007,6 +2012,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         EpisodesRepeater.ItemsSource = target.Episodes;
         CurrentSeasonMetaText.Text = target.Meta;
         UpdateMarkSeasonWatchedButton(target);
+        UpdateMissingEpisodeGapsBanner(target);
         DownloadSeasonSubtitlesButton.Visibility = _isBatchDownloadingSubtitles ||
             target.Episodes.Any(e => e.HasLocalFile && !e.StorageUnavailable && !e.IsFileMissing && !string.IsNullOrWhiteSpace(e.FilePath))
             ? Visibility.Visible
@@ -2438,6 +2444,38 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateMarkShowWatchedItem();
         var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
         UpdateMarkSeasonWatchedButton(activeSeason);
+        UpdateMissingEpisodeGapsBanner(activeSeason);
+    }
+
+    private void UpdateMissingEpisodeGapsBanner(SeasonDisplayRecord? season)
+    {
+        if (season is null || season.Number <= 0)
+        {
+            MissingEpisodeGapsInfoBar.IsOpen = false;
+            MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var missing = TvEpisodeGapDetector.FindMissingEpisodesInSeason(
+            season.Number,
+            season.Episodes
+                .Where(e => e.HasLocalFile && !e.IsFileMissing)
+                .Select(e => e.EpisodeNumber));
+
+        if (missing.Count == 0)
+        {
+            MissingEpisodeGapsInfoBar.IsOpen = false;
+            MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        MissingEpisodeGapsInfoBar.Title = LocalizationService.Digits(
+            LocalizationService.Format("SeasonMissingEpisodesTitleFormat", season.Number));
+        MissingEpisodeGapsInfoBar.Message = LocalizationService.Format(
+            "SeasonMissingEpisodesMessageFormat",
+            TvEpisodeGapDetector.FormatMissingEpisodes(missing));
+        MissingEpisodeGapsInfoBar.Visibility = Visibility.Visible;
+        MissingEpisodeGapsInfoBar.IsOpen = true;
     }
 
     private void EpisodeDetails_Click(object sender, RoutedEventArgs e)

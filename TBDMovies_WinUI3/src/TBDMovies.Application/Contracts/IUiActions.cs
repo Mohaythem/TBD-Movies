@@ -224,6 +224,14 @@ public interface ITvLibraryUiActions
     /// </summary>
     IReadOnlyList<DuplicateEpisodeFileGroup> ListDuplicateEpisodeFiles()
         => Array.Empty<DuplicateEpisodeFileGroup>();
+
+    /// <summary>
+    /// Lists regular TV seasons across the catalog that have missing local episode numbers below their
+    /// highest present local episode, ordered deterministically by show title (case-insensitive), show id,
+    /// and season number.
+    /// </summary>
+    IReadOnlyList<TBDMovies.Application.Services.SeasonEpisodeGap> ListMissingEpisodeGaps()
+        => Array.Empty<TBDMovies.Application.Services.SeasonEpisodeGap>();
 }
 
 public interface ISettingsUiActions

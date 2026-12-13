@@ -325,6 +325,87 @@
                                     FontFamily="{StaticResource SymbolThemeFontFamily}"
                                     FontSize="20"
                                     Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    Glyph="&#xE7F4;" />
+                            </Border>
+                            <StackPanel
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                Spacing="4">
+                                <TextBlock x:Name="MissingEpisodeGapsHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock
+                                    x:Name="MissingEpisodeGapsHelpText"
+                                    Style="{StaticResource SecondaryCaptionTextStyle}"
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                            <TextBlock
+                                x:Name="MissingEpisodeGapsSummaryText"
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource SecondaryCaptionTextStyle}"
+                                Visibility="Collapsed" />
+                        </Grid>
+
+                        <TextBlock
+                            x:Name="MissingEpisodeGapsEmptyText"
+                            Style="{StaticResource SecondaryCaptionTextStyle}"
+                            Visibility="Collapsed" />
+
+                        <Border
+                            x:Name="MissingEpisodeGapsSurface"
+                            Style="{StaticResource ListSurfaceBorderStyle}"
+                            Visibility="Collapsed">
+                            <ItemsRepeater x:Name="MissingEpisodeGapsRepeater">
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="local:MissingEpisodeGapRow">
+                                        <Border Style="{StaticResource RowDividerStyle}">
+                                            <Grid ColumnSpacing="12" MinHeight="48">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                    <TextBlock
+                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                        Text="{x:Bind Title, Mode=OneTime}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock
+                                                        Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                        Text="{x:Bind MissingLabel, Mode=OneTime}"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Button
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Click="MissingEpisodeGapOpenDetails_Click"
+                                                    Content="{x:Bind OpenDetailsLabel, Mode=OneTime}"
+                                                    Tag="{x:Bind ShowId, Mode=OneTime}"
+                                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border
+                                Width="48"
+                                Height="48"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource TileSurfaceStyle}">
+                                <FontIcon
+                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                    FontSize="20"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                                     Glyph="&#xE74D;" />
                             </Border>
                             <StackPanel
