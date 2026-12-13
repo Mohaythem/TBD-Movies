@@ -570,7 +570,7 @@ public sealed class MatchMediaDialog : ContentDialog
         {
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(6, 2, 6, 2),
-            Background = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["SubtleFillColorSecondaryBrush"]
+            Background = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush")
         };
         Grid.SetColumn(scoreBorder, 1);
         var scoreBlock = new TextBlock
@@ -578,7 +578,7 @@ public sealed class MatchMediaDialog : ContentDialog
             Text = $"{scorePct}%",
             FontSize = 12,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = (Brush)Microsoft.UI.Xaml.Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+            Foreground = ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush")
         };
         scoreBorder.Child = scoreBlock;
         headerGrid.Children.Add(scoreBorder);

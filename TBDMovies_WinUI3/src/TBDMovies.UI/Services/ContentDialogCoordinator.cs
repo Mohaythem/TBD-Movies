@@ -11,6 +11,9 @@ namespace TBDMovies.UI.Services;
 internal static class ContentDialogCoordinator
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static int _openCount;
+
+    public static bool IsOpen => Volatile.Read(ref _openCount) > 0;
 
     public static async Task<ContentDialogResult> ShowAsync(ContentDialog dialog)
     {
@@ -20,12 +23,14 @@ internal static class ContentDialogCoordinator
         }
 
         await Gate.WaitAsync();
+        Interlocked.Increment(ref _openCount);
         try
         {
             return await dialog.ShowAsync();
         }
         finally
         {
+            Interlocked.Decrement(ref _openCount);
             Gate.Release();
         }
     }

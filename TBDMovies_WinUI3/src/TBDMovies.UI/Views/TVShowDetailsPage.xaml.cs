@@ -578,11 +578,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     public static Brush EpisodeRatingBrush(int? rating)
     {
         var key = rating is > 0 ? "FigmaStatusStorageGoldBrush" : "FigmaTextSecondaryBrush";
-        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue(key, out var res) && res is Brush brush)
-        {
-            return brush;
-        }
-        return new SolidColorBrush(Microsoft.UI.Colors.Gray);
+        return ThemeService.ResolveThemeBrush(key)
+            ?? ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
+            ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 
     private bool _overviewExpanded;
@@ -2241,12 +2239,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         if (currentIndex < 0) currentIndex = 0;
 
-        int newIndex = key switch
+        bool isRtl = FlowDirection == FlowDirection.RightToLeft;
+        int delta = key switch
         {
-            Windows.System.VirtualKey.Right => Math.Min(currentIndex + 1, _seasons.Count - 1),
-            Windows.System.VirtualKey.Left => Math.Max(currentIndex - 1, 0),
-            _ => currentIndex
+            Windows.System.VirtualKey.Right => isRtl ? -1 : 1,
+            Windows.System.VirtualKey.Left => isRtl ? 1 : -1,
+            _ => 0
         };
+        int newIndex = Math.Clamp(currentIndex + delta, 0, _seasons.Count - 1);
 
         if (newIndex != currentIndex)
         {

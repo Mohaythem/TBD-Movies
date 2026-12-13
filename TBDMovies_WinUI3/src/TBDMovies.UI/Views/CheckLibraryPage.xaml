@@ -9,13 +9,14 @@
 
     <Page.Resources>
         <DataTemplate x:Key="StorageBucketRowTemplate" x:DataType="local:StorageBucketRow">
-            <StackPanel Spacing="6">
+            <StackPanel Spacing="8">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock
+                        FlowDirection="{x:Bind LabelFlowDirection, Mode=OneTime}"
                         Style="{StaticResource BodyTextBlockStyle}"
                         Text="{x:Bind Label, Mode=OneTime}"
                         TextTrimming="CharacterEllipsis"
@@ -54,7 +55,6 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <!--  .check-shield: the designed status tile that fronts the card.  -->
                             <Border
@@ -78,30 +78,30 @@
                                     Style="{StaticResource SecondaryCaptionTextStyle}"
                                     TextWrapping="Wrap" />
                             </StackPanel>
-                            <StackPanel
-                                Grid.Column="2"
-                                Orientation="Horizontal"
-                                Spacing="8"
-                                VerticalAlignment="Center">
-                                <Button
-                                    x:Name="AddFileButton"
-                                    Click="AddFileButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="ScanUnregisteredButton"
-                                    Click="ScanUnregisteredButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="CancelCheckButton"
-                                    Click="CancelCheckButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}"
-                                    Visibility="Collapsed" />
-                                <Button
-                                    x:Name="RunCheckButton"
-                                    Click="RunCheckButton_Click"
-                                    Style="{StaticResource AccentControlButtonStyle}" />
-                            </StackPanel>
                         </Grid>
+
+                        <controls:WrapPanel
+                            Orientation="Horizontal"
+                            RowSpacing="8"
+                            ColumnSpacing="8">
+                            <Button
+                                x:Name="AddFileButton"
+                                Click="AddFileButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="ScanUnregisteredButton"
+                                Click="ScanUnregisteredButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="CancelCheckButton"
+                                Click="CancelCheckButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}"
+                                Visibility="Collapsed" />
+                            <Button
+                                x:Name="RunCheckButton"
+                                Click="RunCheckButton_Click"
+                                Style="{StaticResource AccentControlButtonStyle}" />
+                        </controls:WrapPanel>
 
                         <StackPanel x:Name="CheckProgressPanel" Spacing="8" Visibility="Collapsed">
                             <TextBlock x:Name="CheckProgressText" Style="{StaticResource SecondaryCaptionTextStyle}" />
@@ -149,7 +149,7 @@
                             Style="{StaticResource SubtleControlButtonStyle}" />
                     </InfoBar.ActionButton>
                     <InfoBar.Content>
-                        <TextBlock x:Name="CrashTempPaths" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="CrashTempPaths" FlowDirection="LeftToRight" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     </InfoBar.Content>
                 </InfoBar>
 
@@ -395,7 +395,6 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <Border
                                 Width="48"
@@ -418,21 +417,21 @@
                                     Style="{StaticResource SecondaryCaptionTextStyle}"
                                     TextWrapping="Wrap" />
                             </StackPanel>
-                            <StackPanel
-                                Grid.Column="2"
-                                Orientation="Horizontal"
-                                Spacing="8"
-                                VerticalAlignment="Center">
-                                <Button
-                                    x:Name="DeepDuplicateScanButton"
-                                    Click="DeepDuplicateScanButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="ScanCleanupButton"
-                                    Click="ScanCleanupButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                            </StackPanel>
                         </Grid>
+
+                        <controls:WrapPanel
+                            Orientation="Horizontal"
+                            RowSpacing="8"
+                            ColumnSpacing="8">
+                            <Button
+                                x:Name="DeepDuplicateScanButton"
+                                Click="DeepDuplicateScanButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="ScanCleanupButton"
+                                Click="ScanCleanupButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                        </controls:WrapPanel>
 
                         <ProgressBar
                             x:Name="SmartCleanupProgressBar"
@@ -479,10 +478,12 @@
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel VerticalAlignment="Center" Spacing="2">
                                                             <TextBlock
+                                                                FlowDirection="LeftToRight"
                                                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                 Text="{x:Bind FileName, Mode=OneTime}"
                                                                 TextTrimming="CharacterEllipsis" />
                                                             <TextBlock
+                                                                FlowDirection="LeftToRight"
                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                                 Text="{x:Bind FilePath, Mode=OneTime}"
                                                                 TextTrimming="CharacterEllipsis" />
@@ -531,31 +532,37 @@
                                         <DataTemplate x:DataType="local:DuplicateGroupRow">
                                             <Border Style="{StaticResource ListSurfaceBorderStyle}">
                                                 <StackPanel Spacing="0">
-                                                    <Grid ColumnSpacing="12" Padding="12,10" MinHeight="48">
+                                                    <Grid ColumnSpacing="12" Padding="12,8" MinHeight="48">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
                                                         <StackPanel VerticalAlignment="Center" Spacing="4">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                            <Grid ColumnSpacing="8">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
                                                                 <TextBlock
                                                                     Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                     Text="{x:Bind Title, Mode=OneTime}"
                                                                     TextTrimming="CharacterEllipsis"
+                                                                    TextWrapping="NoWrap"
                                                                     VerticalAlignment="Center" />
                                                                 <Border
+                                                                    Grid.Column="1"
                                                                     Background="{ThemeResource BadgeAccentBackgroundBrush}"
                                                                     BorderBrush="{ThemeResource BadgeAccentBorderBrush}"
                                                                     BorderThickness="1"
                                                                     CornerRadius="4"
-                                                                    Padding="6,2"
+                                                                    Padding="8,2"
                                                                     VerticalAlignment="Center">
                                                                     <TextBlock
                                                                         Style="{StaticResource CaptionTextBlockStyle}"
                                                                         Foreground="{ThemeResource BadgeAccentForegroundBrush}"
                                                                         Text="{x:Bind KindBadge, Mode=OneTime}" />
                                                                 </Border>
-                                                            </StackPanel>
+                                                            </Grid>
                                                             <TextBlock
                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                                 Text="{x:Bind SummaryText, Mode=OneTime}"
@@ -584,44 +591,57 @@
                                                                             <ColumnDefinition Width="Auto" />
                                                                         </Grid.ColumnDefinitions>
                                                                         <StackPanel VerticalAlignment="Center" Spacing="2">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                            <Grid ColumnSpacing="8">
+                                                                                <Grid.ColumnDefinitions>
+                                                                                    <ColumnDefinition Width="*" />
+                                                                                    <ColumnDefinition Width="Auto" />
+                                                                                </Grid.ColumnDefinitions>
                                                                                 <TextBlock
+                                                                                    FlowDirection="LeftToRight"
                                                                                     Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                                     Text="{x:Bind FileName, Mode=OneTime}"
                                                                                     TextTrimming="CharacterEllipsis"
+                                                                                    TextWrapping="NoWrap"
                                                                                     VerticalAlignment="Center" />
-                                                                                <Border
-                                                                                    Background="{ThemeResource BadgeSuccessBackgroundBrush}"
-                                                                                    BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
-                                                                                    BorderThickness="1"
-                                                                                    CornerRadius="4"
-                                                                                    Padding="6,2"
-                                                                                    VerticalAlignment="Center"
-                                                                                    Visibility="{x:Bind KeepBadgeVisibility, Mode=OneTime}">
-                                                                                    <TextBlock
-                                                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                                                        Foreground="{ThemeResource BadgeSuccessForegroundBrush}"
-                                                                                        Text="{x:Bind KeepBadgeLabel, Mode=OneTime}" />
-                                                                                </Border>
-                                                                                <Border
-                                                                                    Background="{ThemeResource BadgeCautionBackgroundBrush}"
-                                                                                    BorderBrush="{ThemeResource BadgeCautionBorderBrush}"
-                                                                                    BorderThickness="1"
-                                                                                    CornerRadius="4"
-                                                                                    Padding="6,2"
-                                                                                    VerticalAlignment="Center"
-                                                                                    Visibility="{x:Bind MissingBadgeVisibility, Mode=OneTime}">
-                                                                                    <TextBlock
-                                                                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                                                                        Foreground="{ThemeResource BadgeCautionForegroundBrush}"
-                                                                                        Text="{x:Bind MissingBadgeLabel, Mode=OneTime}" />
-                                                                                </Border>
-                                                                            </StackPanel>
+                                                                                <StackPanel
+                                                                                    Grid.Column="1"
+                                                                                    Orientation="Horizontal"
+                                                                                    Spacing="8"
+                                                                                    VerticalAlignment="Center">
+                                                                                    <Border
+                                                                                        Background="{ThemeResource BadgeSuccessBackgroundBrush}"
+                                                                                        BorderBrush="{ThemeResource BadgeSuccessBorderBrush}"
+                                                                                        BorderThickness="1"
+                                                                                        CornerRadius="4"
+                                                                                        Padding="8,2"
+                                                                                        VerticalAlignment="Center"
+                                                                                        Visibility="{x:Bind KeepBadgeVisibility, Mode=OneTime}">
+                                                                                        <TextBlock
+                                                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                                                            Foreground="{ThemeResource BadgeSuccessForegroundBrush}"
+                                                                                            Text="{x:Bind KeepBadgeLabel, Mode=OneTime}" />
+                                                                                    </Border>
+                                                                                    <Border
+                                                                                        Background="{ThemeResource BadgeCautionBackgroundBrush}"
+                                                                                        BorderBrush="{ThemeResource BadgeCautionBorderBrush}"
+                                                                                        BorderThickness="1"
+                                                                                        CornerRadius="4"
+                                                                                        Padding="8,2"
+                                                                                        VerticalAlignment="Center"
+                                                                                        Visibility="{x:Bind MissingBadgeVisibility, Mode=OneTime}">
+                                                                                        <TextBlock
+                                                                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                                                                            Foreground="{ThemeResource BadgeCautionForegroundBrush}"
+                                                                                            Text="{x:Bind MissingBadgeLabel, Mode=OneTime}" />
+                                                                                    </Border>
+                                                                                </StackPanel>
+                                                                            </Grid>
                                                                             <TextBlock
                                                                                 Style="{StaticResource SecondaryCaptionTextStyle}"
                                                                                 Text="{x:Bind MetadataSummary, Mode=OneTime}"
                                                                                 TextTrimming="CharacterEllipsis" />
                                                                             <TextBlock
+                                                                                FlowDirection="LeftToRight"
                                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                                                 Text="{x:Bind FilePath, Mode=OneTime}"
                                                                                 TextTrimming="CharacterEllipsis" />
@@ -641,7 +661,7 @@
                                                                                 Content="{x:Bind DeleteActionLabel, Mode=OneTime}"
                                                                                 Tag="{x:Bind}"
                                                                                 Visibility="{x:Bind DeleteButtonVisibility, Mode=OneTime}"
-                                                                                Style="{StaticResource SubtleControlButtonStyle}" />
+                                                                                Style="{StaticResource DangerControlButtonStyle}" />
                                                                         </StackPanel>
                                                                     </Grid>
                                                                 </Border>
@@ -905,6 +925,7 @@
                                                     Text="{x:Bind StatusText, Mode=OneTime}"
                                                     TextTrimming="CharacterEllipsis" />
                                                 <TextBlock
+                                                    FlowDirection="LeftToRight"
                                                     Style="{StaticResource TertiaryCaptionTextStyle}"
                                                     Text="{x:Bind FilePath, Mode=OneTime}"
                                                     TextTrimming="CharacterEllipsis" />
@@ -943,19 +964,5 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
-        <InfoBar
-            x:Name="ScanStatusInfoBar"
-            IsClosable="True"
-            IsOpen="False"
-            Severity="Informational"
-            VerticalAlignment="Bottom"
-            HorizontalAlignment="Right"
-            MaxWidth="520"
-            Canvas.ZIndex="100"
-            Margin="0,0,24,24"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-            BorderThickness="1"
-            CornerRadius="8" />
     </Grid>
 </Page>

@@ -66,12 +66,13 @@ public sealed partial class MainWindow : Window
         };
         settingsShortcut.Invoked += (_, args) =>
         {
+            if (ContentDialogCoordinator.IsOpen) return;
             if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
             {
                 args.Handled = true;
                 return;
             }
-            CloseQuickSearch();
+            CloseQuickSearch(restoreFocus: false);
             Navigate("settings");
             args.Handled = true;
         };
@@ -84,6 +85,7 @@ public sealed partial class MainWindow : Window
         };
         searchShortcut.Invoked += (_, args) =>
         {
+            if (ContentDialogCoordinator.IsOpen) return;
             if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
             {
                 args.Handled = true;
@@ -120,6 +122,7 @@ public sealed partial class MainWindow : Window
         };
         quickSearchShortcut.Invoked += (_, args) =>
         {
+            if (ContentDialogCoordinator.IsOpen) return;
             if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
             {
                 args.Handled = true;
@@ -156,12 +159,13 @@ public sealed partial class MainWindow : Window
             var target = destination;
             navShortcut.Invoked += (_, args) =>
             {
+                if (ContentDialogCoordinator.IsOpen) return;
                 if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
                 {
                     args.Handled = true;
                     return;
                 }
-                CloseQuickSearch();
+                CloseQuickSearch(restoreFocus: false);
                 Navigate(target);
                 args.Handled = true;
             };
@@ -175,6 +179,7 @@ public sealed partial class MainWindow : Window
         };
         playShortcut.Invoked += (_, args) =>
         {
+            if (ContentDialogCoordinator.IsOpen) return;
             if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable || QuickSearchOverlay.Visibility == Visibility.Visible)
             {
                 args.Handled = true;
@@ -199,7 +204,7 @@ public sealed partial class MainWindow : Window
         };
         renameShortcut.Invoked += (_, args) =>
         {
-            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable || QuickSearchOverlay.Visibility == Visibility.Visible)
+            if (ContentDialogCoordinator.IsOpen || StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable || QuickSearchOverlay.Visibility == Visibility.Visible)
                 return;
             var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot);
             if (focused is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or ComboBox)
@@ -221,14 +226,14 @@ public sealed partial class MainWindow : Window
         {
             if (IsControlKey(e.Key))
             {
-                if (StartupSplashOverlay.Visibility != Visibility.Visible && AppServices.IsAvailable)
+                if (!ContentDialogCoordinator.IsOpen && StartupSplashOverlay.Visibility != Visibility.Visible && AppServices.IsAvailable)
                 {
                     SetNavShortcutBadgesVisible(true);
                 }
                 return;
             }
             if (e.Key != Windows.System.VirtualKey.Back) return;
-            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
+            if (ContentDialogCoordinator.IsOpen || StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
             var focused = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot);
             if (focused is TextBox or RichEditBox or PasswordBox or AutoSuggestBox or ComboBox) return;
             if (GoBack()) e.Handled = true;
@@ -858,6 +863,11 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void EscAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        if (ContentDialogCoordinator.IsOpen)
+        {
+            return;
+        }
+
         if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
         {
             args.Handled = true;
@@ -1166,6 +1176,7 @@ public sealed partial class MainWindow : Window
         QuickSearchHintText.FontFamily = family;
 
         Title = LocalizationService.Text("WindowTitle");
+        AutomationProperties.SetName(QuickSearchBox, LocalizationService.Text("QuickSearchTitle"));
         SetNavigationItemText(QuickSearchNavItem, QuickSearchNavLabel, "QuickSearchTitle", "Ctrl+K");
         SetNavigationItemText(HomeNavItem, HomeNavLabel, "Home");
         SetNavigationItemText(LibraryNavItem, LibraryNavLabel, "Library");
@@ -1407,6 +1418,7 @@ public sealed partial class MainWindow : Window
 
     internal static bool IsQuickSearchVisible { get; private set; }
 
+    private object? _quickSearchPreviousFocus;
     private QuickSearchCacheKey? _quickSearchCacheKey;
 
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
@@ -1421,6 +1433,11 @@ public sealed partial class MainWindow : Window
     private void OpenQuickSearch()
     {
         if (!AppServices.IsAvailable) return;
+
+        if (QuickSearchOverlay.Visibility != Visibility.Visible && Content?.XamlRoot is not null)
+        {
+            _quickSearchPreviousFocus = FocusManager.GetFocusedElement(Content.XamlRoot);
+        }
 
         var currentKey = new QuickSearchCacheKey(
             AppServices.CatalogRevision,
@@ -1533,12 +1550,18 @@ public sealed partial class MainWindow : Window
         return entries;
     }
 
-    private void CloseQuickSearch()
+    private void CloseQuickSearch(bool restoreFocus = true)
     {
         IsQuickSearchVisible = false;
         if (QuickSearchOverlay.Visibility != Visibility.Visible) return;
         QuickSearchOverlay.Visibility = Visibility.Collapsed;
         QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
+        var previousFocus = _quickSearchPreviousFocus;
+        _quickSearchPreviousFocus = null;
+        if (restoreFocus && previousFocus is UIElement element && element.XamlRoot is not null)
+        {
+            element.Focus(FocusState.Programmatic);
+        }
     }
 
     private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -1615,7 +1638,7 @@ public sealed partial class MainWindow : Window
 
     private void OpenQuickSearchEntry(TBDMovies.Application.Services.GlobalSearchEntry entry)
     {
-        CloseQuickSearch();
+        CloseQuickSearch(restoreFocus: false);
         switch (entry.Kind)
         {
             case TBDMovies.Application.Services.GlobalSearchEntryKind.Movie:
@@ -1675,7 +1698,7 @@ public sealed partial class MainWindow : Window
                 .ToArray();
 
             if (paths.Length == 0) return;
-            CloseQuickSearch();
+            CloseQuickSearch(restoreFocus: false);
             Navigate("check");
             await GetCheckLibraryPage().ImportDroppedPathsAsync(paths);
         }

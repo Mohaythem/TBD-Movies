@@ -135,7 +135,9 @@ internal sealed class AddMediaToListDialog
     {
         _suppress = true;
         _list.Items.Clear();
-        var res = App.Current?.Resources;
+        var badgeBg = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush");
+        var badgeBorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush");
+        var badgeFg = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush");
         foreach (var entry in _entries.Where(e => !e.AlreadyMember && Matches(e)))
         {
             var isShow = entry.Kind == CustomListMediaKind.Show;
@@ -157,10 +159,10 @@ internal sealed class AddMediaToListDialog
                 BorderThickness = new Thickness(1),
             };
 
-            if (res is not null && res.TryGetValue("SubtleFillColorSecondaryBrush", out var bg) && bg is Microsoft.UI.Xaml.Media.Brush b)
-                badgeBorder.Background = b;
-            if (res is not null && res.TryGetValue("CardStrokeColorDefaultBrush", out var bc) && bc is Microsoft.UI.Xaml.Media.Brush c)
-                badgeBorder.BorderBrush = c;
+            if (badgeBg is not null)
+                badgeBorder.Background = badgeBg;
+            if (badgeBorderBrush is not null)
+                badgeBorder.BorderBrush = badgeBorderBrush;
 
             var badgeText = new TextBlock
             {
@@ -169,8 +171,8 @@ internal sealed class AddMediaToListDialog
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            if (res is not null && res.TryGetValue("TextFillColorSecondaryBrush", out var fg) && fg is Microsoft.UI.Xaml.Media.Brush f)
-                badgeText.Foreground = f;
+            if (badgeFg is not null)
+                badgeText.Foreground = badgeFg;
 
             badgeBorder.Child = badgeText;
 

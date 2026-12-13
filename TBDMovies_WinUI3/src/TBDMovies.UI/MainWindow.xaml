@@ -294,6 +294,7 @@
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
                 CornerRadius="8"
+                TabFocusNavigation="Cycle"
                 PointerPressed="QuickSearchCard_PointerPressed">
                 <Grid RowSpacing="12">
                     <Grid.RowDefinitions>
@@ -303,6 +304,7 @@
                     </Grid.RowDefinitions>
                     <TextBox
                         x:Name="QuickSearchBox"
+                        AutomationProperties.Name="Quick search"
                         KeyDown="QuickSearchBox_KeyDown"
                         TextChanged="QuickSearchBox_TextChanged" />
                     <ListView

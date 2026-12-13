@@ -193,6 +193,7 @@
                                             Tag="{x:Bind Id}"
                                             Visibility="{x:Bind UndoButtonVisibility}"
                                             IsEnabled="{x:Bind CanUndo}"
+                                            AutomationProperties.Name="{x:Bind UndoToolTip}"
                                             ToolTipService.ToolTip="{x:Bind UndoToolTip}"
                                             Style="{StaticResource SubtleControlButtonStyle}"
                                             VerticalAlignment="Center"
@@ -200,7 +201,8 @@
                                             <FontIcon
                                                 FontFamily="{StaticResource SymbolThemeFontFamily}"
                                                 FontSize="14"
-                                                Glyph="&#xE7A7;" />
+                                                Glyph="&#xE7A7;"
+                                                MirroredWhenRightToLeft="True" />
                                         </Button>
                                     </Grid>
                                 </Border>

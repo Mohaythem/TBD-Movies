@@ -29,7 +29,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private bool _editingTraktConfig;
     private (string ClientId, string RedirectUri)? _lastLoadedTraktConfig;
     private string? _lastExportedFilePath;
-    private DispatcherTimer? _settingsStatusTimer;
 
     public void Deactivate()
     {
@@ -53,8 +52,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         SubDlApiKeyBox.Password = string.Empty;
         SubDlFeedback.IsOpen = false;
         ExportFeedbackInfoBar.IsOpen = false;
-        _settingsStatusTimer?.Stop();
-        SettingsStatusInfoBar.IsOpen = false;
         var refreshMetadataCts = _refreshMetadataCts;
         if (refreshMetadataCts is not null)
         {
@@ -1443,23 +1440,12 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private void ShowSettingsStatus(InfoBarSeverity severity, string message)
     {
-        _settingsStatusTimer?.Stop();
-        SettingsStatusInfoBar.Severity = severity;
-        SettingsStatusInfoBar.Message = message;
-        SettingsStatusInfoBar.IsOpen = _hasBeenShown && Visibility == Visibility.Visible;
-
-        if (!SettingsStatusInfoBar.IsOpen)
+        if (!_hasBeenShown || Visibility != Visibility.Visible)
         {
             return;
         }
 
-        _settingsStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _settingsStatusTimer.Tick += (_, _) =>
-        {
-            SettingsStatusInfoBar.IsOpen = false;
-            _settingsStatusTimer?.Stop();
-        };
-        _settingsStatusTimer.Start();
+        AppToastService.Show(message, severity);
     }
 
     /// <summary>The destructive confirmations are real, native and correctly themed.</summary>

@@ -391,7 +391,7 @@
                     <AutoSuggestBox
                         x:Name="SearchBox"
                         Width="240"
-                        MinWidth="240"
+                        MinWidth="160"
                         QueryIcon="Find"
                         Style="{StaticResource PageSearchBoxStyle}"
                         TextChanged="SearchBox_TextChanged" />
@@ -911,8 +911,8 @@
                     Canvas.ZIndex="50">
                     <Rectangle
                         x:Name="SelectionRectangle"
-                        Fill="#200078D4"
-                        Stroke="#800078D4"
+                        Fill="{ThemeResource FigmaAccentSelectedSurfaceBrush}"
+                        Stroke="{ThemeResource AccentFillColorDefaultBrush}"
                         StrokeThickness="1"
                         Visibility="Collapsed" />
                 </Canvas>

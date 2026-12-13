@@ -593,12 +593,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             {
                 if (!request.IsCurrent) return;
 
-                var accentBrush = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["AccentFillColorDefaultBrush"];
-                var ownedBg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBackgroundBrush"];
-                var ownedFg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["SystemFillColorSuccessBrush"];
-                var missingBg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["LayerFillColorAltBrush"];
-                var missingFg = (Microsoft.UI.Xaml.Media.Brush)Microsoft.UI.Xaml.Application.Current.Resources["FigmaTextSecondaryBrush"];
                 var transparentBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                var accentBrush = ThemeService.ResolveThemeBrush("AccentFillColorDefaultBrush", transparentBrush)!;
+                var ownedBg = ThemeService.ResolveThemeBrush("SystemFillColorSuccessBackgroundBrush", transparentBrush)!;
+                var ownedFg = ThemeService.ResolveThemeBrush("SystemFillColorSuccessBrush", transparentBrush)!;
+                var missingBg = ThemeService.ResolveThemeBrush("LayerFillColorAltBrush", transparentBrush)!;
+                var missingFg = ThemeService.ResolveThemeBrush("FigmaTextSecondaryBrush", transparentBrush)!;
 
                 var cards = new List<CollectionPartCard>(resolvedParts.Count);
                 foreach (var (part, localId, isCurrent) in resolvedParts)

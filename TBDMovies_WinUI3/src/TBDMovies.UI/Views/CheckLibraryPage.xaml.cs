@@ -66,7 +66,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private readonly PostHandoffRequestLifetime _relinkRequests = new();
     private readonly PostHandoffRequestLifetime _actionRequests = new();
     private readonly PostHandoffRequestLifetime _cleanupRequests = new();
-    private DispatcherTimer? _scanStatusTimer;
     private bool _hasCleanupScan;
     private bool _isScanningCleanup;
     private bool _hasDeepDuplicateScan;
@@ -119,7 +118,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         _relinkRequests.Cancel();
         _actionRequests.Cancel();
         _cleanupRequests.Cancel();
-        _scanStatusTimer?.Stop();
         if (_state == LibraryCheckState.Checking) _state = LibraryCheckState.Cancelled;
         CheckProgressBar.IsIndeterminate = false;
     }
@@ -537,11 +535,6 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             {
                 ShowScanStatus(InfoBarSeverity.Informational, LocalizationService.Text("FolderScanNothingNew"));
             }
-            else
-            {
-                _scanStatusTimer?.Stop();
-                ScanStatusInfoBar.IsOpen = false;
-            }
         }
         catch (OperationCanceledException)
         {
@@ -899,23 +892,8 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private void ShowScanStatus(InfoBarSeverity severity, string message, bool autoDismiss = false)
     {
-        _scanStatusTimer?.Stop();
-        ScanStatusInfoBar.Severity = severity;
-        ScanStatusInfoBar.Message = message;
-        ScanStatusInfoBar.IsOpen = true;
-
-        if (!autoDismiss)
-        {
-            return;
-        }
-
-        _scanStatusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-        _scanStatusTimer.Tick += (_, _) =>
-        {
-            ScanStatusInfoBar.IsOpen = false;
-            _scanStatusTimer?.Stop();
-        };
-        _scanStatusTimer.Start();
+        _ = autoDismiss;
+        AppToastService.Show(message, severity);
     }
 
     private static (List<string> Files, List<string> Folders) PartitionDroppedPaths(IReadOnlyList<string> paths)
@@ -1577,17 +1555,21 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     ? otherLabel
                     : LocalizationService.Digits(bucket.Label),
                 FormatBucketValue(bucket),
-                bucket.Percent))
+                bucket.Percent,
+                LocalizationService.FlowDirection))
             .ToArray();
         StorageResolutionRepeater.ItemsSource = resolutionRows;
 
         var driveRows = summary.DriveBreakdown
-            .Select(bucket => new StorageBucketRow(
-                string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase)
-                    ? otherLabel
-                    : bucket.Label,
-                FormatBucketValue(bucket),
-                bucket.Percent))
+            .Select(bucket =>
+            {
+                var isOther = string.Equals(bucket.Key, "Other", StringComparison.OrdinalIgnoreCase);
+                return new StorageBucketRow(
+                    isOther ? otherLabel : bucket.Label,
+                    FormatBucketValue(bucket),
+                    bucket.Percent,
+                    isOther ? LocalizationService.FlowDirection : FlowDirection.LeftToRight);
+            })
             .ToArray();
         StorageDriveRepeater.ItemsSource = driveRows;
 
@@ -2409,7 +2391,8 @@ public sealed record MissingEpisodeGapRow(
 public sealed record StorageBucketRow(
     string Label,
     string ValueText,
-    double Percent);
+    double Percent,
+    FlowDirection LabelFlowDirection = FlowDirection.LeftToRight);
 
 public sealed record StorageLargestItemRow(
     string Kind,

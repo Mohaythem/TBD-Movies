@@ -70,7 +70,7 @@ public sealed class SubtitleDialog : ContentDialog
 
         var rootStack = new StackPanel
         {
-            Spacing = 14,
+            Spacing = 16,
             MinWidth = 440,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 380,
@@ -113,7 +113,7 @@ public sealed class SubtitleDialog : ContentDialog
         var filterBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6
+            Spacing = 8
         };
 
         var initialPreference = AppServices.IsAvailable
@@ -134,14 +134,14 @@ public sealed class SubtitleDialog : ContentDialog
         _browseLocalBtn = new Button
         {
             Height = 28,
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 0, 8, 0),
             Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
         };
         var browseContent = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6
+            Spacing = 8
         };
         browseContent.Children.Add(new FontIcon { Glyph = "\uE8E5", FontSize = 12 });
         browseContent.Children.Add(new TextBlock
@@ -248,8 +248,8 @@ public sealed class SubtitleDialog : ContentDialog
         {
             Content = label,
             Height = 28,
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 0, 16, 0),
             FontSize = 12,
             Style = isSelected
                 ? (Style)XamlApplication.Current.Resources["AccentControlButtonStyle"]
@@ -425,12 +425,12 @@ public sealed class SubtitleDialog : ContentDialog
     {
         var border = new Border
         {
-            Background = (Brush)XamlApplication.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-            BorderBrush = (Brush)XamlApplication.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = ThemeService.ResolveThemeBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 0, 0, 6)
+            Padding = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(0, 0, 0, 8)
         };
 
         var grid = new Grid();
@@ -440,14 +440,14 @@ public sealed class SubtitleDialog : ContentDialog
         // Left column: badges + release name
         var leftStack = new StackPanel
         {
-            Spacing = 6,
+            Spacing = 8,
             VerticalAlignment = VerticalAlignment.Center
         };
 
         var badgesRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6
+            Spacing = 8
         };
 
         // Language badge
@@ -458,13 +458,13 @@ public sealed class SubtitleDialog : ContentDialog
         var langBorder = new Border
         {
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 2, 6, 2),
+            Padding = new Thickness(8, 2, 8, 2),
             Background = isArabic
-                ? (Brush)XamlApplication.Current.Resources["BadgeSuccessBackgroundBrush"]
-                : (Brush)XamlApplication.Current.Resources["ControlFillColorSecondaryBrush"],
+                ? ThemeService.ResolveThemeBrush("BadgeSuccessBackgroundBrush")
+                : ThemeService.ResolveThemeBrush("ControlFillColorSecondaryBrush"),
             BorderBrush = isArabic
-                ? (Brush)XamlApplication.Current.Resources["BadgeSuccessBorderBrush"]
-                : (Brush)XamlApplication.Current.Resources["ControlStrokeColorDefaultBrush"],
+                ? ThemeService.ResolveThemeBrush("BadgeSuccessBorderBrush")
+                : ThemeService.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
             BorderThickness = new Thickness(1)
         };
         var langText = new TextBlock
@@ -473,8 +473,8 @@ public sealed class SubtitleDialog : ContentDialog
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = isArabic
-                ? (Brush)XamlApplication.Current.Resources["BadgeSuccessForegroundBrush"]
-                : (Brush)XamlApplication.Current.Resources["TextFillColorSecondaryBrush"]
+                ? ThemeService.ResolveThemeBrush("BadgeSuccessForegroundBrush")
+                : ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
         };
         langBorder.Child = langText;
         badgesRow.Children.Add(langBorder);
@@ -485,9 +485,9 @@ public sealed class SubtitleDialog : ContentDialog
             var sdhBorder = new Border
             {
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(6, 2, 6, 2),
-                Background = (Brush)XamlApplication.Current.Resources["ControlFillColorSecondaryBrush"],
-                BorderBrush = (Brush)XamlApplication.Current.Resources["ControlStrokeColorDefaultBrush"],
+                Padding = new Thickness(8, 2, 8, 2),
+                Background = ThemeService.ResolveThemeBrush("ControlFillColorSecondaryBrush"),
+                BorderBrush = ThemeService.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
                 BorderThickness = new Thickness(1)
             };
             var sdhText = new TextBlock
@@ -495,7 +495,7 @@ public sealed class SubtitleDialog : ContentDialog
                 Text = "[ SDH ]",
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)XamlApplication.Current.Resources["TextFillColorSecondaryBrush"]
+                Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
             };
             sdhBorder.Child = sdhText;
             badgesRow.Children.Add(sdhBorder);
@@ -507,14 +507,14 @@ public sealed class SubtitleDialog : ContentDialog
             var authorBorder = new Border
             {
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(6, 2, 6, 2),
-                Background = (Brush)XamlApplication.Current.Resources["SubtleFillColorSecondaryBrush"]
+                Padding = new Thickness(8, 2, 8, 2),
+                Background = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush")
             };
             var authorText = new TextBlock
             {
                 Text = $"👤 {candidate.Author}",
                 FontSize = 11,
-                Foreground = (Brush)XamlApplication.Current.Resources["TextFillColorSecondaryBrush"],
+                Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxLines = 1
             };
@@ -551,14 +551,14 @@ public sealed class SubtitleDialog : ContentDialog
         var downloadBtn = new Button
         {
             Height = 30,
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8, 0, 8, 0),
             Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
         };
         var btnContent = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 6
+            Spacing = 8
         };
         btnContent.Children.Add(new FontIcon { Glyph = "\uE896", FontSize = 13 });
         btnContent.Children.Add(new TextBlock

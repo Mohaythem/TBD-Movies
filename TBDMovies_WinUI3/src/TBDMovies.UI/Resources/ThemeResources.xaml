@@ -388,8 +388,8 @@
 
             <!-- Unified UI Kit Semantic Badge Tokens: HighContrast -->
             <SolidColorBrush x:Key="BadgeSuccessBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="BadgeSuccessForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
-            <SolidColorBrush x:Key="BadgeSuccessBorderBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="BadgeSuccessForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="BadgeSuccessBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="BadgeCautionBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="BadgeCautionForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
             <SolidColorBrush x:Key="BadgeCautionBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
@@ -402,8 +402,8 @@
 
             <SolidColorBrush x:Key="InfoBarSuccessSeverityBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="SystemFillColorSuccessBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
-            <SolidColorBrush x:Key="InfoBarSuccessSeverityIconBackground" Color="{ThemeResource SystemColorHighlightTextColor}" />
-            <SolidColorBrush x:Key="InfoBarSuccessSeverityBorderBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+            <SolidColorBrush x:Key="InfoBarSuccessSeverityIconBackground" Color="{ThemeResource SystemColorWindowTextColor}" />
+            <SolidColorBrush x:Key="InfoBarSuccessSeverityBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
 
             <SolidColorBrush x:Key="TabPillBackground" Color="{ThemeResource SystemColorButtonFaceColor}" />
             <SolidColorBrush x:Key="TabPillBackgroundPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />

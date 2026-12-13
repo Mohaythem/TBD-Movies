@@ -74,8 +74,8 @@
                         Height="24"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Bottom"
-                        Background="#CC261B0A"
-                        BorderBrush="#99DDA020"
+                        Background="{ThemeResource BadgeCautionBackgroundBrush}"
+                        BorderBrush="{ThemeResource BadgeCautionBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="12"
                         Canvas.ZIndex="5"
@@ -85,7 +85,7 @@
                         <FontIcon
                             FontFamily="{StaticResource SymbolThemeFontFamily}"
                             FontSize="11"
-                            Foreground="#DDA020"
+                            Foreground="{ThemeResource BadgeCautionForegroundBrush}"
                             Glyph="&#xE7BA;"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center" />
@@ -181,10 +181,10 @@
                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                    ToolTipService.ToolTip="{x:Bind HorizontalSummaryLine}" />
                         <Border Grid.Column="1" Padding="8,2" VerticalAlignment="Center"
-                                Background="#332510" BorderBrush="#664515" BorderThickness="1"
+                                Background="{ThemeResource BadgeCautionBackgroundBrush}" BorderBrush="{ThemeResource BadgeCautionBorderBrush}" BorderThickness="1"
                                 CornerRadius="4" Canvas.ZIndex="5"
                                 Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
-                            <TextBlock Foreground="#DDA020" FontWeight="Medium"
+                            <TextBlock Foreground="{ThemeResource BadgeCautionForegroundBrush}" FontWeight="Medium"
                                        Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
                                        TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
                         </Border>

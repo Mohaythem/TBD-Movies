@@ -384,9 +384,15 @@
                                     </MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
                                 <MenuFlyoutSeparator />
-                                <MenuFlyoutItem x:Name="DeleteListMenuItem" Click="DeleteListButton_Click">
+                                <MenuFlyoutItem
+                                    x:Name="DeleteListMenuItem"
+                                    Click="DeleteListButton_Click"
+                                    Foreground="{ThemeResource SystemFillColorCriticalBrush}">
                                     <MenuFlyoutItem.Icon>
-                                        <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE74D;" />
+                                        <FontIcon
+                                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                            Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                            Glyph="&#xE74D;" />
                                     </MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
                             </MenuFlyout>

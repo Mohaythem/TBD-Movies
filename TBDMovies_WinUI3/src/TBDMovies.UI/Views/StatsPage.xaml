@@ -58,48 +58,64 @@
                 <!-- Total Watch Time -->
                 <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE823;" />
-                            <TextBlock x:Name="WatchTimeLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock x:Name="WatchTimeValueText" Style="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock x:Name="WatchTimeSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="WatchTimeLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </Grid>
+                        <TextBlock x:Name="WatchTimeValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="WatchTimeSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
                 </Border>
 
                 <!-- Movies Watched -->
                 <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
-                            <TextBlock x:Name="MoviesWatchedLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock x:Name="MoviesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock x:Name="MoviesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="MoviesWatchedLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </Grid>
+                        <TextBlock x:Name="MoviesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="MoviesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
                 </Border>
 
                 <!-- Episodes Watched -->
                 <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE7F4;" />
-                            <TextBlock x:Name="EpisodesWatchedLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock x:Name="EpisodesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock x:Name="EpisodesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="EpisodesWatchedLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </Grid>
+                        <TextBlock x:Name="EpisodesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="EpisodesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
                 </Border>
 
                 <!-- Average Personal Rating -->
                 <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
-                            <TextBlock x:Name="AvgRatingLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock x:Name="AvgRatingValueText" Style="{StaticResource TitleTextBlockStyle}" />
-                        <TextBlock x:Name="AvgRatingSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="AvgRatingLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </Grid>
+                        <TextBlock x:Name="AvgRatingValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="AvgRatingSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -282,20 +298,20 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Spacing="4">
-                            <TextBlock x:Name="LocalMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="LocalMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="LocalMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <TextBlock x:Name="LocalMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="4">
-                            <TextBlock x:Name="LocalShowsValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="LocalShowsValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="4">
-                            <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="3" Spacing="4">
-                            <TextBlock x:Name="WatchlistValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="WatchlistLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="WatchlistValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <TextBlock x:Name="WatchlistLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
@@ -309,7 +325,11 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Grid ColumnSpacing="8" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <FontIcon
                                 FontFamily="{StaticResource SymbolThemeFontFamily}"
                                 FontSize="16"
@@ -317,9 +337,12 @@
                                 Glyph="&#xEDA2;" />
                             <TextBlock
                                 x:Name="StorageSummaryTitleText"
+                                Grid.Column="1"
                                 Style="{StaticResource SubtitleTextBlockStyle}"
+                                TextTrimming="CharacterEllipsis"
+                                TextWrapping="NoWrap"
                                 VerticalAlignment="Center" />
-                        </StackPanel>
+                        </Grid>
                         <Button
                             x:Name="AnalyzeStorageButton"
                             Grid.Column="1"
@@ -335,26 +358,34 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Spacing="4">
-                            <TextBlock x:Name="StorageTotalLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                            <TextBlock x:Name="StorageTotalValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="StorageTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="4">
-                            <TextBlock x:Name="StorageMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                            <TextBlock x:Name="StorageMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="StorageMoviesSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" Spacing="4">
-                            <TextBlock x:Name="StorageTvLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                            <TextBlock x:Name="StorageTvValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="StorageTvSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="3" Spacing="4">
-                            <TextBlock x:Name="StorageReclaimableLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                            <TextBlock x:Name="StorageReclaimableValueText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="StorageReclaimableSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                        </StackPanel>
+                        <Border Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="StorageTotalLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageTotalValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageTotalSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="StorageMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageMoviesSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="StorageTvLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageTvValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageTvSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="3" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="StorageReclaimableLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageReclaimableValueText" Foreground="{ThemeResource SystemFillColorCautionBrush}" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                <TextBlock x:Name="StorageReclaimableSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </StackPanel>
             </Border>
