@@ -1770,6 +1770,16 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         return ids;
     }
 
+    public bool IsMovieWatched(int movieId)
+    {
+        if (movieId <= 0) return false;
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null,
+            "SELECT EXISTS(SELECT 1 FROM watch_events WHERE movie_id = $movieId LIMIT 1);");
+        command.Parameters.AddWithValue("$movieId", movieId);
+        return Convert.ToInt64(command.ExecuteScalar()) != 0;
+    }
+
     public IReadOnlySet<int> GetWatchedShowIds()
     {
         using var connection = SqliteConnections.Open(_connectionString);
@@ -2460,6 +2470,36 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             var pos = (int)Math.Max(0, Math.Round(reader.GetDouble(1)));
             var dur = (int)Math.Max(0, Math.Round(reader.GetDouble(2)));
             result[movieId] = (pos, dur);
+        }
+        return result;
+    }
+
+    public IReadOnlyDictionary<int, double> ListEpisodePlaybackProgressByShow(int showId)
+    {
+        var result = new Dictionary<int, double>();
+        if (showId <= 0) return result;
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = Command(connection, null, """
+            SELECT e.id, MAX(pp.position_seconds)
+              FROM playback_progress pp
+              JOIN episode_media_files emf ON emf.media_file_id = pp.media_file_id
+              JOIN tv_episodes e ON e.id = emf.episode_id
+              JOIN tv_seasons se ON se.id = e.season_id
+             WHERE se.show_id = $showId
+               AND pp.position_seconds >= 10.0
+               AND NOT (pp.total_duration_seconds IS NOT NULL
+                        AND pp.total_duration_seconds > 0
+                        AND (CAST(pp.position_seconds AS REAL) / pp.total_duration_seconds) >= 0.80)
+             GROUP BY e.id;
+            """);
+        command.Parameters.AddWithValue("$showId", showId);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(1))
+            {
+                result[reader.GetInt32(0)] = reader.GetDouble(1);
+            }
         }
         return result;
     }

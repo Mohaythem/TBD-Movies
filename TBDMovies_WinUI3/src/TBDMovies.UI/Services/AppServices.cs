@@ -257,12 +257,24 @@ internal static class AppServices
         var showView = _localizedMetadata.GetOne("show", show.Id, lang);
 
         var title = showView?.ResolveTitle(keepForeign, isArabic, show.OriginalTitle);
+        var episodeIds = show.Seasons
+            .SelectMany(season => season.Episodes)
+            .Where(ep => ep.Id > 0)
+            .Select(ep => ep.Id)
+            .Distinct()
+            .ToArray();
+        var episodeMap = episodeIds.Length > 0
+            ? _localizedMetadata.GetByEntityIds("episode", episodeIds, lang)
+            : null;
+
         var localizedSeasons = show.Seasons.Select(season =>
         {
             var localizedEpisodes = season.Episodes.Select(ep =>
             {
-                var ev = ep.Id > 0 ? _localizedMetadata.GetOne("episode", ep.Id, lang) : null;
-                if (ev is null) return ep;
+                if (ep.Id <= 0 || episodeMap is null || !episodeMap.TryGetValue(ep.Id, out var ev))
+                {
+                    return ep;
+                }
                 return ep with
                 {
                     Title = string.IsNullOrWhiteSpace(ev.ActiveTitle) ? ep.Title : ev.ActiveTitle,
@@ -561,6 +573,14 @@ internal static class AppServices
                 : null;
         }
         catch { return null; }
+    }
+
+    public static IReadOnlyDictionary<int, double> GetEpisodeResumeSecondsByShow(int showId)
+    {
+        if (showId <= 0 || !IsAvailable || _personalRepo is null)
+            return new Dictionary<int, double>();
+        try { return _personalRepo.ListEpisodePlaybackProgressByShow(showId); }
+        catch { return new Dictionary<int, double>(); }
     }
 
     public static double? GetEpisodeResumeSeconds(int episodeId)

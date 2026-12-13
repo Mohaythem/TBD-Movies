@@ -54,7 +54,46 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         HistoryRowGrid.SizeChanged += HomePage_SizeChanged;
         RecentRowGrid.SizeChanged += RecentRowGrid_SizeChanged;
         ContextRequested += Home_ContextRequested;
+        Loaded += HomePage_Loaded;
+        Unloaded += HomePage_Unloaded;
         ApplyLocalization();
+    }
+
+    private void HomePage_Loaded(object sender, RoutedEventArgs e)
+    {
+        EnsurePlaybackTrackingSubscribed();
+    }
+
+    private void HomePage_Unloaded(object sender, RoutedEventArgs e)
+    {
+        UnsubscribePlaybackTracking();
+        Deactivate();
+    }
+
+    private void OnInboundScanCompleted(object? sender, InboundScanResult result)
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            if (result.ImportedCount > 0)
+            {
+                _lastLoadedSnapshot = null;
+                Activate();
+            }
+            ShowInboundQuickScanSummary(result, showEmptyMessage: false);
+        });
+    }
+
+    private void OnPlaybackEnded(object? sender, int mediaFileId)
+    {
+        _activityDirty = true;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (IsLoaded)
+            {
+                RefreshActivityShelvesOnly();
+            }
+        });
     }
 
     private void EnsurePlaybackTrackingSubscribed()
@@ -62,34 +101,33 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         if (!_inboundWatcherSubscribed && AppServices.InboundWatcher is { } watcher)
         {
             _inboundWatcherSubscribed = true;
-            watcher.ScanCompleted += (_, result) =>
-            {
-                DispatcherQueue?.TryEnqueue(() =>
-                {
-                    if (!IsLoaded) return;
-                    if (result.ImportedCount > 0)
-                    {
-                        _lastLoadedSnapshot = null;
-                        Activate();
-                    }
-                    ShowInboundQuickScanSummary(result, showEmptyMessage: false);
-                });
-            };
+            watcher.ScanCompleted += OnInboundScanCompleted;
         }
 
         if (_playbackTrackingSubscribed || !AppServices.IsAvailable) return;
         _playbackTrackingSubscribed = true;
-        AppServices.PlaybackTracking.PlaybackEnded += (_, _) =>
+        AppServices.PlaybackTracking.PlaybackEnded += OnPlaybackEnded;
+    }
+
+    private void UnsubscribePlaybackTracking()
+    {
+        if (_inboundWatcherSubscribed)
         {
-            _activityDirty = true;
-            DispatcherQueue?.TryEnqueue(() =>
+            _inboundWatcherSubscribed = false;
+            if (AppServices.InboundWatcher is { } watcher)
             {
-                if (IsLoaded)
-                {
-                    RefreshActivityShelvesOnly();
-                }
-            });
-        };
+                watcher.ScanCompleted -= OnInboundScanCompleted;
+            }
+        }
+
+        if (_playbackTrackingSubscribed)
+        {
+            _playbackTrackingSubscribed = false;
+            if (AppServices.IsAvailable)
+            {
+                AppServices.PlaybackTracking.PlaybackEnded -= OnPlaybackEnded;
+            }
+        }
     }
 
     public event EventHandler<MovieRecord>? MovieSelected;

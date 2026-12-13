@@ -174,6 +174,85 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
             CollectionName: reader.IsDBNull(5) ? null : reader.GetString(5));
     }
 
+    public IReadOnlyDictionary<int, LocalizedMetadataView> GetByEntityIds(
+        string entityType,
+        IReadOnlyCollection<int> entityIds,
+        string activeLanguage)
+    {
+        var result = new Dictionary<int, LocalizedMetadataView>();
+        if (entityIds is null || entityIds.Count == 0)
+        {
+            return result;
+        }
+
+        var distinctIds = new List<int>(entityIds.Count);
+        var seen = new HashSet<int>();
+        foreach (var id in entityIds)
+        {
+            if (id > 0 && seen.Add(id))
+            {
+                distinctIds.Add(id);
+            }
+        }
+
+        if (distinctIds.Count == 0)
+        {
+            return result;
+        }
+
+        var lang = NormalizeLang(activeLanguage);
+        const int chunkSize = 500;
+
+        using var conn = OpenReadOnly();
+        for (var offset = 0; offset < distinctIds.Count; offset += chunkSize)
+        {
+            var count = Math.Min(chunkSize, distinctIds.Count - offset);
+            var placeholders = new string[count];
+            using var cmd = conn.CreateCommand();
+            cmd.Parameters.AddWithValue("$type", entityType);
+            cmd.Parameters.AddWithValue("$lang", lang);
+
+            for (var i = 0; i < count; i++)
+            {
+                var paramName = $"$id{i}";
+                placeholders[i] = paramName;
+                cmd.Parameters.AddWithValue(paramName, distinctIds[offset + i]);
+            }
+
+            var inClause = string.Join(", ", placeholders);
+            cmd.CommandText = $"""
+                SELECT
+                    ids.entity_id,
+                    COALESCE(a.original_language, en.original_language) AS orig_lang,
+                    COALESCE(NULLIF(a.title, ''), en.title) AS active_title,
+                    en.title AS en_title,
+                    COALESCE(NULLIF(a.overview, ''), en.overview) AS active_overview,
+                    COALESCE(NULLIF(a.tagline, ''), en.tagline) AS active_tagline,
+                    COALESCE(NULLIF(a.collection_name, ''), en.collection_name) AS active_collection
+                FROM (SELECT DISTINCT entity_id FROM localized_metadata WHERE entity_type = $type AND entity_id IN ({inClause})) ids
+                LEFT JOIN localized_metadata a ON a.entity_type = $type AND a.entity_id = ids.entity_id AND a.lang = $lang
+                LEFT JOIN localized_metadata en ON en.entity_type = $type AND en.entity_id = ids.entity_id AND en.lang = 'en'
+                WHERE a.entity_id IS NOT NULL OR en.entity_id IS NOT NULL;
+                """;
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var id = reader.GetInt32(0);
+                result[id] = new LocalizedMetadataView(
+                    EntityId: id,
+                    OriginalLanguage: reader.IsDBNull(1) ? null : reader.GetString(1),
+                    ActiveTitle: reader.IsDBNull(2) ? null : reader.GetString(2),
+                    EnglishTitle: reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Overview: reader.IsDBNull(4) ? null : reader.GetString(4),
+                    Tagline: reader.IsDBNull(5) ? null : reader.GetString(5),
+                    CollectionName: reader.IsDBNull(6) ? null : reader.GetString(6));
+            }
+        }
+
+        return result;
+    }
+
     public IReadOnlySet<int> GetEntityIdsWithLanguage(string entityType, string language)
     {
         var ids = new HashSet<int>();

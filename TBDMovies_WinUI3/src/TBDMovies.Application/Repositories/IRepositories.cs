@@ -125,6 +125,9 @@ public interface IPersonalLibraryRepository
     /// <summary>The ids of all movies with at least one recorded watch event.</summary>
     IReadOnlySet<int> ListWatchedMovieIds() => new HashSet<int>();
 
+    /// <summary>Returns whether the specified movie has at least one recorded watch event.</summary>
+    bool IsMovieWatched(int movieId) => ListWatchedMovieIds().Contains(movieId);
+
     /// <summary>Creates or links a custom list with a Trakt list identity.</summary>
     int UpsertTraktCustomList(string name, long traktListId, string? traktSlug, DateTimeOffset now, string syncStatus = "SYNCED") => 0;
 
@@ -209,6 +212,8 @@ public interface IPersonalLibraryRepository
     PlaybackProgressRecord? GetPlaybackProgress(int mediaFileId) => null;
     IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActiveMoviePlaybackProgress()
         => new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
+    IReadOnlyDictionary<int, double> ListEpisodePlaybackProgressByShow(int showId)
+        => new Dictionary<int, double>();
     void SavePlaybackProgress(int mediaFileId, double positionSeconds, double? totalDurationSeconds, DateTimeOffset now) { }
     void ClearPlaybackProgress(int mediaFileId) { }
 }

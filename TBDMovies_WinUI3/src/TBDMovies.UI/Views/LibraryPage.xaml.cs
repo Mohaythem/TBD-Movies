@@ -42,7 +42,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private readonly Dictionary<int, string?> _movieCollectionById = new();
     private bool _syncingFilterControls;
     private long _filterGenresRevision = -1;
+    private long _personalStateRevision = -1;
     private HashSet<int> _blacklistedMovieIds = new();
+    private IReadOnlyDictionary<int, int> _cachedMovieRatings = new Dictionary<int, int>();
+    private IReadOnlyDictionary<int, int> _cachedShowRatings = new Dictionary<int, int>();
     private string _mediaTypeFilter = "all";
     private string _sort = "recent";
 
@@ -165,7 +168,15 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             try
             {
-                var newMovies = AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray();
+                var listItems = AppServices.Library.ListMovies();
+                _movieRuntimeById.Clear();
+                _movieCollectionById.Clear();
+                foreach (var listItem in listItems)
+                {
+                    _movieRuntimeById[listItem.Id] = listItem.RuntimeMinutes;
+                    _movieCollectionById[listItem.Id] = listItem.CollectionName;
+                }
+                var newMovies = AppServices.LocalizeMovies(listItems.Select(LibraryProjection.ToCard).ToArray());
                 var newIds = new HashSet<int>(newMovies.Select(m => m.Id));
 
                 var removedMovieIds = _cachedMovieCards.Keys.Where(id => !newIds.Contains(id)).ToList();
@@ -186,7 +197,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             try
             {
-                var newShows = AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray();
+                var newShows = AppServices.LocalizeShows(AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray());
                 var newIds = new HashSet<int>(newShows.Select(s => s.Id));
 
                 var removedShowIds = _cachedShowCards.Keys.Where(id => !newIds.Contains(id)).ToList();
@@ -235,23 +246,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        // 3. ClearCatalog / Global clear
-        if (_lastSnapshot.HasValue &&
-            currentSnapshot.Catalog > _lastSnapshot.Value.Catalog &&
-            currentSnapshot.Personal > _lastSnapshot.Value.Personal &&
-            currentSnapshot.Playback > _lastSnapshot.Value.Playback)
-        {
-            if (AppServices.Library.ListMovies().Count == 0 && AppServices.Tv.ListShows().Count == 0)
-            {
-                InvalidateCatalog();
-                Refresh();
-                _lastSnapshot = currentSnapshot;
-                HandleRecentOpenedScroll();
-                return;
-            }
-        }
-
-        // 4. Catalog change (add/remove movie/show)
+        // 3. Catalog change (add/remove movie/show, or global clear handled in one pass)
         if (!_lastSnapshot.HasValue || currentSnapshot.Catalog != _lastSnapshot.Value.Catalog)
         {
             ReconcileCatalogChanges();
@@ -318,6 +313,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _movies = null;
         _shows = null;
         _lastSnapshot = null;
+        _personalStateRevision = -1;
+        _blacklistedMovieIds = new HashSet<int>();
+        _cachedMovieRatings = new Dictionary<int, int>();
+        _cachedShowRatings = new Dictionary<int, int>();
         _showCards.Clear();
         foreach (var card in _cachedMovieCards.Values) card.Dispose();
         foreach (var card in _cachedShowCards.Values) card.Dispose();
@@ -923,26 +922,55 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _filterGenresRevision = currentCatalogRevision;
             PopulateAdvancedFilterCombos();
         }
-        try
+        var currentPersonalRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Personal : -1;
+        if (_personalStateRevision != currentPersonalRevision)
         {
-            _blacklistedMovieIds = AppServices.IsAvailable
-                ? AppServices.Personal.ListPersonalMovies(PersonalLibrarySection.Blacklisted).Select(m => m.Id).ToHashSet()
-                : new HashSet<int>();
-        }
-        catch
-        {
-            _blacklistedMovieIds = new HashSet<int>();
+            _personalStateRevision = currentPersonalRevision;
+            if (AppServices.IsAvailable)
+            {
+                try
+                {
+                    _blacklistedMovieIds = AppServices.Personal
+                        .ListPersonalMovies(PersonalLibrarySection.Blacklisted)
+                        .Select(m => m.Id)
+                        .ToHashSet();
+                }
+                catch
+                {
+                    _blacklistedMovieIds = new HashSet<int>();
+                }
+
+                try
+                {
+                    _cachedMovieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
+                }
+                catch
+                {
+                    _cachedMovieRatings = new Dictionary<int, int>();
+                }
+
+                try
+                {
+                    _cachedShowRatings = AppServices.GetPersonalRatingsByKind("SHOW");
+                }
+                catch
+                {
+                    _cachedShowRatings = new Dictionary<int, int>();
+                }
+            }
+            else
+            {
+                _blacklistedMovieIds = new HashSet<int>();
+                _cachedMovieRatings = new Dictionary<int, int>();
+                _cachedShowRatings = new Dictionary<int, int>();
+            }
         }
 
-        var movieRatings = _mediaTypeFilter != "shows" && AppServices.IsAvailable
-            ? AppServices.GetPersonalRatingsByKind("MOVIE")
-            : new Dictionary<int, int>();
-        var showRatings = _mediaTypeFilter != "movies" && AppServices.IsAvailable
-            ? AppServices.GetPersonalRatingsByKind("SHOW")
-            : new Dictionary<int, int>();
+        var movieRatings = _cachedMovieRatings;
+        var showRatings = _cachedShowRatings;
 
         var movieCards = _mediaTypeFilter == "shows"
-            ? []
+            ? Array.Empty<LibraryCardItem>()
             : movieList.Select(m =>
             {
                 int? ur = movieRatings.TryGetValue(m.Id, out var r) ? r : null;
@@ -955,7 +983,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 return card;
             }).ToArray();
         var showCards = _mediaTypeFilter == "movies"
-            ? []
+            ? Array.Empty<LibraryCardItem>()
             : showList.Select(s =>
             {
                 int? ur = showRatings.TryGetValue(s.Id, out var r) ? r : null;
@@ -971,6 +999,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             }).ToArray();
 
         IEnumerable<LibraryCardItem> items = movieCards.Concat(showCards);
+        var selectedGenre = string.IsNullOrWhiteSpace(_filterGenre) ? null : LocalizationService.Genre(_filterGenre);
 
         items = items.Where(item =>
                 (!_filterRatedOnly || item.UserRating.HasValue) &&
@@ -978,9 +1007,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     hasLocalFile: item.HasLocalFile,
                     watched: item.Watched,
                     isExcluded: !item.IsShow && _blacklistedMovieIds.Contains(item.Id),
-                    genres: (item.Movie?.Genres ?? item.Show?.Genres ?? Array.Empty<string>())
-                        .Select(LocalizationService.Genre)
-                        .ToArray(),
+                    genres: selectedGenre is null
+                        ? Array.Empty<string>()
+                        : (item.Movie?.Genres ?? item.Show?.Genres ?? Array.Empty<string>())
+                            .Select(LocalizationService.Genre)
+                            .ToArray(),
                     year: item.Year,
                     needsReviewOrPending: item.Movie is { } m
                         ? (m.ReviewMatch || m.HasPendingMetadata)
@@ -988,7 +1019,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     localFilter: _filterLocal,
                     watchedFilter: _filterWatched,
                     excludedFilter: _filterExcluded,
-                    selectedGenre: string.IsNullOrWhiteSpace(_filterGenre) ? null : LocalizationService.Genre(_filterGenre),
+                    selectedGenre: selectedGenre,
                     yearRange: _filterYear,
                     matchFilter: _filterMatch))
                      .Where(MatchesItem)

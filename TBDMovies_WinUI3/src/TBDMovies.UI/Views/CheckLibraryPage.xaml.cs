@@ -1,5 +1,6 @@
 using System.IO;
 using TBDMovies.Application.Dto;
+using TBDMovies.Application.Repositories;
 using TBDMovies.Application.Services;
 using TBDMovies.Domain.Library.Movies;
 using TBDMovies.Domain.Media;
@@ -77,6 +78,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private IReadOnlyList<DuplicateGroup> _exactDuplicates = Array.Empty<DuplicateGroup>();
     private IReadOnlyList<DuplicateGroup> _mergedDuplicates = Array.Empty<DuplicateGroup>();
     private IReadOnlyList<SeasonEpisodeGap> _missingEpisodeGaps = Array.Empty<SeasonEpisodeGap>();
+    private LibrarySnapshotToken? _lastStorageSnapshot;
 
     public CheckLibraryPage()
     {
@@ -97,10 +99,16 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     /// <summary>Navigating here must not start a check; only the button does.</summary>
     public void Activate()
     {
-        ReloadStorageAnalysisFromCatalog();
-        _missingEpisodeGaps = AppServices.IsAvailable
-            ? AppServices.Tv.ListMissingEpisodeGaps()
-            : Array.Empty<SeasonEpisodeGap>();
+        var currentSnapshot = AppServices.LibrarySnapshot;
+        if (!_lastStorageSnapshot.HasValue || _lastStorageSnapshot.Value != currentSnapshot)
+        {
+            ReloadStorageAnalysisFromCatalog();
+            _missingEpisodeGaps = AppServices.IsAvailable
+                ? AppServices.Tv.ListMissingEpisodeGaps()
+                : Array.Empty<SeasonEpisodeGap>();
+            _lastStorageSnapshot = currentSnapshot;
+        }
+
         Refresh();
     }
 
@@ -988,6 +996,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _missingEpisodeContexts = missingEpContexts;
             _episodeTotal = episodeTotal;
             _state = LibraryCheckState.Complete;
+            _lastStorageSnapshot = null;
         }
         catch (OperationCanceledException)
         {
@@ -1114,6 +1123,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             // 4. Immediate UI update
             _missing = _missing.Where(file => file.Id != mediaFileId).ToList();
             _missingEpisodeFiles.Remove(mediaFileId);
+            _lastStorageSnapshot = null;
 
             Refresh();
 
@@ -1232,6 +1242,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 _missingEpisodeContexts = _missingEpisodeContexts
                     .Where(kv => !relinkedSet.Contains(kv.Key))
                     .ToDictionary(kv => kv.Key, kv => kv.Value);
+                _lastStorageSnapshot = null;
                 Refresh();
             }
 
@@ -1352,10 +1363,18 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private void ReloadStorageAnalysisFromCatalog()
     {
-        var (_, libraryDuplicates, rows) = AppServices.GetStorageAnalysisSnapshot();
+        var (summary, libraryDuplicates, rows) = AppServices.GetStorageAnalysisSnapshot();
         _storageRows = rows;
         _libraryDuplicates = libraryDuplicates;
-        RebuildMergedDuplicatesAndSummary();
+        if (_exactDuplicates.Count == 0)
+        {
+            _mergedDuplicates = libraryDuplicates;
+            _storageSummary = summary;
+        }
+        else
+        {
+            RebuildMergedDuplicatesAndSummary();
+        }
     }
 
     private void RebuildMergedDuplicatesAndSummary()
@@ -1866,6 +1885,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
             var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
             _staleTemps = _staleTemps.Where(t => !deletedSet.Contains(t.FilePath)).ToArray();
+            _lastStorageSnapshot = null;
             Refresh();
 
             var status = LocalizationService.Format(
@@ -2097,6 +2117,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
+            _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
             RefreshStorageAnalysisSection();
             RefreshSmartCleanupSection();
@@ -2195,6 +2216,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
+            _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
             RefreshStorageAnalysisSection();
             RefreshSmartCleanupSection();
@@ -2286,6 +2308,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
             var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
             _orphanedSubtitles = _orphanedSubtitles.Where(s => !deletedSet.Contains(s.FilePath)).ToArray();
+            _lastStorageSnapshot = null;
             RefreshSmartCleanupSection();
 
             var status = LocalizationService.Format(

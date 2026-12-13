@@ -55,6 +55,12 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ExportFeedbackInfoBar.IsOpen = false;
         _settingsStatusTimer?.Stop();
         SettingsStatusInfoBar.IsOpen = false;
+        var refreshMetadataCts = _refreshMetadataCts;
+        if (refreshMetadataCts is not null)
+        {
+            try { refreshMetadataCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     /// <summary>
@@ -494,8 +500,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         _isRefreshingAllMetadata = true;
         _refreshMetadataCts?.Dispose();
-        _refreshMetadataCts = new CancellationTokenSource();
-        var token = _refreshMetadataCts.Token;
+        var cts = new CancellationTokenSource();
+        _refreshMetadataCts = cts;
+        var token = cts.Token;
 
         RefreshAllMetadataButton.Content = LocalizationService.Text("Cancel");
         RefreshAllMetadataInfoBar.Severity = InfoBarSeverity.Informational;
@@ -621,8 +628,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         finally
         {
             _isRefreshingAllMetadata = false;
-            _refreshMetadataCts?.Dispose();
-            _refreshMetadataCts = null;
+            if (ReferenceEquals(_refreshMetadataCts, cts))
+            {
+                _refreshMetadataCts = null;
+            }
+            cts.Dispose();
             RefreshAllMetadataButton.Content = LocalizationService.Text(_isRefreshingAllMetadata ? "Cancel" : "RefreshAllMetadataAction");
             RefreshAllMetadataButton.IsEnabled = true;
         }

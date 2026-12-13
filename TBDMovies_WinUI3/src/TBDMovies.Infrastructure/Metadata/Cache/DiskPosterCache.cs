@@ -16,8 +16,12 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     public const long MaxPosterSizeBytes = DefaultMaxPosterSizeBytes;
     public const long DefaultMaxCacheSizeBytes = 256 * 1024 * 1024; // 256 MB LRU cache boundary
 
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
     private readonly ConcurrentDictionary<string, Task<string?>> _inFlight = new();
+    private readonly ConcurrentDictionary<string, string> _pathIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _cacheDirectory;
+    private readonly string _fullCacheRoot;
+    private readonly string _fullCacheRootWithSep;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly string _imageBaseUrl;
@@ -43,6 +47,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         }
 
         _cacheDirectory = cacheDirectory;
+        _fullCacheRoot = Path.GetFullPath(_cacheDirectory);
+        _fullCacheRootWithSep = _fullCacheRoot.EndsWith(Path.DirectorySeparatorChar) || _fullCacheRoot.EndsWith(Path.AltDirectorySeparatorChar)
+            ? _fullCacheRoot
+            : _fullCacheRoot + Path.DirectorySeparatorChar;
         _imageBaseUrl = imageBaseUrl ?? "https://image.tmdb.org/t/p/";
         _defaultPosterSize = defaultPosterSize ?? "w500";
         _maxPosterSizeBytes = maxPosterSizeBytes;
@@ -78,8 +86,19 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         }
 
         var path = GetTargetPath(reference);
-        if (path != null && File.Exists(path) && new FileInfo(path).Length > 0)
+        if (path == null)
         {
+            return null;
+        }
+
+        if (_pathIndex.TryGetValue(path, out var indexedPath))
+        {
+            return indexedPath;
+        }
+
+        if (File.Exists(path) && new FileInfo(path).Length > 0)
+        {
+            _pathIndex[path] = path;
             return path;
         }
 
@@ -222,6 +241,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                     }
 
                     File.Move(tempPath, targetPath, overwrite: true);
+                    _pathIndex[targetPath] = targetPath;
                     if (Interlocked.Increment(ref _downloadsSincePrune) % 25 == 0)
                     {
                         PruneToSize();
@@ -361,7 +381,9 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                 try
                 {
                     var len = file.Length;
+                    var fullPath = Path.GetFullPath(file.FullName);
                     file.Delete();
+                    _pathIndex.TryRemove(fullPath, out _);
                     totalBytes -= len;
                     prunedCount++;
                 }
@@ -380,9 +402,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
     public int Clear()
     {
-        // Drop the in-memory in-flight map so a poster requested again after a library reset re-downloads
-        // fresh, instead of resolving to a completed task that points at a now-deleted cache file.
+        // Drop the in-memory in-flight and path index maps so a poster requested again after a library reset
+        // re-downloads fresh, instead of resolving to a stale path or completed task pointing at a deleted file.
         _inFlight.Clear();
+        _pathIndex.Clear();
 
         var dataFolder = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_cacheDirectory)));
         var dir = new DirectoryInfo(_cacheDirectory);
@@ -488,19 +511,14 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
             return null;
         }
 
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var sanitized = new string(cleanRef.Select(c => invalidChars.Contains(c) ? '_' : c).ToArray());
+        var sanitized = new string(cleanRef.Select(c => InvalidFileNameChars.Contains(c) ? '_' : c).ToArray());
         if (string.IsNullOrWhiteSpace(sanitized))
         {
             return null;
         }
 
-        var fullRoot = Path.GetFullPath(_cacheDirectory);
-        var rootWithSep = fullRoot.EndsWith(Path.DirectorySeparatorChar) || fullRoot.EndsWith(Path.AltDirectorySeparatorChar)
-            ? fullRoot
-            : fullRoot + Path.DirectorySeparatorChar;
-        var fullTarget = Path.GetFullPath(Path.Combine(fullRoot, $"tmdb_{sanitized}"));
-        if (!fullTarget.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+        var fullTarget = Path.GetFullPath(Path.Combine(_fullCacheRoot, $"tmdb_{sanitized}"));
+        if (!fullTarget.StartsWith(_fullCacheRootWithSep, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -574,6 +592,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
     public void Dispose()
     {
+        _pathIndex.Clear();
         if (_ownsHttpClient)
         {
             _httpClient.Dispose();

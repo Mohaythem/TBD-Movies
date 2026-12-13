@@ -14,6 +14,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 {
     private LibraryStatistics _stats = LibraryStatistics.Empty;
     private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
+    private LibrarySnapshotToken? _lastLoadedSnapshot;
 
     public event EventHandler? CheckLibraryRequested;
 
@@ -25,8 +26,15 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 
     public void Activate()
     {
+        var currentSnapshot = AppServices.LibrarySnapshot;
+        if (_lastLoadedSnapshot.HasValue && _lastLoadedSnapshot.Value == currentSnapshot)
+        {
+            return;
+        }
+
         _stats = AppServices.GetLibraryStatistics();
         _storageSummary = AppServices.GetStorageAnalysisSummary();
+        _lastLoadedSnapshot = currentSnapshot;
         RenderStats();
     }
 

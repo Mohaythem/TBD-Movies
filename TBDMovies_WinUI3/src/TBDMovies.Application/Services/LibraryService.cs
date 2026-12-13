@@ -96,7 +96,7 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
     private MovieListItem MapToListItem(Movie movie)
     {
         var files = _mediaFiles.GetByMovieId(movie.Id);
-        var watched = _personal?.ListWatchedMovieIds().Contains(movie.Id) ?? false;
+        var watched = _personal?.IsMovieWatched(movie.Id) ?? false;
         return ToListItem(movie, files.Any(f => f.Status == MediaFileStatus.Present), files.Count, watched);
     }
 

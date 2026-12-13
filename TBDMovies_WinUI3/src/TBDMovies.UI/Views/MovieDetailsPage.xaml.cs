@@ -1073,14 +1073,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         try
         {
-            var prepared = await Task.Run(() => AppServices.Reconciliation.PrepareMediaRelink(
-                mediaFileId.Value, candidatePath));
+            var (prepared, fileLength) = await Task.Run(() => (
+                AppServices.Reconciliation.PrepareMediaRelink(mediaFileId.Value, candidatePath),
+                new FileInfo(candidatePath).Length));
 
             var message = LocalizationService.Format(
                 "RelinkConfirmMessage",
                 _movie.FilePath ?? string.Empty,
                 candidatePath,
-                new FileInfo(candidatePath).Length);
+                fileLength);
 
             var dialog = new ContentDialog
             {

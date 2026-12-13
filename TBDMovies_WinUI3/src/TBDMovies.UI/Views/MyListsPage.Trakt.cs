@@ -27,6 +27,7 @@ public sealed partial class MyListsPage
     private readonly List<(RadioButton Tab, TextBlock Label, TextBlock Count, string Key)> _traktPlaylistsTabs = [];
     private readonly List<TraktCustomList> _localTraktLists = [];
     private string _selectedTraktKey = TraktWatchlistKey;
+    private const int MaxTraktPosterCacheEntries = 2000;
     private static readonly ConcurrentDictionary<(TraktMediaKind Kind, long TmdbId), string?> _traktPosterCache = new();
     private CancellationTokenSource? _traktCts;
     private CancellationTokenSource? _traktWriteCts;
@@ -70,9 +71,10 @@ public sealed partial class MyListsPage
     {
         if (!_traktActive) return;
         var displayGeneration = ++_traktDisplayGeneration;
-        _traktDisplayCts?.Cancel();
-        _traktDisplayCts?.Dispose();
+        var previousDisplayCts = _traktDisplayCts;
         _traktDisplayCts = new CancellationTokenSource();
+        try { previousDisplayCts?.Cancel(); } catch (ObjectDisposedException) { }
+        previousDisplayCts?.Dispose();
         var displayToken = _traktDisplayCts.Token;
         var operationGeneration = _traktGeneration;
         var displayCoordinator = AppServices.Trakt;
@@ -132,21 +134,33 @@ public sealed partial class MyListsPage
                 {
                     var rawList = trakt.GetWatchlist(account);
                     var projected = projection.ProjectWatchlist(rawList, snapshot);
-                    var mapped = await Task.Run(() => projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, x.Type, x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId, snapshot, displayToken)).ToList(), displayToken);
+                    var mapped = await Task.Run(() =>
+                    {
+                        var lookup = TraktLocalLookup.Build(snapshot);
+                        return projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, x.Type, x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId, x.RemoteIdentity?.ImdbId, lookup)).ToList();
+                    }, displayToken);
                     loadedItems.AddRange(mapped);
                 }
                 else if (_selectedKey == TraktWatchedMoviesKey)
                 {
                     var rawList = trakt.GetWatchedMovies(account);
                     var projected = projection.ProjectWatchedMovies(rawList, snapshot);
-                    var mapped = await Task.Run(() => projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, "movie", x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId ?? x.TmdbId, snapshot, displayToken)).ToList(), displayToken);
+                    var mapped = await Task.Run(() =>
+                    {
+                        var lookup = TraktLocalLookup.Build(snapshot);
+                        return projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, "movie", x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId ?? x.TmdbId, x.RemoteIdentity?.ImdbId ?? x.ImdbId, lookup)).ToList();
+                    }, displayToken);
                     loadedItems.AddRange(mapped);
                 }
                 else if (_selectedKey == TraktWatchedShowsKey)
                 {
                     var rawList = trakt.GetWatchedShows(account);
                     var projected = projection.ProjectWatchedShows(rawList, snapshot);
-                    var mapped = await Task.Run(() => projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, "show", x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId ?? x.TmdbId, snapshot, displayToken)).ToList(), displayToken);
+                    var mapped = await Task.Run(() =>
+                    {
+                        var lookup = TraktLocalLookup.Build(snapshot);
+                        return projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, "show", x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId ?? x.TmdbId, x.RemoteIdentity?.ImdbId ?? x.ImdbId, lookup)).ToList();
+                    }, displayToken);
                     loadedItems.AddRange(mapped);
                 }
                 else if (_selectedKey == TraktHistoryKey)
@@ -159,7 +173,7 @@ public sealed partial class MyListsPage
                         {
                             var showsById = AppServices.Tv.ListShows().ToDictionary(x => x.Id);
                             var moviesById = AppServices.Library.ListMovies().ToDictionary(x => x.Id);
-                            return projected.Select(x => CreateHistoryCardFromTrakt(x, snapshot, showsById, moviesById, displayToken)).ToList();
+                            return projected.Select(x => CreateHistoryCardFromTrakt(x, snapshot, showsById, moviesById)).ToList();
                         }, displayToken);
                         loadedHistory.AddRange(mapped);
                     }
@@ -168,7 +182,11 @@ public sealed partial class MyListsPage
                 {
                     var rawList = trakt.GetListItems(id, account);
                     var projected = projection.ProjectListItems(rawList, snapshot);
-                    var mapped = await Task.Run(() => projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, x.Type, x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId, snapshot, displayToken)).ToList(), displayToken);
+                    var mapped = await Task.Run(() =>
+                    {
+                        var lookup = TraktLocalLookup.Build(snapshot);
+                        return projected.Select(x => CreateMediaItemFromTrakt(x.DisplayTitle, x.Year, x.Type, x.MatchedLocalId, x.MatchedLocalKind, x.Availability, x.RemoteIdentity?.TmdbId, x.RemoteIdentity?.ImdbId, lookup)).ToList();
+                    }, displayToken);
                     loadedItems.AddRange(mapped);
                 }
             }
@@ -181,18 +199,18 @@ public sealed partial class MyListsPage
 
         if (isHistory)
         {
-            var filtered = _query.Length == 0
+            var filtered = (_query.Length == 0
                 ? loadedHistory
                 : loadedHistory.Where(x => x.Title.Contains(_query, StringComparison.CurrentCultureIgnoreCase) ||
-                                           x.Context.Contains(_query, StringComparison.CurrentCultureIgnoreCase)).ToList();
+                                           x.Context.Contains(_query, StringComparison.CurrentCultureIgnoreCase))).ToArray();
 
             HistoryGrid.ItemsSource = filtered;
             ListGrid.ItemsSource = null;
-            ListCountText.Text = FormatCount(filtered.Count);
-            ListCountText.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            HistoryGrid.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ListCountText.Text = FormatCount(filtered.Length);
+            ListCountText.Visibility = filtered.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            HistoryGrid.Visibility = filtered.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             ListGrid.Visibility = Visibility.Collapsed;
-            EmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyState.Visibility = filtered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyState.Kind = _query.Length == 0 ? Controls.EmptyStateKind.EmptyLists : Controls.EmptyStateKind.NoResults;
             EmptyState.Title = LocalizationService.Text(_query.Length == 0 ? "TraktListEmpty" : "NoResults");
             EmptyState.Message = LocalizationService.Text(_query.Length == 0 ? "TraktListOfflineHelp" : "NoResultsHelp");
@@ -201,21 +219,21 @@ public sealed partial class MyListsPage
             foreach (var (_, _, count, key) in _traktPlaylistsTabs)
                 count.Text = string.Empty;
 
-            if (filtered.Count > 0) RestoreScrollOffset(displayKey, HistoryGrid);
+            if (filtered.Length > 0) RestoreScrollOffset(displayKey, HistoryGrid);
         }
         else
         {
-            var filtered = _query.Length == 0
+            var filtered = (_query.Length == 0
                 ? loadedItems
-                : loadedItems.Where(x => MediaTitleSearch.Matches(x.Title, x.CanonicalTitle, x.Year, _query)).ToList();
+                : loadedItems.Where(x => MediaTitleSearch.Matches(x.Title, x.CanonicalTitle, x.Year, _query))).ToArray();
 
             ListGrid.ItemsSource = filtered;
             HistoryGrid.ItemsSource = null;
-            ListCountText.Text = FormatCount(filtered.Count);
-            ListCountText.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            ListGrid.Visibility = filtered.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ListCountText.Text = FormatCount(filtered.Length);
+            ListCountText.Visibility = filtered.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ListGrid.Visibility = filtered.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             HistoryGrid.Visibility = Visibility.Collapsed;
-            EmptyState.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyState.Visibility = filtered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyState.Kind = _query.Length == 0 ? Controls.EmptyStateKind.EmptyLists : Controls.EmptyStateKind.NoResults;
             EmptyState.Title = LocalizationService.Text(_query.Length == 0 ? "TraktListEmpty" : "NoResults");
             EmptyState.Message = LocalizationService.Text(_query.Length == 0 ? "TraktListOfflineHelp" : "NoResultsHelp");
@@ -224,40 +242,87 @@ public sealed partial class MyListsPage
             foreach (var (_, _, count, key) in _traktPlaylistsTabs)
                 count.Text = string.Empty;
 
-            if (filtered.Count > 0) RestoreScrollOffset(displayKey, ListGrid);
+            if (filtered.Length > 0)
+            {
+                RestoreScrollOffset(displayKey, ListGrid);
+                _ = HydrateTraktPostersAsync(filtered, displayToken);
+            }
         }
     }
 
-    private static ListMediaItem? TryCreateLocalTraktItem(bool isShow, int localId)
+    private sealed class TraktLocalLookup
     {
-        if (localId <= 0) return null;
+        public Dictionary<int, MovieRecord> MoviesById { get; } = new();
+        public Dictionary<int, MovieRecord> MoviesByTmdb { get; } = new();
+        public Dictionary<string, MovieRecord> MoviesByImdb { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<int, TVShowRecord> ShowsById { get; } = new();
+        public Dictionary<int, TVShowRecord> ShowsByTmdb { get; } = new();
+        public Dictionary<string, TVShowRecord> ShowsByImdb { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        if (isShow)
+        public static TraktLocalLookup Build(TraktLocalSnapshot? snapshot)
         {
-            try
+            var lookup = new TraktLocalLookup();
+            var movies = AppServices.LocalizeMovies(AppServices.Library.ListMovies().Select(LibraryProjection.ToCard).ToArray());
+            foreach (var movie in movies)
             {
-                var show = AppServices.Tv.GetShowDetails(localId);
-                var card = AppServices.LocalizeShow(TvProjection.ToDetails(show));
-                var isLocal = card.LocalEpisodeCount > 0;
-                var badge = LocalizationService.Text(isLocal ? "Local" : "Unavailable");
-                return new ListMediaItem(card, showLocalBadge: true, isLocal: isLocal, localBadgeText: badge);
+                lookup.MoviesById[movie.Id] = movie;
+                if (!string.IsNullOrWhiteSpace(movie.ExternalId) &&
+                    int.TryParse(movie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tmdbId) &&
+                    tmdbId > 0)
+                {
+                    lookup.MoviesByTmdb.TryAdd(tmdbId, movie);
+                }
             }
-            catch { }
-        }
-        else
-        {
-            try
-            {
-                var movie = AppServices.Library.GetMovieItem(localId);
-                var card = AppServices.LocalizeMovie(LibraryProjection.ToCard(movie));
-                var isLocal = card.HasLocalFile;
-                var badge = LocalizationService.Text(isLocal ? "Local" : "Unavailable");
-                return new ListMediaItem(card, showLocalBadge: true, isLocal: isLocal, localBadgeText: badge);
-            }
-            catch { }
-        }
 
-        return null;
+            var shows = AppServices.LocalizeShows(AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray());
+            foreach (var show in shows)
+            {
+                lookup.ShowsById[show.Id] = show;
+                if (!string.IsNullOrWhiteSpace(show.ExternalId) &&
+                    int.TryParse(show.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tmdbId) &&
+                    tmdbId > 0)
+                {
+                    lookup.ShowsByTmdb.TryAdd(tmdbId, show);
+                }
+            }
+
+            if (snapshot is not null)
+            {
+                foreach (var candidate in snapshot.ForKind(TraktMediaKind.Movie))
+                {
+                    if (!lookup.MoviesById.TryGetValue(candidate.LocalId, out var movie)) continue;
+                    if (candidate.Identity.TmdbId is int tmdb && tmdb > 0)
+                        lookup.MoviesByTmdb.TryAdd(tmdb, movie);
+                    if (!string.IsNullOrWhiteSpace(candidate.Identity.ImdbId))
+                        lookup.MoviesByImdb.TryAdd(candidate.Identity.ImdbId.Trim(), movie);
+                }
+
+                foreach (var candidate in snapshot.ForKind(TraktMediaKind.Show))
+                {
+                    if (!lookup.ShowsById.TryGetValue(candidate.LocalId, out var show)) continue;
+                    if (candidate.Identity.TmdbId is int tmdb && tmdb > 0)
+                        lookup.ShowsByTmdb.TryAdd(tmdb, show);
+                    if (!string.IsNullOrWhiteSpace(candidate.Identity.ImdbId))
+                        lookup.ShowsByImdb.TryAdd(candidate.Identity.ImdbId.Trim(), show);
+                }
+            }
+
+            return lookup;
+        }
+    }
+
+    private static ListMediaItem CreateLocalMovieTraktItem(MovieRecord card)
+    {
+        var isLocal = card.HasLocalFile;
+        var badge = LocalizationService.Text(isLocal ? "Local" : "Unavailable");
+        return new ListMediaItem(card, showLocalBadge: true, isLocal: isLocal, localBadgeText: badge);
+    }
+
+    private static ListMediaItem CreateLocalShowTraktItem(TVShowRecord card)
+    {
+        var isLocal = card.LocalEpisodeCount > 0;
+        var badge = LocalizationService.Text(isLocal ? "Local" : "Unavailable");
+        return new ListMediaItem(card, showLocalBadge: true, isLocal: isLocal, localBadgeText: badge);
     }
 
     private static ListMediaItem CreateMediaItemFromTrakt(
@@ -268,63 +333,51 @@ public sealed partial class MyListsPage
         TraktMediaKind? matchedKind,
         TraktAvailability availability,
         long? tmdbId,
-        TraktLocalSnapshot? snapshot,
-        CancellationToken cancellationToken)
+        string? imdbId,
+        TraktLocalLookup lookup)
     {
         var isShow = string.Equals(type, "show", StringComparison.OrdinalIgnoreCase) || matchedKind == TraktMediaKind.Show;
-
-        if (matchedLocalId is int localId && TryCreateLocalTraktItem(isShow, localId) is { } matchedItem)
-        {
-            return matchedItem;
-        }
-
-        string? posterRef = null;
-        int movieDbId = 0;
-        if (tmdbId is > 0)
-        {
-            if (snapshot is not null)
-            {
-                var candidate = snapshot.ForKind(isShow ? TraktMediaKind.Show : TraktMediaKind.Movie)
-                    .FirstOrDefault(c => c.Identity.TmdbId == tmdbId);
-                if (candidate is not null && TryCreateLocalTraktItem(isShow, candidate.LocalId) is { } snapshotItem)
-                {
-                    return snapshotItem;
-                }
-            }
-
-            if (tmdbId <= int.MaxValue)
-            {
-                var liveLocalId = isShow
-                    ? AppServices.FindShowIdByTmdb((int)tmdbId.Value)
-                    : AppServices.FindMovieIdByTmdb((int)tmdbId.Value);
-                if (liveLocalId is int resolvedId && TryCreateLocalTraktItem(isShow, resolvedId) is { } liveItem)
-                {
-                    return liveItem;
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(posterRef))
-            {
-                posterRef = ResolveTraktPosterReference(isShow ? TraktMediaKind.Show : TraktMediaKind.Movie, tmdbId.Value, cancellationToken);
-            }
-        }
-
         int? tmdbInt = tmdbId is > 0 and <= int.MaxValue ? (int)tmdbId.Value : null;
-        string? externalId = tmdbInt?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var trimmedImdb = string.IsNullOrWhiteSpace(imdbId) ? null : imdbId.Trim();
 
         if (isShow)
         {
-            var placeholderShow = new TVShowRecord(0, displayTitle, year ?? 0, [], string.Empty, [], null, posterRef, ExternalId: externalId);
+            if (matchedLocalId is int localId && localId > 0 && lookup.ShowsById.TryGetValue(localId, out var byId))
+                return CreateLocalShowTraktItem(byId);
+            if (tmdbInt is int tid && lookup.ShowsByTmdb.TryGetValue(tid, out var byTmdb))
+                return CreateLocalShowTraktItem(byTmdb);
+            if (trimmedImdb is not null && lookup.ShowsByImdb.TryGetValue(trimmedImdb, out var byImdb))
+                return CreateLocalShowTraktItem(byImdb);
+        }
+        else
+        {
+            if (matchedLocalId is int localId && localId > 0 && lookup.MoviesById.TryGetValue(localId, out var byId))
+                return CreateLocalMovieTraktItem(byId);
+            if (tmdbInt is int tid && lookup.MoviesByTmdb.TryGetValue(tid, out var byTmdb))
+                return CreateLocalMovieTraktItem(byTmdb);
+            if (trimmedImdb is not null && lookup.MoviesByImdb.TryGetValue(trimmedImdb, out var byImdb))
+                return CreateLocalMovieTraktItem(byImdb);
+        }
+
+        var posterRef = tmdbId is > 0
+            ? TryGetCachedTraktPosterReference(isShow ? TraktMediaKind.Show : TraktMediaKind.Movie, tmdbId.Value)
+            : null;
+
+        string? externalId = tmdbInt?.ToString(CultureInfo.InvariantCulture);
+
+        if (isShow)
+        {
+            var placeholderShow = new TVShowRecord(0, displayTitle, year ?? 0, Array.Empty<string>(), string.Empty, Array.Empty<SeasonRecord>(), null, posterRef, ExternalId: externalId);
             return new ListMediaItem(placeholderShow, showLocalBadge: true, isLocal: false, localBadgeText: LocalizationService.Text("Unavailable"), tmdbId: tmdbInt);
         }
 
         var placeholderMovie = new MovieRecord(
-            movieDbId,
+            0,
             displayTitle,
             year ?? 0,
             string.Empty,
             0,
-            [],
+            Array.Empty<string>(),
             string.Empty,
             HasLocalFile: false,
             PosterReference: posterRef,
@@ -333,33 +386,150 @@ public sealed partial class MyListsPage
         return new ListMediaItem(placeholderMovie, showLocalBadge: true, isLocal: false, localBadgeText: LocalizationService.Text("Unavailable"), tmdbId: tmdbInt);
     }
 
-    private static string? ResolveTraktPosterReference(TraktMediaKind kind, long tmdbId, CancellationToken cancellationToken)
+    private static void CacheTraktPosterReference((TraktMediaKind Kind, long TmdbId) key, string? posterRef)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (_traktPosterCache.Count >= MaxTraktPosterCacheEntries && !_traktPosterCache.ContainsKey(key))
+        {
+            _traktPosterCache.Clear();
+        }
+        _traktPosterCache[key] = posterRef;
+    }
+
+    private static string? TryGetCachedTraktPosterReference(TraktMediaKind kind, long tmdbId)
+    {
         if (tmdbId <= 0) return null;
         var cacheKey = (kind, tmdbId);
         if (_traktPosterCache.TryGetValue(cacheKey, out var cachedRef))
             return cachedRef;
 
-        if (AppServices.Metadata is not { IsConfigured: true } metadata)
-            return null;
+        if (tmdbId <= int.MaxValue)
+        {
+            var storedRef = AppSettingsStore.GetCloudPosterReference(kind == TraktMediaKind.Show, (int)tmdbId);
+            if (!string.IsNullOrWhiteSpace(storedRef))
+            {
+                CacheTraktPosterReference(cacheKey, storedRef);
+                return storedRef;
+            }
+        }
 
+        return null;
+    }
+
+    private async Task HydrateTraktPostersAsync(IReadOnlyList<ListMediaItem> items, CancellationToken token)
+    {
+        var missing = items
+            .Where(i => i.IsRemote && i.IsPosterMissing && i.TmdbId is > 0)
+            .ToArray();
+        if (missing.Length == 0 || !AppServices.IsAvailable || AppServices.Metadata is not { IsConfigured: true } metadata)
+        {
+            return;
+        }
+
+        var updates = new ConcurrentDictionary<(bool IsShow, int TmdbId), string>();
         try
         {
-            var idText = tmdbId.ToString(CultureInfo.InvariantCulture);
-            var posterRef = kind == TraktMediaKind.Show
-                ? metadata.GetTvShowAsync(idText, cancellationToken).GetAwaiter().GetResult()?.PosterReference
-                : metadata.GetMovie(idText)?.PosterReference;
-            _traktPosterCache[cacheKey] = posterRef;
-            return posterRef;
+            await Task.Run(async () =>
+            {
+                using var gate = new SemaphoreSlim(4, 4);
+                var tasks = missing.Select(async item =>
+                {
+                    if (token.IsCancellationRequested || item.TmdbId is not int tmdbId || tmdbId <= 0)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        await gate.WaitAsync(token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        if (token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        var kind = item.IsShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
+                        var cacheKey = (kind, (long)tmdbId);
+                        string? posterRef;
+                        if (!_traktPosterCache.TryGetValue(cacheKey, out posterRef))
+                        {
+                            posterRef = AppSettingsStore.GetCloudPosterReference(item.IsShow, tmdbId);
+                            if (string.IsNullOrWhiteSpace(posterRef))
+                            {
+                                try
+                                {
+                                    var externalId = tmdbId.ToString(CultureInfo.InvariantCulture);
+                                    posterRef = item.IsShow
+                                        ? (await metadata.GetTvShowAsync(externalId, token).ConfigureAwait(false))?.PosterReference
+                                        : (await metadata.GetMovieAsync(externalId, token).ConfigureAwait(false))?.PosterReference;
+                                }
+                                catch (OperationCanceledException)
+                                {
+                                    return;
+                                }
+                                catch (ObjectDisposedException)
+                                {
+                                    return;
+                                }
+                                catch
+                                {
+                                    posterRef = null;
+                                }
+                            }
+
+                            CacheTraktPosterReference(cacheKey, posterRef);
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(posterRef) && !token.IsCancellationRequested)
+                        {
+                            updates[(item.IsShow, tmdbId)] = posterRef!;
+                            await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef!, token).ConfigureAwait(false);
+                            DispatcherQueue?.TryEnqueue(() =>
+                            {
+                                if (!token.IsCancellationRequested)
+                                {
+                                    item.UpdatePosterReference(posterRef!);
+                                }
+                            });
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                }).ToArray();
+
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+
+                if (!updates.IsEmpty)
+                {
+                    AppSettingsStore.SaveCloudPosterReferences(new Dictionary<(bool IsShow, int TmdbId), string>(updates));
+                }
+            }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            throw;
+            // Expected on navigation away or list switch.
         }
-        catch
+        catch (ObjectDisposedException)
         {
-            return null;
+            // Expected if display CTS was disposed during rapid tab switch.
         }
     }
 
@@ -367,8 +537,7 @@ public sealed partial class MyListsPage
         TraktProjectedHistoryItem item,
         TraktLocalSnapshot? snapshot,
         IReadOnlyDictionary<int, TvShowListItem> showsById,
-        IReadOnlyDictionary<int, MovieListItem> moviesById,
-        CancellationToken cancellationToken)
+        IReadOnlyDictionary<int, MovieListItem> moviesById)
     {
         var isEpisode = string.Equals(item.Type, "episode", StringComparison.OrdinalIgnoreCase) ||
                         item.MatchedLocalKind == TraktMediaKind.Episode;
@@ -467,7 +636,7 @@ public sealed partial class MyListsPage
                 : item.RemoteIdentity?.TmdbId;
             if (tmdbId is > 0)
             {
-                var pRef = ResolveTraktPosterReference(isEpisode ? TraktMediaKind.Show : TraktMediaKind.Movie, tmdbId.Value, cancellationToken);
+                var pRef = TryGetCachedTraktPosterReference(isEpisode ? TraktMediaKind.Show : TraktMediaKind.Movie, tmdbId.Value);
                 if (!string.IsNullOrWhiteSpace(pRef)) artwork.Add(pRef);
             }
         }

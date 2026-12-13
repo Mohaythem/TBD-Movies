@@ -55,6 +55,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private readonly PostHandoffRequestLifetime _subtitleRequests = new();
     private readonly PostHandoffRequestLifetime _batchSubtitleRequests = new();
     private bool _isBatchDownloadingSubtitles;
+    private bool _skipNextActivateRefresh;
     private string? _activePosterReference;
     private string? _inFlightPosterReference;
     private static readonly Dictionary<int, int> _selectedSeasonByShowId = new();
@@ -165,6 +166,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _subtitleRequests.Cancel();
         _batchSubtitleRequests.Cancel();
         _isBatchDownloadingSubtitles = false;
+        _skipNextActivateRefresh = false;
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
         _upNextEpisode = null;
         UpNextInfoBar.IsOpen = false;
@@ -202,6 +204,12 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     public void Activate()
     {
         EnsurePlaybackTrackingSubscribed();
+        if (_skipNextActivateRefresh)
+        {
+            _skipNextActivateRefresh = false;
+            return;
+        }
+
         RefreshEpisodeProgress();
         if (_show.Id > 0 && AppServices.IsAvailable)
         {
@@ -216,7 +224,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         try
         {
-            _show = TvProjection.ToDetails(AppServices.Tv.GetShowDetails(_show.Id));
+            _show = AppServices.LocalizeShow(TvProjection.ToDetails(AppServices.Tv.GetShowDetails(_show.Id)));
         }
         catch (Exception error)
         {
@@ -300,6 +308,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             var details = AppServices.LocalizeShow(TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId)));
             SetShow(details);
+            _skipNextActivateRefresh = true;
             BeginSeasonEnrichment(showId);
             IsLoadedSuccessfully = true;
             if ((details.MetadataStatus == MetadataStatus.Pending || details.Seasons.Count == 0)
@@ -1543,14 +1552,15 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         try
         {
-            var prepared = await Task.Run(() => AppServices.Reconciliation.PrepareMediaRelink(
-                missingFile.Id, candidatePath));
+            var (prepared, candidateSizeBytes) = await Task.Run(() => (
+                AppServices.Reconciliation.PrepareMediaRelink(missingFile.Id, candidatePath),
+                new FileInfo(candidatePath).Length));
 
             var message = LocalizationService.Format(
                 "RelinkConfirmMessage",
                 missingFile.CurrentPath,
                 candidatePath,
-                new FileInfo(candidatePath).Length);
+                candidateSizeBytes);
 
             var dialog = new ContentDialog
             {
@@ -2720,6 +2730,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private IReadOnlyList<SeasonDisplayRecord> BuildSeasons(TVShowRecord show, IReadOnlySet<string>? unavailablePaths = null)
     {
         var episodeRatings = AppServices.IsAvailable ? AppServices.GetPersonalRatingsByKind("EPISODE") : new Dictionary<int, int>();
+        var resumeByEpisode = show.Id > 0 && AppServices.IsAvailable
+            ? AppServices.GetEpisodeResumeSecondsByShow(show.Id)
+            : new Dictionary<int, double>();
         var labels = new EpisodeActionLabels(
             LocalizationService.Text("Watched"),
             LocalizationService.Text("MarkWatched"),
@@ -2745,10 +2758,11 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 {
                     double? resumeSeconds = null;
                     double? durationSeconds = null;
-                    if (!episode.Watched && episode.HasLocalFile && !episode.IsFileMissing && episode.Id > 0 && AppServices.IsAvailable)
+                    if (!episode.Watched && episode.HasLocalFile && !episode.IsFileMissing && episode.Id > 0
+                        && resumeByEpisode.TryGetValue(episode.Id, out var res))
                     {
-                        resumeSeconds = AppServices.GetEpisodeResumeSeconds(episode.Id);
-                        if (resumeSeconds is not null && TryParseRuntimeMinutes(episode.Runtime, out var runtimeMinutes))
+                        resumeSeconds = res;
+                        if (TryParseRuntimeMinutes(episode.Runtime, out var runtimeMinutes))
                         {
                             durationSeconds = runtimeMinutes * 60.0;
                         }
