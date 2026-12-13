@@ -43,7 +43,7 @@ public sealed class TvShowRepository(SqliteConnection connection, SqliteTransact
     public TvShow? GetByExternalId(string provider, string externalId)
     {
         using var command = Command(
-            $"SELECT {Columns} FROM tv_shows WHERE provider = $provider AND external_id = $externalId;");
+            $"SELECT {Columns} FROM tv_shows WHERE provider = $provider COLLATE NOCASE AND external_id = $externalId;");
         command.Parameters.AddWithValue("$provider", provider);
         command.Parameters.AddWithValue("$externalId", externalId);
         return ReadOne(command);

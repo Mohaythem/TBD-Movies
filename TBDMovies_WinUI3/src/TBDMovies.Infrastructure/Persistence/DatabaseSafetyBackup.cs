@@ -435,6 +435,7 @@ public static class DatabaseSafetyBackup
             TryDelete(preRestore);
 
             SqliteConnection.ClearAllPools();
+            SqliteConnections.ClearWalCache();
         }
         catch
         {
@@ -444,6 +445,8 @@ public static class DatabaseSafetyBackup
                 ClearReadOnlyBestEffort(target);
                 File.Copy(preRestore, target, overwrite: true); // roll back the current data
             }
+            SqliteConnection.ClearAllPools();
+            SqliteConnections.ClearWalCache();
             throw;
         }
     }

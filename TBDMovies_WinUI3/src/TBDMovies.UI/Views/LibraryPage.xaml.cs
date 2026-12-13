@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Tasks;
 using TBDMovies.Application.Diagnostics;
@@ -190,7 +191,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
                 _movies = newMovies;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[LibraryPage.ReconcileLocalSnapshotChanges] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
         }
 
         if (_shows is not null)
@@ -212,7 +216,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
                 _shows = newShows;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[LibraryPage.ReconcileLocalSnapshotChanges] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
         }
     }
 
@@ -374,7 +381,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 PopulateLibrary();
                 return;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[LibraryPage.PatchMovieFileChanged] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
         }
 
         InvalidateCatalog();
@@ -572,8 +582,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 shows = AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray();
                 _shows = shows;
             }
-            catch
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                Trace.WriteLine($"[LibraryPage.GetShowsForRandomPicker] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
                 shows = Array.Empty<TVShowRecord>();
             }
         }
@@ -935,8 +946,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                         .Select(m => m.Id)
                         .ToHashSet();
                 }
-                catch
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
                     _blacklistedMovieIds = new HashSet<int>();
                 }
 
@@ -944,8 +956,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 {
                     _cachedMovieRatings = AppServices.GetPersonalRatingsByKind("MOVIE");
                 }
-                catch
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
                     _cachedMovieRatings = new Dictionary<int, int>();
                 }
 
@@ -953,8 +966,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 {
                     _cachedShowRatings = AppServices.GetPersonalRatingsByKind("SHOW");
                 }
-                catch
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
                     _cachedShowRatings = new Dictionary<int, int>();
                 }
             }
@@ -1091,8 +1105,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _moviesRevision = revision;
             return rows;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[LibraryPage.LoadMovies] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             _movies = null;
             _state = LibraryViewState.Error;
             return [];
@@ -1121,8 +1136,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _showsRevision = revision;
             return rows;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[LibraryPage.LoadShows] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             _shows = null;
             return [];
         }
@@ -1822,7 +1838,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 addToListSub.Items.Add(new MenuFlyoutSeparator());
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[LibraryPage.ShowBatchContextMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
 
         var createNewItem = new MenuFlyoutItem
         {

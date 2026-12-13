@@ -247,7 +247,7 @@ public sealed class MovieRepository : IMovieRepository
     {
         if (string.IsNullOrWhiteSpace(provider)) throw new ArgumentException("Provider is required.", nameof(provider));
         if (string.IsNullOrWhiteSpace(externalId)) throw new ArgumentException("External ID is required.", nameof(externalId));
-        using var command = Command($"SELECT {Columns} FROM movies WHERE provider = $provider AND external_id = $external;");
+        using var command = Command($"SELECT {Columns} FROM movies WHERE provider = $provider COLLATE NOCASE AND external_id = $external;");
         command.Parameters.AddWithValue("$provider", provider.Trim());
         command.Parameters.AddWithValue("$external", externalId.Trim());
         return ReadOne(command);

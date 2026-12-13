@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -223,7 +224,10 @@ public static class MediaCardContextMenu
                 BuildShowRecordMenu(menu, owner, show, null, changed, remove: null, onOpenShow);
                 return;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[MediaCardContextMenu.BuildUpcomingMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
         }
 
         if (onOpenShow is not null)
@@ -255,7 +259,10 @@ public static class MediaCardContextMenu
                 BuildMovieMenu(menu, owner, movie, changed, remove: null, explicitTmdbId: null, onOpenMovie);
                 return;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[MediaCardContextMenu.BuildActivityMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
 
             AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
         }
@@ -267,7 +274,10 @@ public static class MediaCardContextMenu
                 BuildShowRecordMenu(menu, owner, show, null, changed, remove: null, onOpenShow);
                 return;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[MediaCardContextMenu.BuildActivityMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
 
             AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
         }
@@ -285,7 +295,10 @@ public static class MediaCardContextMenu
                 BuildMovieMenu(menu, owner, movie, changed, remove: null, explicitTmdbId: null, onOpenMovie);
                 return;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[MediaCardContextMenu.BuildHistoryMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
 
             AddExternalLinks(menu, isShow: false, ResolveTmdbId(movieId, null, null, isShow: false));
         }
@@ -297,7 +310,10 @@ public static class MediaCardContextMenu
                 BuildShowRecordMenu(menu, owner, show, null, changed, remove: null, onOpenShow);
                 return;
             }
-            catch { }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[MediaCardContextMenu.BuildHistoryMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
 
             AddExternalLinks(menu, isShow: true, ResolveTmdbId(showId, null, null, isShow: true));
         }
@@ -741,8 +757,9 @@ public static class MediaCardContextMenu
                 }
             }
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[MediaCardContextMenu.AddCustomListsSubmenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             sub.Items.Add(new MenuFlyoutItem { Text = LocalizationService.Text("NoCustomLists"), IsEnabled = false });
         }
 

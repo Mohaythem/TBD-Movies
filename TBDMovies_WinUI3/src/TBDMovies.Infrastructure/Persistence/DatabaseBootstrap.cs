@@ -16,5 +16,9 @@ public static class DatabaseBootstrap
     /// after it has disposed everything it owns, to make the last close a real last close.
     /// </para>
     /// </summary>
-    public static void ReleasePooledConnections() => SqliteConnection.ClearAllPools();
+    public static void ReleasePooledConnections()
+    {
+        SqliteConnection.ClearAllPools();
+        SqliteConnections.ClearWalCache();
+    }
 }

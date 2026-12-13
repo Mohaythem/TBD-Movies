@@ -6,7 +6,7 @@ namespace TBDMovies.Infrastructure.Persistence.Migrations;
 
 public class DatabaseMigrator
 {
-    public const int LatestVersion = 32;
+    public const int LatestVersion = 33;
     private readonly string _connectionString;
 
     public DatabaseMigrator(string connectionString)
@@ -847,6 +847,14 @@ public class DatabaseMigrator
                 collection_name TEXT NULL,
                 PRIMARY KEY(entity_type, entity_id, lang)
             );
+        """,
+
+        // 0033_hot_query_indexes
+        """
+            CREATE INDEX IF NOT EXISTS idx_tv_episodes_air_date ON tv_episodes(air_date);
+            CREATE INDEX IF NOT EXISTS idx_media_files_status ON media_files(status);
+            CREATE INDEX IF NOT EXISTS idx_file_operations_created_id ON file_operations(created_at DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_localized_metadata_type_lang_entity ON localized_metadata(entity_type, lang, entity_id);
         """
     };
 
@@ -926,7 +934,8 @@ public class DatabaseMigrator
                         includePerfIndexes: i + 1 >= 27,
                         includeCollections: i + 1 >= 29,
                         includeRatings: i + 1 >= 30,
-                        includeLocalizedMetadata: i + 1 >= 32);
+                        includeLocalizedMetadata: i + 1 >= 32,
+                        includeHotQueryIndexes: i + 1 >= 33);
 
                 cmd.CommandText = $"PRAGMA user_version = {i + 1};";
                 cmd.ExecuteNonQuery();
@@ -954,7 +963,7 @@ public class DatabaseMigrator
         bool includeTrakt = true, bool includeCustomTitle = true, bool includeScaleIndexes = true,
         bool includePlaybackProgress = true, bool includeUnifiedTraktLists = true,
         bool includeRelaxedPendingActions = true, bool includeTraktPendingActions = true,
-        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool includeRatings = true, bool includeLocalizedMetadata = true, bool exhaustive = true)
+        bool includeCloudOnly = true, bool includePerfIndexes = true, bool includeCollections = true, bool includeRatings = true, bool includeLocalizedMetadata = true, bool includeHotQueryIndexes = true, bool exhaustive = true)
     {
         var requiredTables = new[]
         {
@@ -1043,6 +1052,17 @@ public class DatabaseMigrator
                 RequireTableColumns(connection, "localized_metadata", transaction,
                     "entity_type", "entity_id", "lang", "original_language", "title", "overview", "tagline", "collection_name");
             }
+        }
+        if (includeHotQueryIndexes)
+        {
+            foreach (var index in new[]
+            {
+                "idx_tv_episodes_air_date",
+                "idx_media_files_status",
+                "idx_file_operations_created_id",
+                "idx_localized_metadata_type_lang_entity"
+            })
+                RequireSchemaObject(connection, "index", index, transaction);
         }
         if (includeUnifiedTraktLists)
         {

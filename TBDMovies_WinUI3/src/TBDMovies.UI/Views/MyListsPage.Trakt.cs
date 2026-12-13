@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
@@ -54,8 +55,9 @@ public sealed partial class MyListsPage
     {
         try { await RefreshTraktAsync(); }
         catch (OperationCanceledException) { }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[MyListsPage.RefreshTrakt] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             if (_traktActive && IsTraktKey(_selectedKey))
             {
                 TraktLoadingRing.IsActive = false;
@@ -88,7 +90,11 @@ public sealed partial class MyListsPage
 
         var trakt = displayCoordinator;
         TraktSyncState? state = null;
-        try { state = trakt?.GetSyncState(); } catch { }
+        try { state = trakt?.GetSyncState(); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[MyListsPage.RefreshTraktAsync] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         var account = state is null ? null : state.AuthState.IsConnected ? state.CurrentAccountId : state.LastAccountId;
         _traktAccount = account;
 
@@ -122,7 +128,11 @@ public sealed partial class MyListsPage
                     : await Task.Run(() => builder.BuildSnapshotAsync(displayToken), displayToken);
             }
             catch (OperationCanceledException) { return; }
-            catch { snapshot = new TraktLocalSnapshot([], DateTimeOffset.UtcNow); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[MyListsPage.RefreshTraktAsync] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                snapshot = new TraktLocalSnapshot([], DateTimeOffset.UtcNow);
+            }
 
             var currentState = trakt.GetSyncState();
             var currentAccount = currentState.AuthState.IsConnected ? currentState.CurrentAccountId : currentState.LastAccountId;
@@ -481,8 +491,9 @@ public sealed partial class MyListsPage
                                 {
                                     return;
                                 }
-                                catch
+                                catch (Exception ex) when (ex is not OperationCanceledException)
                                 {
+                                    Trace.WriteLine($"[MyListsPage.HydrateTraktPostersAsync] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
                                     posterRef = null;
                                 }
                             }
@@ -709,7 +720,11 @@ public sealed partial class MyListsPage
             if (!string.IsNullOrWhiteSpace(local)) return local;
             return LocalizationService.Text("TraktList");
         }
-        catch { return LocalizationService.Text("TraktList"); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[MyListsPage.SafeCustomListName] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return LocalizationService.Text("TraktList");
+        }
     }
 
     private async Task DiscoverTraktAsync(bool selectedOnly = false)

@@ -123,8 +123,9 @@ internal static class AppServices
                 Directory.Move(legacyFolder, targetFolder);
             }
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[AppServices.ResolveDataFolder] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             if (!Directory.Exists(targetFolder) && Directory.Exists(legacyFolder))
             {
                 return legacyFolder;
@@ -383,14 +384,22 @@ internal static class AppServices
     {
         if (mediaId <= 0 || _personalRepo is null) return null;
         try { return _personalRepo.GetPersonalRating(mediaKind, mediaId); }
-        catch { return null; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetPersonalRating] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return null;
+        }
     }
 
     public static IReadOnlyDictionary<int, int> GetPersonalRatingsByKind(string mediaKind)
     {
         if (_personalRepo is null) return new Dictionary<int, int>();
         try { return _personalRepo.GetPersonalRatingsByKind(mediaKind); }
-        catch { return new Dictionary<int, int>(); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetPersonalRatingsByKind] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return new Dictionary<int, int>();
+        }
     }
 
     public static void SetPersonalRating(string mediaKind, int mediaId, int? rating)
@@ -422,7 +431,10 @@ internal static class AppServices
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.ListUpcomingEpisodes] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
 
         try
         {
@@ -430,7 +442,11 @@ internal static class AppServices
             if (traktItems is { Count: > 0 })
             {
                 IReadOnlyList<TBDMovies.Application.Dto.TvShowListItem>? localShows = null;
-                try { localShows = Tv.ListShows(); } catch { }
+                try { localShows = Tv.ListShows(); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[AppServices.ListUpcomingEpisodes] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                }
 
                 foreach (var item in traktItems)
                 {
@@ -459,7 +475,10 @@ internal static class AppServices
                 }
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.ListUpcomingEpisodes] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
 
         return merged
             .OrderBy(e => e.AirDate.UtcDateTime.Date)
@@ -485,8 +504,9 @@ internal static class AppServices
                 .ThenBy(e => e.EpisodeNumber)
                 .FirstOrDefault();
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[AppServices.GetCachedCalendarNextEpisode] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             return null;
         }
     }
@@ -495,7 +515,11 @@ internal static class AppServices
     {
         if (_personalRepo is null) return LibraryStatistics.Empty;
         try { return _personalRepo.GetLibraryStatistics(); }
-        catch { return LibraryStatistics.Empty; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetLibraryStatistics] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return LibraryStatistics.Empty;
+        }
     }
 
     public static (
@@ -520,8 +544,9 @@ internal static class AppServices
             var summary = StorageAnalysisService.BuildStorageAnalysis(rows, dupes);
             return (summary, dupes, rows);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[AppServices.GetStorageAnalysisSnapshot] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             return (
                 TBDMovies.Application.Dto.StorageAnalysisSummary.Empty,
                 Array.Empty<TBDMovies.Application.Dto.DuplicateGroup>(),
@@ -554,7 +579,11 @@ internal static class AppServices
         if (showId <= 0 || _tvEpisodes is null)
             return new Dictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>>();
         try { return _tvEpisodes.ListMediaFilesByShow(showId); }
-        catch { return new Dictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>>(); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.ListEpisodeMediaFilesByShow] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return new Dictionary<int, IReadOnlyList<TBDMovies.Domain.Library.Movies.MediaFile>>();
+        }
     }
 
     public static double? GetMovieResumeSeconds(int movieId)
@@ -572,7 +601,11 @@ internal static class AppServices
                 ? prog.PositionSeconds
                 : null;
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetMovieResumeSeconds] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return null;
+        }
     }
 
     public static IReadOnlyDictionary<int, double> GetEpisodeResumeSecondsByShow(int showId)
@@ -580,7 +613,11 @@ internal static class AppServices
         if (showId <= 0 || !IsAvailable || _personalRepo is null)
             return new Dictionary<int, double>();
         try { return _personalRepo.ListEpisodePlaybackProgressByShow(showId); }
-        catch { return new Dictionary<int, double>(); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetEpisodeResumeSecondsByShow] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return new Dictionary<int, double>();
+        }
     }
 
     public static double? GetEpisodeResumeSeconds(int episodeId)
@@ -597,7 +634,11 @@ internal static class AppServices
                 ? prog.PositionSeconds
                 : null;
         }
-        catch { return null; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetEpisodeResumeSeconds] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return null;
+        }
     }
 
     public static string FormatResumeTimestamp(double seconds)
@@ -632,7 +673,10 @@ internal static class AppServices
                 return (file.Id, runtimeMin is > 0 ? runtimeMin.Value * 60.0 : null);
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.ResolvePlaybackFileForTrakt] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         return null;
     }
 
@@ -648,7 +692,10 @@ internal static class AppServices
                 return tmdbId;
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetMovieTmdbId] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         return null;
     }
 
@@ -664,7 +711,10 @@ internal static class AppServices
                 return tmdbId;
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.GetShowTmdbId] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         return null;
     }
 
@@ -678,7 +728,10 @@ internal static class AppServices
                 ?? _movies.GetByExternalId("tmdb", externalId);
             if (movie is not null && movie.Id > 0) return movie.Id;
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.FindMovieIdByTmdb] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         return null;
     }
 
@@ -692,7 +745,10 @@ internal static class AppServices
                 ?? _tvShows.GetByExternalId("tmdb", tmdbStr);
             if (show is not null && show.Id > 0) return show.Id;
         }
-        catch { }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[AppServices.FindShowIdByTmdb] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         return null;
     }
 
@@ -770,8 +826,9 @@ internal static class AppServices
             }
             return created.Id;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[AppServices.EnsureCloudMovie] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             return null;
         }
     }
@@ -849,8 +906,9 @@ internal static class AppServices
             }
             return created.Id;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Trace.WriteLine($"[AppServices.EnsureCloudShow] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             return null;
         }
     }
@@ -1319,7 +1377,10 @@ internal static class AppServices
                                 await posterCache.EnsurePosterCachedAsync(refreshed.Provider ?? "TMDB", refreshed.PosterReference, ct).ConfigureAwait(false);
                             }
                             catch (OperationCanceledException) { throw; }
-                            catch { }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                Trace.WriteLine($"[AppServices.Initialize.HydrateMovie] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                            }
                         }
                         return true;
                     },
@@ -1334,7 +1395,10 @@ internal static class AppServices
                                 await posterCache.EnsurePosterCachedAsync(refreshed.Provider ?? "TMDB", refreshed.PosterReference, ct).ConfigureAwait(false);
                             }
                             catch (OperationCanceledException) { throw; }
-                            catch { }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                Trace.WriteLine($"[AppServices.Initialize.HydrateShow] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                            }
                         }
                         return true;
                     },
