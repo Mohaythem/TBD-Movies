@@ -975,8 +975,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         var movieList = _mediaTypeFilter == "shows" ? (IReadOnlyList<MovieRecord>)[] : LoadMovies();
         var showList = _mediaTypeFilter == "movies" ? (IReadOnlyList<TVShowRecord>)[] : LoadShows();
-        var reviewMatchCount = movieList.Count(m => m.ReviewMatch || m.HasPendingMetadata)
-            + showList.Count(s => s.MetadataStatus != TBDMovies.Domain.Library.Movies.MetadataStatus.Ready);
+        var reviewMatchCount = movieList.Count(IsUnmatchedWithoutPoster)
+            + showList.Count(IsUnmatchedWithoutPoster);
         if (NeedsMatchReviewInfoBar is not null)
         {
             if (reviewMatchCount > 0 && !_reviewMatchBannerDismissed && _filterMatch != LibraryMatchFilter.NeedsReview)
@@ -1092,8 +1092,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                             .ToArray(),
                     year: item.Year,
                     needsReviewOrPending: item.Movie is { } m
-                        ? (m.ReviewMatch || m.HasPendingMetadata)
-                        : (item.Show is { } s && s.MetadataStatus != TBDMovies.Domain.Library.Movies.MetadataStatus.Ready),
+                        ? IsUnmatchedWithoutPoster(m)
+                        : (item.Show is { } s && IsUnmatchedWithoutPoster(s)),
                     localFilter: _filterLocal,
                     watchedFilter: _filterWatched,
                     excludedFilter: _filterExcluded,
@@ -1341,6 +1341,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         PersistLibraryState();
         Refresh();
     }
+
+    private static bool IsUnmatchedWithoutPoster(MovieRecord movie) =>
+        string.IsNullOrWhiteSpace(movie.ExternalId) && string.IsNullOrWhiteSpace(movie.PosterReference);
+
+    private static bool IsUnmatchedWithoutPoster(TVShowRecord show) =>
+        string.IsNullOrWhiteSpace(show.ExternalId) && string.IsNullOrWhiteSpace(show.PosterReference);
 
     private void NeedsMatchReviewInfoBar_CloseButtonClick(InfoBar sender, object args)
     {
