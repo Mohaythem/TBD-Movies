@@ -131,16 +131,18 @@ public sealed class NavigationPaneStateTests
         Assert.Equal("240", (string?)navigation.Attribute("OpenPaneLength"));
         Assert.Equal("64", (string?)navigation.Attribute("CompactPaneLength"));
         Assert.Equal("Left", (string?)navigation.Attribute("PaneDisplayMode"));
-        Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "quick-search", "settings" },
+        Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "discover-features", "quick-search", "settings" },
             navigation.Descendants().Where(e => e.Name.LocalName == "NavigationViewItem")
                 .Select(e => (string?)e.Attribute("Tag")).ToArray());
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var footerElements = navigation.Descendants().Where(e => e.Name.LocalName == "NavigationView.FooterMenuItems")
             .Single().Elements().ToArray();
-        Assert.Equal(2, footerElements.Length);
-        Assert.Equal("QuickSearchNavItem", (string?)footerElements[0].Attribute(x + "Name"));
+        Assert.Equal(3, footerElements.Length);
+        Assert.Equal("DiscoverFeaturesNavItem", (string?)footerElements[0].Attribute(x + "Name"));
         Assert.Equal("False", (string?)footerElements[0].Attribute("SelectsOnInvoked"));
-        Assert.Equal("SettingsNavItem", (string?)footerElements[1].Attribute(x + "Name"));
+        Assert.Equal("QuickSearchNavItem", (string?)footerElements[1].Attribute(x + "Name"));
+        Assert.Equal("False", (string?)footerElements[1].Attribute("SelectsOnInvoked"));
+        Assert.Equal("SettingsNavItem", (string?)footerElements[2].Attribute(x + "Name"));
         Assert.DoesNotContain(shell.Descendants().Where(e => e.Name.LocalName == "Setter"),
             e => ((string?)e.Attribute("Target"))?.StartsWith("ShellNavigation.", StringComparison.Ordinal) == true);
 

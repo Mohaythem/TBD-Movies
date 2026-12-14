@@ -914,6 +914,11 @@ public sealed partial class MainWindow : Window
     {
         if (args.InvokedItemContainer?.Tag is string destination)
         {
+            if (destination == "discover-features")
+            {
+                _ = ShowDiscoverFeaturesDialogAsync();
+                return;
+            }
             if (destination == "quick-search")
             {
                 if (StartupSplashOverlay.Visibility != Visibility.Visible && AppServices.IsAvailable)
@@ -1274,6 +1279,7 @@ public sealed partial class MainWindow : Window
 
         Title = LocalizationService.Text("WindowTitle");
         AutomationProperties.SetName(QuickSearchBox, LocalizationService.Text("QuickSearchTitle"));
+        SetNavigationItemText(DiscoverFeaturesNavItem, DiscoverFeaturesNavLabel, "DiscoverFeaturesNav", null);
         SetNavigationItemText(QuickSearchNavItem, QuickSearchNavLabel, "QuickSearchTitle", "Ctrl+K");
         SetNavigationItemText(HomeNavItem, HomeNavLabel, "Home");
         SetNavigationItemText(LibraryNavItem, LibraryNavLabel, "Library");
@@ -1527,6 +1533,12 @@ public sealed partial class MainWindow : Window
         _quickSearchEntries = Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
     }
 
+    private async Task ShowDiscoverFeaturesDialogAsync()
+    {
+        if (_isClosed || ContentDialogCoordinator.IsOpen || RootGrid.XamlRoot is null) return;
+        await DiscoverFeaturesDialog.ShowAsync(RootGrid.XamlRoot, route => NavigateFromService(route));
+    }
+
     private void OpenQuickSearch()
     {
         if (!AppServices.IsAvailable) return;
@@ -1680,6 +1692,7 @@ public sealed partial class MainWindow : Window
         var category = LocalizationService.Text("CommandPaletteQuickActions");
         return new QuickSearchRow[]
         {
+            new(null, LocalizationService.Text("CommandExploreFeatures"), category, CommandId: "discover-features"),
             new(null, LocalizationService.Text("CommandSyncTrakt"), category, CommandId: "sync-trakt"),
             new(null, LocalizationService.Text("CheckLibrary"), category, CommandId: "check-library", ShortcutHint: "Ctrl+5"),
             new(null, LocalizationService.Text("CommandOpenOperationsLog"), category, CommandId: "operations-log"),
@@ -1819,6 +1832,9 @@ public sealed partial class MainWindow : Window
     {
         switch (commandId)
         {
+            case "discover-features":
+                _ = ShowDiscoverFeaturesDialogAsync();
+                break;
             case "sync-trakt":
                 _ = TriggerTraktSyncFromPaletteAsync();
                 break;
@@ -2064,6 +2080,22 @@ public sealed partial class MainWindow : Window
                 GetMovieDetailsPage().OpenRenameFileDialog();
                 return;
             }
+            if (destination == "discover-features")
+            {
+                _ = ShowDiscoverFeaturesDialogAsync();
+                return;
+            }
+            if (destination == "quick-search")
+            {
+                OpenQuickSearch();
+                return;
+            }
+            if (destination == "random-movie")
+            {
+                Navigate("library");
+                GetLibraryPage().TriggerRandomPicker();
+                return;
+            }
             Navigate(destination);
         }
 
@@ -2253,6 +2285,7 @@ public sealed record QuickSearchRow(
 
     public string IconGlyph => CommandId switch
     {
+        "discover-features" => "\uEA80",
         "sync-trakt" => "\uE895",
         "check-library" => "\uE73E",
         "operations-log" => "\uE81C",

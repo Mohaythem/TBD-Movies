@@ -247,6 +247,12 @@
             </NavigationView.MenuItems>
 
             <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="DiscoverFeaturesNavItem" Tag="discover-features" SelectsOnInvoked="False">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xEA80;" />
+                    </NavigationViewItem.Icon>
+                    <TextBlock x:Name="DiscoverFeaturesNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="QuickSearchNavItem" Tag="quick-search" SelectsOnInvoked="False">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE721;" />

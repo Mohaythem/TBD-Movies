@@ -276,6 +276,30 @@
                         Closed="InboundQuickScanInfoBar_Closed" />
                 </StackPanel>
 
+                <Border x:Name="HomeFeatureTipCard" Style="{StaticResource CardBorderStyle}" Padding="14,10">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xEA80;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="HomeTipText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button x:Name="HomeTipActionButton" Style="{StaticResource SubtleControlButtonStyle}" Click="HomeTipActionButton_Click" />
+                            <Button x:Name="HomeTipExploreAllButton" Style="{StaticResource TextActionButtonStyle}" Click="HomeTipExploreAllButton_Click" />
+                            <Button x:Name="HomeTipNextButton" Style="{StaticResource SubtleIconActionButtonStyle}" Click="HomeTipNextButton_Click">
+                                <FontIcon Glyph="&#xE72A;" FontSize="12" MirroredWhenRightToLeft="True" />
+                            </Button>
+                            <Button x:Name="HomeTipDismissButton" Style="{StaticResource SubtleIconActionButtonStyle}" Click="HomeTipDismissButton_Click">
+                                <FontIcon Glyph="&#xE711;" FontSize="12" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
                 <!-- State 1: Empty Library Onboarding -->
                 <Border
                     x:Name="OnboardingCard"

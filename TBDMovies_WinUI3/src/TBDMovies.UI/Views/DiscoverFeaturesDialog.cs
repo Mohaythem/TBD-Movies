@@ -1,0 +1,212 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using TBDMovies.UI.Services;
+
+namespace TBDMovies.UI.Views;
+
+public sealed class DiscoverFeaturesDialog : ContentDialog
+{
+    private sealed record FeatureCard(string Category, string Glyph, string TitleKey, string DescKey, string ActionKey, string ActionRoute, string? Shortcut);
+
+    private static readonly FeatureCard[] Cards =
+    {
+        new("health", "\uE721", "FeatureCommandPaletteTitle", "FeatureCommandPaletteDesc", "FeatureActionOpenPalette", "quick-search", "Ctrl+K"),
+        new("library", "\uE896", "FeatureDragDropTitle", "FeatureDragDropDesc", "FeatureActionOpenCheck", "check", null),
+        new("library", "\uE773", "FeatureSmartMatchTitle", "FeatureSmartMatchDesc", "FeatureActionOpenLibrary", "library", null),
+        new("library", "\uE8AC", "FeatureSafeRenameTitle", "FeatureSafeRenameDesc", "FeatureActionOpenLog", "operations-log", "F2"),
+        new("playback", "\uE768", "FeatureAutoTrackingTitle", "FeatureAutoTrackingDesc", "FeatureActionOpenPlayerSettings", "settings", "Ctrl+P"),
+        new("playback", "\uED1E", "FeatureSubtitlesTitle", "FeatureSubtitlesDesc", "FeatureActionSetupSubDl", "settings:subdl", null),
+        new("playback", "\uE8B1", "FeatureRandomPickerTitle", "FeatureRandomPickerDesc", "FeatureActionPickMovie", "random-movie", null),
+        new("lists", "\uE895", "FeatureTraktSyncTitle", "FeatureTraktSyncDesc", "FeatureActionConnectTrakt", "settings:trakt", null),
+        new("lists", "\uE8FD", "FeatureListsMultiSelectTitle", "FeatureListsMultiSelectDesc", "FeatureActionOpenLists", "lists", "Ctrl+A"),
+        new("lists", "\uE9D2", "FeatureStatsStorageTitle", "FeatureStatsStorageDesc", "FeatureActionOpenStats", "stats", null),
+        new("health", "\uE74D", "FeatureDuplicatesCleanupTitle", "FeatureDuplicatesCleanupDesc", "FeatureActionOpenCheck", "check", null),
+        new("health", "\uE7BA", "FeatureMissingEpisodesTitle", "FeatureMissingEpisodesDesc", "FeatureActionOpenCheck", "check", null),
+    };
+
+    private readonly Action<string> _onAction;
+    private readonly StackPanel _cardsPanel;
+    private string _tab = "all";
+
+    public DiscoverFeaturesDialog(Action<string> onAction)
+    {
+        _onAction = onAction ?? throw new ArgumentNullException(nameof(onAction));
+
+        Title = LocalizationService.Text("DiscoverFeaturesTitle");
+        CloseButtonText = LocalizationService.Text("Close");
+        DefaultButton = ContentDialogButton.Close;
+        RequestedTheme = ThemeService.ElementTheme;
+        FlowDirection = LocalizationService.FlowDirection;
+        Resources["ContentDialogMaxWidth"] = 720d;
+
+        var root = new StackPanel { Spacing = 12, MinWidth = 620 };
+
+        var subtitle = new TextBlock
+        {
+            Text = LocalizationService.Text("DiscoverFeaturesSubtitle"),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SecondaryBodyTextStyle", out var subStyle) && subStyle is Style s)
+        {
+            subtitle.Style = s;
+        }
+        root.Children.Add(subtitle);
+
+        var selector = new SelectorBar();
+        var tabs = new (string Tag, string Key)[]
+        {
+            ("all", "DiscoverTabAll"),
+            ("library", "DiscoverTabLibrary"),
+            ("playback", "DiscoverTabPlayback"),
+            ("lists", "DiscoverTabLists"),
+            ("health", "DiscoverTabHealth"),
+        };
+        foreach (var (tag, key) in tabs)
+        {
+            selector.Items.Add(new SelectorBarItem { Text = LocalizationService.Text(key), Tag = tag });
+        }
+        selector.SelectionChanged += (sender, args) =>
+        {
+            if (sender.SelectedItem?.Tag is string tag)
+            {
+                _tab = tag;
+                Rebuild();
+            }
+        };
+        root.Children.Add(selector);
+
+        _cardsPanel = new StackPanel { Spacing = 10, MinWidth = 620 };
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 420,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = _cardsPanel,
+        });
+
+        Content = root;
+        selector.SelectedItem = selector.Items[0];
+        Rebuild();
+    }
+
+    public static Task ShowAsync(XamlRoot xamlRoot, Action<string> onAction)
+    {
+        var dialog = new DiscoverFeaturesDialog(onAction) { XamlRoot = xamlRoot };
+        return ContentDialogCoordinator.ShowAsync(dialog);
+    }
+
+    private void Rebuild()
+    {
+        _cardsPanel.Children.Clear();
+        foreach (var card in Cards.Where(c => _tab == "all" || c.Category == _tab))
+        {
+            _cardsPanel.Children.Add(BuildCard(card));
+        }
+    }
+
+    private UIElement BuildCard(FeatureCard card)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var medallion = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(18),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = ThemeService.ResolveThemeBrush("BadgeAccentBackgroundBrush"),
+            BorderBrush = ThemeService.ResolveThemeBrush("BadgeAccentBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Child = new FontIcon
+            {
+                Glyph = card.Glyph,
+                FontSize = 16,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush"),
+            },
+        };
+        grid.Children.Add(medallion);
+
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text(card.TitleKey),
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (card.Shortcut is not null)
+        {
+            titleRow.Children.Add(new Border
+            {
+                FlowDirection = FlowDirection.LeftToRight,
+                Padding = new Thickness(8, 2, 8, 2),
+                CornerRadius = new CornerRadius(4),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = ThemeService.ResolveThemeBrush("ControlFillColorSecondaryBrush"),
+                BorderBrush = ThemeService.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = card.Shortcut,
+                    FontSize = 12,
+                    Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                },
+            });
+        }
+
+        var desc = new TextBlock
+        {
+            Text = LocalizationService.Text(card.DescKey),
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+        };
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SecondaryCaptionTextStyle", out var capStyle) && capStyle is Style cs)
+        {
+            desc.Style = cs;
+        }
+
+        var middle = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        middle.Children.Add(titleRow);
+        middle.Children.Add(desc);
+        Grid.SetColumn(middle, 1);
+        grid.Children.Add(middle);
+
+        var route = card.ActionRoute;
+        var button = new Button
+        {
+            Content = LocalizationService.Text(card.ActionKey),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SubtleControlButtonStyle", out var btnStyle) && btnStyle is Style bs)
+        {
+            button.Style = bs;
+        }
+        button.Click += (sender, args) =>
+        {
+            Hide();
+            _onAction(route);
+        };
+        Grid.SetColumn(button, 2);
+        grid.Children.Add(button);
+
+        return new Border
+        {
+            Background = ThemeService.ResolveThemeBrush("LayerFillColorAltBrush"),
+            BorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 12, 14, 12),
+            Child = grid,
+        };
+    }
+}

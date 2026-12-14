@@ -27,6 +27,7 @@ internal static class AppSettingsStore
     private const string InboundFolderKey = "ui_inbound_folder";
     private const string InboundAutoScanEnabledKey = "ui_inbound_autoscan_enabled";
     private const string InboundIgnoredPathsKey = "ui_inbound_ignored_paths";
+    private const string HomeTipsDismissedKey = "ui_home_tips_dismissed";
     private const string CloudPosterRefsKey = "ui_cloud_poster_refs";
     private static readonly object CloudPosterGate = new();
     private static Dictionary<string, string>? _cloudPosterRefs;
@@ -45,6 +46,12 @@ internal static class AppSettingsStore
 
     public static bool WriteWideNavigationPaneOpen(bool isOpen) =>
         Write(WideNavigationPaneOpenKey, isOpen ? "true" : "false");
+
+    public static bool ReadHomeTipsDismissed() =>
+        string.Equals(Read(HomeTipsDismissedKey), "true", StringComparison.OrdinalIgnoreCase);
+
+    public static bool WriteHomeTipsDismissed(bool dismissed) =>
+        Write(HomeTipsDismissedKey, dismissed ? "true" : "false");
 
     public static bool KeepForeignTitlesInEnglish
     {
