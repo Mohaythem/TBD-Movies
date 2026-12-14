@@ -1,5 +1,7 @@
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.UI.ViewManagement;
 
 namespace TBDMovies.UI.Controls;
@@ -11,6 +13,7 @@ namespace TBDMovies.UI.Controls;
 public sealed partial class SkeletonCard : UserControl
 {
     private static readonly UISettings SharedUiSettings = new();
+    private readonly Storyboard _pulseStoryboard;
 
     public static readonly DependencyProperty IsAnimatingProperty = DependencyProperty.Register(
         nameof(IsAnimating),
@@ -21,6 +24,7 @@ public sealed partial class SkeletonCard : UserControl
     public SkeletonCard()
     {
         this.InitializeComponent();
+        _pulseStoryboard = CreatePulseStoryboard(PulseRoot);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -29,6 +33,25 @@ public sealed partial class SkeletonCard : UserControl
     {
         get => (bool)GetValue(IsAnimatingProperty);
         set => SetValue(IsAnimatingProperty, value);
+    }
+
+    private static Storyboard CreatePulseStoryboard(DependencyObject target)
+    {
+        var animation = new DoubleAnimation
+        {
+            From = 0.45,
+            To = 0.85,
+            Duration = new Duration(TimeSpan.FromSeconds(0.9)),
+            AutoReverse = true,
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+        };
+        Storyboard.SetTarget(animation, target);
+        Storyboard.SetTargetProperty(animation, "Opacity");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(animation);
+        return storyboard;
     }
 
     private static void OnIsAnimatingChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -43,7 +66,7 @@ public sealed partial class SkeletonCard : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        PulseStoryboard.Stop();
+        _pulseStoryboard.Stop();
     }
 
     private void SyncAnimationState()
@@ -55,11 +78,11 @@ public sealed partial class SkeletonCard : UserControl
 
         if (IsAnimating && SharedUiSettings.AnimationsEnabled)
         {
-            PulseStoryboard.Begin();
+            _pulseStoryboard.Begin();
         }
         else
         {
-            PulseStoryboard.Stop();
+            _pulseStoryboard.Stop();
             PulseRoot.Opacity = 0.65;
         }
     }

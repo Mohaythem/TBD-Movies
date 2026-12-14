@@ -299,11 +299,7 @@
                 BorderThickness="1"
                 CornerRadius="8"
                 TabFocusNavigation="Cycle"
-                Translation="0,0,24"
                 PointerPressed="QuickSearchCard_PointerPressed">
-                <Border.Shadow>
-                    <ThemeShadow x:Name="QuickSearchCardShadow" />
-                </Border.Shadow>
                 <Grid RowSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -379,12 +375,7 @@
             BorderThickness="1"
             CornerRadius="8"
             Visibility="Collapsed"
-            Translation="0,0,24"
-            Closed="GlobalStatusInfoBar_Closed">
-            <InfoBar.Shadow>
-                <ThemeShadow x:Name="GlobalStatusInfoBarShadow" />
-            </InfoBar.Shadow>
-        </InfoBar>
+            Closed="GlobalStatusInfoBar_Closed" />
 
         <!--
             Startup Splash Overlay: Displayed immediately upon window activation while

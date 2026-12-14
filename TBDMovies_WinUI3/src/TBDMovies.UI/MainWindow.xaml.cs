@@ -60,9 +60,17 @@ public sealed partial class MainWindow : Window
         LocalizationService.Restore(language);
 
         InitializeComponent();
-        QuickSearchCardShadow.Receivers.Add(QuickSearchBackdrop);
-        QuickSearchCardShadow.Receivers.Add(ShellNavigation);
-        GlobalStatusInfoBarShadow.Receivers.Add(ShellNavigation);
+        var quickSearchCardShadow = new ThemeShadow();
+        quickSearchCardShadow.Receivers.Add(QuickSearchBackdrop);
+        quickSearchCardShadow.Receivers.Add(ShellNavigation);
+        QuickSearchCard.Shadow = quickSearchCardShadow;
+        QuickSearchCard.Translation = new System.Numerics.Vector3(0, 0, 24);
+
+        var globalStatusInfoBarShadow = new ThemeShadow();
+        globalStatusInfoBarShadow.Receivers.Add(ShellNavigation);
+        GlobalStatusInfoBar.Shadow = globalStatusInfoBarShadow;
+        GlobalStatusInfoBar.Translation = new System.Numerics.Vector3(0, 0, 24);
+
         AppToastService.Register(ShowGlobalToast);
         var settingsShortcut = new KeyboardAccelerator
         {

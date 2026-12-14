@@ -11,21 +11,6 @@
     IsTabStop="False"
     AutomationProperties.AccessibilityView="Raw">
 
-    <UserControl.Resources>
-        <Storyboard x:Name="PulseStoryboard" RepeatBehavior="Forever" AutoReverse="True">
-            <DoubleAnimation
-                Storyboard.TargetName="PulseRoot"
-                Storyboard.TargetProperty="Opacity"
-                From="0.45"
-                To="0.85"
-                Duration="0:0:0.9">
-                <DoubleAnimation.EasingFunction>
-                    <SineEase EasingMode="EaseInOut" />
-                </DoubleAnimation.EasingFunction>
-            </DoubleAnimation>
-        </Storyboard>
-    </UserControl.Resources>
-
     <StackPanel x:Name="PulseRoot" Spacing="8">
         <Border
             Width="180"
