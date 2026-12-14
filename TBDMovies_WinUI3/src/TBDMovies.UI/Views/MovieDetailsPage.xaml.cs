@@ -489,6 +489,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         UpdatePlayButtonVisuals(hasFile && !_isOrganizing, !hasFile);
         OpenFolderButton.IsEnabled = hasFile && !_isOrganizing;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = hasFile && !_isOrganizing;
+        HeroSubtitlesButton.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
+        HeroSubtitlesButton.IsEnabled = hasFile && !_isOrganizing;
         var isLocalCatalogEntry = movie.Id > 0;
         MatchButton.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
         MatchButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -926,6 +928,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 UpdatePlayButtonVisuals(canOpenFile, !effectiveHasLocalFile);
                 OpenFolderButton.IsEnabled = canOpenFile;
                 OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canOpenFile;
+                HeroSubtitlesButton.Visibility = effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
+                HeroSubtitlesButton.IsEnabled = canOpenFile;
                 MissingBadge.Visibility = !effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
             });
         });
@@ -936,6 +940,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     public void ApplyLocalization()
     {
         DownloadMovieSubtitlesText.Text = AddSubtitleLabel;
+        HeroSubtitlesText.Text = LocalizationService.Text("SubtitlesAction");
         Root.FlowDirection = LocalizationService.FlowDirection;
         var flyoutPlacement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight
@@ -1309,9 +1314,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             // In-place reload cancels the old lifetime. Guard focus during the success dialog with a fresh one.
             if (IsLoadedSuccessfully && _movie.Id == movieId) request = _organizationRequests.Begin();
             var destination = preview.Plan.Destination;
-            AppToastService.Show(move
+            var toastMessage = move
                 ? LocalizationService.Format("MovedToFormat", destination)
-                : LocalizationService.Format("RenamedToFormat", Path.GetFileName(destination)));
+                : LocalizationService.Format("RenamedToFormat", Path.GetFileName(destination));
+            AppToastService.Show(
+                toastMessage,
+                InfoBarSeverity.Success,
+                LocalizationService.Text("ViewOperationsLogAction"),
+                () => AppToastService.Navigate("operations-log"));
         }
         catch (Exception)
         {
@@ -1347,6 +1357,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         var canAct = !isOrganizing && _movie.HasLocalFile && !_storageUnavailable;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canAct;
+        HeroSubtitlesButton.IsEnabled = canAct;
         PlayButton.IsEnabled = canAct;
         OpenFolderButton.IsEnabled = canAct;
         MatchButton.IsEnabled = !isOrganizing && !_isMatching;
@@ -2100,6 +2111,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         PlayButton.IsEnabled = canOpen;
         OpenFolderButton.IsEnabled = canOpen;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canOpen;
+        HeroSubtitlesButton.IsEnabled = canOpen;
 
         MediaFilesRepeater.ItemsSource = updatedFiles;
     }

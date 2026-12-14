@@ -10,6 +10,7 @@ using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Library.Availability;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.UI.Models;
+using TBDMovies.UI.Views;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -131,6 +132,12 @@ public static class MediaCardContextMenu
             AddSeparatorIfNeeded(menu);
             if (hasLocalFile)
             {
+                AddDownloadSubtitlesItem(menu, owner, movie.CanonicalTitle ?? movie.Title,
+                    () => ResolveMovieFilePath(movie), movie.ExternalId, "movie", season: null, episode: null);
+                if (onOpenMovie is not null)
+                {
+                    AddRenameOrMoveMovieItem(menu, movie, onOpenMovie);
+                }
                 AddFileActions(menu, owner,
                     () => ResolveMovieFilePath(movie),
                     copyFolderOnly: false);
@@ -193,13 +200,20 @@ public static class MediaCardContextMenu
         AddCustomListsSubmenu(menu, owner, isShow: true, show.Id, tmdbId, show.Title, changed);
 
         // Group 3: File & External
-        var localEpisodePath = details.NextPlayableEpisode?.Episode.FilePath
-            ?? details.Seasons.SelectMany(s => s.Episodes).FirstOrDefault(ep => !string.IsNullOrWhiteSpace(ep.FilePath))?.FilePath;
+        var localEpisode = details.NextPlayableEpisode is { } nextPlayable && !string.IsNullOrWhiteSpace(nextPlayable.Episode.FilePath)
+            ? (SeasonNumber: nextPlayable.SeasonNumber, EpisodeNumber: nextPlayable.Episode.Number, Path: nextPlayable.Episode.FilePath)
+            : details.Seasons
+                .SelectMany(s => s.Episodes.Select(ep => (SeasonNumber: s.Number, EpisodeNumber: ep.Number, Path: ep.FilePath)))
+                .FirstOrDefault(ep => !string.IsNullOrWhiteSpace(ep.Path));
+        var localEpisodePath = localEpisode.Path;
         if (!string.IsNullOrWhiteSpace(localEpisodePath) || tmdbId is > 0)
         {
             AddSeparatorIfNeeded(menu);
             if (!string.IsNullOrWhiteSpace(localEpisodePath))
             {
+                AddDownloadSubtitlesItem(menu, owner, details.CanonicalTitle ?? details.Title,
+                    () => localEpisodePath, details.ExternalId, "episode",
+                    season: localEpisode.SeasonNumber, episode: localEpisode.EpisodeNumber);
                 AddFileActions(menu, owner, () => localEpisodePath, copyFolderOnly: true);
             }
             AddExternalLinks(menu, isShow: true, tmdbId);
@@ -618,6 +632,41 @@ public static class MediaCardContextMenu
             }
         });
         menu.Items.Add(watch);
+    }
+
+    private static void AddDownloadSubtitlesItem(MenuFlyout menu, FrameworkElement owner, string title,
+        Func<string?> resolvePath, string? externalId, string mediaType, int? season, int? episode)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("DownloadSubtitlesMenuItem"),
+            Icon = new FontIcon { Glyph = "\uED1E" }
+        };
+        item.Click += (_, _) => RunSafe(owner, async () =>
+        {
+            var path = resolvePath();
+            if (string.IsNullOrWhiteSpace(path)) return;
+            await SubtitleDialog.ShowAsync(
+                parent: owner,
+                title: title,
+                targetMediaFilePath: path,
+                externalId: externalId,
+                mediaType: mediaType,
+                season: season,
+                episode: episode);
+        });
+        menu.Items.Add(item);
+    }
+
+    private static void AddRenameOrMoveMovieItem(MenuFlyout menu, MovieRecord movie, Action<MovieRecord> onOpenMovie)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = LocalizationService.Text("RenameOrMoveFileMenuItem"),
+            Icon = new FontIcon { Glyph = "\uE8AC" }
+        };
+        item.Click += (_, _) => onOpenMovie(movie);
+        menu.Items.Add(item);
     }
 
     private static void AddFileActions(MenuFlyout menu, FrameworkElement owner, Func<string?> resolvePath, bool copyFolderOnly)

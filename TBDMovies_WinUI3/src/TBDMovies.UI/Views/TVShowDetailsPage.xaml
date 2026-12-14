@@ -252,13 +252,27 @@
                                         </StackPanel>
                                         <DropDownButton.Flyout><MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" Placement="BottomEdgeAlignedLeft" /></DropDownButton.Flyout>
                                     </DropDownButton>
-                                    <Button x:Name="MatchButton" HorizontalAlignment="Left" Click="MatchButton_Click" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
+                                    <DropDownButton x:Name="MatchButton" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon x:Name="MatchGlyph" FontSize="14" Glyph="&#xE721;" VerticalAlignment="Center" />
+                                            <FontIcon x:Name="MatchGlyph" FontSize="14" Glyph="&#xE72C;" VerticalAlignment="Center" />
                                             <ProgressRing x:Name="MatchProgress" Width="16" Height="16" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
                                             <TextBlock x:Name="MatchText" VerticalAlignment="Center" />
                                         </StackPanel>
-                                    </Button>
+                                        <DropDownButton.Flyout>
+                                            <MenuFlyout x:Name="MatchFlyout" Placement="BottomEdgeAlignedLeft">
+                                                <MenuFlyoutItem x:Name="RefreshMetadataMenuItem" Click="RefreshMetadataMenuItem_Click">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE72C;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem x:Name="ChangeMatchMenuItem" Click="ChangeMatchMenuItem_Click">
+                                                    <MenuFlyoutItem.Icon>
+                                                        <FontIcon Glyph="&#xE721;" />
+                                                    </MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                            </MenuFlyout>
+                                        </DropDownButton.Flyout>
+                                    </DropDownButton>
                                     <Button x:Name="ShowFavoriteButton" HorizontalAlignment="Left" Click="ShowFavoriteButton_Click" AutomationProperties.AutomationId="ShowFavoriteButton" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <FontIcon x:Name="ShowFavoriteGlyph" FontSize="14" Glyph="&#xEB51;" VerticalAlignment="Center" />

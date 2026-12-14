@@ -197,12 +197,17 @@
                                             ToolTipService.ToolTip="{x:Bind UndoToolTip}"
                                             Style="{StaticResource SubtleControlButtonStyle}"
                                             VerticalAlignment="Center"
-                                            Padding="8">
-                                            <FontIcon
-                                                FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                                FontSize="14"
-                                                Glyph="&#xE7A7;"
-                                                MirroredWhenRightToLeft="True" />
+                                            Padding="10,6">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <FontIcon
+                                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                                    FontSize="14"
+                                                    Glyph="&#xE7A7;"
+                                                    MirroredWhenRightToLeft="True" />
+                                                <TextBlock
+                                                    Text="{x:Bind UndoToolTip}"
+                                                    VerticalAlignment="Center" />
+                                            </StackPanel>
                                         </Button>
                                     </Grid>
                                 </Border>

@@ -138,6 +138,24 @@
                         x:Name="TraktSync"
                         VerticalAlignment="Center" />
 
+                    <Button
+                        x:Name="ConnectTraktButton"
+                        Click="ConnectTraktButton_Click"
+                        Style="{StaticResource SubtleControlButtonStyle}"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="13"
+                                Glyph="&#xE753;" />
+                            <TextBlock
+                                x:Name="ConnectTraktButtonText"
+                                FontSize="13"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
                     <AutoSuggestBox
                         x:Name="SearchBox"
                         VerticalAlignment="Center"

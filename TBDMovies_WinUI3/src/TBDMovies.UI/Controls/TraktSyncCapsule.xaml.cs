@@ -65,6 +65,7 @@ public sealed partial class TraktSyncCapsule : UserControl
 
     public void ApplyLocalization()
     {
+        TraktBrandText.Text = LocalizationService.Text("TraktLabel");
         var syncLabel = LocalizationService.Text("TraktSyncNow");
         ToolTipService.SetToolTip(SyncNowButton, syncLabel);
         AutomationProperties.SetName(SyncNowButton, syncLabel);

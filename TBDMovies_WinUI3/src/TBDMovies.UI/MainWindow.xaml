@@ -78,6 +78,28 @@
                     VerticalAlignment="Center"
                     Style="{StaticResource BodyStrongTextBlockStyle}"
                     Text="TBD Movies" />
+                <Border
+                    x:Name="LiveTrackingPill"
+                    Margin="12,0,0,0"
+                    Padding="8,2"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}"
+                    CornerRadius="10"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="11"
+                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                            Glyph="&#xE768;" />
+                        <TextBlock
+                            x:Name="LiveTrackingPillText"
+                            VerticalAlignment="Center"
+                            Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Grid>
 
@@ -208,6 +230,9 @@
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE73E;" />
                     </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge x:Name="CheckLibraryNavBadge" Visibility="Collapsed" />
+                    </NavigationViewItem.InfoBadge>
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -306,11 +331,24 @@
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBox
-                        x:Name="QuickSearchBox"
-                        AutomationProperties.Name="Quick search"
-                        KeyDown="QuickSearchBox_KeyDown"
-                        TextChanged="QuickSearchBox_TextChanged" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon
+                            VerticalAlignment="Center"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="15"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Glyph="&#xE721;" />
+                        <TextBox
+                            x:Name="QuickSearchBox"
+                            Grid.Column="1"
+                            AutomationProperties.Name="Quick search"
+                            KeyDown="QuickSearchBox_KeyDown"
+                            TextChanged="QuickSearchBox_TextChanged" />
+                    </Grid>
                     <ListView
                         x:Name="QuickSearchResultsList"
                         Grid.Row="1"
@@ -320,22 +358,46 @@
                         SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:QuickSearchRow">
-                                <Grid Padding="8,8" ColumnSpacing="12">
+                                <Grid Padding="8,8" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
+                                    <FontIcon
+                                        VerticalAlignment="Center"
+                                        FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                        FontSize="14"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                        Glyph="{x:Bind IconGlyph}" />
                                     <TextBlock
+                                        Grid.Column="1"
                                         VerticalAlignment="Center"
                                         FontWeight="SemiBold"
                                         Text="{x:Bind Title}"
                                         TextTrimming="CharacterEllipsis" />
                                     <TextBlock
-                                        Grid.Column="1"
+                                        Grid.Column="2"
                                         VerticalAlignment="Center"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{x:Bind Subtitle}" />
+                                    <Border
+                                        Grid.Column="3"
+                                        Padding="6,2"
+                                        VerticalAlignment="Center"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        FlowDirection="LeftToRight"
+                                        Visibility="{x:Bind ShortcutHintVisibility}">
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind ShortcutHint}" />
+                                    </Border>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
@@ -347,11 +409,23 @@
                         VerticalAlignment="Center"
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Visibility="Collapsed" />
-                    <TextBlock
-                        x:Name="QuickSearchHintText"
-                        Grid.Row="2"
-                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                        Style="{StaticResource CaptionTextBlockStyle}" />
+                    <Grid Grid.Row="2" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            x:Name="QuickSearchHintText"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}" />
+                        <TextBlock
+                            x:Name="QuickSearchKeyHintsText"
+                            Grid.Column="1"
+                            FlowDirection="LeftToRight"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="↑↓  Enter  Esc" />
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
@@ -375,7 +449,14 @@
             BorderThickness="1"
             CornerRadius="8"
             Visibility="Collapsed"
-            Closed="GlobalStatusInfoBar_Closed" />
+            Closed="GlobalStatusInfoBar_Closed">
+            <InfoBar.ActionButton>
+                <Button
+                    x:Name="GlobalStatusActionButton"
+                    Click="GlobalStatusActionButton_Click"
+                    Visibility="Collapsed" />
+            </InfoBar.ActionButton>
+        </InfoBar>
 
         <!--
             Startup Splash Overlay: Displayed immediately upon window activation while

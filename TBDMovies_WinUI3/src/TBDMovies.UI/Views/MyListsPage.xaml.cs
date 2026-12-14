@@ -193,6 +193,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     {
         TraktSync.UpdateSyncStatus();
         var state = AppServices.IsAvailable ? AppServices.Trakt?.GetSyncState() : null;
+        var isTraktConnected = state?.AuthState.IsConnected == true;
+        ConnectTraktButton.Visibility = isTraktConnected ? Visibility.Collapsed : Visibility.Visible;
         if (state is { FavoritesLimitReached: true } && state.AuthState.IsConnected)
         {
             var accountId = state.CurrentAccountId ?? string.Empty;
@@ -309,6 +311,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         NewListButtonText.Text = LocalizationService.Text("NewList");
         ImportCsvMenuItem.Text = LocalizationService.Text("ImportCsv");
         TraktSync.ApplyLocalization();
+        ConnectTraktButtonText.Text = LocalizationService.Text("ConnectTraktAction");
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         RenameListMenuItem.Text = LocalizationService.Text("Rename") ?? "Rename";
         DeleteListMenuItem.Text = LocalizationService.Text("Delete") ?? "Delete";
@@ -389,6 +392,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// Rebuilds the custom-list tabs from <see cref="_customLists" />. Each rebuild removes only the tabs
     /// it added last time and attaches fresh handlers, so no tab or subscription is duplicated.
     /// </summary>
+    private void ConnectTraktButton_Click(object sender, RoutedEventArgs e) =>
+        AppToastService.Navigate("settings");
+
     private void RebuildTabs()
     {
         if (_dynamicTabs.Count == _customLists.Count)

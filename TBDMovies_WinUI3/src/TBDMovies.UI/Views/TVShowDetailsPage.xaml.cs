@@ -558,6 +558,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         var isLocalCatalogEntry = show.Id > 0;
         MatchButton.IsEnabled = isLocalCatalogEntry && !_isMatching;
         MatchButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        RefreshMetadataMenuItem.IsEnabled = isLocalCatalogEntry && !_isMatching;
+        ChangeMatchMenuItem.IsEnabled = isLocalCatalogEntry && !_isMatching;
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -615,6 +617,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         AddToListFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight
             : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft;
+        MatchFlyout.Placement = AddToListFlyout.Placement;
 
         KindText.Text = LocalizationService.Text("TvShow");
         OriginalTitleText.Text = string.IsNullOrWhiteSpace(_show.OriginalTitle)
@@ -629,6 +632,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ProgressLabelText.Text = LocalizationService.Text("EpisodesOnDisk");
         PlayNextText.Text = LocalizationService.Text("PlayNextEpisode");
         AddToListText.Text = LocalizationService.Text("AddToList");
+        RefreshMetadataMenuItem.Text = LocalizationService.Text("RefreshMetadata");
+        ChangeMatchMenuItem.Text = LocalizationService.Text("DetailsChangeMatch");
         UpdateShowPersonalVisuals();
         UpdateNextAirDateVisuals();
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
@@ -3003,6 +3008,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     {
         _isMatching = isMatching;
         MatchButton.IsEnabled = !isMatching;
+        RefreshMetadataMenuItem.IsEnabled = !isMatching;
+        ChangeMatchMenuItem.IsEnabled = !isMatching;
         MatchProgress.IsActive = isMatching;
         MatchProgress.Visibility = isMatching ? Visibility.Visible : Visibility.Collapsed;
         MatchGlyph.Visibility = isMatching ? Visibility.Collapsed : Visibility.Visible;
@@ -3016,7 +3023,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
-    private async void MatchButton_Click(object sender, RoutedEventArgs e)
+    private async void RefreshMetadataMenuItem_Click(object sender, RoutedEventArgs e)
     {
         if (!AppServices.Settings.IsTmdbConfigured())
         {
@@ -3028,25 +3035,21 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         if (HasExternalId())
         {
-            var flyout = new MenuFlyout();
+            await RefreshTvShowMetadataAsync();
+        }
+        else
+        {
+            await FixTvShowMatchAsync();
+        }
+    }
 
-            var refreshItem = new MenuFlyoutItem
-            {
-                Text = LocalizationService.Text("RefreshMetadata"),
-                Icon = new FontIcon { Glyph = "\uE72C" }
-            };
-            refreshItem.Click += async (_, _) => await RefreshTvShowMetadataAsync();
-
-            var fixMatchItem = new MenuFlyoutItem
-            {
-                Text = LocalizationService.Text("FixMatch"),
-                Icon = new FontIcon { Glyph = "\uE721" }
-            };
-            fixMatchItem.Click += async (_, _) => await FixTvShowMatchAsync();
-
-            flyout.Items.Add(refreshItem);
-            flyout.Items.Add(fixMatchItem);
-            flyout.ShowAt(MatchButton);
+    private async void ChangeMatchMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AppServices.Settings.IsTmdbConfigured())
+        {
+            await ShowMessageAsync(
+                LocalizationService.Text("MatchWithTmdb"),
+                LocalizationService.Text("TmdbNotConfiguredPrompt"));
             return;
         }
 

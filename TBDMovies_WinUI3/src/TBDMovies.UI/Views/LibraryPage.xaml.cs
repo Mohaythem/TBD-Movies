@@ -35,6 +35,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private LibraryTriFilter _filterWatched = LibraryTriFilter.All;
     private LibraryTriFilter _filterExcluded = LibraryTriFilter.Exclude;
     private bool _filterRatedOnly;
+    private bool _reviewMatchBannerDismissed;
     private string? _filterGenre;
     private LibraryYearRange _filterYear = LibraryYearRange.All;
     private LibraryMatchFilter _filterMatch = LibraryMatchFilter.All;
@@ -463,7 +464,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight;
         SortMenuFlyout.Placement = edgePlacement;
         FilterFlyout.Placement = edgePlacement;
-        var randomTooltip = LocalizationService.Text("RandomPicker");
+        ViewModeMenuFlyout.Placement = edgePlacement;
+        NeedsMatchReviewActionButton.Content = LocalizationService.Text("ReviewNowAction");
+        ActiveFiltersClearButton.Content = LocalizationService.Text("FilterClearAll");
+        var randomTooltip = LocalizationService.Text("PickRandomTooltip");
         ToolTipService.SetToolTip(RandomPickerButton, randomTooltip);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomTooltip);
         UpdateViewModeToggleButtonVisuals();
@@ -474,9 +478,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         Refresh();
     }
 
-    private void ViewModeSegmentButton_Click(object sender, RoutedEventArgs e)
+    private void ViewModeMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is ToggleButton { Tag: string tag })
+        if (sender is ToggleMenuFlyoutItem { Tag: string tag })
         {
             var mode = LibraryViewModePreference.Parse(tag);
             if (mode != _viewMode)
@@ -490,7 +494,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    private async void RandomPickerButton_Click(object sender, RoutedEventArgs e)
+    internal void TriggerRandomPicker() => _ = RunRandomPickerAsync();
+
+    private async void RandomPickerButton_Click(object sender, RoutedEventArgs e) => await RunRandomPickerAsync();
+
+    private async Task RunRandomPickerAsync()
     {
         try
         {
@@ -531,47 +539,47 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 }
 
                 if (shows.Count == 0)
-            {
-                PickRandomMovie(movies);
-                return;
-            }
-
-            var unwatchedMovies = movies.Where(m => !m.Watched).ToList();
-            var unwatchedShows = shows.Where(s => !s.Watched).ToList();
-            var totalUnwatched = unwatchedMovies.Count + unwatchedShows.Count;
-
-            if (totalUnwatched > 0)
-            {
-                if (Random.Shared.Next(totalUnwatched) < unwatchedMovies.Count)
                 {
-                    var selected = unwatchedMovies[Random.Shared.Next(unwatchedMovies.Count)];
-                    MovieSelected?.Invoke(this, selected);
+                    PickRandomMovie(movies);
+                    return;
+                }
+
+                var unwatchedMovies = movies.Where(m => !m.Watched).ToList();
+                var unwatchedShows = shows.Where(s => !s.Watched).ToList();
+                var totalUnwatched = unwatchedMovies.Count + unwatchedShows.Count;
+
+                if (totalUnwatched > 0)
+                {
+                    if (Random.Shared.Next(totalUnwatched) < unwatchedMovies.Count)
+                    {
+                        var selected = unwatchedMovies[Random.Shared.Next(unwatchedMovies.Count)];
+                        MovieSelected?.Invoke(this, selected);
+                    }
+                    else
+                    {
+                        var selected = unwatchedShows[Random.Shared.Next(unwatchedShows.Count)];
+                        ShowSelected?.Invoke(this, selected);
+                    }
                 }
                 else
                 {
-                    var selected = unwatchedShows[Random.Shared.Next(unwatchedShows.Count)];
-                    ShowSelected?.Invoke(this, selected);
+                    var total = movies.Count + shows.Count;
+                    if (Random.Shared.Next(total) < movies.Count)
+                    {
+                        var selected = movies[Random.Shared.Next(movies.Count)];
+                        MovieSelected?.Invoke(this, selected);
+                    }
+                    else
+                    {
+                        var selected = shows[Random.Shared.Next(shows.Count)];
+                        ShowSelected?.Invoke(this, selected);
+                    }
                 }
             }
-            else
-            {
-                var total = movies.Count + shows.Count;
-                if (Random.Shared.Next(total) < movies.Count)
-                {
-                    var selected = movies[Random.Shared.Next(movies.Count)];
-                    MovieSelected?.Invoke(this, selected);
-                }
-                else
-                {
-                    var selected = shows[Random.Shared.Next(shows.Count)];
-                    ShowSelected?.Invoke(this, selected);
-                }
-            }
-        }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RandomPickerButton_Click failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RunRandomPickerAsync failed: {ex.Message}");
         }
     }
 
@@ -636,17 +644,28 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void UpdateViewModeToggleButtonVisuals()
     {
-        if (GridViewToggleButton is null || ListViewToggleButton is null) return;
+        if (ViewModeButton is null || ViewModeButtonText is null || ViewModeButtonIcon is null) return;
         bool isCompact = _viewMode == LibraryViewMode.Compact;
-        GridViewToggleButton.IsChecked = !isCompact;
-        ListViewToggleButton.IsChecked = isCompact;
+        var menuLabel = LocalizationService.Text("ViewModeMenuLabel");
+        var posterLabel = LocalizationService.Text("ViewModePosterGrid");
+        var wideLabel = LocalizationService.Text("ViewModeWideCards");
 
-        var gridLabel = LocalizationService.Text("LibraryViewGrid");
-        var compactLabel = LocalizationService.Text("LibraryViewCompact");
-        ToolTipService.SetToolTip(GridViewToggleButton, gridLabel);
-        GridViewToggleButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, gridLabel);
-        ToolTipService.SetToolTip(ListViewToggleButton, compactLabel);
-        ListViewToggleButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, compactLabel);
+        ViewModeButtonText.Text = menuLabel;
+        ViewModeButtonIcon.Glyph = isCompact ? "\uE8A9" : "\uEA37";
+        if (ViewModeGridMenuItem is not null)
+        {
+            ViewModeGridMenuItem.Text = posterLabel;
+            ViewModeGridMenuItem.IsChecked = !isCompact;
+        }
+        if (ViewModeWideMenuItem is not null)
+        {
+            ViewModeWideMenuItem.Text = wideLabel;
+            ViewModeWideMenuItem.IsChecked = isCompact;
+        }
+
+        var activeLabel = $"{menuLabel}: {(isCompact ? wideLabel : posterLabel)}";
+        ToolTipService.SetToolTip(ViewModeButton, activeLabel);
+        ViewModeButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, activeLabel);
     }
 
     private void ViewModeSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -815,7 +834,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SearchBox.PlaceholderText = $"{searchPrompt} (Ctrl+F)";
         var activeFilterParts = new List<string>();
         if (_filterLocal != LibraryTriFilter.All)
-            activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "NotLocal"));
+            activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "FilterCloudOnly"));
         if (_filterWatched != LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
         if (_filterExcluded == LibraryTriFilter.All)
@@ -867,6 +886,19 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (ClearFiltersButton is not null)
         {
             ClearFiltersButton.Visibility = HasActiveFilters() ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (ActiveFiltersBar is not null && ActiveFiltersSummaryText is not null)
+        {
+            if (hasActiveFilters)
+            {
+                ActiveFiltersSummaryText.Text = string.Join(" · ", activeFilterParts);
+                ActiveFiltersBar.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ActiveFiltersSummaryText.Text = string.Empty;
+                ActiveFiltersBar.Visibility = Visibility.Collapsed;
+            }
         }
         SortButtonText.Text = _sort switch
         {
@@ -943,6 +975,22 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         var movieList = _mediaTypeFilter == "shows" ? (IReadOnlyList<MovieRecord>)[] : LoadMovies();
         var showList = _mediaTypeFilter == "movies" ? (IReadOnlyList<TVShowRecord>)[] : LoadShows();
+        var reviewMatchCount = movieList.Count(m => m.ReviewMatch || m.HasPendingMetadata)
+            + showList.Count(s => s.MetadataStatus != TBDMovies.Domain.Library.Movies.MetadataStatus.Ready);
+        if (NeedsMatchReviewInfoBar is not null)
+        {
+            if (reviewMatchCount > 0 && !_reviewMatchBannerDismissed && _filterMatch != LibraryMatchFilter.NeedsReview)
+            {
+                NeedsMatchReviewInfoBar.Message = LocalizationService.Format("NeedsMatchReviewBannerFormat", reviewMatchCount);
+                NeedsMatchReviewInfoBar.Visibility = Visibility.Visible;
+                NeedsMatchReviewInfoBar.IsOpen = true;
+            }
+            else
+            {
+                NeedsMatchReviewInfoBar.IsOpen = false;
+                NeedsMatchReviewInfoBar.Visibility = Visibility.Collapsed;
+            }
+        }
         var currentCatalogRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Catalog : 0;
         if (_filterGenresRevision != currentCatalogRevision)
         {
@@ -1237,18 +1285,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void SyncFilterCheckBoxLabels()
     {
-        if (FilterLocalCheckBox is not null)
-        {
-            FilterLocalCheckBox.Content = _filterLocal == LibraryTriFilter.Exclude
-                ? LocalizationService.Text("NotLocal")
-                : LocalizationService.Text("Local");
-        }
-        if (FilterWatchedCheckBox is not null)
-        {
-            FilterWatchedCheckBox.Content = _filterWatched == LibraryTriFilter.Exclude
-                ? LocalizationService.Text("Unwatched")
-                : LocalizationService.Text("Watched");
-        }
+        if (FilterLocalAllButton is not null) FilterLocalAllButton.Content = LocalizationService.Text("FilterAll");
+        if (FilterLocalOnlyButton is not null) FilterLocalOnlyButton.Content = LocalizationService.Text("Local");
+        if (FilterCloudOnlyButton is not null) FilterCloudOnlyButton.Content = LocalizationService.Text("FilterCloudOnly");
+        if (FilterWatchedAllButton is not null) FilterWatchedAllButton.Content = LocalizationService.Text("FilterAll");
+        if (FilterWatchedOnlyButton is not null) FilterWatchedOnlyButton.Content = LocalizationService.Text("Watched");
+        if (FilterUnwatchedOnlyButton is not null) FilterUnwatchedOnlyButton.Content = LocalizationService.Text("Unwatched");
         if (FilterExcludedCheckBox is not null)
         {
             FilterExcludedCheckBox.Content = LocalizationService.Text("ShowExcluded");
@@ -1257,6 +1299,60 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             FilterRatedCheckBox.Content = LocalizationService.Text("FilterRatedOnly");
         }
+        SyncFilterSegments();
+    }
+
+    private void SyncFilterSegments()
+    {
+        if (FilterLocalAllButton is not null) FilterLocalAllButton.IsChecked = _filterLocal == LibraryTriFilter.All;
+        if (FilterLocalOnlyButton is not null) FilterLocalOnlyButton.IsChecked = _filterLocal == LibraryTriFilter.Include;
+        if (FilterCloudOnlyButton is not null) FilterCloudOnlyButton.IsChecked = _filterLocal == LibraryTriFilter.Exclude;
+        if (FilterWatchedAllButton is not null) FilterWatchedAllButton.IsChecked = _filterWatched == LibraryTriFilter.All;
+        if (FilterWatchedOnlyButton is not null) FilterWatchedOnlyButton.IsChecked = _filterWatched == LibraryTriFilter.Include;
+        if (FilterUnwatchedOnlyButton is not null) FilterUnwatchedOnlyButton.IsChecked = _filterWatched == LibraryTriFilter.Exclude;
+    }
+
+    private void FilterLocalSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string tag }) return;
+        _filterLocal = tag switch
+        {
+            "local" => LibraryTriFilter.Include,
+            "cloud" => LibraryTriFilter.Exclude,
+            _ => LibraryTriFilter.All
+        };
+        SyncFilterSegments();
+        SyncQuickChips();
+        PersistLibraryState();
+        Refresh();
+    }
+
+    private void FilterWatchedSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string tag }) return;
+        _filterWatched = tag switch
+        {
+            "watched" => LibraryTriFilter.Include,
+            "unwatched" => LibraryTriFilter.Exclude,
+            _ => LibraryTriFilter.All
+        };
+        SyncFilterSegments();
+        SyncQuickChips();
+        PersistLibraryState();
+        Refresh();
+    }
+
+    private void NeedsMatchReviewInfoBar_CloseButtonClick(InfoBar sender, object args)
+    {
+        _reviewMatchBannerDismissed = true;
+        NeedsMatchReviewInfoBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void NeedsMatchReviewAction_Click(object sender, RoutedEventArgs e)
+    {
+        _filterMatch = LibraryMatchFilter.NeedsReview;
+        PersistLibraryState();
+        Refresh();
     }
 
     private void PopulateAdvancedFilterCombos()
@@ -1361,18 +1457,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void FilterCheckBox_Click(object sender, RoutedEventArgs e)
     {
-        _filterLocal = FilterLocalCheckBox.IsChecked switch
-        {
-            true => LibraryTriFilter.Include,
-            null => LibraryTriFilter.Exclude,
-            false => LibraryTriFilter.All
-        };
-        _filterWatched = FilterWatchedCheckBox.IsChecked switch
-        {
-            true => LibraryTriFilter.Include,
-            null => LibraryTriFilter.Exclude,
-            false => LibraryTriFilter.All
-        };
         _filterExcluded = FilterExcludedCheckBox.IsChecked == true
             ? LibraryTriFilter.All
             : LibraryTriFilter.Exclude;
@@ -1506,8 +1590,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterRatedOnly = false;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
-        if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
-        if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();
@@ -1567,22 +1649,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _filterWatched = QuickUnwatchedChip.IsChecked == true
                 ? LibraryTriFilter.Exclude
                 : LibraryTriFilter.All;
-            if (FilterWatchedCheckBox is not null)
-            {
-                FilterWatchedCheckBox.IsChecked = _filterWatched == LibraryTriFilter.Exclude ? null : false;
-            }
-            SyncFilterCheckBoxLabels();
+            SyncFilterSegments();
         }
         else if (ReferenceEquals(sender, QuickLocalChip))
         {
             _filterLocal = QuickLocalChip.IsChecked == true
                 ? LibraryTriFilter.Include
                 : LibraryTriFilter.All;
-            if (FilterLocalCheckBox is not null)
-            {
-                FilterLocalCheckBox.IsChecked = _filterLocal == LibraryTriFilter.Include;
-            }
-            SyncFilterCheckBoxLabels();
+            SyncFilterSegments();
         }
         else if (ReferenceEquals(sender, QuickUnder2hChip))
         {
@@ -1638,8 +1712,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterRatedOnly = false;
         _mediaTypeFilter = "all";
         if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
-        if (FilterLocalCheckBox != null) FilterLocalCheckBox.IsChecked = false;
-        if (FilterWatchedCheckBox != null) FilterWatchedCheckBox.IsChecked = false;
         if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
         if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
         SyncFilterCheckBoxLabels();

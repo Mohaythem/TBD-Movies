@@ -26,6 +26,13 @@
                 VerticalAlignment="Center"
                 Visibility="Collapsed" />
 
+            <!-- Compact Brand Label -->
+            <TextBlock
+                x:Name="TraktBrandText"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                FontWeight="SemiBold"
+                VerticalAlignment="Center" />
+
             <!-- Active Sync Progress Details -->
             <StackPanel
                 x:Name="SyncProgressContainer"

@@ -47,6 +47,8 @@ public sealed partial class MainWindow : Window
     private bool _isClosed;
     private bool _suppressShutdownOnClose;
     private DispatcherTimer? _globalToastTimer;
+    private Action? _globalToastAction;
+    private bool _isPlaybackTrackingWired;
 
     internal void PrepareForShellRestart() => _suppressShutdownOnClose = true;
 
@@ -72,6 +74,7 @@ public sealed partial class MainWindow : Window
         GlobalStatusInfoBar.Translation = new System.Numerics.Vector3(0, 0, 24);
 
         AppToastService.Register(ShowGlobalToast);
+        AppToastService.RegisterNavigator(NavigateFromService);
         var settingsShortcut = new KeyboardAccelerator
         {
             Key = (Windows.System.VirtualKey)0xBC, // VK_OEM_COMMA
@@ -235,6 +238,25 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(renameShortcut);
 
+        var shortcutsOverlayShortcut = new KeyboardAccelerator
+        {
+            Key = (Windows.System.VirtualKey)0xBF, // VK_OEM_2 ('/' / '?')
+            Modifiers = Windows.System.VirtualKeyModifiers.Control,
+        };
+        shortcutsOverlayShortcut.Invoked += (_, args) =>
+        {
+            if (ContentDialogCoordinator.IsOpen) return;
+            if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+            {
+                args.Handled = true;
+                return;
+            }
+            CloseQuickSearch(restoreFocus: false);
+            _ = ShowKeyboardShortcutsDialogAsync();
+            args.Handled = true;
+        };
+        RootGrid.KeyboardAccelerators.Add(shortcutsOverlayShortcut);
+
         RootGrid.PreviewKeyDown += (_, e) =>
         {
             if (IsControlKey(e.Key))
@@ -244,6 +266,27 @@ public sealed partial class MainWindow : Window
                     SetNavShortcutBadgesVisible(true);
                 }
                 return;
+            }
+            if (e.Key == (Windows.System.VirtualKey)0xBF)
+            {
+                var shiftState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift);
+                var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
+                var isShiftDown = (shiftState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+                var isCtrlDown = (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+                if (isShiftDown && !isCtrlDown
+                    && !ContentDialogCoordinator.IsOpen
+                    && StartupSplashOverlay.Visibility != Visibility.Visible
+                    && AppServices.IsAvailable
+                    && QuickSearchOverlay.Visibility != Visibility.Visible)
+                {
+                    var focusedForHelp = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(RootGrid.XamlRoot);
+                    if (focusedForHelp is not (TextBox or RichEditBox or PasswordBox or AutoSuggestBox or ComboBox))
+                    {
+                        _ = ShowKeyboardShortcutsDialogAsync();
+                        e.Handled = true;
+                        return;
+                    }
+                }
             }
             if (e.Key != Windows.System.VirtualKey.Back) return;
             if (ContentDialogCoordinator.IsOpen || StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable) return;
@@ -292,6 +335,9 @@ public sealed partial class MainWindow : Window
         _isClosed = true;
         Closed -= OnWindowClosed;
         Activated -= OnWindowActivated;
+        AppToastService.Unregister(ShowGlobalToast);
+        AppToastService.UnregisterNavigator(NavigateFromService);
+        UnwirePlaybackTracking();
         SaveWindowBounds();
         if (_appWindow is not null)
         {
@@ -342,6 +388,9 @@ public sealed partial class MainWindow : Window
             Navigate("home");
             homeSw.Stop();
             if (_isClosed) return;
+
+            WirePlaybackTracking();
+            _ = RefreshCheckLibraryBadgeAsync();
 
             // 4. Perceptual threshold: Ensure splash is visible for at least 700ms total from window
             //    activation to allow comfortable perception of branding and indeterminate progress.
@@ -508,6 +557,7 @@ public sealed partial class MainWindow : Window
                 InvalidateQuickSearchCache();
                 _libraryPage?.ReconcileCatalogChanges();
                 _homePage.Activate();
+                _ = RefreshCheckLibraryBadgeAsync();
             };
             HostLazyPage(_checkLibraryPage);
         }
@@ -534,6 +584,7 @@ public sealed partial class MainWindow : Window
                 {
                     _myListsPage?.Activate();
                 }
+                _ = RefreshCheckLibraryBadgeAsync();
             };
             HostLazyPage(_settingsPage);
         }
@@ -572,6 +623,7 @@ public sealed partial class MainWindow : Window
                 {
                     _myListsPage?.Activate();
                 }
+                _ = RefreshCheckLibraryBadgeAsync();
             };
             HostLazyPage(_operationsLogPage);
         }
@@ -982,6 +1034,7 @@ public sealed partial class MainWindow : Window
     private void Navigate(string destination)
     {
         if (destination == "trakt") destination = "lists";
+        if (destination == "operations-log") destination = "operations";
         _currentSection = destination;
 
         Page page = destination switch
@@ -1050,6 +1103,10 @@ public sealed partial class MainWindow : Window
         if (pageChanged)
         {
             PlayPageTransition(page, previousPage, destination);
+            if (previousPage is CheckLibraryPage || page is CheckLibraryPage)
+            {
+                _ = RefreshCheckLibraryBadgeAsync();
+            }
         }
     }
 
@@ -1192,6 +1249,8 @@ public sealed partial class MainWindow : Window
         var family = new FontFamily(LocalizationService.FontFamily);
         ShellNavigation.FontFamily = family;
         WindowTitleText.FontFamily = family;
+        LiveTrackingPillText.FontFamily = family;
+        LiveTrackingPillText.Text = LocalizationService.Text("LiveTrackingPlaybackLabel");
         QuickSearchBox.FontFamily = family;
         QuickSearchEmptyText.FontFamily = family;
         QuickSearchHintText.FontFamily = family;
@@ -1472,12 +1531,11 @@ public sealed partial class MainWindow : Window
             _quickSearchCacheKey = currentKey;
         }
 
-        QuickSearchBox.PlaceholderText = LocalizationService.Text("QuickSearchPlaceholder");
+        QuickSearchBox.PlaceholderText = LocalizationService.Text("CommandPalettePlaceholder");
         QuickSearchEmptyText.Text = LocalizationService.Text("QuickSearchEmpty");
         QuickSearchHintText.Text = LocalizationService.Text("QuickSearchHint");
         QuickSearchBox.Text = string.Empty;
-        QuickSearchResultsList.ItemsSource = Array.Empty<QuickSearchRow>();
-        QuickSearchEmptyText.Visibility = Visibility.Collapsed;
+        PopulateQuickSearchResults(string.Empty);
         QuickSearchOverlay.Visibility = Visibility.Visible;
         IsQuickSearchVisible = true;
         DispatcherQueue?.TryEnqueue(() =>
@@ -1597,15 +1655,79 @@ public sealed partial class MainWindow : Window
 
     private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(QuickSearchBox.Text, _quickSearchEntries, maxResults: 15);
-        var rows = matches.Select(m =>
+        PopulateQuickSearchResults(QuickSearchBox.Text);
+    }
+
+    private QuickSearchRow[] BuildQuickActionRows()
+    {
+        var category = LocalizationService.Text("CommandPaletteQuickActions");
+        return new QuickSearchRow[]
         {
-            var formattedYear = m.Entry.Year is > 0
-                ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                : null;
-            var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
-            return new QuickSearchRow(m.Entry, m.Entry.Title, subtitle);
-        }).ToArray();
+            new(null, LocalizationService.Text("CommandSyncTrakt"), category, CommandId: "sync-trakt"),
+            new(null, LocalizationService.Text("CheckLibrary"), category, CommandId: "check-library", ShortcutHint: "Ctrl+5"),
+            new(null, LocalizationService.Text("CommandOpenOperationsLog"), category, CommandId: "operations-log"),
+            new(null, LocalizationService.Text("CommandPickRandom"), category, CommandId: "random-movie"),
+            new(null, LocalizationService.Text("CommandSwitchTheme"), category, CommandId: "switch-theme"),
+            new(null, LocalizationService.Text("CommandShowShortcuts"), category, CommandId: "shortcuts", ShortcutHint: "Ctrl+/"),
+            new(null, LocalizationService.Text("Settings"), category, CommandId: "settings", ShortcutHint: "Ctrl+,"),
+        };
+    }
+
+    private static string GetCommandSearchAliases(string? commandId) => commandId switch
+    {
+        "sync-trakt" => "sync trakt refresh cloud مزامنة تراكت",
+        "check-library" => "check library scan duplicates missing gaps فحص المكتبة",
+        "operations-log" => "operations log undo history journal سجل العمليات التراجع",
+        "random-movie" => "random movie pick surprise عشوائي فيلم",
+        "switch-theme" => "switch theme dark light slate appearance سمة داكن فاتح",
+        "shortcuts" => "keyboard shortcuts help keys اختصارات لوحة المفاتيح",
+        "settings" => "settings preferences options الإعدادات",
+        _ => string.Empty,
+    };
+
+    private void PopulateQuickSearchResults(string? rawQuery)
+    {
+        var trimmed = rawQuery?.Trim() ?? string.Empty;
+        var allActions = BuildQuickActionRows();
+
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            QuickSearchResultsList.ItemsSource = allActions;
+            QuickSearchResultsList.SelectedIndex = allActions.Length > 0 ? 0 : -1;
+            QuickSearchEmptyText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var commandsOnly = trimmed.StartsWith('>');
+        var commandQuery = commandsOnly ? trimmed[1..].Trim() : trimmed;
+
+        var matchedActions = string.IsNullOrEmpty(commandQuery)
+            ? allActions
+            : allActions
+                .Where(a =>
+                    a.Title.Contains(commandQuery, StringComparison.OrdinalIgnoreCase)
+                    || GetCommandSearchAliases(a.CommandId).Contains(commandQuery, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+        QuickSearchRow[] rows;
+        if (commandsOnly)
+        {
+            rows = matchedActions;
+        }
+        else
+        {
+            var maxCatalog = Math.Max(1, 15 - matchedActions.Length);
+            var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(trimmed, _quickSearchEntries, maxResults: maxCatalog);
+            var catalogRows = matches.Select(m =>
+            {
+                var formattedYear = m.Entry.Year is > 0
+                    ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    : null;
+                var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
+                return new QuickSearchRow(m.Entry, m.Entry.Title, subtitle);
+            });
+            rows = matchedActions.Concat(catalogRows).ToArray();
+        }
 
         QuickSearchResultsList.ItemsSource = rows;
         if (rows.Length > 0)
@@ -1615,7 +1737,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            QuickSearchEmptyText.Visibility = string.IsNullOrWhiteSpace(QuickSearchBox.Text) ? Visibility.Collapsed : Visibility.Visible;
+            QuickSearchEmptyText.Visibility = Visibility.Visible;
         }
     }
 
@@ -1648,7 +1770,7 @@ public sealed partial class MainWindow : Window
 
         if (e.Key == Windows.System.VirtualKey.Enter && QuickSearchResultsList.SelectedItem is QuickSearchRow row)
         {
-            OpenQuickSearchEntry(row.Entry);
+            ExecuteQuickSearchRow(row);
             e.Handled = true;
         }
     }
@@ -1657,8 +1779,274 @@ public sealed partial class MainWindow : Window
     {
         if (e.ClickedItem is QuickSearchRow row)
         {
+            ExecuteQuickSearchRow(row);
+        }
+    }
+
+    private void ExecuteQuickSearchRow(QuickSearchRow row)
+    {
+        if (!string.IsNullOrWhiteSpace(row.CommandId))
+        {
+            CloseQuickSearch(restoreFocus: false);
+            ExecutePaletteCommand(row.CommandId);
+            return;
+        }
+
+        if (row.Entry is not null)
+        {
             OpenQuickSearchEntry(row.Entry);
         }
+    }
+
+    private void ExecutePaletteCommand(string commandId)
+    {
+        switch (commandId)
+        {
+            case "sync-trakt":
+                _ = TriggerTraktSyncFromPaletteAsync();
+                break;
+            case "check-library":
+                Navigate("check");
+                break;
+            case "operations-log":
+                Navigate("operations");
+                break;
+            case "random-movie":
+                Navigate("library");
+                GetLibraryPage().TriggerRandomPicker();
+                break;
+            case "switch-theme":
+                ThemeService.SetTheme(ThemeService.CurrentTheme == AppTheme.Light ? AppTheme.Dark : AppTheme.Light);
+                break;
+            case "shortcuts":
+                _ = ShowKeyboardShortcutsDialogAsync();
+                break;
+            case "settings":
+                Navigate("settings");
+                break;
+        }
+    }
+
+    private async Task TriggerTraktSyncFromPaletteAsync()
+    {
+        if (!AppServices.IsAvailable) return;
+        var trakt = AppServices.Trakt;
+        if (trakt is null || !trakt.GetSyncState().AuthState.IsConnected)
+        {
+            AppToastService.Show(
+                LocalizationService.Text("CommandSyncTrakt"),
+                InfoBarSeverity.Informational,
+                LocalizationService.Text("ConnectTraktAction"),
+                () => Navigate("settings"));
+            return;
+        }
+
+        if (trakt.GetSyncState().IsSyncing) return;
+
+        try
+        {
+            await Task.Run(async () => await trakt.SyncAsync(System.Threading.CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record("MainWindow.PaletteSyncTrakt", ex, AppServices.DataFolder);
+        }
+    }
+
+    private async Task ShowKeyboardShortcutsDialogAsync()
+    {
+        if (_isClosed || ContentDialogCoordinator.IsOpen || RootGrid.XamlRoot is null) return;
+
+        var fontFamily = new FontFamily(LocalizationService.FontFamily);
+        var rootPanel = new StackPanel { Spacing = 14 };
+
+        void AddSection(string headingKey, (string Keys, string DescriptionKey)[] items)
+        {
+            var section = new StackPanel { Spacing = 8 };
+            section.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.Text(headingKey),
+                FontFamily = fontFamily,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush"),
+            });
+
+            foreach (var (keys, descKey) in items)
+            {
+                var rowGrid = new Grid { ColumnSpacing = 12 };
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var descBlock = new TextBlock
+                {
+                    Text = LocalizationService.Text(descKey),
+                    FontFamily = fontFamily,
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(descBlock, 0);
+
+                var badge = new Border
+                {
+                    Padding = new Thickness(8, 3, 8, 3),
+                    CornerRadius = new CornerRadius(4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FlowDirection = FlowDirection.LeftToRight,
+                    Background = ThemeService.ResolveThemeBrush("ControlFillColorSecondaryBrush"),
+                    BorderBrush = ThemeService.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock
+                    {
+                        Text = keys,
+                        FontSize = 12,
+                        Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                    },
+                };
+                Grid.SetColumn(badge, 1);
+
+                rowGrid.Children.Add(descBlock);
+                rowGrid.Children.Add(badge);
+                section.Children.Add(rowGrid);
+            }
+
+            rootPanel.Children.Add(section);
+        }
+
+        AddSection("ShortcutsSearchHeading", new[]
+        {
+            ("Ctrl+K", "ShortcutQuickSearchDesc"),
+            ("Ctrl+F", "ShortcutPageSearchDesc"),
+        });
+
+        AddSection("ShortcutsNavigationHeading", new[]
+        {
+            ("Ctrl+1..6", "ShortcutSwitchPagesDesc"),
+            ("Ctrl+,", "ShortcutOpenSettingsDesc"),
+            ("Esc / Backspace", "ShortcutGoBackDesc"),
+            ("Alt+← / Alt+→", "ShortcutSwitchSeasonsDesc"),
+            ("Ctrl+/ · ?", "CommandShowShortcuts"),
+        });
+
+        AddSection("ShortcutsActionsHeading", new[]
+        {
+            ("Ctrl+P", "ShortcutPlayDesc"),
+            ("Ctrl+A", "ShortcutSelectAllDesc"),
+            ("F2", "ShortcutRenameDesc"),
+        });
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = ThemeService.ElementTheme,
+            FlowDirection = LocalizationService.FlowDirection,
+            Title = LocalizationService.Text("CommandShowShortcuts"),
+            CloseButtonText = LocalizationService.Text("Close"),
+            Content = new ScrollViewer
+            {
+                MaxHeight = 460,
+                Content = rootPanel,
+            },
+        };
+
+        try
+        {
+            await ContentDialogCoordinator.ShowAsync(dialog);
+        }
+        catch (Exception)
+        {
+            // Window may close while dialog is queued.
+        }
+    }
+
+    private void WirePlaybackTracking()
+    {
+        if (_isPlaybackTrackingWired || !AppServices.IsAvailable) return;
+        AppServices.PlaybackTracking.PlaybackStarted += OnPlaybackStarted;
+        AppServices.PlaybackTracking.PlaybackEnded += OnPlaybackEnded;
+        _isPlaybackTrackingWired = true;
+        UpdateLiveTrackingPill(AppServices.PlaybackTracking.IsTrackingActive);
+    }
+
+    private void UnwirePlaybackTracking()
+    {
+        if (!_isPlaybackTrackingWired) return;
+        _isPlaybackTrackingWired = false;
+        if (AppServices.IsAvailable)
+        {
+            AppServices.PlaybackTracking.PlaybackStarted -= OnPlaybackStarted;
+            AppServices.PlaybackTracking.PlaybackEnded -= OnPlaybackEnded;
+        }
+    }
+
+    private void OnPlaybackStarted(object? sender, TBDMovies.Application.Playback.PlaybackMediaTarget target)
+        => UpdateLiveTrackingPill(true);
+
+    private void OnPlaybackEnded(object? sender, int mediaFileId)
+        => UpdateLiveTrackingPill(false);
+
+    private void UpdateLiveTrackingPill(bool isTracking)
+    {
+        if (_isClosed || LiveTrackingPill is null) return;
+        void Apply()
+        {
+            if (_isClosed || LiveTrackingPill is null) return;
+            LiveTrackingPill.Visibility = isTracking ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        if (DispatcherQueue.HasThreadAccess) Apply();
+        else DispatcherQueue.TryEnqueue(Apply);
+    }
+
+    private async Task RefreshCheckLibraryBadgeAsync()
+    {
+        if (_isClosed || !AppServices.IsAvailable) return;
+        try
+        {
+            var issueCount = await Task.Run(() =>
+            {
+                if (!AppServices.IsAvailable) return 0;
+                var gapsCount = AppServices.Tv.ListMissingEpisodeGaps().Count;
+                var (_, duplicates, _) = AppServices.GetStorageAnalysisSnapshot();
+                return gapsCount + duplicates.Count;
+            });
+
+            if (_isClosed) return;
+            void Apply()
+            {
+                if (_isClosed || CheckLibraryNavBadge is null) return;
+                if (issueCount > 0)
+                {
+                    CheckLibraryNavBadge.Value = issueCount;
+                    CheckLibraryNavBadge.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    CheckLibraryNavBadge.Value = -1;
+                    CheckLibraryNavBadge.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            if (DispatcherQueue.HasThreadAccess) Apply();
+            else DispatcherQueue.TryEnqueue(Apply);
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record("MainWindow.RefreshCheckLibraryBadge", ex, AppServices.DataFolder);
+        }
+    }
+
+    private void NavigateFromService(string destination)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(destination)) return;
+        void Run()
+        {
+            if (_isClosed || !AppServices.IsAvailable) return;
+            CloseQuickSearch(restoreFocus: false);
+            Navigate(destination);
+        }
+
+        if (DispatcherQueue.HasThreadAccess) Run();
+        else DispatcherQueue.TryEnqueue(Run);
     }
 
     private void QuickSearchBackdrop_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
@@ -1743,7 +2131,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowGlobalToast(string message, InfoBarSeverity severity)
+    private void ShowGlobalToast(string message, InfoBarSeverity severity, string? actionLabel, Action? onAction)
     {
         if (_isClosed || GlobalStatusInfoBar is null) return;
 
@@ -1753,14 +2141,28 @@ public sealed partial class MainWindow : Window
             GlobalStatusInfoBar.FlowDirection = LocalizationService.FlowDirection;
             GlobalStatusInfoBar.Severity = severity;
             GlobalStatusInfoBar.Message = message;
+
+            var hasAction = !string.IsNullOrWhiteSpace(actionLabel) && onAction is not null;
+            _globalToastAction = hasAction ? onAction : null;
+            if (GlobalStatusActionButton is not null)
+            {
+                GlobalStatusActionButton.Content = hasAction ? actionLabel : null;
+                GlobalStatusActionButton.Visibility = hasAction ? Visibility.Visible : Visibility.Collapsed;
+            }
+
             GlobalStatusInfoBar.Visibility = Visibility.Visible;
             GlobalStatusInfoBar.IsOpen = true;
 
             _globalToastTimer?.Stop();
-            _globalToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
+            _globalToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(hasAction ? 5.5 : 3.5) };
             _globalToastTimer.Tick += (_, _) =>
             {
                 _globalToastTimer?.Stop();
+                _globalToastAction = null;
+                if (GlobalStatusActionButton is not null)
+                {
+                    GlobalStatusActionButton.Visibility = Visibility.Collapsed;
+                }
                 if (GlobalStatusInfoBar is not null)
                 {
                     GlobalStatusInfoBar.IsOpen = false;
@@ -1780,14 +2182,68 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void GlobalStatusActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        var action = _globalToastAction;
+        _globalToastAction = null;
+        _globalToastTimer?.Stop();
+        if (GlobalStatusActionButton is not null)
+        {
+            GlobalStatusActionButton.Visibility = Visibility.Collapsed;
+        }
+        if (GlobalStatusInfoBar is not null)
+        {
+            GlobalStatusInfoBar.IsOpen = false;
+            GlobalStatusInfoBar.Visibility = Visibility.Collapsed;
+        }
+
+        try
+        {
+            action?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record("MainWindow.GlobalStatusAction", ex, AppServices.DataFolder);
+        }
+    }
+
     private void GlobalStatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         _globalToastTimer?.Stop();
+        _globalToastAction = null;
+        if (GlobalStatusActionButton is not null)
+        {
+            GlobalStatusActionButton.Visibility = Visibility.Collapsed;
+        }
         sender.Visibility = Visibility.Collapsed;
     }
 }
 
 public sealed record QuickSearchRow(
-    TBDMovies.Application.Services.GlobalSearchEntry Entry,
+    TBDMovies.Application.Services.GlobalSearchEntry? Entry,
     string Title,
-    string Subtitle);
+    string Subtitle,
+    string? CommandId = null,
+    string? ShortcutHint = null)
+{
+    public Visibility ShortcutHintVisibility =>
+        string.IsNullOrWhiteSpace(ShortcutHint) ? Visibility.Collapsed : Visibility.Visible;
+
+    public string IconGlyph => CommandId switch
+    {
+        "sync-trakt" => "\uE895",
+        "check-library" => "\uE73E",
+        "operations-log" => "\uE81C",
+        "random-movie" => "\uE8B1",
+        "switch-theme" => "\uE793",
+        "shortcuts" => "\uE765",
+        "settings" => "\uE713",
+        _ => Entry?.Kind switch
+        {
+            TBDMovies.Application.Services.GlobalSearchEntryKind.Movie => "\uE8B2",
+            TBDMovies.Application.Services.GlobalSearchEntryKind.Show => "\uE7F4",
+            TBDMovies.Application.Services.GlobalSearchEntryKind.CustomList => "\uE8FD",
+            _ => "\uE721",
+        },
+    };
+}

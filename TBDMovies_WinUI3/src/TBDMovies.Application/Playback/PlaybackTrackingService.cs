@@ -70,7 +70,19 @@ public sealed class PlaybackTrackingService
         }
     }
 
+    public event EventHandler<PlaybackMediaTarget>? PlaybackStarted;
     public event EventHandler<int>? PlaybackEnded;
+
+    public bool IsTrackingActive
+    {
+        get
+        {
+            lock (_sessionLock)
+            {
+                return _activeSession is not null;
+            }
+        }
+    }
 
     public PlaybackTrackingService(
         IPlayerProcessLauncher launcher,
@@ -273,6 +285,15 @@ public sealed class PlaybackTrackingService
                 }
             }
 
+            try
+            {
+                PlaybackStarted?.Invoke(this, target);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"[PlaybackTrackingService] PlaybackStarted invocation error: {ex.Message}");
+            }
+
             return true;
         }
         finally
@@ -418,6 +439,14 @@ public sealed class PlaybackTrackingService
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
         RecordLocalWatchIfQualified(target, pos, duration, now);
         PersistOrClearProgress(target.MediaFileId, pos, duration, now);
+        try
+        {
+            PlaybackEnded?.Invoke(this, target.MediaFileId);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] PlaybackEnded invocation error: {ex.Message}");
+        }
         if (!scrobbleOk && QualifiesAsWatched(pos, duration))
         {
             EnqueuePendingWatchedIfConnected(target, now);
@@ -523,7 +552,7 @@ public sealed class PlaybackTrackingService
                         Year: target.MovieYear,
                         Ids: new TraktSyncIds(Tmdb: target.MovieTmdbId)),
                     Progress: progress,
-                    AppVersion: "0.3.1.3");
+                    AppVersion: "0.3.1.4");
             }
             else
             {
@@ -538,7 +567,7 @@ public sealed class PlaybackTrackingService
                         Number: target.EpisodeNumber.Value,
                         Title: target.EpisodeTitle),
                     Progress: progress,
-                    AppVersion: "0.3.1.3");
+                    AppVersion: "0.3.1.4");
             }
 
             var result = await SendScrobbleAsync(dataClient, action, payload, clientId, token, cancellationToken).ConfigureAwait(false);

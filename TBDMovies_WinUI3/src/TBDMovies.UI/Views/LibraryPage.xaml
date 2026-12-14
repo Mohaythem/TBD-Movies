@@ -501,32 +501,115 @@
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         FontWeight="SemiBold" />
-                                    <Grid ColumnSpacing="12" RowSpacing="4">
+                                    <Border
+                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="2">
+                                        <Grid ColumnSpacing="2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <RadioButton
+                                                x:Name="FilterLocalAllButton"
+                                                Grid.Column="0"
+                                                Click="FilterLocalSegment_Click"
+                                                GroupName="LibraryFilterLocal"
+                                                IsChecked="True"
+                                                Style="{StaticResource TabPillItemStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                FontSize="12"
+                                                MinHeight="30"
+                                                Padding="6,4"
+                                                Tag="all" />
+                                            <RadioButton
+                                                x:Name="FilterLocalOnlyButton"
+                                                Grid.Column="1"
+                                                Click="FilterLocalSegment_Click"
+                                                GroupName="LibraryFilterLocal"
+                                                Style="{StaticResource TabPillItemStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                FontSize="12"
+                                                MinHeight="30"
+                                                Padding="6,4"
+                                                Tag="local" />
+                                            <RadioButton
+                                                x:Name="FilterCloudOnlyButton"
+                                                Grid.Column="2"
+                                                Click="FilterLocalSegment_Click"
+                                                GroupName="LibraryFilterLocal"
+                                                Style="{StaticResource TabPillItemStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                FontSize="12"
+                                                MinHeight="30"
+                                                Padding="6,4"
+                                                Tag="cloud" />
+                                        </Grid>
+                                    </Border>
+                                    <Border
+                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="2">
+                                        <Grid ColumnSpacing="2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <RadioButton
+                                                x:Name="FilterWatchedAllButton"
+                                                Grid.Column="0"
+                                                Click="FilterWatchedSegment_Click"
+                                                GroupName="LibraryFilterWatched"
+                                                IsChecked="True"
+                                                Style="{StaticResource TabPillItemStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                FontSize="12"
+                                                MinHeight="30"
+                                                Padding="6,4"
+                                                Tag="all" />
+                                            <RadioButton
+                                                x:Name="FilterWatchedOnlyButton"
+                                                Grid.Column="1"
+                                                Click="FilterWatchedSegment_Click"
+                                                GroupName="LibraryFilterWatched"
+                                                Style="{StaticResource TabPillItemStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                FontSize="12"
+                                                MinHeight="30"
+                                                Padding="6,4"
+                                                Tag="watched" />
+                                            <RadioButton
+                                                x:Name="FilterUnwatchedOnlyButton"
+                                                Grid.Column="2"
+                                                Click="FilterWatchedSegment_Click"
+                                                GroupName="LibraryFilterWatched"
+                                                Style="{StaticResource TabPillItemStyle}"
+                                                HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Center"
+                                                FontSize="12"
+                                                MinHeight="30"
+                                                Padding="6,4"
+                                                Tag="unwatched" />
+                                        </Grid>
+                                    </Border>
+                                    <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <CheckBox
-                                            x:Name="FilterLocalCheckBox"
-                                            Grid.Row="0"
-                                            Grid.Column="0"
-                                            IsThreeState="True"
-                                            Click="FilterCheckBox_Click"
-                                            Content="Local" />
-                                        <CheckBox
-                                            x:Name="FilterWatchedCheckBox"
-                                            Grid.Row="0"
-                                            Grid.Column="1"
-                                            IsThreeState="True"
-                                            Click="FilterCheckBox_Click"
-                                            Content="Watched" />
                                         <CheckBox
                                             x:Name="FilterRatedCheckBox"
-                                            Grid.Row="1"
                                             Grid.Column="0"
                                             IsThreeState="False"
                                             IsChecked="False"
@@ -534,7 +617,6 @@
                                             Content="Rated only" />
                                         <CheckBox
                                             x:Name="FilterExcludedCheckBox"
-                                            Grid.Row="1"
                                             Grid.Column="1"
                                             IsThreeState="False"
                                             IsChecked="False"
@@ -712,52 +794,45 @@
                             FontSize="16"
                             Glyph="&#xE8B1;" />
                     </Button>
-                    <Border
-                        VerticalAlignment="Center"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    <DropDownButton
+                        x:Name="ViewModeButton"
+                        AutomationProperties.AutomationId="LibraryViewModeButton"
+                        MinHeight="32"
+                        Padding="12,4,12,4"
+                        CornerRadius="4"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="2">
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <ToggleButton
-                                x:Name="GridViewToggleButton"
-                                AutomationProperties.AutomationId="LibraryViewModeGridToggle"
-                                Click="ViewModeSegmentButton_Click"
-                                Tag="grid"
-                                Width="32"
-                                Height="32"
-                                MinWidth="32"
-                                MinHeight="32"
-                                Padding="0"
-                                CornerRadius="4"
-                                BorderThickness="0"
-                                VerticalAlignment="Center">
-                                <FontIcon
-                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                    FontSize="14"
-                                    Glyph="&#xEA37;" />
-                            </ToggleButton>
-                            <ToggleButton
-                                x:Name="ListViewToggleButton"
-                                AutomationProperties.AutomationId="LibraryViewModeListToggle"
-                                Click="ViewModeSegmentButton_Click"
-                                Tag="compact"
-                                Width="32"
-                                Height="32"
-                                MinWidth="32"
-                                MinHeight="32"
-                                Padding="0"
-                                CornerRadius="4"
-                                BorderThickness="0"
-                                VerticalAlignment="Center">
-                                <FontIcon
-                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                    FontSize="14"
-                                    Glyph="&#xE8A9;" />
-                            </ToggleButton>
+                        VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon
+                                x:Name="ViewModeButtonIcon"
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="14"
+                                Glyph="&#xEA37;" />
+                            <TextBlock x:Name="ViewModeButtonText" VerticalAlignment="Center" />
                         </StackPanel>
-                    </Border>
+                        <DropDownButton.Flyout>
+                            <MenuFlyout x:Name="ViewModeMenuFlyout" Placement="BottomEdgeAlignedRight">
+                                <ToggleMenuFlyoutItem
+                                    x:Name="ViewModeGridMenuItem"
+                                    Click="ViewModeMenuItem_Click"
+                                    Tag="grid">
+                                    <ToggleMenuFlyoutItem.Icon>
+                                        <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xEA37;" />
+                                    </ToggleMenuFlyoutItem.Icon>
+                                </ToggleMenuFlyoutItem>
+                                <ToggleMenuFlyoutItem
+                                    x:Name="ViewModeWideMenuItem"
+                                    Click="ViewModeMenuItem_Click"
+                                    Tag="compact">
+                                    <ToggleMenuFlyoutItem.Icon>
+                                        <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE8A9;" />
+                                    </ToggleMenuFlyoutItem.Icon>
+                                </ToggleMenuFlyoutItem>
+                            </MenuFlyout>
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
                 </StackPanel>
 
                 <!-- Hidden SelectorBar for backward compatibility with LibraryViewModeTests assertions -->
@@ -770,6 +845,56 @@
                     <SelectorBarItem x:Name="CompactViewModeItem" Tag="compact" />
                 </SelectorBar>
             </Grid>
+
+            <InfoBar
+                x:Name="NeedsMatchReviewInfoBar"
+                Severity="Informational"
+                IsClosable="True"
+                IsOpen="False"
+                Visibility="Collapsed"
+                CloseButtonClick="NeedsMatchReviewInfoBar_CloseButtonClick">
+                <InfoBar.ActionButton>
+                    <Button
+                        x:Name="NeedsMatchReviewActionButton"
+                        Click="NeedsMatchReviewAction_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <Border
+                x:Name="ActiveFiltersBar"
+                Visibility="Collapsed"
+                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12,6">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <FontIcon
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="12"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Glyph="&#xE71C;" />
+                        <TextBlock
+                            x:Name="ActiveFiltersSummaryText"
+                            Style="{StaticResource SecondaryCaptionTextStyle}"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button
+                        x:Name="ActiveFiltersClearButton"
+                        Grid.Column="1"
+                        Click="EmptyStateAction_Click"
+                        Style="{StaticResource SubtleControlButtonStyle}"
+                        Padding="10,4"
+                        MinHeight="26"
+                        VerticalAlignment="Center" />
+                </Grid>
+            </Border>
 
             <StackPanel
                 x:Name="LoadingPanel"
