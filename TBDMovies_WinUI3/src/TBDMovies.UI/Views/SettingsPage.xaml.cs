@@ -289,6 +289,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 _ => 0
             };
             CustomPlayerPanel.Visibility = playerType == TBDMovies.Domain.Playback.MediaPlayerType.Custom ? Visibility.Visible : Visibility.Collapsed;
+            RefreshPlayerTrackingCapability(playerType);
             CustomPlayerPathBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomPath) ?? string.Empty;
             CustomPlayerArgsBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomArgs) ?? string.Empty;
             var preferredSubLang = AppServices.Settings.CurrentPreferredSubtitleLanguage();
@@ -299,7 +300,19 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 _ => 0
             };
         }
+        else
+        {
+            RefreshPlayerTrackingCapability(TBDMovies.Domain.Playback.MediaPlayerType.Default);
+        }
         _isSyncing = false;
+    }
+
+    private void RefreshPlayerTrackingCapability(TBDMovies.Domain.Playback.MediaPlayerType playerType)
+    {
+        PlayerTrackingCapabilityText.Text = LocalizationService.Text(
+            playerType == TBDMovies.Domain.Playback.MediaPlayerType.Custom
+                ? "PlayerManualTrackingOnly"
+                : "PlayerAutoTrackingSupported");
     }
 
     /// <summary>
@@ -648,6 +661,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         };
         AppServices.PlaybackTracking.SetPlayerType(type);
         CustomPlayerPanel.Visibility = type == TBDMovies.Domain.Playback.MediaPlayerType.Custom ? Visibility.Visible : Visibility.Collapsed;
+        RefreshPlayerTrackingCapability(type);
     }
 
     private void PreferredSubtitleLanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -782,10 +796,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
     }
 
+    private void FolderMoreActionsButton_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+        {
+            var label = LocalizationService.Text("FolderMoreActions");
+            ToolTipService.SetToolTip(button, label);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+        }
+    }
+
     /// <summary>Replace the selected root with a newly picked one, in place. Never treated as an add.</summary>
     private async void ReplaceMediaFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string oldPath })
+        if (sender is not FrameworkElement { Tag: string oldPath })
         {
             return;
         }
@@ -816,7 +840,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void RemoveMediaFolder_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string path })
+        if (sender is not FrameworkElement { Tag: string path })
         {
             return;
         }

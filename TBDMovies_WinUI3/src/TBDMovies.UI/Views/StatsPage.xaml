@@ -66,6 +66,62 @@
         </DataTemplate>
     </Page.Resources>
 
+    <Grid>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="StatsLayoutStates">
+                <VisualState x:Name="WideState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="960" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <VisualState x:Name="CompactState">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="KpiWatchTimeCard.(Grid.Row)" Value="0" />
+                        <Setter Target="KpiWatchTimeCard.(Grid.Column)" Value="0" />
+                        <Setter Target="KpiWatchTimeCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="KpiMoviesCard.(Grid.Row)" Value="0" />
+                        <Setter Target="KpiMoviesCard.(Grid.Column)" Value="2" />
+                        <Setter Target="KpiMoviesCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="KpiEpisodesCard.(Grid.Row)" Value="1" />
+                        <Setter Target="KpiEpisodesCard.(Grid.Column)" Value="0" />
+                        <Setter Target="KpiEpisodesCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="KpiRatingCard.(Grid.Row)" Value="1" />
+                        <Setter Target="KpiRatingCard.(Grid.Column)" Value="2" />
+                        <Setter Target="KpiRatingCard.(Grid.ColumnSpan)" Value="2" />
+
+                        <Setter Target="OverviewMoviesPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="OverviewMoviesPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="OverviewMoviesPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="OverviewShowsPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="OverviewShowsPanel.(Grid.Column)" Value="2" />
+                        <Setter Target="OverviewShowsPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="OverviewFavoritesPanel.(Grid.Row)" Value="1" />
+                        <Setter Target="OverviewFavoritesPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="OverviewFavoritesPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="OverviewWatchlistPanel.(Grid.Row)" Value="1" />
+                        <Setter Target="OverviewWatchlistPanel.(Grid.Column)" Value="2" />
+                        <Setter Target="OverviewWatchlistPanel.(Grid.ColumnSpan)" Value="2" />
+
+                        <Setter Target="StorageTotalTile.(Grid.Row)" Value="0" />
+                        <Setter Target="StorageTotalTile.(Grid.Column)" Value="0" />
+                        <Setter Target="StorageTotalTile.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="StorageMoviesTile.(Grid.Row)" Value="0" />
+                        <Setter Target="StorageMoviesTile.(Grid.Column)" Value="2" />
+                        <Setter Target="StorageMoviesTile.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="StorageTvTile.(Grid.Row)" Value="1" />
+                        <Setter Target="StorageTvTile.(Grid.Column)" Value="0" />
+                        <Setter Target="StorageTvTile.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="StorageReclaimableTile.(Grid.Row)" Value="1" />
+                        <Setter Target="StorageReclaimableTile.(Grid.Column)" Value="2" />
+                        <Setter Target="StorageReclaimableTile.(Grid.ColumnSpan)" Value="2" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
     <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
         <StackPanel Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
             <!-- Header -->
@@ -82,9 +138,13 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                 <!-- Total Watch Time -->
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="KpiWatchTimeCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -100,7 +160,7 @@
                 </Border>
 
                 <!-- Movies Watched -->
-                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="KpiMoviesCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -116,7 +176,7 @@
                 </Border>
 
                 <!-- Episodes Watched -->
-                <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="KpiEpisodesCard" Grid.Column="2" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -132,7 +192,7 @@
                 </Border>
 
                 <!-- Average Personal Rating -->
-                <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="KpiRatingCard" Grid.Column="3" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -317,27 +377,31 @@
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="LibraryOverviewTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <StackPanel Spacing="4">
+                        <StackPanel x:Name="OverviewMoviesPanel" Spacing="4">
                             <TextBlock x:Name="LocalMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             <TextBlock x:Name="LocalMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="4">
+                        <StackPanel x:Name="OverviewShowsPanel" Grid.Column="1" Spacing="4">
                             <TextBlock x:Name="LocalShowsValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Spacing="4">
+                        <StackPanel x:Name="OverviewFavoritesPanel" Grid.Column="2" Spacing="4">
                             <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
-                        <StackPanel Grid.Column="3" Spacing="4">
+                        <StackPanel x:Name="OverviewWatchlistPanel" Grid.Column="3" Spacing="4">
                             <TextBlock x:Name="WatchlistValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             <TextBlock x:Name="WatchlistLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         </StackPanel>
@@ -378,36 +442,40 @@
                             Style="{StaticResource SubtleControlButtonStyle}"
                             Click="AnalyzeStorageButton_Click" />
                     </Grid>
-                    <Grid ColumnSpacing="16">
+                    <Grid ColumnSpacing="16" RowSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <Border Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageTotalTile" Style="{StaticResource TileSurfaceStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageTotalLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTotalValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTotalSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="1" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageMoviesTile" Grid.Column="1" Style="{StaticResource TileSurfaceStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageMoviesSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="2" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageTvTile" Grid.Column="2" Style="{StaticResource TileSurfaceStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageTvLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTvValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTvSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="3" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageReclaimableTile" Grid.Column="3" Style="{StaticResource TileSurfaceStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageReclaimableLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageReclaimableValueText" Foreground="{ThemeResource SystemFillColorCautionBrush}" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -498,4 +566,5 @@
             </Border>
         </StackPanel>
     </ScrollViewer>
+    </Grid>
 </Page>

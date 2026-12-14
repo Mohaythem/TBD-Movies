@@ -115,6 +115,9 @@
                                     x:Name="KeepForeignTitlesToggle"
                                     Grid.Column="1"
                                     VerticalAlignment="Center"
+                                    MinWidth="0"
+                                    OnContent=""
+                                    OffContent=""
                                     AutomationProperties.LabeledBy="{x:Bind KeepForeignTitlesLabelText, Mode=OneTime}"
                                     Toggled="KeepForeignTitlesToggle_Toggled" />
                             </Grid>
@@ -178,6 +181,11 @@
                                     <ComboBoxItem x:Name="PlayerCustomItem" Tag="custom" />
                                 </ComboBox>
                             </Grid>
+
+                            <TextBlock
+                                x:Name="PlayerTrackingCapabilityText"
+                                Style="{StaticResource TertiaryCaptionTextStyle}"
+                                TextWrapping="Wrap" />
 
                             <StackPanel x:Name="CustomPlayerPanel" Visibility="Collapsed" Spacing="12">
                                 <Border Style="{StaticResource HairlineDividerStyle}" />
@@ -266,15 +274,16 @@
                                                     IsTextSelectionEnabled="True"
                                                     Style="{StaticResource SecondaryBodyTextStyle}"
                                                     Text="{x:Bind Path}"
-                                                    TextWrapping="Wrap" />
-                                                <controls:WrapPanel
+                                                    TextTrimming="CharacterEllipsis"
+                                                    TextWrapping="NoWrap"
+                                                    ToolTipService.ToolTip="{x:Bind Path}" />
+                                                <StackPanel
                                                     Grid.Column="1"
                                                     Orientation="Horizontal"
-                                                    ColumnSpacing="4"
-                                                    RowSpacing="4"
+                                                    Spacing="8"
                                                     VerticalAlignment="Center">
                                                     <ComboBox
-                                                        MinWidth="120"
+                                                        MinWidth="112"
                                                         SelectedIndex="{x:Bind KindIndex, Mode=OneTime}"
                                                         SelectionChanged="MediaFolderKind_SelectionChanged"
                                                         Tag="{x:Bind}"
@@ -286,8 +295,10 @@
                                                     </ComboBox>
                                                     <ToggleSwitch
                                                         MinWidth="0"
-                                                        OffContent="{x:Bind EnabledLabel}"
-                                                        OnContent="{x:Bind EnabledLabel}"
+                                                        OffContent=""
+                                                        OnContent=""
+                                                        AutomationProperties.Name="{x:Bind EnabledLabel}"
+                                                        ToolTipService.ToolTip="{x:Bind EnabledLabel}"
                                                         IsOn="{x:Bind Enabled, Mode=OneTime}"
                                                         Tag="{x:Bind}"
                                                         Toggled="MediaFolderEnabled_Toggled"
@@ -299,16 +310,35 @@
                                                         Tag="{x:Bind Path}"
                                                         Style="{StaticResource SubtleControlButtonStyle}" />
                                                     <Button
-                                                        Click="ReplaceMediaFolder_Click"
-                                                        Content="{x:Bind ReplaceLabel}"
-                                                        Tag="{x:Bind Path}"
-                                                        Style="{StaticResource SubtleControlButtonStyle}" />
-                                                    <Button
-                                                        Click="RemoveMediaFolder_Click"
-                                                        Content="{x:Bind RemoveLabel}"
-                                                        Tag="{x:Bind Path}"
-                                                        Style="{StaticResource SubtleControlButtonStyle}" />
-                                                </controls:WrapPanel>
+                                                        Loaded="FolderMoreActionsButton_Loaded"
+                                                        Style="{StaticResource SubtleIconActionButtonStyle}"
+                                                        VerticalAlignment="Center">
+                                                        <FontIcon
+                                                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                                            FontSize="14"
+                                                            Glyph="&#xE712;" />
+                                                        <Button.Flyout>
+                                                            <MenuFlyout>
+                                                                <MenuFlyoutItem
+                                                                    Click="ReplaceMediaFolder_Click"
+                                                                    Tag="{x:Bind Path}"
+                                                                    Text="{x:Bind ReplaceLabel}">
+                                                                    <MenuFlyoutItem.Icon>
+                                                                        <FontIcon Glyph="&#xE8AB;" />
+                                                                    </MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                                <MenuFlyoutItem
+                                                                    Click="RemoveMediaFolder_Click"
+                                                                    Tag="{x:Bind Path}"
+                                                                    Text="{x:Bind RemoveLabel}">
+                                                                    <MenuFlyoutItem.Icon>
+                                                                        <FontIcon Glyph="&#xE74D;" />
+                                                                    </MenuFlyoutItem.Icon>
+                                                                </MenuFlyoutItem>
+                                                            </MenuFlyout>
+                                                        </Button.Flyout>
+                                                    </Button>
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -433,31 +463,48 @@
                 </StackPanel>
                 </StackPanel>
 
-                <StackPanel x:Name="IntegrationsSectionPanel" Spacing="24" Visibility="Collapsed">
+                <StackPanel x:Name="IntegrationsSectionPanel" Spacing="12" Visibility="Collapsed">
                 <!--  TMDB  -->
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="TmdbHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                <Expander
+                    x:Name="TmdbExpander"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    IsExpanded="False">
+                    <Expander.Header>
+                        <Grid ColumnSpacing="12" Padding="0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="18"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xE8B2;"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="TmdbHeadingText"
+                                Grid.Column="1"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Border
+                                x:Name="TmdbStatusPill"
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource StatusPillStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Grid Width="8" Height="8" VerticalAlignment="Center">
+                                        <Ellipse x:Name="TmdbConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" />
+                                        <Ellipse x:Name="TmdbMissingDot" Fill="{ThemeResource SystemFillColorCautionBrush}" />
+                                    </Grid>
+                                    <TextBlock x:Name="TmdbStatusText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Expander.Header>
+                    <Expander.Content>
                         <StackPanel Spacing="16">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border
-                                    x:Name="TmdbStatusPill"
-                                    HorizontalAlignment="Left"
-                                    Style="{StaticResource StatusPillStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <Grid Width="8" Height="8" VerticalAlignment="Center">
-                                            <Ellipse x:Name="TmdbConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" />
-                                            <Ellipse x:Name="TmdbMissingDot" Fill="{ThemeResource SystemFillColorCautionBrush}" />
-                                        </Grid>
-                                        <TextBlock x:Name="TmdbStatusText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-
                             <TextBlock
                                 x:Name="TmdbStatusHelpText"
                                 Style="{StaticResource SecondaryBodyTextStyle}"
@@ -503,34 +550,51 @@
                                     Style="{StaticResource TextActionButtonStyle}" />
                             </controls:WrapPanel>
                         </StackPanel>
-                    </Border>
-                </StackPanel>
+                    </Expander.Content>
+                </Expander>
 
                 <!--  Trakt  -->
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="TraktHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                <Expander
+                    x:Name="TraktExpander"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    IsExpanded="False">
+                    <Expander.Header>
+                        <Grid ColumnSpacing="12" Padding="0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="18"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xE895;"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="TraktHeadingText"
+                                Grid.Column="1"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Border
+                                x:Name="TraktStatusPill"
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource StatusPillStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Grid Width="8" Height="8" VerticalAlignment="Center">
+                                        <Ellipse x:Name="TraktConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
+                                        <Ellipse x:Name="TraktSyncingDot" Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="Collapsed" />
+                                        <Ellipse x:Name="TraktDisconnectedDot" Fill="{ThemeResource SystemFillColorCautionBrush}" Visibility="Visible" />
+                                    </Grid>
+                                    <TextBlock x:Name="TraktStatusText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Expander.Header>
+                    <Expander.Content>
                         <StackPanel Spacing="16">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border
-                                    x:Name="TraktStatusPill"
-                                    HorizontalAlignment="Left"
-                                    Style="{StaticResource StatusPillStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <Grid Width="8" Height="8" VerticalAlignment="Center">
-                                            <Ellipse x:Name="TraktConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
-                                            <Ellipse x:Name="TraktSyncingDot" Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" Visibility="Collapsed" />
-                                            <Ellipse x:Name="TraktDisconnectedDot" Fill="{ThemeResource SystemFillColorCautionBrush}" Visibility="Visible" />
-                                        </Grid>
-                                        <TextBlock x:Name="TraktStatusText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="TraktAccountInfoText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="TraktSyncInfoText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
@@ -589,33 +653,50 @@
                                 <Button x:Name="TraktDisconnectButton" Click="TraktDisconnectButton_Click" Style="{StaticResource DangerControlButtonStyle}" />
                             </StackPanel>
                         </StackPanel>
-                    </Border>
-                </StackPanel>
+                    </Expander.Content>
+                </Expander>
 
                 <!--  Subtitles (SubDL)  -->
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="SubtitlesHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                <Expander
+                    x:Name="SubDlExpander"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch"
+                    IsExpanded="False">
+                    <Expander.Header>
+                        <Grid ColumnSpacing="12" Padding="0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="18"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xED1E;"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="SubtitlesHeadingText"
+                                Grid.Column="1"
+                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                            <Border
+                                x:Name="SubDlStatusPill"
+                                Grid.Column="2"
+                                VerticalAlignment="Center"
+                                Style="{StaticResource StatusPillStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Grid Width="8" Height="8" VerticalAlignment="Center">
+                                        <Ellipse x:Name="SubDlConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
+                                        <Ellipse x:Name="SubDlMissingDot" Fill="{ThemeResource SystemFillColorCautionBrush}" Visibility="Visible" />
+                                    </Grid>
+                                    <TextBlock x:Name="SubDlStatusText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Expander.Header>
+                    <Expander.Content>
                         <StackPanel Spacing="16">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border
-                                    x:Name="SubDlStatusPill"
-                                    HorizontalAlignment="Left"
-                                    Style="{StaticResource StatusPillStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <Grid Width="8" Height="8" VerticalAlignment="Center">
-                                            <Ellipse x:Name="SubDlConnectedDot" Fill="{ThemeResource SystemFillColorSuccessBrush}" Visibility="Collapsed" />
-                                            <Ellipse x:Name="SubDlMissingDot" Fill="{ThemeResource SystemFillColorCautionBrush}" Visibility="Visible" />
-                                        </Grid>
-                                        <TextBlock x:Name="SubDlStatusText" Style="{StaticResource SecondaryCaptionTextStyle}" />
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="SubDlApiKeyLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
@@ -679,8 +760,8 @@
                                 </ComboBox>
                             </Grid>
                         </StackPanel>
-                    </Border>
-                </StackPanel>
+                    </Expander.Content>
+                </Expander>
 
                 </StackPanel>
 

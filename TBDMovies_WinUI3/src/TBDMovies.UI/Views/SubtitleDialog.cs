@@ -29,17 +29,16 @@ public sealed class SubtitleDialog : ContentDialog
     private readonly int? _episode;
     private readonly string _displayTitle;
 
-    private readonly Button _filterAllBtn;
-    private readonly Button _filterArBtn;
-    private readonly Button _filterEnBtn;
+    private readonly SelectorBar _filterSelector;
     private readonly Button _browseLocalBtn;
+    private readonly Button _emptyBrowseLocalBtn;
     private readonly StackPanel _loadingPanel;
     private readonly StackPanel _emptyPanel;
     private readonly InfoBar _infoBar;
     private readonly ListView _candidateList;
 
     private string _currentFilter = "all";
-    private IReadOnlyList<RemoteSubtitleCandidate> _allCandidates = [];
+    private IReadOnlyList<RemoteSubtitleCandidate> _allCandidates = Array.Empty<RemoteSubtitleCandidate>();
     private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _downloadCts;
     private bool _isDownloading;
@@ -67,11 +66,12 @@ public sealed class SubtitleDialog : ContentDialog
         DefaultButton = ContentDialogButton.Close;
         RequestedTheme = ThemeService.ElementTheme;
         FlowDirection = LocalizationService.FlowDirection;
+        Resources["ContentDialogMaxWidth"] = 640d;
 
         var rootStack = new StackPanel
         {
             Spacing = 16,
-            MinWidth = 440,
+            MinWidth = 540,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 380,
             MaxHeight = 540
@@ -102,7 +102,7 @@ public sealed class SubtitleDialog : ContentDialog
         headerPanel.Children.Add(fileBlock);
         rootStack.Children.Add(headerPanel);
 
-        // Filter tabs row: [ All ] [ Arabic ] [ English ]  ...  [ Browse local subtitle... ]
+        // Filter tabs row: SelectorBar (All · Arabic · English)  ...  [ Browse local subtitle... ]
         var topBarGrid = new Grid
         {
             ColumnSpacing = 8
@@ -110,48 +110,43 @@ public sealed class SubtitleDialog : ContentDialog
         topBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var filterBar = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8
-        };
-
         var initialPreference = AppServices.IsAvailable
             ? AppServices.Settings.CurrentPreferredSubtitleLanguage()
             : "ar,en";
         _currentFilter = initialPreference is "ar" or "en" ? initialPreference : "all";
 
-        _filterAllBtn = CreateFilterButton(LocalizationService.Text("FilterAll"), "all", isSelected: _currentFilter == "all");
-        _filterArBtn = CreateFilterButton(LocalizationService.Text("FilterArabic"), "ar", isSelected: _currentFilter == "ar");
-        _filterEnBtn = CreateFilterButton(LocalizationService.Text("FilterEnglish"), "en", isSelected: _currentFilter == "en");
+        var allItem = new SelectorBarItem { Text = LocalizationService.Text("FilterAll"), Tag = "all" };
+        var arItem = new SelectorBarItem { Text = LocalizationService.Text("FilterArabic"), Tag = "ar" };
+        var enItem = new SelectorBarItem { Text = LocalizationService.Text("FilterEnglish"), Tag = "en" };
 
-        filterBar.Children.Add(_filterAllBtn);
-        filterBar.Children.Add(_filterArBtn);
-        filterBar.Children.Add(_filterEnBtn);
-        Grid.SetColumn(filterBar, 0);
-        topBarGrid.Children.Add(filterBar);
-
-        _browseLocalBtn = new Button
+        _filterSelector = new SelectorBar
         {
-            Height = 28,
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(8, 0, 8, 0),
-            Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
-        };
-        var browseContent = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8
-        };
-        browseContent.Children.Add(new FontIcon { Glyph = "\uE8E5", FontSize = 12 });
-        browseContent.Children.Add(new TextBlock
-        {
-            Text = LocalizationService.Text("BrowseLocalSubtitle"),
-            FontSize = 12,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center
-        });
-        _browseLocalBtn.Content = browseContent;
-        _browseLocalBtn.Click += BrowseLocalButton_Click;
+        };
+        _filterSelector.Items.Add(allItem);
+        _filterSelector.Items.Add(arItem);
+        _filterSelector.Items.Add(enItem);
+        _filterSelector.SelectedItem = _currentFilter switch
+        {
+            "ar" => arItem,
+            "en" => enItem,
+            _ => allItem
+        };
+        _filterSelector.SelectionChanged += (sender, args) =>
+        {
+            if (sender.SelectedItem is SelectorBarItem { Tag: string tag } &&
+                !string.Equals(_currentFilter, tag, StringComparison.Ordinal))
+            {
+                _currentFilter = tag;
+                ApplyFilter();
+            }
+        };
+        Grid.SetColumn(_filterSelector, 0);
+        topBarGrid.Children.Add(_filterSelector);
+
+        _browseLocalBtn = CreateBrowseLocalButton();
+        _browseLocalBtn.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(_browseLocalBtn, 1);
         topBarGrid.Children.Add(_browseLocalBtn);
 
@@ -217,8 +212,13 @@ public sealed class SubtitleDialog : ContentDialog
             HorizontalAlignment = HorizontalAlignment.Center,
             Style = (Style)XamlApplication.Current.Resources["SecondaryBodyTextStyle"]
         };
+        _emptyBrowseLocalBtn = CreateBrowseLocalButton();
+        _emptyBrowseLocalBtn.HorizontalAlignment = HorizontalAlignment.Center;
+        _emptyBrowseLocalBtn.Margin = new Thickness(0, 8, 0, 0);
+
         _emptyPanel.Children.Add(emptyIcon);
         _emptyPanel.Children.Add(emptyText);
+        _emptyPanel.Children.Add(_emptyBrowseLocalBtn);
         rootStack.Children.Add(_emptyPanel);
 
         // Candidates ListView
@@ -242,43 +242,30 @@ public sealed class SubtitleDialog : ContentDialog
         };
     }
 
-    private Button CreateFilterButton(string label, string filterKey, bool isSelected)
+    private Button CreateBrowseLocalButton()
     {
-        var btn = new Button
+        var button = new Button
         {
-            Content = label,
-            Height = 28,
+            Height = 30,
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(16, 0, 16, 0),
-            FontSize = 12,
-            Style = isSelected
-                ? (Style)XamlApplication.Current.Resources["AccentControlButtonStyle"]
-                : (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
+            Padding = new Thickness(10, 0, 10, 0),
+            Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
         };
-
-        btn.Click += (_, _) =>
+        var content = new StackPanel
         {
-            _currentFilter = filterKey;
-            UpdateFilterButtonStyles();
-            ApplyFilter();
+            Orientation = Orientation.Horizontal,
+            Spacing = 8
         };
-
-        return btn;
-    }
-
-    private void UpdateFilterButtonStyles()
-    {
-        _filterAllBtn.Style = _currentFilter == "all"
-            ? (Style)XamlApplication.Current.Resources["AccentControlButtonStyle"]
-            : (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"];
-
-        _filterArBtn.Style = _currentFilter == "ar"
-            ? (Style)XamlApplication.Current.Resources["AccentControlButtonStyle"]
-            : (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"];
-
-        _filterEnBtn.Style = _currentFilter == "en"
-            ? (Style)XamlApplication.Current.Resources["AccentControlButtonStyle"]
-            : (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"];
+        content.Children.Add(new FontIcon { Glyph = "\uE8E5", FontSize = 12 });
+        content.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("BrowseLocalSubtitle"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        button.Content = content;
+        button.Click += BrowseLocalButton_Click;
+        return button;
     }
 
     private async Task StartSearchAsync()
@@ -289,8 +276,20 @@ public sealed class SubtitleDialog : ContentDialog
             _emptyPanel.Visibility = Visibility.Collapsed;
             _candidateList.Visibility = Visibility.Collapsed;
 
+            var openSettingsBtn = new Button
+            {
+                Content = LocalizationService.Text("OpenSettingsAction"),
+                Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
+            };
+            openSettingsBtn.Click += (sender, args) =>
+            {
+                Hide();
+                AppToastService.Navigate("settings");
+            };
+
             _infoBar.Severity = InfoBarSeverity.Warning;
             _infoBar.Message = LocalizationService.Text("SubDlKeyRequired");
+            _infoBar.ActionButton = openSettingsBtn;
             _infoBar.IsOpen = true;
             return;
         }
@@ -298,6 +297,7 @@ public sealed class SubtitleDialog : ContentDialog
         _loadingPanel.Visibility = Visibility.Visible;
         _emptyPanel.Visibility = Visibility.Collapsed;
         _candidateList.Visibility = Visibility.Collapsed;
+        _infoBar.ActionButton = null;
         _infoBar.IsOpen = false;
 
         CancelAndDispose(ref _searchCts);
@@ -359,7 +359,7 @@ public sealed class SubtitleDialog : ContentDialog
                 return;
             }
 
-            _allCandidates = candidates ?? [];
+            _allCandidates = candidates ?? Array.Empty<RemoteSubtitleCandidate>();
             _loadingPanel.Visibility = Visibility.Collapsed;
 
             ApplyFilter();
@@ -381,6 +381,7 @@ public sealed class SubtitleDialog : ContentDialog
 
             _infoBar.Severity = InfoBarSeverity.Error;
             _infoBar.Message = MetadataErrorText.For(ex);
+            _infoBar.ActionButton = null;
             _infoBar.IsOpen = true;
         }
     }
@@ -450,14 +451,14 @@ public sealed class SubtitleDialog : ContentDialog
             Spacing = 8
         };
 
-        // Language badge
+        // Language pill
         bool isArabic = string.Equals(candidate.LanguageCode, "ar", StringComparison.OrdinalIgnoreCase);
         var badgeCode = string.IsNullOrWhiteSpace(candidate.LanguageCode)
             ? "SUB"
             : candidate.LanguageCode.Trim().ToUpperInvariant();
         var langBorder = new Border
         {
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(10),
             Padding = new Thickness(8, 2, 8, 2),
             Background = isArabic
                 ? ThemeService.ResolveThemeBrush("BadgeSuccessBackgroundBrush")
@@ -469,7 +470,7 @@ public sealed class SubtitleDialog : ContentDialog
         };
         var langText = new TextBlock
         {
-            Text = $"[ {badgeCode} ]",
+            Text = badgeCode,
             FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = isArabic
@@ -479,12 +480,12 @@ public sealed class SubtitleDialog : ContentDialog
         langBorder.Child = langText;
         badgesRow.Children.Add(langBorder);
 
-        // SDH / HI badge
+        // SDH / HI pill
         if (candidate.IsHearingImpaired)
         {
             var sdhBorder = new Border
             {
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 Background = ThemeService.ResolveThemeBrush("ControlFillColorSecondaryBrush"),
                 BorderBrush = ThemeService.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
@@ -492,7 +493,7 @@ public sealed class SubtitleDialog : ContentDialog
             };
             var sdhText = new TextBlock
             {
-                Text = "[ SDH ]",
+                Text = "SDH",
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
@@ -501,24 +502,38 @@ public sealed class SubtitleDialog : ContentDialog
             badgesRow.Children.Add(sdhBorder);
         }
 
-        // Author / Translator badge
+        // Author / Uploader pill
         if (!string.IsNullOrWhiteSpace(candidate.Author))
         {
             var authorBorder = new Border
             {
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 Background = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush")
             };
-            var authorText = new TextBlock
+            var authorStack = new StackPanel
             {
-                Text = $"👤 {candidate.Author}",
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            authorStack.Children.Add(new FontIcon
+            {
+                Glyph = "\uE77B",
+                FontSize = 11,
+                Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            authorStack.Children.Add(new TextBlock
+            {
+                Text = candidate.Author.Trim(),
                 FontSize = 11,
                 Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1
-            };
-            authorBorder.Child = authorText;
+                MaxLines = 1,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            authorBorder.Child = authorStack;
             badgesRow.Children.Add(authorBorder);
         }
 
@@ -587,6 +602,7 @@ public sealed class SubtitleDialog : ContentDialog
 
             _isDownloading = true;
             _candidateList.IsEnabled = false;
+            _infoBar.ActionButton = null;
             _infoBar.IsOpen = false;
             downloadBtn.IsEnabled = false;
             downloadBtn.Visibility = Visibility.Collapsed;
@@ -618,6 +634,7 @@ public sealed class SubtitleDialog : ContentDialog
                     _infoBar.Message = ex is SubtitleServiceException or System.Net.Http.HttpRequestException or TimeoutException
                         ? MetadataErrorText.For(ex)
                         : LocalizationService.Text("SubtitlesDownloadFailed");
+                    _infoBar.ActionButton = null;
                     _infoBar.IsOpen = true;
                 }
             }
@@ -679,7 +696,9 @@ public sealed class SubtitleDialog : ContentDialog
 
             _isDownloading = true;
             _browseLocalBtn.IsEnabled = false;
+            _emptyBrowseLocalBtn.IsEnabled = false;
             _candidateList.IsEnabled = false;
+            _infoBar.ActionButton = null;
             _infoBar.IsOpen = false;
 
             var sourcePath = picked.Path;
@@ -780,6 +799,7 @@ public sealed class SubtitleDialog : ContentDialog
             {
                 _infoBar.Severity = InfoBarSeverity.Error;
                 _infoBar.Message = MetadataErrorText.For(ex);
+                _infoBar.ActionButton = null;
                 _infoBar.IsOpen = true;
             }
         }
@@ -789,6 +809,7 @@ public sealed class SubtitleDialog : ContentDialog
             if (!_isClosing && !DownloadedSuccess)
             {
                 _browseLocalBtn.IsEnabled = true;
+                _emptyBrowseLocalBtn.IsEnabled = true;
                 _candidateList.IsEnabled = true;
             }
         }

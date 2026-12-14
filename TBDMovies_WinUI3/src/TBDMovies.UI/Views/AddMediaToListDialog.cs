@@ -25,8 +25,10 @@ internal readonly record struct MediaPick(CustomListMediaKind Kind, int Id);
 internal sealed class AddMediaToListDialog
 {
     private readonly ListView _list = new() { SelectionMode = ListViewSelectionMode.Multiple };
+    private readonly StackPanel _emptyStatePanel;
     private readonly IReadOnlyList<MediaPickerEntry> _entries;
     private readonly HashSet<MediaPick> _selected = [];
+    private ContentDialog? _dialog;
     private bool _suppress;
     private string _filter = string.Empty;
     private CustomListMediaKind? _kindFilter;
@@ -34,6 +36,38 @@ internal sealed class AddMediaToListDialog
     private AddMediaToListDialog(IReadOnlyList<MediaPickerEntry> entries)
     {
         _entries = entries;
+        _emptyStatePanel = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 6,
+            Margin = new Thickness(0, 32, 0, 32),
+            Visibility = Visibility.Collapsed
+        };
+        _emptyStatePanel.Children.Add(new FontIcon
+        {
+            Glyph = "\uE721",
+            FontSize = 26,
+            Opacity = 0.5,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        _emptyStatePanel.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("NoResults"),
+            FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        _emptyStatePanel.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("NoResultsHelp"),
+            FontSize = 12,
+            Opacity = 0.7,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap
+        });
+
         _list.SelectionChanged += OnSelectionChanged;
         Render();
     }
@@ -89,12 +123,16 @@ internal sealed class AddMediaToListDialog
 
         _list.MaxHeight = 380;
 
-        var panel = new StackPanel { Spacing = 12, MinWidth = 400 };
+        var listHost = new Grid { MinHeight = 160 };
+        listHost.Children.Add(_list);
+        listHost.Children.Add(_emptyStatePanel);
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 520, HorizontalAlignment = HorizontalAlignment.Stretch };
         panel.Children.Add(tabStrip);
         panel.Children.Add(search);
-        panel.Children.Add(_list);
+        panel.Children.Add(listHost);
 
-        var dialog = new ContentDialog
+        _dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
             RequestedTheme = ThemeService.ElementTheme,
@@ -102,12 +140,15 @@ internal sealed class AddMediaToListDialog
             Title = LocalizationService.Text("SelectMedia"),
             Content = panel,
             PrimaryButtonText = LocalizationService.Text("Add"),
+            IsPrimaryButtonEnabled = false,
             CloseButtonText = LocalizationService.Text("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
         };
+        _dialog.Resources["ContentDialogMaxWidth"] = 640d;
+        UpdatePrimaryButtonState();
 
-        var result = await ContentDialogCoordinator.ShowAsync(dialog);
-        return result == ContentDialogResult.Primary ? _selected.ToArray() : [];
+        var result = await ContentDialogCoordinator.ShowAsync(_dialog);
+        return result == ContentDialogResult.Primary ? _selected.ToArray() : Array.Empty<MediaPick>();
     }
 
     private RadioButton CreateFilterTab(string text, CustomListMediaKind? kind, bool isChecked)
@@ -118,11 +159,11 @@ internal sealed class AddMediaToListDialog
             GroupName = "AddMediaKindFilterGroup",
             IsChecked = isChecked,
         };
-        if (App.Current?.Resources is { } res && res.TryGetValue("TabStripItemStyle", out var styleObj) && styleObj is Style style)
+        if (Microsoft.UI.Xaml.Application.Current?.Resources is { } res && res.TryGetValue("TabStripItemStyle", out var styleObj) && styleObj is Style style)
         {
             radio.Style = style;
         }
-        radio.Checked += (_, _) =>
+        radio.Checked += (sender, args) =>
         {
             _kindFilter = kind;
             Render();
@@ -195,6 +236,9 @@ internal sealed class AddMediaToListDialog
             if (_selected.Contains(new MediaPick(entry.Kind, entry.Id)))
                 _list.SelectedItems.Add(item);
         }
+        var hasResults = _list.Items.Count > 0;
+        _list.Visibility = hasResults ? Visibility.Visible : Visibility.Collapsed;
+        _emptyStatePanel.Visibility = hasResults ? Visibility.Collapsed : Visibility.Visible;
         _suppress = false;
     }
 
@@ -214,5 +258,16 @@ internal sealed class AddMediaToListDialog
             if (item.Tag is MediaPick pick) _selected.Remove(pick);
         foreach (var item in e.AddedItems.OfType<ListViewItem>())
             if (item.Tag is MediaPick pick) _selected.Add(pick);
+        UpdatePrimaryButtonState();
+    }
+
+    private void UpdatePrimaryButtonState()
+    {
+        if (_dialog is null) return;
+        var selectedCount = _selected.Count;
+        _dialog.IsPrimaryButtonEnabled = selectedCount > 0;
+        _dialog.PrimaryButtonText = selectedCount > 0
+            ? LocalizationService.Format("AddSelectedCountFormat", selectedCount)
+            : LocalizationService.Text("Add");
     }
 }

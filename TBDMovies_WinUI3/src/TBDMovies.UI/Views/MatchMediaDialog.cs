@@ -49,11 +49,13 @@ public sealed class MatchMediaDialog : ContentDialog
         DefaultButton = ContentDialogButton.Primary;
         RequestedTheme = ThemeService.ElementTheme;
         FlowDirection = LocalizationService.FlowDirection;
+        Resources["ContentDialogMaxWidth"] = 640d;
 
         var contentStack = new StackPanel
         {
             Spacing = 12,
-            Width = 460
+            MinWidth = 540,
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
 
         // Manual search row. Candidates are generated automatically for the detected title/year on open,
@@ -173,7 +175,6 @@ public sealed class MatchMediaDialog : ContentDialog
         Grid.SetColumn(urlButton, 1);
         urlGrid.Children.Add(_urlBox);
         urlGrid.Children.Add(urlButton);
-        contentStack.Children.Add(urlGrid);
 
         _urlStatus = new TextBlock
         {
@@ -181,7 +182,20 @@ public sealed class MatchMediaDialog : ContentDialog
             TextWrapping = TextWrapping.Wrap,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryBodyTextStyle"],
         };
-        contentStack.Children.Add(_urlStatus);
+
+        var manualLinkContent = new StackPanel { Spacing = 8 };
+        manualLinkContent.Children.Add(urlGrid);
+        manualLinkContent.Children.Add(_urlStatus);
+
+        var manualLinkExpander = new Expander
+        {
+            Header = LocalizationService.Text("ManualTmdbLinkExpanderHeader"),
+            IsExpanded = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = manualLinkContent
+        };
+        contentStack.Children.Add(manualLinkExpander);
 
         Content = contentStack;
         PrimaryButtonClick += OnPrimaryButtonClick;
@@ -389,7 +403,6 @@ public sealed class MatchMediaDialog : ContentDialog
                                 candidate.Year,
                                 scored.Score,
                                 candidate.Overview,
-                                candidate.Popularity,
                                 CachedPosterPath(candidate.Provider, candidate.PosterReference),
                                 candidate.PosterReference),
                             Tag = candidate,
@@ -422,7 +435,6 @@ public sealed class MatchMediaDialog : ContentDialog
                                 candidate.FirstAirYear,
                                 scored.Score,
                                 candidate.Overview,
-                                candidate.Popularity,
                                 CachedPosterPath(candidate.Provider, candidate.PosterReference),
                                 candidate.PosterReference),
                             Tag = candidate,
@@ -502,7 +514,6 @@ public sealed class MatchMediaDialog : ContentDialog
         int? year,
         double score,
         string? overview,
-        double? popularity,
         string? posterPath,
         string? posterReference = null)
     {
@@ -520,16 +531,71 @@ public sealed class MatchMediaDialog : ContentDialog
         var rootGrid = new Grid
         {
             Margin = new Thickness(0, 4, 0, 4),
-            ColumnSpacing = 10,
+            ColumnSpacing = 12,
         };
-        if (!string.IsNullOrWhiteSpace(imageUriString))
-        {
-            rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
-        }
+        rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
         rootGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var details = new StackPanel { Spacing = 4 };
-        Grid.SetColumn(details, string.IsNullOrWhiteSpace(imageUriString) ? 0 : 1);
+        // Always reserve a rounded 48x72 poster slot with a centered subtle fallback glyph.
+        var posterContainer = new Border
+        {
+            Width = 48,
+            Height = 72,
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeService.ResolveThemeBrush("LayerFillColorAltBrush"),
+            BorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        var posterHost = new Grid
+        {
+            CornerRadius = new CornerRadius(6)
+        };
+        posterHost.Children.Add(new FontIcon
+        {
+            Glyph = "\uE8B9",
+            FontSize = 18,
+            Opacity = 0.45,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
+        });
+
+        if (!string.IsNullOrWhiteSpace(imageUriString))
+        {
+            try
+            {
+                var poster = new Image
+                {
+                    Width = 48,
+                    Height = 72,
+                    Stretch = Stretch.UniformToFill,
+                    Source = new BitmapImage
+                    {
+                        DecodePixelType = DecodePixelType.Logical,
+                        DecodePixelWidth = 48,
+                        UriSource = new Uri(imageUriString),
+                    },
+                };
+                AutomationProperties.SetName(poster, title);
+                posterHost.Children.Add(poster);
+            }
+            catch (UriFormatException)
+            {
+                // A malformed cached path should not make the matching dialog unusable.
+            }
+        }
+
+        posterContainer.Child = posterHost;
+        Grid.SetColumn(posterContainer, 0);
+        rootGrid.Children.Add(posterContainer);
+
+        var details = new StackPanel
+        {
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(details, 1);
 
         var headerGrid = new Grid { ColumnSpacing = 8 };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -568,9 +634,12 @@ public sealed class MatchMediaDialog : ContentDialog
         var scorePct = Math.Clamp((int)Math.Round(score * 100), 0, 100);
         var scoreBorder = new Border
         {
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 2, 6, 2),
-            Background = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush")
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 2, 8, 2),
+            Background = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush"),
+            BorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(scoreBorder, 1);
         var scoreBlock = new TextBlock
@@ -584,27 +653,6 @@ public sealed class MatchMediaDialog : ContentDialog
         headerGrid.Children.Add(scoreBorder);
 
         details.Children.Add(headerGrid);
-
-        var metrics = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 12,
-        };
-        metrics.Children.Add(new TextBlock
-        {
-            Text = LocalizationService.Format("MatchConfidenceFormat", scorePct),
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryBodyTextStyle"],
-            IsTextSelectionEnabled = true,
-        });
-        metrics.Children.Add(new TextBlock
-        {
-            Text = LocalizationService.Format(
-                "TmdbPopularityFormat",
-                popularity.HasValue ? popularity.Value.ToString("0.##", CultureInfo.InvariantCulture) : "—"),
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryBodyTextStyle"],
-            IsTextSelectionEnabled = true,
-        });
-        details.Children.Add(metrics);
 
         if (!string.IsNullOrWhiteSpace(overview))
         {
@@ -621,32 +669,6 @@ public sealed class MatchMediaDialog : ContentDialog
         }
 
         rootGrid.Children.Add(details);
-
-        if (!string.IsNullOrWhiteSpace(imageUriString))
-        {
-            try
-            {
-                var poster = new Image
-                {
-                    Width = 52,
-                    Height = 78,
-                    Stretch = Stretch.UniformToFill,
-                    Source = new BitmapImage
-                    {
-                        DecodePixelType = DecodePixelType.Logical,
-                        DecodePixelWidth = 52,
-                        UriSource = new Uri(imageUriString),
-                    },
-                };
-                AutomationProperties.SetName(poster, title);
-                Grid.SetColumn(poster, 0);
-                rootGrid.Children.Add(poster);
-            }
-            catch (UriFormatException)
-            {
-                // A malformed cached path should not make the matching dialog unusable.
-            }
-        }
 
         return rootGrid;
     }

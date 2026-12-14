@@ -1114,6 +1114,20 @@ public static class LocalizationService
         ["ReviewNowAction"] = "Review",
         ["PickRandomTooltip"] = "Pick a random movie to watch",
         ["UndoActionLabel"] = "Undo",
+        ["OpenSettingsAction"] = "Open Settings",
+        ["ManualTmdbLinkExpanderHeader"] = "Paste TMDB link or ID manually",
+        ["OrganizationLivePreviewLabel"] = "Live preview",
+        ["OrganizationBeforeLabel"] = "Before",
+        ["OrganizationAfterLabel"] = "After",
+        ["AddSelectedCountFormat"] = "Add ({0})",
+        ["CheckTabHealth"] = "Health Check",
+        ["CheckTabMissingEpisodes"] = "Missing Episodes",
+        ["CheckTabSmartCleanup"] = "Smart Cleanup",
+        ["DragDropTipText"] = "Tip: You can also drag and drop media files or folders anywhere onto this window to scan them.",
+        ["OperationsLogHeaderAction"] = "Operations Log & Undo",
+        ["PlayerAutoTrackingSupported"] = "Auto-tracks resume position & marks watched automatically",
+        ["PlayerManualTrackingOnly"] = "Launches player (manual watch tracking)",
+        ["FolderMoreActions"] = "More folder actions",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2225,6 +2239,20 @@ public static class LocalizationService
         ["ReviewNowAction"] = "مراجعة",
         ["PickRandomTooltip"] = "اختر فيلماً عشوائياً للمشاهدة",
         ["UndoActionLabel"] = "تراجع",
+        ["OpenSettingsAction"] = "فتح الإعدادات",
+        ["ManualTmdbLinkExpanderHeader"] = "لصق رابط أو معرّف TMDB يدوياً",
+        ["OrganizationLivePreviewLabel"] = "معاينة مباشرة",
+        ["OrganizationBeforeLabel"] = "قبل",
+        ["OrganizationAfterLabel"] = "بعد",
+        ["AddSelectedCountFormat"] = "إضافة ({0})",
+        ["CheckTabHealth"] = "فحص المكتبة",
+        ["CheckTabMissingEpisodes"] = "الحلقات الناقصة",
+        ["CheckTabSmartCleanup"] = "التنظيف الذكي",
+        ["DragDropTipText"] = "تلميح: يمكنك أيضاً سحب ملفات أو مجلدات الوسائط وإفلاتها في أي مكان بالنافذة لفحصها.",
+        ["OperationsLogHeaderAction"] = "سجل العمليات والتراجع",
+        ["PlayerAutoTrackingSupported"] = "يتتبع موضع الاستئناف تلقائياً ويضع علامة المشاهدة عند الانتهاء",
+        ["PlayerManualTrackingOnly"] = "يشغّل المشغّل فقط (تتبع المشاهدة يدوي)",
+        ["FolderMoreActions"] = "إجراءات إضافية للمجلد",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

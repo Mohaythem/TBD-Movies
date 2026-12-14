@@ -17,6 +17,9 @@ internal sealed class MovieOrganizationDialog : ContentDialog
     private readonly TextBlock _current = PathText();
     private readonly TextBox _name = new();
     private readonly TextBlock _extension = new();
+    private readonly Border _previewCard = new();
+    private readonly TextBlock _previewBeforeText = PathText();
+    private readonly TextBlock _previewAfterText = PathText();
     private readonly TextBox _folder = new();
     private readonly Button _choose = new();
     private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false };
@@ -40,8 +43,9 @@ internal sealed class MovieOrganizationDialog : ContentDialog
         DefaultButton = ContentDialogButton.Primary; // Enter reviews; it cannot execute from this editor.
         RequestedTheme = ThemeService.ElementTheme;
         FlowDirection = LocalizationService.FlowDirection;
+        Resources["ContentDialogMaxWidth"] = 640d;
         AutomationProperties.SetAutomationId(this, move ? "MovieMoveEditor" : "MovieRenameEditor");
-        var body = new StackPanel { Spacing = 12, MaxWidth = 440 };
+        var body = new StackPanel { Spacing = 12, MinWidth = 540, HorizontalAlignment = HorizontalAlignment.Stretch };
         var files = movie.MediaFiles.Where(f => f.Status == MediaFileStatus.Present).ToArray();
         if (files.Length == 1)
         {
@@ -83,19 +87,91 @@ internal sealed class MovieOrganizationDialog : ContentDialog
             body.Children.Add(destination);
             body.Children.Add(new TextBlock { Text = LocalizationService.Text("MovieFolderCopyHelp"), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 });
         }
-        _name.Header = LocalizationService.Text(move ? "MovieMoveFilename" : "OrganizationFilename");
+        var filenameLabel = LocalizationService.Text(move ? "MovieMoveFilename" : "OrganizationFilename");
+        body.Children.Add(new TextBlock { Text = filenameLabel });
+        var nameGrid = new Grid
+        {
+            ColumnSpacing = 8,
+            FlowDirection = FlowDirection.LeftToRight
+        };
+        nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        nameGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         _name.FlowDirection = FlowDirection.LeftToRight;
         _name.Language = "en-US";
         _name.FontFamily = new FontFamily("Segoe UI");
         _name.TextAlignment = TextAlignment.Left;
         AutomationProperties.SetAutomationId(_name, "OrganizationBaseName");
-        AutomationProperties.SetName(_name, LocalizationService.Text(move ? "MovieMoveFilename" : "OrganizationFilename"));
-        _name.TextChanged += (_, _) => { _error.IsOpen = false; UpdateReview(); };
-        body.Children.Add(_name);
+        AutomationProperties.SetName(_name, filenameLabel);
+        _name.TextChanged += (sender, args) => { _error.IsOpen = false; UpdateReview(); };
+        Grid.SetColumn(_name, 0);
+        nameGrid.Children.Add(_name);
+
         _extension.FlowDirection = FlowDirection.LeftToRight;
         _extension.IsTextSelectionEnabled = true;
-        body.Children.Add(_extension);
-        if (!move) body.Children.Add(new TextBlock { Text = LocalizationService.Text("MovieRenameStays"), TextWrapping = TextWrapping.Wrap });
+        _extension.FontSize = 12;
+        _extension.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        _extension.Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush");
+        _extension.VerticalAlignment = VerticalAlignment.Center;
+        var extensionPill = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 0, 10, 0),
+            Height = 32,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush"),
+            BorderBrush = ThemeService.ResolveThemeBrush("ControlStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            Child = _extension
+        };
+        Grid.SetColumn(extensionPill, 1);
+        nameGrid.Children.Add(extensionPill);
+        body.Children.Add(nameGrid);
+
+        // Compact Before -> After live preview card
+        _previewCard.Background = ThemeService.ResolveThemeBrush("LayerFillColorAltBrush");
+        _previewCard.BorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush");
+        _previewCard.BorderThickness = new Thickness(1);
+        _previewCard.CornerRadius = new CornerRadius(8);
+        _previewCard.Padding = new Thickness(12, 10, 12, 10);
+
+        var previewStack = new StackPanel { Spacing = 6 };
+        previewStack.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("OrganizationLivePreviewLabel"),
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
+        });
+
+        var beforeRow = new StackPanel { Spacing = 2 };
+        beforeRow.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("OrganizationBeforeLabel"),
+            FontSize = 11,
+            Opacity = 0.7
+        });
+        _previewBeforeText.FontSize = 12;
+        _previewBeforeText.Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush");
+        beforeRow.Children.Add(_previewBeforeText);
+        previewStack.Children.Add(beforeRow);
+
+        var afterRow = new StackPanel { Spacing = 2 };
+        afterRow.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("OrganizationAfterLabel"),
+            FontSize = 11,
+            Opacity = 0.7
+        });
+        _previewAfterText.FontSize = 12;
+        _previewAfterText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        afterRow.Children.Add(_previewAfterText);
+        previewStack.Children.Add(afterRow);
+
+        _previewCard.Child = previewStack;
+        body.Children.Add(_previewCard);
+
+        if (!move) body.Children.Add(new TextBlock { Text = LocalizationService.Text("MovieRenameStays"), TextWrapping = TextWrapping.Wrap, Opacity = 0.75 });
         AutomationProperties.SetLiveSetting(_error, AutomationLiveSetting.Assertive);
         body.Children.Add(_error);
         Content = new ScrollViewer { Content = body, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(12, 0, 12, 0), HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -153,13 +229,47 @@ internal sealed class MovieOrganizationDialog : ContentDialog
             _name.MaxLength = Math.Max(1, 255 - Path.GetExtension(file.CurrentPath).Length);
             _name.Text = _move ? Path.GetFileNameWithoutExtension(file.CurrentPath)
                 : MovieOrganizationNaming.SuggestBaseName(_movie.CanonicalTitle ?? _movie.Title, _movie.Year, _movie.HasTrustworthyMetadata, Path.GetFileName(file.CurrentPath));
-            _extension.Text = LocalizationService.Format("OrganizationExtensionFormat", Path.GetExtension(file.CurrentPath));
+            _extension.Text = Path.GetExtension(file.CurrentPath);
         }
         _name.IsEnabled = File is not null;
         UpdateReview();
     }
-    private void UpdateReview() => IsPrimaryButtonEnabled = !_preparing && File is not null
-        && (_move ? _selectedDestination is not null : !string.IsNullOrWhiteSpace(_name.Text));
+    private void UpdateReview()
+    {
+        IsPrimaryButtonEnabled = !_preparing && File is not null
+            && (_move ? _selectedDestination is not null : !string.IsNullOrWhiteSpace(_name.Text));
+        UpdateLivePreview();
+    }
+
+    private void UpdateLivePreview()
+    {
+        if (File is not { } file)
+        {
+            _previewCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _previewCard.Visibility = Visibility.Visible;
+        var ext = Path.GetExtension(file.CurrentPath);
+        var enteredName = _name.Text.Trim();
+        var effectiveBaseName = string.IsNullOrEmpty(enteredName)
+            ? Path.GetFileNameWithoutExtension(file.CurrentPath)
+            : enteredName;
+        var targetFileName = effectiveBaseName + ext;
+
+        if (_move)
+        {
+            _previewBeforeText.Text = file.CurrentPath;
+            _previewAfterText.Text = !string.IsNullOrWhiteSpace(_selectedDestination)
+                ? Path.Combine(_selectedDestination, targetFileName)
+                : targetFileName;
+        }
+        else
+        {
+            _previewBeforeText.Text = Path.GetFileName(file.CurrentPath);
+            _previewAfterText.Text = targetFileName;
+        }
+    }
 
     private async void PreparePreview(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {

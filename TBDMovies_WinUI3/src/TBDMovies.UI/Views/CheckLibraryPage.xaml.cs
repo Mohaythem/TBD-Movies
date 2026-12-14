@@ -81,6 +81,8 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     public CheckLibraryPage()
     {
         this.InitializeComponent();
+        CheckSectionSelector.SelectedItem = CheckTabHealthItem;
+        UpdateSectionTabVisibility("health");
         Unloaded += (_, _) => Deactivate();
         ApplyLocalization();
     }
@@ -126,6 +128,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("CheckLibrary");
         DescriptionText.Text = LocalizationService.Text("CheckDescription");
+        DragDropTipText.Text = LocalizationService.Text("DragDropTipText");
+        OperationsLogButton.Content = LocalizationService.Text("OperationsLogHeaderAction");
+        CheckTabHealthItem.Text = LocalizationService.Text("CheckTabHealth");
+        CheckTabMissingEpisodesItem.Text = LocalizationService.Text("CheckTabMissingEpisodes");
+        CheckTabSmartCleanupItem.Text = LocalizationService.Text("CheckTabSmartCleanup");
         AddFileButton.Content = LocalizationService.Text("AddFile");
         ScanUnregisteredButton.Content = LocalizationService.Text("ScanUnregistered");
         CancelCheckButton.Content = LocalizationService.Text("Cancel");
@@ -149,6 +156,26 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         MissingEpisodeGapsHelpText.Text = LocalizationService.Text("MissingEpisodeGapsHelp");
         MissingEpisodeGapsEmptyText.Text = LocalizationService.Text("MissingEpisodeGapsEmpty");
         Refresh();
+    }
+
+    private void CheckSectionSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (sender.SelectedItem is SelectorBarItem { Tag: string tag })
+        {
+            UpdateSectionTabVisibility(tag);
+        }
+    }
+
+    private void UpdateSectionTabVisibility(string activeTag)
+    {
+        HealthCheckTabPanel.Visibility = activeTag == "health" ? Visibility.Visible : Visibility.Collapsed;
+        MissingEpisodesTabPanel.Visibility = activeTag == "missing" ? Visibility.Visible : Visibility.Collapsed;
+        SmartCleanupTabPanel.Visibility = activeTag == "cleanup" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OperationsLogButton_Click(object sender, RoutedEventArgs e)
+    {
+        AppToastService.Navigate("operations-log");
     }
 
     private void Refresh()
@@ -805,6 +832,8 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         _state = LibraryCheckState.Checking;
         _failure = null;
+        CheckSectionSelector.SelectedItem = CheckTabHealthItem;
+        UpdateSectionTabVisibility("health");
         CheckProgressBar.IsIndeterminate = true;
         CheckProgressText.Text = LocalizationService.Format("CheckedCountFormat", 0);
         Refresh();
