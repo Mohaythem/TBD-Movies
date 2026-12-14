@@ -1033,6 +1033,17 @@ public sealed partial class MainWindow : Window
 
     private void Navigate(string destination)
     {
+        string? settingsIntegrationTarget = null;
+        if (destination == "settings:trakt")
+        {
+            settingsIntegrationTarget = "trakt";
+            destination = "settings";
+        }
+        else if (destination == "settings:subdl")
+        {
+            settingsIntegrationTarget = "subdl";
+            destination = "settings";
+        }
         if (destination == "trakt") destination = "lists";
         if (destination == "operations-log") destination = "operations";
         _currentSection = destination;
@@ -1098,6 +1109,11 @@ public sealed partial class MainWindow : Window
         if (page is IActivatableView activatable)
         {
             activatable.Activate();
+        }
+
+        if (settingsIntegrationTarget is not null && page is SettingsPage settingsPage)
+        {
+            settingsPage.OpenIntegrationSection(settingsIntegrationTarget);
         }
 
         if (pageChanged)
@@ -1249,6 +1265,7 @@ public sealed partial class MainWindow : Window
         var family = new FontFamily(LocalizationService.FontFamily);
         ShellNavigation.FontFamily = family;
         WindowTitleText.FontFamily = family;
+        LiveTrackingPill.FlowDirection = LocalizationService.FlowDirection;
         LiveTrackingPillText.FontFamily = family;
         LiveTrackingPillText.Text = LocalizationService.Text("LiveTrackingPlaybackLabel");
         QuickSearchBox.FontFamily = family;
@@ -1837,7 +1854,7 @@ public sealed partial class MainWindow : Window
                 LocalizationService.Text("CommandSyncTrakt"),
                 InfoBarSeverity.Informational,
                 LocalizationService.Text("ConnectTraktAction"),
-                () => Navigate("settings"));
+                () => Navigate("settings:trakt"));
             return;
         }
 
@@ -1858,7 +1875,7 @@ public sealed partial class MainWindow : Window
         if (_isClosed || ContentDialogCoordinator.IsOpen || RootGrid.XamlRoot is null) return;
 
         var fontFamily = new FontFamily(LocalizationService.FontFamily);
-        var rootPanel = new StackPanel { Spacing = 14 };
+        var rootPanel = new StackPanel { Spacing = 14, MinWidth = 420 };
 
         void AddSection(string headingKey, (string Keys, string DescriptionKey)[] items)
         {
@@ -1923,7 +1940,7 @@ public sealed partial class MainWindow : Window
             ("Ctrl+1..6", "ShortcutSwitchPagesDesc"),
             ("Ctrl+,", "ShortcutOpenSettingsDesc"),
             ("Esc / Backspace", "ShortcutGoBackDesc"),
-            ("Alt+← / Alt+→", "ShortcutSwitchSeasonsDesc"),
+            ("← / →", "ShortcutSwitchSeasonsDesc"),
             ("Ctrl+/ · ?", "CommandShowShortcuts"),
         });
 
@@ -2042,6 +2059,11 @@ public sealed partial class MainWindow : Window
         {
             if (_isClosed || !AppServices.IsAvailable) return;
             CloseQuickSearch(restoreFocus: false);
+            if (destination == "movie-rename")
+            {
+                GetMovieDetailsPage().OpenRenameFileDialog();
+                return;
+            }
             Navigate(destination);
         }
 

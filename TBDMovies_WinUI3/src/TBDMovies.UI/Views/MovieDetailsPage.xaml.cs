@@ -2541,6 +2541,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     public void TriggerRenameFromShortcut() => _titleController.HandleKeyF2();
 
+    public void OpenRenameFileDialog()
+    {
+        if (_movie is not null)
+        {
+            _ = OrganizeAsync(move: false);
+        }
+    }
+
     private void MovieTitleText_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (e.Key == Windows.System.VirtualKey.F2)

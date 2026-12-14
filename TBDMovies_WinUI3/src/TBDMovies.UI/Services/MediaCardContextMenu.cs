@@ -665,7 +665,11 @@ public static class MediaCardContextMenu
             Text = LocalizationService.Text("RenameOrMoveFileMenuItem"),
             Icon = new FontIcon { Glyph = "\uE8AC" }
         };
-        item.Click += (_, _) => onOpenMovie(movie);
+        item.Click += (_, _) =>
+        {
+            onOpenMovie(movie);
+            AppToastService.Navigate("movie-rename");
+        };
         menu.Items.Add(item);
     }
 

@@ -742,32 +742,17 @@
                                 x:Name="QuickUnwatchedChip"
                                 AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
                                 Click="QuickChip_Click"
-                                BorderThickness="0"
-                                CornerRadius="4"
-                                MinHeight="32"
-                                Padding="12,0,12,0"
-                                FontSize="12"
-                                VerticalAlignment="Center" />
+                                Style="{StaticResource SegmentedChipToggleButtonStyle}" />
                             <ToggleButton
                                 x:Name="QuickLocalChip"
                                 AutomationProperties.AutomationId="LibraryQuickLocalChip"
                                 Click="QuickChip_Click"
-                                BorderThickness="0"
-                                CornerRadius="4"
-                                MinHeight="32"
-                                Padding="12,0,12,0"
-                                FontSize="12"
-                                VerticalAlignment="Center" />
+                                Style="{StaticResource SegmentedChipToggleButtonStyle}" />
                             <ToggleButton
                                 x:Name="QuickUnder2hChip"
                                 AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
                                 Click="QuickChip_Click"
-                                BorderThickness="0"
-                                CornerRadius="4"
-                                MinHeight="32"
-                                Padding="12,0,12,0"
-                                FontSize="12"
-                                VerticalAlignment="Center" />
+                                Style="{StaticResource SegmentedChipToggleButtonStyle}" />
                         </StackPanel>
                     </Border>
                 </controls:WrapPanel>

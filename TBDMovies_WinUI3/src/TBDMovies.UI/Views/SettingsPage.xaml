@@ -1009,6 +1009,17 @@
                                         <TextBlock Text="← / →" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="ShortcutShowShortcutsDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                        <TextBlock Text="Ctrl + /  ·  ?" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </StackPanel>

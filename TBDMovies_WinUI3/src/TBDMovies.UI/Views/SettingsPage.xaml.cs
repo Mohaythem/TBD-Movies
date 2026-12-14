@@ -123,6 +123,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ShortcutOpenSettingsDescText.Text = LocalizationService.Text("ShortcutOpenSettingsDesc");
         ShortcutGoBackDescText.Text = LocalizationService.Text("ShortcutGoBackDesc");
         ShortcutSwitchSeasonsDescText.Text = LocalizationService.Text("ShortcutSwitchSeasonsDesc");
+        ShortcutShowShortcutsDescText.Text = LocalizationService.Text("CommandShowShortcuts");
         ShortcutsActionsHeadingText.Text = LocalizationService.Text("ShortcutsActionsHeading");
         ShortcutPlayDescText.Text = LocalizationService.Text("ShortcutPlayDesc");
         ShortcutSelectAllDescText.Text = LocalizationService.Text("ShortcutSelectAllDesc");
@@ -257,6 +258,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         DataSectionPanel.Visibility = activeTag == "data" ? Visibility.Visible : Visibility.Collapsed;
         ShortcutsSectionPanel.Visibility = activeTag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         Root.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    public void OpenIntegrationSection(string integrationKey)
+    {
+        SettingsTabs.SelectedItem = TabIntegrationsItem;
+        UpdateTabVisibility("integrations");
+        if (string.Equals(integrationKey, "trakt", StringComparison.Ordinal))
+        {
+            TraktExpander.IsExpanded = true;
+        }
+        else if (string.Equals(integrationKey, "subdl", StringComparison.Ordinal))
+        {
+            SubDlExpander.IsExpanded = true;
+        }
     }
 
     private void LoadVersionInfo()

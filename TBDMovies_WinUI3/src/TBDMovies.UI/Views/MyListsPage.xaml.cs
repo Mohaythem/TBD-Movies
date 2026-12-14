@@ -393,7 +393,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// it added last time and attaches fresh handlers, so no tab or subscription is duplicated.
     /// </summary>
     private void ConnectTraktButton_Click(object sender, RoutedEventArgs e) =>
-        AppToastService.Navigate("settings");
+        AppToastService.Navigate("settings:trakt");
 
     private void RebuildTabs()
     {

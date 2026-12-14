@@ -284,7 +284,7 @@ public sealed class SubtitleDialog : ContentDialog
             openSettingsBtn.Click += (sender, args) =>
             {
                 Hide();
-                AppToastService.Navigate("settings");
+                AppToastService.Navigate("settings:subdl");
             };
 
             _infoBar.Severity = InfoBarSeverity.Warning;
