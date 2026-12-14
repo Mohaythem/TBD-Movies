@@ -2545,7 +2545,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         if (_movie is not null)
         {
-            _ = OrganizeAsync(move: false);
+            _ = RunOrganizationAsync(move: false);
         }
     }
 

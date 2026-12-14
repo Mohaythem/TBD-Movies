@@ -72,7 +72,7 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         };
         searchBox.TextChanged += (sender, args) =>
         {
-            _query = sender.Text?.Trim() ?? string.Empty;
+            _query = searchBox.Text?.Trim() ?? string.Empty;
             Rebuild();
         };
         root.Children.Add(searchBox);
