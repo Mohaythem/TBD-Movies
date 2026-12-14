@@ -25,13 +25,22 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         new("lists", "\uE895", "FeatureTraktSyncTitle", "FeatureTraktSyncDesc", "FeatureActionConnectTrakt", "settings:trakt", null),
         new("lists", "\uE8FD", "FeatureListsMultiSelectTitle", "FeatureListsMultiSelectDesc", "FeatureActionOpenLists", "lists", "Ctrl+A"),
         new("lists", "\uE9D2", "FeatureStatsStorageTitle", "FeatureStatsStorageDesc", "FeatureActionOpenStats", "stats", null),
-        new("health", "\uE74D", "FeatureDuplicatesCleanupTitle", "FeatureDuplicatesCleanupDesc", "FeatureActionOpenCheck", "check", null),
-        new("health", "\uE7BA", "FeatureMissingEpisodesTitle", "FeatureMissingEpisodesDesc", "FeatureActionOpenCheck", "check", null),
+        new("health", "\uE74D", "FeatureDuplicatesCleanupTitle", "FeatureDuplicatesCleanupDesc", "FeatureActionOpenCheck", "check:cleanup", null),
+        new("health", "\uE7BA", "FeatureMissingEpisodesTitle", "FeatureMissingEpisodesDesc", "FeatureActionOpenCheck", "check:missing", null),
+        new("library", "\uE8F4", "FeatureAutoWatchTitle", "FeatureAutoWatchDesc", "FeatureActionOpenLibrarySettings", "settings:library", null),
+        new("playback", "\uE896", "FeatureBatchSubtitlesTitle", "FeatureBatchSubtitlesDesc", "FeatureActionOpenLibrary", "library", null),
+        new("lists", "\uE8B5", "FeatureCsvImportTitle", "FeatureCsvImportDesc", "FeatureActionOpenLists", "lists", null),
+        new("health", "\uE71B", "FeatureBulkRelinkTitle", "FeatureBulkRelinkDesc", "FeatureActionOpenCheck", "check", null),
+        new("library", "\uE712", "FeatureContextMenuTitle", "FeatureContextMenuDesc", "FeatureActionOpenLibrary", "library", null),
+        new("library", "\uE8D4", "FeatureReclassifyMultiVersionTitle", "FeatureReclassifyMultiVersionDesc", "FeatureActionOpenLibrary", "library", null),
+        new("playback", "\uE787", "FeatureCustomDateCollectionsTitle", "FeatureCustomDateCollectionsDesc", "FeatureActionOpenLibrary", "library", null),
+        new("health", "\uE74E", "FeatureBackupExportTitle", "FeatureBackupExportDesc", "FeatureActionOpenDataSettings", "settings:data", null),
     };
 
     private readonly Action<string> _onAction;
     private readonly StackPanel _cardsPanel;
     private string _tab = "all";
+    private string _query = string.Empty;
 
     public DiscoverFeaturesDialog(Action<string> onAction)
     {
@@ -56,6 +65,17 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
             subtitle.Style = s;
         }
         root.Children.Add(subtitle);
+
+        var searchBox = new TextBox
+        {
+            PlaceholderText = LocalizationService.Text("DiscoverSearchPlaceholder"),
+        };
+        searchBox.TextChanged += (sender, args) =>
+        {
+            _query = sender.Text?.Trim() ?? string.Empty;
+            Rebuild();
+        };
+        root.Children.Add(searchBox);
 
         var selector = new SelectorBar();
         var tabs = new (string Tag, string Key)[]
@@ -102,10 +122,39 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
     private void Rebuild()
     {
         _cardsPanel.Children.Clear();
-        foreach (var card in Cards.Where(c => _tab == "all" || c.Category == _tab))
+        var matches = Cards.Where(c => (_tab == "all" || c.Category == _tab) && MatchesQuery(c)).ToArray();
+        foreach (var card in matches)
         {
             _cardsPanel.Children.Add(BuildCard(card));
         }
+
+        if (matches.Length == 0)
+        {
+            var empty = new TextBlock
+            {
+                Text = LocalizationService.Text("NoResults"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 24, 0, 24),
+            };
+            if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SecondaryBodyTextStyle", out var emptyStyle) && emptyStyle is Style es)
+            {
+                empty.Style = es;
+            }
+            _cardsPanel.Children.Add(empty);
+        }
+    }
+
+    private bool MatchesQuery(FeatureCard card)
+    {
+        if (_query.Length == 0)
+        {
+            return true;
+        }
+
+        return LocalizationService.Text(card.TitleKey).Contains(_query, StringComparison.CurrentCultureIgnoreCase)
+            || LocalizationService.Text(card.DescKey).Contains(_query, StringComparison.CurrentCultureIgnoreCase)
+            || (card.Shortcut?.Contains(_query, StringComparison.CurrentCultureIgnoreCase) ?? false);
     }
 
     private UIElement BuildCard(FeatureCard card)

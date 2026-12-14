@@ -260,6 +260,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         Root.ChangeView(null, 0, null, disableAnimation: true);
     }
 
+    public void OpenSectionTab(string tabTag)
+    {
+        var (tag, item) = tabTag switch
+        {
+            "library" => ("library", TabLibraryItem),
+            "data" => ("data", TabDataItem),
+            "shortcuts" => ("shortcuts", TabShortcutsItem),
+            "integrations" => ("integrations", TabIntegrationsItem),
+            _ => ("general", TabGeneralItem),
+        };
+        SettingsTabs.SelectedItem = item;
+        UpdateTabVisibility(tag);
+    }
+
     public void OpenIntegrationSection(string integrationKey)
     {
         SettingsTabs.SelectedItem = TabIntegrationsItem;

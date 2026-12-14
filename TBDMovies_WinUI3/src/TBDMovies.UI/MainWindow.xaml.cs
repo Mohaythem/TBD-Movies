@@ -1039,6 +1039,8 @@ public sealed partial class MainWindow : Window
     private void Navigate(string destination)
     {
         string? settingsIntegrationTarget = null;
+        string? settingsTabTarget = null;
+        string? checkTabTarget = null;
         if (destination == "settings:trakt")
         {
             settingsIntegrationTarget = "trakt";
@@ -1048,6 +1050,16 @@ public sealed partial class MainWindow : Window
         {
             settingsIntegrationTarget = "subdl";
             destination = "settings";
+        }
+        else if (destination is "settings:library" or "settings:data" or "settings:shortcuts")
+        {
+            settingsTabTarget = destination.Substring("settings:".Length);
+            destination = "settings";
+        }
+        else if (destination is "check:missing" or "check:cleanup")
+        {
+            checkTabTarget = destination.Substring("check:".Length);
+            destination = "check";
         }
         if (destination == "trakt") destination = "lists";
         if (destination == "operations-log") destination = "operations";
@@ -1119,6 +1131,16 @@ public sealed partial class MainWindow : Window
         if (settingsIntegrationTarget is not null && page is SettingsPage settingsPage)
         {
             settingsPage.OpenIntegrationSection(settingsIntegrationTarget);
+        }
+
+        if (settingsTabTarget is not null && page is SettingsPage settingsTabPage)
+        {
+            settingsTabPage.OpenSectionTab(settingsTabTarget);
+        }
+
+        if (checkTabTarget is not null && page is CheckLibraryPage checkTabPage)
+        {
+            checkTabPage.OpenSectionTab(checkTabTarget);
         }
 
         if (pageChanged)

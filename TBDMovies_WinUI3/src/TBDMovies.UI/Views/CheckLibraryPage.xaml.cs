@@ -166,6 +166,18 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
     }
 
+    public void OpenSectionTab(string tabTag)
+    {
+        var (tag, item) = tabTag switch
+        {
+            "missing" => ("missing", CheckTabMissingEpisodesItem),
+            "cleanup" => ("cleanup", CheckTabSmartCleanupItem),
+            _ => ("health", CheckTabHealthItem),
+        };
+        CheckSectionSelector.SelectedItem = item;
+        UpdateSectionTabVisibility(tag);
+    }
+
     private void UpdateSectionTabVisibility(string activeTag)
     {
         HealthCheckTabPanel.Visibility = activeTag == "health" ? Visibility.Visible : Visibility.Collapsed;
