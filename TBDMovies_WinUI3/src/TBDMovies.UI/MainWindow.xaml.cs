@@ -243,7 +243,7 @@ public sealed partial class MainWindow : Window
             Key = (Windows.System.VirtualKey)0xBF, // VK_OEM_2 ('/' / '?')
             Modifiers = Windows.System.VirtualKeyModifiers.Control,
         };
-        shortcutsOverlayShortcut.Invoked += (_, args) =>
+        shortcutsOverlayShortcut.Invoked += (sender, args) =>
         {
             if (ContentDialogCoordinator.IsOpen) return;
             if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
@@ -257,7 +257,7 @@ public sealed partial class MainWindow : Window
         };
         RootGrid.KeyboardAccelerators.Add(shortcutsOverlayShortcut);
 
-        RootGrid.PreviewKeyDown += (_, e) =>
+        RootGrid.PreviewKeyDown += (sender, e) =>
         {
             if (IsControlKey(e.Key))
             {
