@@ -6,6 +6,7 @@ using TBDMovies.Application.Services;
 using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.Domain.Playback;
+using TBDMovies.UI.Controls;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Dispatching;
@@ -59,6 +60,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private bool _unwatchedOnly;
     private string _sort = "order";
     private bool _sortDescending = true;
+    private long _traktLoadingVisibilityToken;
 
     public MyListsPage()
     {
@@ -66,7 +68,57 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         _isReady = true;
         Invalidate();
         ApplyLocalization();
-        Unloaded += (_, _) => Deactivate();
+        Loaded += OnMyListsPageLoaded;
+        Unloaded += OnMyListsPageUnloaded;
+    }
+
+    private void OnMyListsPageLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_traktLoadingVisibilityToken == 0)
+        {
+            _traktLoadingVisibilityToken = TraktLoadingRing.RegisterPropertyChangedCallback(
+                UIElement.VisibilityProperty,
+                OnTraktLoadingVisibilityChanged);
+        }
+
+        SyncLoadingSkeletonVisibility();
+    }
+
+    private void OnMyListsPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_traktLoadingVisibilityToken != 0)
+        {
+            TraktLoadingRing.UnregisterPropertyChangedCallback(
+                UIElement.VisibilityProperty,
+                _traktLoadingVisibilityToken);
+            _traktLoadingVisibilityToken = 0;
+        }
+
+        SetSkeletonCardsAnimating(false);
+        Deactivate();
+    }
+
+    private void OnTraktLoadingVisibilityChanged(DependencyObject sender, DependencyProperty dp)
+    {
+        SyncLoadingSkeletonVisibility();
+    }
+
+    private void SyncLoadingSkeletonVisibility()
+    {
+        var isLoading = TraktLoadingRing.Visibility == Visibility.Visible;
+        LoadingSkeletonOverlay.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
+        SetSkeletonCardsAnimating(isLoading);
+    }
+
+    private void SetSkeletonCardsAnimating(bool isAnimating)
+    {
+        foreach (var child in LoadingSkeletonPanel.Children)
+        {
+            if (child is SkeletonCard card)
+            {
+                card.IsAnimating = isAnimating;
+            }
+        }
     }
 
     public event EventHandler<MovieRecord>? MovieSelected;
@@ -407,6 +459,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         CancelTraktDisplay();
         TraktLoadingRing.IsActive = false;
         TraktLoadingRing.Visibility = Visibility.Collapsed;
+        SyncLoadingSkeletonVisibility();
         UpdateTraktSyncVisibility();
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         AddMoviesButton.IsEnabled = true;

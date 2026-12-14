@@ -60,6 +60,9 @@ public sealed partial class MainWindow : Window
         LocalizationService.Restore(language);
 
         InitializeComponent();
+        QuickSearchCardShadow.Receivers.Add(QuickSearchBackdrop);
+        QuickSearchCardShadow.Receivers.Add(ShellNavigation);
+        GlobalStatusInfoBarShadow.Receivers.Add(ShellNavigation);
         AppToastService.Register(ShowGlobalToast);
         var settingsShortcut = new KeyboardAccelerator
         {

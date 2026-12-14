@@ -5,7 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    HorizontalAlignment="Left">
+    HorizontalAlignment="Stretch">
 
     <Grid>
         <!-- Framed Compact State (Used in Cards / Operations / Compact Surfaces) -->
@@ -101,7 +101,7 @@
                     <Button
                         Click="ActionButton_Click"
                         Content="{x:Bind ActionText, Mode=OneWay}"
-                        Style="{StaticResource SubtleControlButtonStyle}"
+                        Style="{StaticResource AccentControlButtonStyle}"
                         Visibility="{x:Bind IsActionVisible, Mode=OneWay}" />
                 </StackPanel>
             </Grid>
@@ -110,14 +110,23 @@
         <!-- Frameless Hero State (Used in Library, Lists, Trakt, Main Grid Views) -->
         <StackPanel
             x:Name="FramelessState"
+            Padding="32,48"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
             Spacing="16"
             Visibility="Collapsed">
 
-            <Grid HorizontalAlignment="Center">
-                <!-- 1. Empty Library: Cinema Film Reel & Poster Outline with Subtle Theme Stroke -->
-                <Viewbox x:Name="FramelessLibraryView" Width="64" Height="64" Visibility="Collapsed">
+            <Border
+                Width="72"
+                Height="72"
+                HorizontalAlignment="Center"
+                Background="{ThemeResource BadgeAccentBackgroundBrush}"
+                BorderBrush="{ThemeResource BadgeAccentBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="36">
+                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <!-- 1. Empty Library: Cinema Film Reel & Poster Outline with Subtle Theme Stroke -->
+                    <Viewbox x:Name="FramelessLibraryView" Width="40" Height="40" Visibility="Collapsed">
                     <Canvas Width="48" Height="48">
                         <!-- Poster Outline with Header Divider -->
                         <Path
@@ -161,7 +170,7 @@
                 </Viewbox>
 
                 <!-- 2. No Search Results: Film Strip & Magnifying Glass -->
-                <Viewbox x:Name="FramelessNoResultsView" Width="64" Height="64" Visibility="Collapsed">
+                <Viewbox x:Name="FramelessNoResultsView" Width="40" Height="40" Visibility="Collapsed">
                     <Canvas Width="48" Height="48">
                         <!-- Film Strip Outline -->
                         <Path
@@ -204,7 +213,7 @@
                 </Viewbox>
 
                 <!-- 3. Empty Lists: Classic Cinema Ticket Outline -->
-                <Viewbox x:Name="FramelessListsView" Width="64" Height="64" Visibility="Collapsed">
+                <Viewbox x:Name="FramelessListsView" Width="40" Height="40" Visibility="Collapsed">
                     <Canvas Width="48" Height="48">
                         <!-- Cinema Ticket Body with Side Notches -->
                         <Path
@@ -247,16 +256,17 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     FontFamily="{StaticResource SymbolThemeFontFamily}"
-                    FontSize="36"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    FontSize="28"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                     Glyph="{x:Bind Glyph, Mode=OneWay}"
                     Visibility="Collapsed" />
-            </Grid>
+                </Grid>
+            </Border>
 
             <StackPanel Spacing="8">
                 <TextBlock
                     HorizontalAlignment="Center"
-                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
                     Text="{x:Bind Title, Mode=OneWay}"
                     TextAlignment="Center"
                     TextWrapping="Wrap" />
@@ -272,7 +282,7 @@
                 HorizontalAlignment="Center"
                 Click="ActionButton_Click"
                 Content="{x:Bind ActionText, Mode=OneWay}"
-                Style="{StaticResource SubtleControlButtonStyle}"
+                Style="{StaticResource AccentControlButtonStyle}"
                 Visibility="{x:Bind IsActionVisible, Mode=OneWay}" />
         </StackPanel>
     </Grid>

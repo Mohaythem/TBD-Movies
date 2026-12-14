@@ -29,11 +29,11 @@ public sealed class ArtworkContrastTests
     }
 
     [Fact]
-    public void Dark_movie_surface_uses_neutral_near_black_palette()
+    public void Dark_movie_surface_uses_unified_slate_navy_palette()
     {
         var palette = Palette("Default");
-        Assert.Equal("#FF111111", Value(palette, "FigmaSurfaceAppBrush"));
-        Assert.Equal("#FF181818", Value(palette, "FigmaSurfaceSecondaryBrush"));
+        Assert.Equal("#FF18222D", Value(palette, "FigmaSurfaceAppBrush"));
+        Assert.Equal("#FF202B35", Value(palette, "FigmaSurfaceSecondaryBrush"));
     }
 
     [Theory]

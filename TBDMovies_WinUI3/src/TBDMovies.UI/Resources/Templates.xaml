@@ -23,29 +23,31 @@
                 <Grid>
                     <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
                     <!--
-                        Graceful fallback when there is no poster/metadata: an inset, bordered panel that
-                        shows the title clearly inside the poster area. The margin keeps the border off the
-                        card edges; theme brushes keep it readable in light and dark. Not an error state.
+                        Graceful fallback when there is no poster/metadata: single-surface tinted card
+                        letting the outer poster gradient show cleanly with a centered glyph and title.
                     -->
-                    <Border
-                        Margin="12"
-                        Background="{ThemeResource LayerFillColorAltBrush}"
-                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Padding="12"
+                    <StackPanel
+                        Padding="16"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="10"
                         Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
+                        <FontIcon
+                            HorizontalAlignment="Center"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="28"
+                            Foreground="{ThemeResource PosterGlyphForegroundBrush}"
+                            Glyph="&#xE8B2;" />
                         <TextBlock
                             HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
                             MaxLines="4"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Style="{StaticResource CardTitleStyle}"
                             Text="{x:Bind Title}"
                             TextAlignment="Center"
                             TextTrimming="CharacterEllipsis"
                             TextWrapping="Wrap" />
-                    </Border>
+                    </StackPanel>
                     <!--
                         Subtle multi-file badge: shown only when the movie owns more than one local file
                         (multiple versions/copies). The per-file detail lives in Movie Details.
@@ -57,7 +59,7 @@
                         Background="{ThemeResource LayerFillColorAltBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        CornerRadius="{StaticResource RadiusSM}"
                         Padding="8,2,8,2"
                         Visibility="{x:Bind MultiFileBadgeVisibility, Mode=OneWay}">
                         <TextBlock
@@ -96,7 +98,7 @@
                 Margin="4,0,4,0"
                 Height="{StaticResource MediaCardTitleHeight}"
                 MaxLines="2"
-                Style="{StaticResource BodyStrongTextBlockStyle}"
+                Style="{StaticResource CardTitleStyle}"
                 Text="{x:Bind Title}"
                 TextTrimming="CharacterEllipsis"
                 TextWrapping="Wrap" />
@@ -112,32 +114,35 @@
                 Style="{StaticResource ShowPosterSurfaceStyle}">
                 <Grid>
                     <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                    <Border
-                        Margin="12"
-                        Background="{ThemeResource LayerFillColorAltBrush}"
-                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Padding="12"
+                    <StackPanel
+                        Padding="16"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="10"
                         Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
+                        <FontIcon
+                            HorizontalAlignment="Center"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="28"
+                            Foreground="{ThemeResource PosterGlyphForegroundBrush}"
+                            Glyph="&#xE7F4;" />
                         <TextBlock
                             HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
                             MaxLines="4"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Style="{StaticResource CardTitleStyle}"
                             Text="{x:Bind Title}"
                             TextAlignment="Center"
                             TextTrimming="CharacterEllipsis"
                             TextWrapping="Wrap" />
-                    </Border>
+                    </StackPanel>
                 </Grid>
             </Border>
             <StackPanel Margin="4,0,4,0" Spacing="2">
                 <TextBlock
                     Height="{StaticResource MediaCardTitleHeight}"
                     MaxLines="2"
-                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Style="{StaticResource CardTitleStyle}"
                     Text="{x:Bind Title}"
                     TextTrimming="CharacterEllipsis"
                     TextWrapping="Wrap" />
@@ -238,34 +243,37 @@
     </DataTemplate>
 
     <DataTemplate x:Key="ListMovieCardTemplate" x:DataType="models:ListMediaItem">
-        <StackPanel Spacing="8" HorizontalAlignment="Center">
+        <StackPanel Spacing="8">
             <Border
                 Width="{StaticResource MediaCardPosterWidth}"
                 Height="{StaticResource MediaCardPosterHeight}"
-                HorizontalAlignment="Center"
+                HorizontalAlignment="Left"
                 Style="{StaticResource PosterSurfaceStyle}">
                 <Grid>
                     <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                    <!-- Graceful no-poster fallback: inset bordered title panel (see MovieCardTemplate). -->
-                    <Border
-                        Margin="12"
-                        Background="{ThemeResource LayerFillColorAltBrush}"
-                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
-                        Padding="12"
+                    <!-- Graceful no-poster fallback: single-surface tinted card (see MovieCardTemplate). -->
+                    <StackPanel
+                        Padding="16"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="10"
                         Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
+                        <FontIcon
+                            HorizontalAlignment="Center"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="28"
+                            Foreground="{ThemeResource PosterGlyphForegroundBrush}"
+                            Glyph="&#xE8B2;" />
                         <TextBlock
                             HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
                             MaxLines="4"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Style="{StaticResource CardTitleStyle}"
                             Text="{x:Bind Title}"
                             TextAlignment="Center"
                             TextTrimming="CharacterEllipsis"
                             TextWrapping="Wrap" />
-                    </Border>
+                    </StackPanel>
                     <Border
                         MinHeight="20"
                         Margin="8"
@@ -274,7 +282,7 @@
                         Background="{ThemeResource LayerFillColorAltBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                        CornerRadius="{StaticResource RadiusSM}"
                         Padding="8,0,8,0"
                         Visibility="{x:Bind ShowLocalBadge}">
                         <Grid>
@@ -298,7 +306,7 @@
                 <TextBlock
                     Height="{StaticResource MediaCardTitleHeight}"
                     MaxLines="2"
-                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Style="{StaticResource CardTitleStyle}"
                     Text="{x:Bind Title}"
                     TextTrimming="CharacterEllipsis"
                     TextWrapping="Wrap" />

@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Application.Services;
+using TBDMovies.UI.Controls;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Dispatching;
@@ -309,7 +310,19 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _searchDebounceTimer?.Stop();
         _headerNotificationTimer?.Stop();
         HeaderNotificationBadge.Visibility = Visibility.Collapsed;
+        SetSkeletonCardsAnimating(false);
         ClearSelection();
+    }
+
+    private void SetSkeletonCardsAnimating(bool isAnimating)
+    {
+        foreach (var child in LoadingSkeletonPanel.Children)
+        {
+            if (child is SkeletonCard card)
+            {
+                card.IsAnimating = isAnimating;
+            }
+        }
     }
 
     private readonly Dictionary<int, LibraryCardItem> _cachedMovieCards = new();
@@ -878,7 +891,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _state = LibraryViewState.Error;
         }
 
-        LoadingPanel.Visibility = _state == LibraryViewState.Loading ? Visibility.Visible : Visibility.Collapsed;
+        var isLoading = _state == LibraryViewState.Loading;
+        LoadingPanel.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
+        LoadingSkeletonOverlay.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
+        SetSkeletonCardsAnimating(isLoading);
         ErrorState.Visibility = _state == LibraryViewState.Error ? Visibility.Visible : Visibility.Collapsed;
 
         if (_state != LibraryViewState.Ready)

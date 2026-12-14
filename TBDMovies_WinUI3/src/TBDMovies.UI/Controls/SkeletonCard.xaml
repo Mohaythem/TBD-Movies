@@ -1,0 +1,52 @@
+<UserControl
+    x:Class="TBDMovies.UI.Controls.SkeletonCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Width="180"
+    HorizontalAlignment="Left"
+    IsHitTestVisible="False"
+    IsTabStop="False"
+    AutomationProperties.AccessibilityView="Raw">
+
+    <UserControl.Resources>
+        <Storyboard x:Name="PulseStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+            <DoubleAnimation
+                Storyboard.TargetName="PulseRoot"
+                Storyboard.TargetProperty="Opacity"
+                From="0.45"
+                To="0.85"
+                Duration="0:0:0.9">
+                <DoubleAnimation.EasingFunction>
+                    <SineEase EasingMode="EaseInOut" />
+                </DoubleAnimation.EasingFunction>
+            </DoubleAnimation>
+        </Storyboard>
+    </UserControl.Resources>
+
+    <StackPanel x:Name="PulseRoot" Spacing="8">
+        <Border
+            Width="180"
+            Height="270"
+            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8" />
+        <StackPanel Margin="4,0,4,4" Spacing="6">
+            <Border
+                Width="144"
+                Height="14"
+                HorizontalAlignment="Left"
+                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                CornerRadius="4" />
+            <Border
+                Width="96"
+                Height="11"
+                HorizontalAlignment="Left"
+                Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                CornerRadius="4" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

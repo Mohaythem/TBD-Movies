@@ -776,10 +776,6 @@
                 Orientation="Horizontal"
                 Spacing="12"
                 Visibility="Collapsed">
-                <ProgressRing
-                    Width="20"
-                    Height="20"
-                    IsActive="True" />
                 <TextBlock
                     x:Name="LoadingText"
                     VerticalAlignment="Center"
@@ -876,6 +872,29 @@
 
             <!-- Main Content Area -->
             <Grid Grid.Row="1">
+                <Border
+                    x:Name="LoadingSkeletonOverlay"
+                    Padding="24,8,24,32"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                    <controls:WrapPanel
+                        x:Name="LoadingSkeletonPanel"
+                        Orientation="Horizontal"
+                        ColumnSpacing="12"
+                        RowSpacing="16">
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                        <controls:SkeletonCard IsAnimating="False" />
+                    </controls:WrapPanel>
+                </Border>
+
                 <controls:EmptyStateCard
                     x:Name="EmptyState"
                     Margin="24,24,24,32"

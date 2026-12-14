@@ -269,7 +269,8 @@
             <Border
                 Background="{ThemeResource ShellContentBackgroundBrush}"
                 BorderBrush="{ThemeResource ShellPaneSeparatorBrush}"
-                BorderThickness="1,0,0,0">
+                BorderThickness="1,1,0,0"
+                CornerRadius="8,0,0,0">
                 <Grid x:Name="ContentHost" />
             </Border>
         </NavigationView>
@@ -280,10 +281,13 @@
         <Grid
             x:Name="QuickSearchOverlay"
             Grid.Row="1"
-            Background="#80000000"
-            PointerPressed="QuickSearchBackdrop_PointerPressed"
             Visibility="Collapsed">
             <Border
+                x:Name="QuickSearchBackdrop"
+                Background="#80000000"
+                PointerPressed="QuickSearchBackdrop_PointerPressed" />
+            <Border
+                x:Name="QuickSearchCard"
                 Width="560"
                 MaxHeight="480"
                 Margin="24,48,24,24"
@@ -295,7 +299,11 @@
                 BorderThickness="1"
                 CornerRadius="8"
                 TabFocusNavigation="Cycle"
+                Translation="0,0,24"
                 PointerPressed="QuickSearchCard_PointerPressed">
+                <Border.Shadow>
+                    <ThemeShadow x:Name="QuickSearchCardShadow" />
+                </Border.Shadow>
                 <Grid RowSpacing="12">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -329,7 +337,7 @@
                                     <TextBlock
                                         Grid.Column="1"
                                         VerticalAlignment="Center"
-                                        Opacity="0.7"
+                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{x:Bind Subtitle}" />
                                 </Grid>
@@ -341,12 +349,12 @@
                         Grid.Row="1"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        Opacity="0.7"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Visibility="Collapsed" />
                     <TextBlock
                         x:Name="QuickSearchHintText"
                         Grid.Row="2"
-                        Opacity="0.6"
+                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                         Style="{StaticResource CaptionTextBlockStyle}" />
                 </Grid>
             </Border>
@@ -371,7 +379,12 @@
             BorderThickness="1"
             CornerRadius="8"
             Visibility="Collapsed"
-            Closed="GlobalStatusInfoBar_Closed" />
+            Translation="0,0,24"
+            Closed="GlobalStatusInfoBar_Closed">
+            <InfoBar.Shadow>
+                <ThemeShadow x:Name="GlobalStatusInfoBarShadow" />
+            </InfoBar.Shadow>
+        </InfoBar>
 
         <!--
             Startup Splash Overlay: Displayed immediately upon window activation while
