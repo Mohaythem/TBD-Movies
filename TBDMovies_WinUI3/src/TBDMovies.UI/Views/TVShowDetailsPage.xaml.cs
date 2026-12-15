@@ -610,6 +610,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     public void ApplyLocalization()
     {
         UpdateOverview();
+        FlowDirection = LocalizationService.FlowDirection;
         Root.FlowDirection = LocalizationService.FlowDirection;
         HeroGrid.FlowDirection = LocalizationService.FlowDirection;
         HeroCopyPanel.FlowDirection = LocalizationService.FlowDirection;
@@ -639,7 +640,6 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
         ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
         UpdateMarkShowWatchedItem();
-        OpenShowFolderItem.Text = LocalizationService.Text("OpenFolder");
         RemoveShowFromLibraryItem.Text = LocalizationService.Text("RemoveFromLibrary");
         RemoveShowFromLibraryItem.IsEnabled = _show.Id > 0;
         OpenOnTmdbItem.Text = LocalizationService.Text("OpenOnTmdb");
@@ -2244,7 +2244,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         if (currentIndex < 0) currentIndex = 0;
 
-        bool isRtl = FlowDirection == FlowDirection.RightToLeft;
+        bool isRtl = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
         int delta = key switch
         {
             Windows.System.VirtualKey.Right => isRtl ? -1 : 1,

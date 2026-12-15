@@ -87,6 +87,9 @@ public sealed partial class MyListsPage
         SyncTraktSelectedTab();
         ContinueGrid.Visibility = Visibility.Collapsed;
         ListMoreOptionsButton.Visibility = Visibility.Collapsed;
+        UnwatchedOnlyToggle.Visibility = Visibility.Collapsed;
+        SortButton.Visibility = Visibility.Collapsed;
+        RandomPickerButton.Visibility = Visibility.Collapsed;
 
         var trakt = displayCoordinator;
         TraktSyncState? state = null;

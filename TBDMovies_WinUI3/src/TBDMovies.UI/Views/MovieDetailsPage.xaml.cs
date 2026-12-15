@@ -447,7 +447,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MovieTitleCopiedText.Text = LocalizationService.Text("TitleCopied");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(MovieTitleText, _titleController.DisplayTitle);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(MovieTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
-        MatchedIdentityText.Text = movie.HasPendingMetadata ? string.Empty : (movie.CanonicalTitle ?? movie.Title) + (movie.Year > 0 ? " (" + movie.Year.ToString(CultureInfo.InvariantCulture) + ")" : string.Empty);
+        MatchedIdentityText.Text = movie.HasPendingMetadata ? string.Empty : (movie.CanonicalTitle ?? movie.Title) + (movie.Year > 0 ? " (" + LocalizationService.Digits(movie.Year.ToString(CultureInfo.InvariantCulture)) + ")" : string.Empty);
         YearButton.Visibility = movie.Year > 0 ? Visibility.Visible : Visibility.Collapsed;
         YearButtonText.Text = movie.Year > 0 ? LocalizationService.Digits(movie.Year.ToString(CultureInfo.InvariantCulture)) : string.Empty;
         MovieMetaText.Text = LocalizationService.Digits(string.IsNullOrWhiteSpace(movie.Runtime) ? string.Empty : movie.Runtime);
@@ -492,6 +492,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         HeroSubtitlesButton.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
         HeroSubtitlesButton.IsEnabled = hasFile && !_isOrganizing;
         var isLocalCatalogEntry = movie.Id > 0;
+        PlayButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         MatchButton.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
         MatchButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         RefreshMetadataMenuItem.IsEnabled = isLocalCatalogEntry;
@@ -510,8 +511,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         WatchCard.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FilesCard.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
+        CloudOnlyBadge.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
         UpdateExternalLinksVisibility();
-        MissingBadge.Visibility = !hasFile ? Visibility.Visible : Visibility.Collapsed;
+        MissingBadge.Visibility = isLocalCatalogEntry && !hasFile ? Visibility.Visible : Visibility.Collapsed;
 
         _history.Clear();
         foreach (var entry in movie.WatchHistory ?? [])
@@ -924,13 +926,16 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 PresentText.Text = LocalizationService.Text(unavailable is null ? "UnknownMedia" :
                     _storageUnavailable ? "StorageUnavailable" : effectiveHasLocalFile ? "Present" : "Missing");
 
-                var canOpenFile = effectiveHasLocalFile && !_storageUnavailable && !_isOrganizing;
-                UpdatePlayButtonVisuals(canOpenFile, !effectiveHasLocalFile);
+                var isLocalCatalogEntry = _movie.Id > 0;
+                var canOpenFile = isLocalCatalogEntry && effectiveHasLocalFile && !_storageUnavailable && !_isOrganizing;
+                PlayButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+                UpdatePlayButtonVisuals(canOpenFile, isLocalCatalogEntry && !effectiveHasLocalFile);
                 OpenFolderButton.IsEnabled = canOpenFile;
                 OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canOpenFile;
-                HeroSubtitlesButton.Visibility = effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
+                HeroSubtitlesButton.Visibility = isLocalCatalogEntry && effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
                 HeroSubtitlesButton.IsEnabled = canOpenFile;
-                MissingBadge.Visibility = !effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
+                MissingBadge.Visibility = isLocalCatalogEntry && !effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
+                CloudOnlyBadge.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
             });
         });
     }
@@ -941,6 +946,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         DownloadMovieSubtitlesText.Text = AddSubtitleLabel;
         HeroSubtitlesText.Text = LocalizationService.Text("SubtitlesAction");
+        FlowDirection = LocalizationService.FlowDirection;
         Root.FlowDirection = LocalizationService.FlowDirection;
         var flyoutPlacement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight
@@ -950,6 +956,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         KindText.Text = LocalizationService.Text("DetailsLibraryIdentity");
         MissingBadgeText.Text = LocalizationService.Text("Missing");
+        CloudOnlyBadgeText.Text = LocalizationService.Text("CloudOnlyNoLocalFile");
         MovieTitleCopiedText.Text = LocalizationService.Text("TitleCopied");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(MovieTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         Root.Language = LocalizationService.Culture.Name;

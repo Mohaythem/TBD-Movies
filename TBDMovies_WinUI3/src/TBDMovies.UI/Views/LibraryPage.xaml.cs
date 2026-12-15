@@ -146,8 +146,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLibrary;
             EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "EmptyLibrary");
             EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
-            EmptyState.ActionText = LocalizationService.Text("ClearSearch");
-            EmptyState.IsActionVisible = filtered;
+            EmptyState.ActionText = LocalizationService.Text(filtered ? "ClearSearch" : "OnboardingAddMedia");
+            EmptyState.IsActionVisible = true;
         }
     }
 
@@ -494,152 +494,38 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    internal void TriggerRandomPicker() => _ = RunRandomPickerAsync();
+    internal void TriggerRandomPicker() => RunRandomPicker();
 
-    private async void RandomPickerButton_Click(object sender, RoutedEventArgs e) => await RunRandomPickerAsync();
+    private void RandomPickerButton_Click(object sender, RoutedEventArgs e) => RunRandomPicker();
 
-    private async Task RunRandomPickerAsync()
+    private void RunRandomPicker()
     {
         try
         {
-            if (_mediaTypeFilter == "movies")
+            var localItems = GetDisplayedItems().Where(c => c.HasLocalFile).ToList();
+            if (localItems.Count == 0)
             {
-                var movies = GetMoviesForRandomPicker();
-                if (movies.Count == 0)
-                {
-                    await ShowRandomEmptyMessageAsync();
-                    return;
-                }
-                PickRandomMovie(movies);
+                AppToastService.Show(LocalizationService.Text("NoLocalMatchesForRandom"), InfoBarSeverity.Informational);
+                return;
             }
-            else if (_mediaTypeFilter == "shows")
+
+            var unwatched = localItems.Where(c => !c.Watched).ToList();
+            var candidates = unwatched.Count > 0 ? unwatched : localItems;
+            var selected = candidates[Random.Shared.Next(candidates.Count)];
+
+            if (selected.Movie is not null)
             {
-                var shows = GetShowsForRandomPicker();
-                if (shows.Count == 0)
-                {
-                    await ShowRandomEmptyMessageAsync();
-                    return;
-                }
-                PickRandomShow(shows);
+                MovieSelected?.Invoke(this, selected.Movie);
             }
-            else
+            else if (selected.Show is not null)
             {
-                var movies = GetMoviesForRandomPicker();
-                var shows = GetShowsForRandomPicker();
-                if (movies.Count == 0 && shows.Count == 0)
-                {
-                    await ShowRandomEmptyMessageAsync();
-                    return;
-                }
-
-                if (movies.Count == 0)
-                {
-                    PickRandomShow(shows);
-                    return;
-                }
-
-                if (shows.Count == 0)
-                {
-                    PickRandomMovie(movies);
-                    return;
-                }
-
-                var unwatchedMovies = movies.Where(m => !m.Watched).ToList();
-                var unwatchedShows = shows.Where(s => !s.Watched).ToList();
-                var totalUnwatched = unwatchedMovies.Count + unwatchedShows.Count;
-
-                if (totalUnwatched > 0)
-                {
-                    if (Random.Shared.Next(totalUnwatched) < unwatchedMovies.Count)
-                    {
-                        var selected = unwatchedMovies[Random.Shared.Next(unwatchedMovies.Count)];
-                        MovieSelected?.Invoke(this, selected);
-                    }
-                    else
-                    {
-                        var selected = unwatchedShows[Random.Shared.Next(unwatchedShows.Count)];
-                        ShowSelected?.Invoke(this, selected);
-                    }
-                }
-                else
-                {
-                    var total = movies.Count + shows.Count;
-                    if (Random.Shared.Next(total) < movies.Count)
-                    {
-                        var selected = movies[Random.Shared.Next(movies.Count)];
-                        MovieSelected?.Invoke(this, selected);
-                    }
-                    else
-                    {
-                        var selected = shows[Random.Shared.Next(shows.Count)];
-                        ShowSelected?.Invoke(this, selected);
-                    }
-                }
+                ShowSelected?.Invoke(this, selected.Show);
             }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RunRandomPickerAsync failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RunRandomPicker failed: {ex.Message}");
         }
-    }
-
-    private IReadOnlyList<MovieRecord> GetMoviesForRandomPicker()
-    {
-        var movies = _movies;
-        if (movies is null || movies.Count == 0)
-        {
-            movies = LoadMovies();
-        }
-        return movies.Where(m => m.HasLocalFile).ToArray();
-    }
-
-    private IReadOnlyList<TVShowRecord> GetShowsForRandomPicker()
-    {
-        var shows = _shows;
-        if (shows is null || shows.Count == 0)
-        {
-            try
-            {
-                shows = AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray();
-                _shows = shows;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Trace.WriteLine($"[LibraryPage.GetShowsForRandomPicker] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                shows = Array.Empty<TVShowRecord>();
-            }
-        }
-        return shows.Where(s => s.LocalEpisodeCount > 0).ToArray();
-    }
-
-    private void PickRandomMovie(IReadOnlyList<MovieRecord> movies)
-    {
-        var unwatched = movies.Where(m => !m.Watched).ToList();
-        var candidates = unwatched.Count > 0 ? unwatched : movies;
-        var selected = candidates[Random.Shared.Next(candidates.Count)];
-        MovieSelected?.Invoke(this, selected);
-    }
-
-    private void PickRandomShow(IReadOnlyList<TVShowRecord> shows)
-    {
-        var unwatched = shows.Where(s => !s.Watched).ToList();
-        var candidates = unwatched.Count > 0 ? unwatched : shows;
-        var selected = candidates[Random.Shared.Next(candidates.Count)];
-        ShowSelected?.Invoke(this, selected);
-    }
-
-    private async Task ShowRandomEmptyMessageAsync()
-    {
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ThemeService.ElementTheme,
-            FlowDirection = LocalizationService.FlowDirection,
-            Title = LocalizationService.Text("RandomPicker"),
-            Content = LocalizationService.Text("RandomEmpty"),
-            CloseButtonText = LocalizationService.Text("Close"),
-        };
-        await ContentDialogCoordinator.ShowAsync(dialog);
     }
 
     private void UpdateViewModeToggleButtonVisuals()
@@ -967,8 +853,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLibrary;
         EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "EmptyLibrary");
         EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
-        EmptyState.ActionText = LocalizationService.Text("ClearSearch");
-        EmptyState.IsActionVisible = filtered;
+        EmptyState.ActionText = LocalizationService.Text(filtered ? "ClearSearch" : "OnboardingAddMedia");
+        EmptyState.IsActionVisible = true;
     }
 
     private int PopulateLibrary()
@@ -1583,6 +1469,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void EmptyStateAction_Click(object sender, RoutedEventArgs e)
     {
+        var filtered = _query.Length > 0 || HasActiveFilters() || _mediaTypeFilter != "all";
+        if (!filtered)
+        {
+            AppToastService.Navigate("settings:library");
+            return;
+        }
+
         SearchBox.Text = string.Empty;
         _query = string.Empty;
         _filterLocal = LibraryTriFilter.All;
@@ -1724,6 +1617,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
         if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
+        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -2239,8 +2133,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             SelectionCommandBar.Visibility = Visibility.Visible;
             SelectedCountText.Text = LocalizationService.Format("SelectedItemsFormat", selectedCount);
             SelectAllButtonText.Text = (selectedCount == items.Count && items.Count > 0)
-                ? (LocalizationService.Text("Cancel") ?? "Deselect All")
-                : (LocalizationService.Text("SelectAll") ?? "Select All");
+                ? LocalizationService.Text("DeselectAll")
+                : LocalizationService.Text("SelectAll");
         }
         else
         {

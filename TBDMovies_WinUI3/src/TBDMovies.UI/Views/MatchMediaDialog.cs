@@ -21,7 +21,8 @@ public sealed class MatchMediaDialog : ContentDialog
     private readonly ListView _candidateList;
     private readonly ProgressRing _progressRing;
     private readonly TextBlock _statusText;
-    private readonly StackPanel _statusPanel;
+    private readonly Button _openSettingsButton;
+    private readonly Grid _statusPanel;
     private readonly TextBox _urlBox;
     private readonly TextBlock _urlStatus;
 
@@ -32,6 +33,7 @@ public sealed class MatchMediaDialog : ContentDialog
     private bool _closed;
     private bool _isSearching;
     private bool _hasSearched;
+    private bool _acceptedViaDoubleClick;
 
     public MovieCandidate? SelectedMovieCandidate { get; private set; }
     public TvCandidate? SelectedTvCandidate { get; private set; }
@@ -112,26 +114,46 @@ public sealed class MatchMediaDialog : ContentDialog
         contentStack.Children.Add(searchGrid);
 
         // Status / progress indicator
-        _statusPanel = new StackPanel
+        _statusPanel = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            ColumnSpacing = 8,
             Visibility = Visibility.Collapsed
         };
+        _statusPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _statusPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _statusPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _progressRing = new ProgressRing
         {
             Width = 16,
             Height = 16,
             IsActive = false,
+            Visibility = Visibility.Collapsed,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Grid.SetColumn(_progressRing, 0);
         _statusText = new TextBlock
         {
             VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
             Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryBodyTextStyle"]
         };
+        Grid.SetColumn(_statusText, 1);
+        _openSettingsButton = new Button
+        {
+            Content = LocalizationService.Text("OpenSettingsAction"),
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SubtleControlButtonStyle"],
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        _openSettingsButton.Click += (sender, args) =>
+        {
+            Hide();
+            AppToastService.Navigate("settings:integrations");
+        };
+        Grid.SetColumn(_openSettingsButton, 2);
         _statusPanel.Children.Add(_progressRing);
         _statusPanel.Children.Add(_statusText);
+        _statusPanel.Children.Add(_openSettingsButton);
         contentStack.Children.Add(_statusPanel);
 
         // Candidates list
@@ -279,6 +301,7 @@ public sealed class MatchMediaDialog : ContentDialog
             {
                 SelectedTvCandidate = item.Tag as TvCandidate;
             }
+            _acceptedViaDoubleClick = true;
             Hide();
         }
     }
@@ -286,6 +309,11 @@ public sealed class MatchMediaDialog : ContentDialog
     private void OnCandidateSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         IsPrimaryButtonEnabled = _candidateList.SelectedItem != null;
+        if (_candidateList.SelectedItem != null)
+        {
+            _urlStatus.Text = string.Empty;
+            _urlStatus.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>
@@ -358,7 +386,9 @@ public sealed class MatchMediaDialog : ContentDialog
         {
             _statusPanel.Visibility = Visibility.Visible;
             _progressRing.IsActive = false;
+            _progressRing.Visibility = Visibility.Collapsed;
             _statusText.Text = LocalizationService.Text("TmdbNotConfiguredPrompt");
+            _openSettingsButton.Visibility = Visibility.Visible;
             _titleBox.Focus(FocusState.Programmatic);
             return;
         }
@@ -374,7 +404,9 @@ public sealed class MatchMediaDialog : ContentDialog
         _candidateList.Items.Clear();
         IsPrimaryButtonEnabled = false;
 
+        _openSettingsButton.Visibility = Visibility.Collapsed;
         _statusPanel.Visibility = Visibility.Visible;
+        _progressRing.Visibility = Visibility.Visible;
         _progressRing.IsActive = true;
         _statusText.Text = LocalizationService.Text("SearchingTmdb");
 
@@ -385,6 +417,7 @@ public sealed class MatchMediaDialog : ContentDialog
                 var decision = await Task.Run(() => AppServices.Matching.SearchMovieCandidatesAsync(title, year, cancellationToken));
                 if (_closed || cancellationToken.IsCancellationRequested) return;
                 _progressRing.IsActive = false;
+                _progressRing.Visibility = Visibility.Collapsed;
 
                 if (decision.RankedCandidates.Length == 0)
                 {
@@ -417,6 +450,7 @@ public sealed class MatchMediaDialog : ContentDialog
                 var decision = await Task.Run(() => AppServices.Matching.SearchTvCandidatesAsync(title, year, cancellationToken));
                 if (_closed || cancellationToken.IsCancellationRequested) return;
                 _progressRing.IsActive = false;
+                _progressRing.Visibility = Visibility.Collapsed;
 
                 if (decision.RankedCandidates.Length == 0)
                 {
@@ -450,6 +484,7 @@ public sealed class MatchMediaDialog : ContentDialog
             if (!_closed && !cancellationToken.IsCancellationRequested)
             {
                 _progressRing.IsActive = false;
+                _progressRing.Visibility = Visibility.Collapsed;
                 _statusText.Text = MetadataErrorText.For(error);
             }
         }
@@ -458,6 +493,7 @@ public sealed class MatchMediaDialog : ContentDialog
             if (!_closed && !cancellationToken.IsCancellationRequested)
             {
                 _progressRing.IsActive = false;
+                _progressRing.Visibility = Visibility.Collapsed;
                 _statusText.Text = MetadataErrorText.For(ex);
             }
         }
@@ -681,7 +717,9 @@ public sealed class MatchMediaDialog : ContentDialog
         };
 
         var result = await ContentDialogCoordinator.ShowAsync(dialog);
-        return result == ContentDialogResult.Primary ? dialog.SelectedMovieCandidate : null;
+        return (result == ContentDialogResult.Primary || dialog._acceptedViaDoubleClick)
+            ? dialog.SelectedMovieCandidate
+            : null;
     }
 
     public static async Task<TvCandidate?> ShowForTvShowAsync(FrameworkElement parent, string initialTitle, int? initialYear)
@@ -692,6 +730,8 @@ public sealed class MatchMediaDialog : ContentDialog
         };
 
         var result = await ContentDialogCoordinator.ShowAsync(dialog);
-        return result == ContentDialogResult.Primary ? dialog.SelectedTvCandidate : null;
+        return (result == ContentDialogResult.Primary || dialog._acceptedViaDoubleClick)
+            ? dialog.SelectedTvCandidate
+            : null;
     }
 }

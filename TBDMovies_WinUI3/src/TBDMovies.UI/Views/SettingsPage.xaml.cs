@@ -386,7 +386,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             LocalizationService.SetLanguage(targetLanguage);
             LibraryDataChanged?.Invoke(this, EventArgs.Empty);
-            _ = RefreshMissingMetadataForActiveLanguageAsync();
         });
     }
 
@@ -1902,7 +1901,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         _traktActionCts = cts;
 
         TraktSyncNowButton.IsEnabled = false;
-        RefreshTraktStatus();
+        TraktDisconnectButton.IsEnabled = false;
+        TraktConnectedDot.Visibility = Visibility.Collapsed;
+        TraktSyncingDot.Visibility = Visibility.Visible;
+        TraktDisconnectedDot.Visibility = Visibility.Collapsed;
+        TraktStatusText.Text = LocalizationService.Text("TraktStatusSyncing");
 
         try
         {
@@ -1945,6 +1948,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             {
                 _traktBusy = false;
                 TraktSyncNowButton.IsEnabled = true;
+                TraktDisconnectButton.IsEnabled = true;
                 RefreshTraktStatus();
             }
         }
@@ -1956,6 +1960,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
         var trakt = AppServices.Trakt;
         if (trakt is null) return;
+
+        if (!await ConfirmAsync("ConfirmDisconnectTraktTitle", "ConfirmDisconnectTraktBody"))
+        {
+            return;
+        }
+
+        if (_traktBusy) return;
 
         _traktBusy = true;
         var generation = Interlocked.Increment(ref _traktGeneration);
@@ -2068,8 +2079,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         RefreshSubDlStatus();
     }
 
-    private void RemoveSubDlApiKeyButton_Click(object sender, RoutedEventArgs e)
+    private async void RemoveSubDlApiKeyButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!await ConfirmAsync("ConfirmRemoveSubDlTitle", "ConfirmRemoveSubDlBody"))
+        {
+            return;
+        }
+
         SubDlApiKeyBox.Password = string.Empty;
         if (AppSettingsStore.RemoveSubDlApiKey())
         {

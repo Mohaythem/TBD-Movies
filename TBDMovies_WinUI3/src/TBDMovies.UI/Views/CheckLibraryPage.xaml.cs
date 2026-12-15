@@ -55,6 +55,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private IReadOnlyDictionary<int, MissingEpisodeRelinkContext> _missingEpisodeContexts = new Dictionary<int, MissingEpisodeRelinkContext>();
     private int _episodeTotal;
     private readonly HashSet<int> _expandedShowIds = [];
+    private readonly HashSet<int> _resolvedIssueMovieIds = [];
 
     /// <summary>
     /// Cancellation for the running pass. A CancellationTokenSource is the safe way to hand a stop
@@ -317,6 +318,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         foreach (var item in result.CurrentIssues)
         {
+            if (_resolvedIssueMovieIds.Contains(item.MovieId))
+            {
+                continue;
+            }
             movies.Add(item.MovieId);
         }
 
@@ -361,6 +366,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         foreach (var item in result.CurrentIssues)
         {
+            if (_resolvedIssueMovieIds.Contains(item.MovieId))
+            {
+                continue;
+            }
             rows.Add(new LibraryIssueDisplayRecord(
                 item.Title,
                 LocalizationService.Text("IssueMetadataReview"),
@@ -648,6 +657,8 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
 
             await AppServices.MediaFolderScanner.FixMatchAsync(movieId, candidate, reviewMatch: false, CancellationToken.None);
+            _resolvedIssueMovieIds.Add(movieId);
+            Refresh();
             ShowScanStatus(InfoBarSeverity.Success, LocalizationService.Text("FixMatchUpdated"));
             MediaRegistered?.Invoke(this, EventArgs.Empty);
         }
@@ -965,6 +976,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         _missingEpisodeContexts = new Dictionary<int, MissingEpisodeRelinkContext>();
         _episodeTotal = 0;
         _expandedShowIds.Clear();
+        _resolvedIssueMovieIds.Clear();
         _staleTemps = [];
         CheckProgressBar.IsIndeterminate = true;
         CheckProgressText.Text = LocalizationService.Format("CheckedCountFormat", 0);

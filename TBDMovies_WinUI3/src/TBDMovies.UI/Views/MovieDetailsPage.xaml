@@ -239,7 +239,7 @@
                                     VerticalAlignment="Center">
                                 <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE735;" FontSize="14" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" VerticalAlignment="Center" />
-                                <TextBlock Style="{StaticResource DetailsBodyStyle}" x:Name="RatingText" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource DetailsBodyStyle}" x:Name="RatingText" FlowDirection="LeftToRight" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                             <Border x:Name="MissingBadge"
@@ -253,6 +253,19 @@
                                 <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
                                     <TextBlock x:Name="MissingBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="CloudOnlyBadge"
+                                    Style="{StaticResource StatusPillStyle}"
+                                    Background="{ThemeResource LayerFillColorAltBrush}"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    Padding="8,2"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed">
+                                <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE753;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="CloudOnlyBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                         </controls:WrapPanel>

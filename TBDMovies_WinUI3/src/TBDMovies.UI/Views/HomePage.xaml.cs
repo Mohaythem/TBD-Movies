@@ -136,8 +136,6 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     public event EventHandler? LibraryRequested;
 
-    public event EventHandler? SettingsRequested;
-
     public event EventHandler<string>? ActivityListRequested;
 
     public void Activate()

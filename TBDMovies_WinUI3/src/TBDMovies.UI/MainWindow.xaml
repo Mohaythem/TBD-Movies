@@ -354,6 +354,7 @@
                         MaxHeight="340"
                         IsItemClickEnabled="True"
                         ItemClick="QuickSearchResultsList_ItemClick"
+                        KeyDown="QuickSearchResultsList_KeyDown"
                         SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:QuickSearchRow">

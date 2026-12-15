@@ -13,6 +13,7 @@ namespace TBDMovies.UI.Views;
 public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivatableView
 {
     private string _statusFilter = "all";
+    private string _returnLabelKey = "Settings";
 
     /// <summary>
     /// The journal rows the filter currently shows, as application items. Copy, Save and the row count
@@ -39,11 +40,18 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
     public event EventHandler? BackRequested;
     public event EventHandler? LibraryDataChanged;
 
+    public void SetReturnDestination(string labelKey)
+    {
+        _returnLabelKey = string.IsNullOrWhiteSpace(labelKey) ? "Settings" : labelKey;
+        BackButtonText.Text = LocalizationService.Text(_returnLabelKey);
+    }
+
     public void Activate()
     {
         _isActivated = true;
         _showingReadErrorInfo = false;
         CopiedInfoBar.IsOpen = false;
+        CopiedInfoBar.Visibility = Visibility.Collapsed;
         Refresh();
     }
 
@@ -51,7 +59,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
     {
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("OperationsLog");
-        BackButtonText.Text = LocalizationService.Text("Settings");
+        BackButtonText.Text = LocalizationService.Text(_returnLabelKey);
         CopyLogButtonText.Text = LocalizationService.Text("CopyLog");
         SaveLogButtonText.Text = LocalizationService.Text("SaveLog");
         FilterAllItem.Content = LocalizationService.Text("All");
@@ -107,6 +115,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             if (_showingReadErrorInfo)
             {
                 CopiedInfoBar.IsOpen = false;
+                CopiedInfoBar.Visibility = Visibility.Collapsed;
                 _showingReadErrorInfo = false;
             }
         }
@@ -321,7 +330,14 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
     {
         CopiedInfoBar.Severity = severity;
         CopiedInfoBar.Message = message;
+        CopiedInfoBar.Visibility = Visibility.Visible;
         CopiedInfoBar.IsOpen = true;
+    }
+
+    private void CopiedInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        CopiedInfoBar.Visibility = Visibility.Collapsed;
+        _showingReadErrorInfo = false;
     }
 
     private void EmptyState_ActionClick(object sender, RoutedEventArgs e) => Refresh();

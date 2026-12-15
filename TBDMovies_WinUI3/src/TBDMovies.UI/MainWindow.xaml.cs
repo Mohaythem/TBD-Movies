@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
     private MovieDetailsPage? _movieDetailsPage;
     private TVShowDetailsPage? _showDetailsPage;
     private string _detailsReturnDestination = "library";
+    private string _operationsReturnDestination = "settings";
     private AppWindow? _appWindow;
     private MinimumWindowSize? _minimumWindowSize;
     private WindowBoundsState? _lastRestoredBounds;
@@ -606,7 +607,7 @@ public sealed partial class MainWindow : Window
         if (_operationsLogPage is null)
         {
             _operationsLogPage = new OperationsLogPage();
-            _operationsLogPage.BackRequested += (_, _) => Navigate("settings");
+            _operationsLogPage.BackRequested += (_, _) => Navigate(_operationsReturnDestination);
             _operationsLogPage.LibraryDataChanged += (_, _) =>
             {
                 InvalidateQuickSearchCache();
@@ -773,7 +774,6 @@ public sealed partial class MainWindow : Window
         _homePage.MovieSelected += OpenMovie;
         _homePage.ShowSelected += OpenShow;
         _homePage.LibraryRequested += (_, _) => Navigate("library");
-        _homePage.SettingsRequested += (_, _) => Navigate("settings");
         _homePage.ActivityListRequested += (_, key) =>
         {
             Navigate("lists");
@@ -1025,7 +1025,7 @@ public sealed partial class MainWindow : Window
                 Navigate(_detailsReturnDestination);
                 return true;
             case OperationsLogPage:
-                Navigate("settings");
+                Navigate(_operationsReturnDestination);
                 return true;
             default:
                 return false;
@@ -1059,6 +1059,10 @@ public sealed partial class MainWindow : Window
         }
         if (destination == "trakt") destination = "lists";
         if (destination == "operations-log") destination = "operations";
+        if (destination == "operations" && _currentSection != "operations")
+        {
+            _operationsReturnDestination = _currentSection == "check" ? "check" : "settings";
+        }
         _currentSection = destination;
 
         Page page = destination switch
@@ -1099,7 +1103,8 @@ public sealed partial class MainWindow : Window
             "lists" => MyListsNavItem,
             "stats" => StatsNavItem,
             "check" => CheckLibraryNavItem,
-            "settings" or "operations" => SettingsNavItem,
+            "settings" => SettingsNavItem,
+            "operations" => _operationsReturnDestination == "check" ? CheckLibraryNavItem : SettingsNavItem,
             _ => HomeNavItem,
         };
 
@@ -1118,6 +1123,11 @@ public sealed partial class MainWindow : Window
         // Keep the sidebar highlight in sync with the shown page. Setting SelectedItem
         // programmatically does not raise ItemInvoked, so this never re-enters navigation.
         ShellNavigation.SelectedItem = selected;
+
+        if (page is OperationsLogPage opsPage)
+        {
+            opsPage.SetReturnDestination(_operationsReturnDestination == "check" ? "CheckLibrary" : "Settings");
+        }
 
         if (page is IActivatableView activatable)
         {
@@ -1142,9 +1152,6 @@ public sealed partial class MainWindow : Window
         if (pageChanged)
         {
             PlayPageTransition(page, previousPage, destination);
-            if (previousPage is CheckLibraryPage || page is CheckLibraryPage)
-            {
-            }
         }
     }
 
@@ -1411,8 +1418,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var isDark = true;
-        var foreground = isDark ? Colors.White : Colors.Black;
+        var foreground = Colors.White;
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
         titleBar.ButtonForegroundColor = foreground;
@@ -1816,6 +1822,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void QuickSearchResultsList_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter && QuickSearchResultsList.SelectedItem is QuickSearchRow row)
+        {
+            ExecuteQuickSearchRow(row);
+            e.Handled = true;
+        }
+    }
+
     private void ExecuteQuickSearchRow(QuickSearchRow row)
     {
         if (!string.IsNullOrWhiteSpace(row.CommandId))
@@ -1873,13 +1888,28 @@ public sealed partial class MainWindow : Window
 
         if (trakt.GetSyncState().IsSyncing) return;
 
+        AppToastService.Show(LocalizationService.Text("TraktSyncStartedToast"), InfoBarSeverity.Informational);
+
         try
         {
-            await Task.Run(async () => await trakt.SyncAsync(System.Threading.CancellationToken.None));
+            var result = await Task.Run(async () => await trakt.SyncAsync(System.Threading.CancellationToken.None));
+            if (result.Success)
+            {
+                AppToastService.Show(LocalizationService.Text("TraktSyncCompletedToast"), InfoBarSeverity.Success);
+            }
+            else
+            {
+                AppToastService.Show(
+                    string.IsNullOrWhiteSpace(result.AbortReason)
+                        ? LocalizationService.Text("TraktSyncFailedToast")
+                        : result.AbortReason,
+                    InfoBarSeverity.Warning);
+            }
         }
         catch (Exception ex)
         {
             SecurityDiagnostics.Record("MainWindow.PaletteSyncTrakt", ex, AppServices.DataFolder);
+            AppToastService.Show(LocalizationService.Text("TraktSyncFailedToast"), InfoBarSeverity.Error);
         }
     }
 

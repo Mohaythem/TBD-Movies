@@ -547,17 +547,17 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        var searching = _query.Length > 0;
-        EmptyState.Kind = searching ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
-        EmptyState.Title = LocalizationService.Text(searching ? "NoResults" : "ListEmpty");
+        var filtered = _query.Length > 0 || _unwatchedOnly;
+        EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
+        EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "ListEmpty");
         EmptyState.Message = LocalizationService.Text(
-            searching ? "NoResultsHelp" : isCustom ? "CustomListEmptyHelp" : "ListEmptyHelp");
+            filtered ? "NoResultsHelp" : isCustom ? "CustomListEmptyHelp" : "ListEmptyHelp");
 
-        // The empty-state action clears the search while searching, and otherwise opens the picker for
+        // The empty-state action clears active search/filters while filtered, and otherwise opens the picker for
         // every list type.
-        if (searching)
+        if (filtered)
         {
-            EmptyState.ActionText = LocalizationService.Text("ClearSearch");
+            EmptyState.ActionText = LocalizationService.Text(_unwatchedOnly ? "ClearFilters" : "ClearSearch");
             EmptyState.IsActionVisible = true;
         }
         else
@@ -1015,10 +1015,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             Refresh();
             return;
         }
-        if (_query.Length > 0)
+        if (_query.Length > 0 || _unwatchedOnly)
         {
-            SearchBox.Text = string.Empty;
+            _unwatchedOnly = false;
+            UnwatchedOnlyToggle.IsChecked = false;
             _query = string.Empty;
+            SearchBox.Text = string.Empty;
             Refresh();
             return;
         }
@@ -1374,14 +1376,14 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         EmptyState.Visibility = Visibility.Visible;
 
                         var isCustom = _selectedKey.StartsWith("custom:", StringComparison.Ordinal);
-                        var searching = _query.Length > 0;
-                        EmptyState.Kind = searching ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
-                        EmptyState.Title = LocalizationService.Text(searching ? "NoResults" : "ListEmpty");
+                        var filtered = _query.Length > 0 || _unwatchedOnly;
+                        EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
+                        EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "ListEmpty");
                         EmptyState.Message = LocalizationService.Text(
-                            searching ? "NoResultsHelp" : isCustom ? "CustomListEmptyHelp" : "ListEmptyHelp");
-                        if (searching)
+                            filtered ? "NoResultsHelp" : isCustom ? "CustomListEmptyHelp" : "ListEmptyHelp");
+                        if (filtered)
                         {
-                            EmptyState.ActionText = LocalizationService.Text("ClearSearch");
+                            EmptyState.ActionText = LocalizationService.Text(_unwatchedOnly ? "ClearFilters" : "ClearSearch");
                             EmptyState.IsActionVisible = true;
                         }
                         else
@@ -1803,60 +1805,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             await ReportAsync(error);
         }
 
-        if (_sectionItems is not null)
-        {
-            var addedItems = new List<ListMediaItem>();
-            foreach (var pick in picks)
-            {
-                if (pick.Kind == CustomListMediaKind.Movie)
-                {
-                    try
-                    {
-                        var movie = AppServices.Library.GetMovieItem(pick.Id);
-                        var card = LibraryProjection.ToCard(movie);
-                        var isLocal = card.HasLocalFile;
-                        addedItems.Add(new ListMediaItem(card, false, isLocal, LocalizationService.Text(isLocal ? "Local" : "MissingFile")));
-                    }
-                    catch { }
-                }
-                else
-                {
-                    try
-                    {
-                        var showDetails = AppServices.Tv.GetShowDetails(pick.Id);
-                        var card = TvProjection.ToDetails(showDetails);
-                        var isLocal = card.LocalEpisodeCount > 0;
-                        addedItems.Add(new ListMediaItem(card, false, isLocal, LocalizationService.Text(isLocal ? "Local" : "MissingFile")));
-                    }
-                    catch { }
-                }
-            }
-
-            _sectionItems = _sectionItems.Concat(addedItems).ToArray();
-            foreach (var card in addedItems)
-            {
-                bool matchesQuery = string.IsNullOrEmpty(_query) ||
-                    MediaTitleSearch.Matches(card.Title, card.CanonicalTitle, card.Year, _query);
-                if (matchesQuery)
-                {
-                    _displayedItems.Add(card);
-                }
-            }
-
-            var count = _displayedItems.Count;
-            ListCountText.Text = FormatCount(count);
-            ListCountText.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
-            if (count > 0)
-            {
-                ListGrid.Visibility = Visibility.Visible;
-                EmptyState.Visibility = Visibility.Collapsed;
-            }
-        }
-        else
-        {
-            Invalidate();
-            Refresh();
-        }
+        Invalidate();
+        Refresh();
     }
 
     /// <summary>
@@ -1964,7 +1914,17 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void RandomPickerButton_Click(object sender, RoutedEventArgs e)
     {
-        var definition = Definitions.FirstOrDefault(list => list.Key == _selectedKey) ?? Definitions[0];
+        if (IsTraktKey(_selectedKey) || _selectedKey is "continue-watching" or "recently-watched")
+        {
+            return;
+        }
+
+        var definition = Definitions.FirstOrDefault(list => list.Key == _selectedKey);
+        if (definition is null)
+        {
+            return;
+        }
+
         var candidates = SectionItems(definition)
             .Where(item => !IsListItemWatched(item) &&
                 (_query.Length == 0 || MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query)))
@@ -1978,6 +1938,16 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
         var chosen = candidates[Random.Shared.Next(candidates.Length)];
         NavigateToListItem(chosen);
+    }
+
+    private void TraktFavoritesLimitInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
+    }
+
+    private void ListFeedbackInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
     }
 
     private void ShowListFeedback(string message, InfoBarSeverity severity)

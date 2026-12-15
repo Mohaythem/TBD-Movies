@@ -110,8 +110,10 @@
 
                 <InfoBar
                     x:Name="CopiedInfoBar"
+                    Closed="CopiedInfoBar_Closed"
                     IsOpen="False"
-                    Severity="Success" />
+                    Severity="Success"
+                    Visibility="Collapsed" />
 
                 <controls:EmptyStateCard
                     x:Name="EmptyState"

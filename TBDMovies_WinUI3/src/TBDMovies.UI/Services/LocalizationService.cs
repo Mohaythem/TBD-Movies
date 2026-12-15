@@ -1205,6 +1205,15 @@ public static class LocalizationService
         ["PlayerAutoTrackingSupported"] = "Auto-tracks resume position & marks watched automatically",
         ["PlayerManualTrackingOnly"] = "Launches player (manual watch tracking)",
         ["FolderMoreActions"] = "More folder actions",
+        ["NoLocalMatchesForRandom"] = "No local titles match the current filters",
+        ["CloudOnlyNoLocalFile"] = "Tracked via Trakt · No local file",
+        ["ConfirmDisconnectTraktTitle"] = "Disconnect from Trakt?",
+        ["ConfirmDisconnectTraktBody"] = "Disconnect your Trakt account from TBD Movies? Your local library and offline cache will be kept.",
+        ["ConfirmRemoveSubDlTitle"] = "Remove SubDL API Key?",
+        ["ConfirmRemoveSubDlBody"] = "Remove the saved SubDL API key? You will need to enter it again to download subtitles from SubDL.",
+        ["TraktSyncStartedToast"] = "Syncing with Trakt…",
+        ["TraktSyncCompletedToast"] = "Trakt sync completed",
+        ["TraktSyncFailedToast"] = "Trakt sync failed",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2407,6 +2416,15 @@ public static class LocalizationService
         ["PlayerAutoTrackingSupported"] = "يتتبع موضع الاستئناف تلقائياً ويضع علامة المشاهدة عند الانتهاء",
         ["PlayerManualTrackingOnly"] = "يشغّل المشغّل فقط (تتبع المشاهدة يدوي)",
         ["FolderMoreActions"] = "إجراءات إضافية للمجلد",
+        ["NoLocalMatchesForRandom"] = "لا توجد عناوين محلية تطابق الفلاتر الحالية",
+        ["CloudOnlyNoLocalFile"] = "متابَع عبر Trakt · بدون ملف محلي",
+        ["ConfirmDisconnectTraktTitle"] = "قطع الاتصال بـ Trakt؟",
+        ["ConfirmDisconnectTraktBody"] = "هل تريد قطع اتصال حساب Trakt من التطبيق؟ سيتم الاحتفاظ بمكتبتك المحلية والذاكرة المؤقتة دون اتصال.",
+        ["ConfirmRemoveSubDlTitle"] = "حذف مفتاح SubDL؟",
+        ["ConfirmRemoveSubDlBody"] = "هل تريد حذف مفتاح SubDL المحفوظ؟ ستحتاج إلى إدخاله مجدداً لتحميل الترجمات من SubDL.",
+        ["TraktSyncStartedToast"] = "جارٍ المزامنة مع Trakt…",
+        ["TraktSyncCompletedToast"] = "اكتملت مزامنة Trakt",
+        ["TraktSyncFailedToast"] = "فشلت مزامنة Trakt",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

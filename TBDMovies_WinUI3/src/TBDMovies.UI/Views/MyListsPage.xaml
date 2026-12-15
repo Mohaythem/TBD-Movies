@@ -263,6 +263,7 @@
 
             <InfoBar
                 x:Name="TraktFavoritesLimitInfoBar"
+                Closed="TraktFavoritesLimitInfoBar_Closed"
                 IsClosable="True"
                 IsOpen="False"
                 Severity="Warning"
@@ -270,6 +271,7 @@
 
             <InfoBar
                 x:Name="ListFeedbackInfoBar"
+                Closed="ListFeedbackInfoBar_Closed"
                 IsClosable="True"
                 IsOpen="False"
                 Visibility="Collapsed" />
