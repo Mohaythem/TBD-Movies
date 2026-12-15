@@ -66,18 +66,11 @@
         </DataTemplate>
     </Page.Resources>
 
-    <Grid>
+    <Grid x:Name="StatsRootGrid" SizeChanged="StatsRootGrid_SizeChanged">
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup x:Name="StatsLayoutStates">
-                <VisualState x:Name="WideState">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="960" />
-                    </VisualState.StateTriggers>
-                </VisualState>
+                <VisualState x:Name="WideState" />
                 <VisualState x:Name="CompactState">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="0" />
-                    </VisualState.StateTriggers>
                     <VisualState.Setters>
                         <Setter Target="KpiWatchTimeCard.(Grid.Row)" Value="0" />
                         <Setter Target="KpiWatchTimeCard.(Grid.Column)" Value="0" />
@@ -91,6 +84,27 @@
                         <Setter Target="KpiRatingCard.(Grid.Row)" Value="1" />
                         <Setter Target="KpiRatingCard.(Grid.Column)" Value="2" />
                         <Setter Target="KpiRatingCard.(Grid.ColumnSpan)" Value="2" />
+
+                        <Setter Target="CurrentStreakCard.(Grid.Row)" Value="0" />
+                        <Setter Target="CurrentStreakCard.(Grid.Column)" Value="0" />
+                        <Setter Target="CurrentStreakCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="LongestStreakCard.(Grid.Row)" Value="1" />
+                        <Setter Target="LongestStreakCard.(Grid.Column)" Value="0" />
+                        <Setter Target="LongestStreakCard.(Grid.ColumnSpan)" Value="2" />
+
+                        <Setter Target="TopGenresCard.(Grid.Row)" Value="0" />
+                        <Setter Target="TopGenresCard.(Grid.Column)" Value="0" />
+                        <Setter Target="TopGenresCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="MonthlyActivityCard.(Grid.Row)" Value="1" />
+                        <Setter Target="MonthlyActivityCard.(Grid.Column)" Value="0" />
+                        <Setter Target="MonthlyActivityCard.(Grid.ColumnSpan)" Value="2" />
+
+                        <Setter Target="DecadeBreakdownCard.(Grid.Row)" Value="0" />
+                        <Setter Target="DecadeBreakdownCard.(Grid.Column)" Value="0" />
+                        <Setter Target="DecadeBreakdownCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="RatingDistributionCard.(Grid.Row)" Value="1" />
+                        <Setter Target="RatingDistributionCard.(Grid.Column)" Value="0" />
+                        <Setter Target="RatingDistributionCard.(Grid.ColumnSpan)" Value="2" />
 
                         <Setter Target="OverviewMoviesPanel.(Grid.Row)" Value="0" />
                         <Setter Target="OverviewMoviesPanel.(Grid.Column)" Value="0" />
@@ -117,6 +131,13 @@
                         <Setter Target="StorageReclaimableTile.(Grid.Row)" Value="1" />
                         <Setter Target="StorageReclaimableTile.(Grid.Column)" Value="2" />
                         <Setter Target="StorageReclaimableTile.(Grid.ColumnSpan)" Value="2" />
+
+                        <Setter Target="StorageResolutionPanel.(Grid.Row)" Value="0" />
+                        <Setter Target="StorageResolutionPanel.(Grid.Column)" Value="0" />
+                        <Setter Target="StorageResolutionPanel.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="StorageDrivePanel.(Grid.Row)" Value="1" />
+                        <Setter Target="StorageDrivePanel.(Grid.Column)" Value="0" />
+                        <Setter Target="StorageDrivePanel.(Grid.ColumnSpan)" Value="2" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
@@ -209,31 +230,43 @@
             </Grid>
 
             <!-- Watch Streaks -->
-            <Grid ColumnSpacing="16" RowSpacing="16">
+            <Grid x:Name="StreaksGrid" ColumnSpacing="16" RowSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                 <!-- Current Watch Streak -->
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="CurrentStreakCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE787;" />
-                            <TextBlock x:Name="CurrentStreakLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
+                            <TextBlock x:Name="CurrentStreakLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </Grid>
                         <TextBlock x:Name="CurrentStreakValueText" Style="{StaticResource TitleTextBlockStyle}" />
                         <TextBlock x:Name="CurrentStreakSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
                     </StackPanel>
                 </Border>
 
                 <!-- Longest Watch Streak -->
-                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="LongestStreakCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="8">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
-                            <TextBlock x:Name="LongestStreakLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE7C1;" />
+                            <TextBlock x:Name="LongestStreakLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        </Grid>
                         <TextBlock x:Name="LongestStreakValueText" Style="{StaticResource TitleTextBlockStyle}" />
                         <TextBlock x:Name="LongestStreakSubText" Style="{StaticResource SecondaryCaptionTextStyle}" />
                     </StackPanel>
@@ -241,14 +274,18 @@
             </Grid>
 
             <!-- Two-Column Breakdown: Top Genres & Monthly Activity -->
-            <Grid ColumnSpacing="16">
+            <Grid x:Name="GenresMonthlyGrid" ColumnSpacing="16" RowSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                 <!-- Top Genres -->
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="TopGenresCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="TopGenresTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -274,7 +311,7 @@
                 </Border>
 
                 <!-- Monthly Activity -->
-                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="MonthlyActivityCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -314,14 +351,18 @@
             </Grid>
 
             <!-- Two-Column Breakdown: Decade Breakdown & 1-10 Rating Distribution -->
-            <Grid ColumnSpacing="16">
+            <Grid x:Name="DecadesRatingsGrid" ColumnSpacing="16" RowSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
                 <!-- Decade Breakdown -->
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="DecadeBreakdownCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="DecadeBreakdownTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -347,7 +388,7 @@
                 </Border>
 
                 <!-- 1-10 Rating Distribution -->
-                <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="RatingDistributionCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="RatingDistributionTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -489,13 +530,17 @@
                         Style="{StaticResource SecondaryCaptionTextStyle}"
                         Visibility="Collapsed" />
 
-                    <Grid x:Name="StorageBreakdownGrid" ColumnSpacing="16" Visibility="Collapsed">
+                    <Grid x:Name="StorageBreakdownGrid" ColumnSpacing="16" RowSpacing="16" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                        <StackPanel Spacing="12">
+                        <StackPanel x:Name="StorageResolutionPanel" Spacing="12">
                             <TextBlock x:Name="StorageResolutionHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <ItemsRepeater
                                 x:Name="StorageResolutionRepeater"
@@ -506,7 +551,7 @@
                             </ItemsRepeater>
                         </StackPanel>
 
-                        <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel x:Name="StorageDrivePanel" Grid.Column="1" Spacing="12">
                             <TextBlock x:Name="StorageDriveHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <ItemsRepeater
                                 x:Name="StorageDriveRepeater"

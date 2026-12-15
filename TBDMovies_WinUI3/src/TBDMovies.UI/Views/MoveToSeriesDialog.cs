@@ -6,6 +6,7 @@ using TBDMovies.Application.Dto;
 using TBDMovies.Application.Text;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -32,7 +33,7 @@ public sealed class MoveToSeriesDialog : ContentDialog
     private readonly TextBox _episodeBox;
     private bool _syncing; // guards the normalizer's own Text write from re-entering itself
 
-    private MoveToSeriesDialog(IReadOnlyList<TvShowListItem> shows, int? inferredSeason, int? inferredEpisode)
+    private MoveToSeriesDialog(IReadOnlyList<TvShowListItem> shows, int? inferredSeason, int? inferredEpisode, string? fileName = null)
     {
         Title = LocalizationService.Text("AddOrMoveToSeries");
         PrimaryButtonText = LocalizationService.Text("MoveToSeriesConfirm");
@@ -41,7 +42,24 @@ public sealed class MoveToSeriesDialog : ContentDialog
         RequestedTheme = ThemeService.ElementTheme;
         FlowDirection = LocalizationService.FlowDirection;
 
-        var stack = new StackPanel { Spacing = 12, Width = 380 };
+        var stack = new StackPanel
+        {
+            Spacing = 12,
+            MinWidth = 380,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = fileName,
+                FlowDirection = FlowDirection.LeftToRight,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1,
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryCaptionTextStyle"],
+            });
+        }
 
         _showBox = new ComboBox
         {
@@ -61,30 +79,50 @@ public sealed class MoveToSeriesDialog : ContentDialog
             _showBox.SelectedIndex = 0;
         }
 
-        stack.Children.Add(new TextBlock
-        {
-            Text = LocalizationService.Text("SelectSeries"),
-            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryCaptionTextStyle"],
-        });
-        stack.Children.Add(_showBox);
-
         var numbers = new Grid { ColumnSpacing = 12 };
         numbers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         numbers.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         // Season defaults to 1 (a sensible flat-show default); the episode is left empty when it could not
         // be inferred, so the user must enter it rather than the dialog silently guessing a wrong number.
-        _seasonBox = DigitBox(LocalizationService.Text("Season"), (inferredSeason ?? 1).ToString(CultureInfo.InvariantCulture));
-        Grid.SetColumn(_seasonBox, 0);
-        _episodeBox = DigitBox(LocalizationService.Text("Episode"),
+        var seasonLabel = LocalizationService.Text("Season");
+        var seasonColumn = new StackPanel { Spacing = 4 };
+        seasonColumn.Children.Add(new TextBlock
+        {
+            Text = seasonLabel,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryCaptionTextStyle"],
+        });
+        _seasonBox = DigitBox(seasonLabel, (inferredSeason ?? 1).ToString(CultureInfo.InvariantCulture));
+        _seasonBox.PlaceholderText = "1";
+        seasonColumn.Children.Add(_seasonBox);
+        Grid.SetColumn(seasonColumn, 0);
+
+        var episodeLabel = LocalizationService.Text("Episode");
+        var episodeColumn = new StackPanel { Spacing = 4 };
+        episodeColumn.Children.Add(new TextBlock
+        {
+            Text = episodeLabel,
+            Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryCaptionTextStyle"],
+        });
+        _episodeBox = DigitBox(episodeLabel,
             inferredEpisode?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
-        Grid.SetColumn(_episodeBox, 1);
+        episodeColumn.Children.Add(_episodeBox);
+        Grid.SetColumn(episodeColumn, 1);
 
-        numbers.Children.Add(_seasonBox);
-        numbers.Children.Add(_episodeBox);
-        stack.Children.Add(numbers);
+        numbers.Children.Add(seasonColumn);
+        numbers.Children.Add(episodeColumn);
 
-        if (shows.Count == 0)
+        if (shows.Count > 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.Text("SelectSeries"),
+                Style = (Style)Microsoft.UI.Xaml.Application.Current.Resources["SecondaryCaptionTextStyle"],
+            });
+            stack.Children.Add(_showBox);
+            stack.Children.Add(numbers);
+        }
+        else
         {
             stack.Children.Add(new TextBlock
             {
@@ -99,11 +137,10 @@ public sealed class MoveToSeriesDialog : ContentDialog
         UpdatePrimaryEnabled();
     }
 
-    private TextBox DigitBox(string header, string initial)
+    private TextBox DigitBox(string accessibleName, string initial)
     {
         var box = new TextBox
         {
-            Header = header,
             Text = initial,
             MaxLength = MaxDigits,
             InputScope = new InputScope { Names = { new InputScopeName(InputScopeNameValue.Number) } },
@@ -117,6 +154,7 @@ public sealed class MoveToSeriesDialog : ContentDialog
             Language = "en-US",
             FontFamily = new FontFamily("Segoe UI"),
         };
+        AutomationProperties.SetName(box, accessibleName);
         box.TextChanged += OnDigitTextChanged;
         return box;
     }
@@ -160,9 +198,10 @@ public sealed class MoveToSeriesDialog : ContentDialog
         FrameworkElement parent,
         IReadOnlyList<TvShowListItem> shows,
         int? inferredSeason,
-        int? inferredEpisode)
+        int? inferredEpisode,
+        string? fileName = null)
     {
-        var dialog = new MoveToSeriesDialog(shows, inferredSeason, inferredEpisode)
+        var dialog = new MoveToSeriesDialog(shows, inferredSeason, inferredEpisode, fileName)
         {
             XamlRoot = parent.XamlRoot,
         };

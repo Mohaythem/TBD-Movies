@@ -45,7 +45,7 @@ internal sealed class MovieOrganizationDialog : ContentDialog
         FlowDirection = LocalizationService.FlowDirection;
         Resources["ContentDialogMaxWidth"] = 640d;
         AutomationProperties.SetAutomationId(this, move ? "MovieMoveEditor" : "MovieRenameEditor");
-        var body = new StackPanel { Spacing = 12, MinWidth = 540, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var body = new StackPanel { Spacing = 12, MinWidth = 440, HorizontalAlignment = HorizontalAlignment.Stretch };
         var files = movie.MediaFiles.Where(f => f.Status == MediaFileStatus.Present).ToArray();
         if (files.Length == 1)
         {
@@ -56,7 +56,7 @@ internal sealed class MovieOrganizationDialog : ContentDialog
         }
         else
         {
-            _files.Header = LocalizationService.Text("OrganizationSelectedFile");
+            body.Children.Add(new TextBlock { Text = LocalizationService.Text("OrganizationSelectedFile") });
             _files.PlaceholderText = LocalizationService.Text("ChooseMovieFile");
             _files.HorizontalAlignment = HorizontalAlignment.Stretch;
             _files.FlowDirection = FlowDirection.LeftToRight;
@@ -326,5 +326,13 @@ internal sealed class MovieOrganizationDialog : ContentDialog
         FlowDirection = FlowDirection.LeftToRight, TextAlignment = TextAlignment.Left,
         FontFamily = new FontFamily("Segoe UI"), Language = "en-US"
     };
-    private sealed record FileChoice(MediaFile File) { public override string ToString() => File.CurrentPath; }
+    private sealed record FileChoice(MediaFile File)
+    {
+        public override string ToString()
+        {
+            var fileName = Path.GetFileName(File.CurrentPath);
+            var directory = Path.GetDirectoryName(File.CurrentPath);
+            return string.IsNullOrWhiteSpace(directory) ? fileName : $"{fileName}  ({directory})";
+        }
+    }
 }

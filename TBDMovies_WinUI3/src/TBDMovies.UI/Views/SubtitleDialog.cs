@@ -68,14 +68,18 @@ public sealed class SubtitleDialog : ContentDialog
         FlowDirection = LocalizationService.FlowDirection;
         Resources["ContentDialogMaxWidth"] = 640d;
 
-        var rootStack = new StackPanel
+        var rootGrid = new Grid
         {
-            Spacing = 16,
-            MinWidth = 540,
+            RowSpacing = 12,
+            MinWidth = 480,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             MinHeight = 380,
             MaxHeight = 540
         };
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         // Header info: media title and file name
         var headerPanel = new StackPanel { Spacing = 2 };
@@ -100,7 +104,8 @@ public sealed class SubtitleDialog : ContentDialog
         };
         headerPanel.Children.Add(titleBlock);
         headerPanel.Children.Add(fileBlock);
-        rootStack.Children.Add(headerPanel);
+        Grid.SetRow(headerPanel, 0);
+        rootGrid.Children.Add(headerPanel);
 
         // Filter tabs row: SelectorBar (All · Arabic · English)  ...  [ Browse local subtitle... ]
         var topBarGrid = new Grid
@@ -150,7 +155,8 @@ public sealed class SubtitleDialog : ContentDialog
         Grid.SetColumn(_browseLocalBtn, 1);
         topBarGrid.Children.Add(_browseLocalBtn);
 
-        rootStack.Children.Add(topBarGrid);
+        Grid.SetRow(topBarGrid, 1);
+        rootGrid.Children.Add(topBarGrid);
 
         // Feedback / InfoBar
         _infoBar = new InfoBar
@@ -159,7 +165,8 @@ public sealed class SubtitleDialog : ContentDialog
             IsClosable = true,
             Severity = InfoBarSeverity.Informational
         };
-        rootStack.Children.Add(_infoBar);
+        Grid.SetRow(_infoBar, 2);
+        rootGrid.Children.Add(_infoBar);
 
         // Loading panel
         _loadingPanel = new StackPanel
@@ -186,7 +193,8 @@ public sealed class SubtitleDialog : ContentDialog
         };
         _loadingPanel.Children.Add(ring);
         _loadingPanel.Children.Add(loadingText);
-        rootStack.Children.Add(_loadingPanel);
+        Grid.SetRow(_loadingPanel, 3);
+        rootGrid.Children.Add(_loadingPanel);
 
         // Empty state panel
         _emptyPanel = new StackPanel
@@ -219,19 +227,20 @@ public sealed class SubtitleDialog : ContentDialog
         _emptyPanel.Children.Add(emptyIcon);
         _emptyPanel.Children.Add(emptyText);
         _emptyPanel.Children.Add(_emptyBrowseLocalBtn);
-        rootStack.Children.Add(_emptyPanel);
+        Grid.SetRow(_emptyPanel, 3);
+        rootGrid.Children.Add(_emptyPanel);
 
         // Candidates ListView
         _candidateList = new ListView
         {
-            Height = 320,
             SelectionMode = ListViewSelectionMode.None,
             Visibility = Visibility.Collapsed,
             Padding = new Thickness(0, 4, 0, 4)
         };
-        rootStack.Children.Add(_candidateList);
+        Grid.SetRow(_candidateList, 3);
+        rootGrid.Children.Add(_candidateList);
 
-        Content = rootStack;
+        Content = rootGrid;
 
         Loaded += async (_, _) => await StartSearchAsync();
         Closing += (_, _) =>
@@ -272,6 +281,7 @@ public sealed class SubtitleDialog : ContentDialog
     {
         if (!AppSettingsStore.IsSubDlConfigured())
         {
+            _filterSelector.Visibility = Visibility.Collapsed;
             _loadingPanel.Visibility = Visibility.Collapsed;
             _emptyPanel.Visibility = Visibility.Collapsed;
             _candidateList.Visibility = Visibility.Collapsed;
@@ -294,6 +304,7 @@ public sealed class SubtitleDialog : ContentDialog
             return;
         }
 
+        _filterSelector.Visibility = Visibility.Visible;
         _loadingPanel.Visibility = Visibility.Visible;
         _emptyPanel.Visibility = Visibility.Collapsed;
         _candidateList.Visibility = Visibility.Collapsed;
@@ -379,9 +390,16 @@ public sealed class SubtitleDialog : ContentDialog
             _emptyPanel.Visibility = Visibility.Collapsed;
             _candidateList.Visibility = Visibility.Collapsed;
 
+            var retryBtn = new Button
+            {
+                Content = LocalizationService.Text("Retry"),
+                Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
+            };
+            retryBtn.Click += (sender, args) => { _ = StartSearchAsync(); };
+
             _infoBar.Severity = InfoBarSeverity.Error;
             _infoBar.Message = MetadataErrorText.For(ex);
-            _infoBar.ActionButton = null;
+            _infoBar.ActionButton = retryBtn;
             _infoBar.IsOpen = true;
         }
     }
@@ -721,20 +739,20 @@ public sealed class SubtitleDialog : ContentDialog
                 var sourceInfo = new FileInfo(canonicalSourcePath);
                 if (!sourceInfo.Exists)
                 {
-                    throw new FileNotFoundException("Selected subtitle file does not exist.", canonicalSourcePath);
+                    throw new LocalSubtitleValidationException("SubtitleLocalFileMissing");
                 }
 
                 const long maxSubtitleFileBytes = 25L * 1024 * 1024;
                 if (sourceInfo.Length > maxSubtitleFileBytes)
                 {
-                    throw new InvalidOperationException("Selected subtitle file exceeds the maximum allowed size (25 MB).");
+                    throw new LocalSubtitleValidationException("SubtitleLocalFileTooLarge");
                 }
 
                 var canonicalMediaPath = Path.GetFullPath(targetMediaPath);
                 var targetDir = Path.GetDirectoryName(canonicalMediaPath);
                 if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
                 {
-                    throw new DirectoryNotFoundException("Target media directory does not exist.");
+                    throw new LocalSubtitleValidationException("SubtitleLocalTargetDirMissing");
                 }
 
                 if (PathSafetyGuards.IsReparsePoint(targetDir))
@@ -745,7 +763,7 @@ public sealed class SubtitleDialog : ContentDialog
                 var ext = Path.GetExtension(canonicalSourcePath).ToLowerInvariant();
                 if (ext is not (".srt" or ".ass" or ".vtt" or ".sub" or ".ssa"))
                 {
-                    throw new InvalidOperationException("Unsupported subtitle file extension.");
+                    throw new LocalSubtitleValidationException("SubtitleLocalUnsupportedFormat");
                 }
 
                 var destPath = SubtitleDownloadService.GenerateSubtitlePath(canonicalMediaPath, langCode, ext);
@@ -793,12 +811,22 @@ public sealed class SubtitleDialog : ContentDialog
             DownloadedSuccess = true;
             Hide();
         }
-        catch (Exception ex)
+        catch (LocalSubtitleValidationException validationEx)
         {
             if (!_isClosing)
             {
                 _infoBar.Severity = InfoBarSeverity.Error;
-                _infoBar.Message = MetadataErrorText.For(ex);
+                _infoBar.Message = LocalizationService.Text(validationEx.LocalizationKey);
+                _infoBar.ActionButton = null;
+                _infoBar.IsOpen = true;
+            }
+        }
+        catch (Exception)
+        {
+            if (!_isClosing)
+            {
+                _infoBar.Severity = InfoBarSeverity.Error;
+                _infoBar.Message = LocalizationService.Text("SubtitlesDownloadFailed");
                 _infoBar.ActionButton = null;
                 _infoBar.IsOpen = true;
             }
@@ -886,5 +914,10 @@ public sealed class SubtitleDialog : ContentDialog
 
         await ContentDialogCoordinator.ShowAsync(dialog).ConfigureAwait(true);
         return dialog.DownloadedSuccess;
+    }
+
+    private sealed class LocalSubtitleValidationException(string localizationKey) : Exception
+    {
+        public string LocalizationKey { get; } = localizationKey;
     }
 }

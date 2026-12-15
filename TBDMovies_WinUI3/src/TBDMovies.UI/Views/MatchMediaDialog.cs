@@ -82,6 +82,7 @@ public sealed class MatchMediaDialog : ContentDialog
         {
             PlaceholderText = LocalizationService.Text("Year"),
             Text = _initialYear is int iy ? iy.ToString(CultureInfo.InvariantCulture) : string.Empty,
+            FlowDirection = FlowDirection.LeftToRight,
             TabIndex = 1,
             IsTabStop = true,
         };
@@ -179,6 +180,7 @@ public sealed class MatchMediaDialog : ContentDialog
         _urlBox = new TextBox
         {
             PlaceholderText = LocalizationService.Text("PasteTmdbUrlPlaceholder"),
+            FlowDirection = FlowDirection.LeftToRight,
             TabIndex = 4,
             IsTabStop = true,
         };
@@ -637,12 +639,13 @@ public sealed class MatchMediaDialog : ContentDialog
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var titlePanel = new StackPanel
+        var titlePanel = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            ColumnSpacing = 6,
             VerticalAlignment = VerticalAlignment.Center
         };
+        titlePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titlePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var titleBlock = new TextBlock
         {
@@ -652,6 +655,7 @@ public sealed class MatchMediaDialog : ContentDialog
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Grid.SetColumn(titleBlock, 0);
         titlePanel.Children.Add(titleBlock);
 
         if (year.HasValue && year.Value > 0)
@@ -663,8 +667,10 @@ public sealed class MatchMediaDialog : ContentDialog
                 FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            Grid.SetColumn(yearBlock, 1);
             titlePanel.Children.Add(yearBlock);
         }
+        Grid.SetColumn(titlePanel, 0);
         headerGrid.Children.Add(titlePanel);
 
         var scorePct = Math.Clamp((int)Math.Round(score * 100), 0, 100);

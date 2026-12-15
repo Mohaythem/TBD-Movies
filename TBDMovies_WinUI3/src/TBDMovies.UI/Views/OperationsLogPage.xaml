@@ -177,14 +177,17 @@
                                                     TextTrimming="CharacterEllipsis" />
                                             </Grid>
                                             <TextBlock
+                                                FlowDirection="LeftToRight"
                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                 Text="{x:Bind Detail}"
-                                                TextTrimming="CharacterEllipsis" />
+                                                TextTrimming="CharacterEllipsis"
+                                                ToolTipService.ToolTip="{x:Bind Detail}" />
                                         </StackPanel>
 
                                         <TextBlock
                                             Grid.Column="2"
                                             VerticalAlignment="Center"
+                                            FlowDirection="LeftToRight"
                                             Style="{StaticResource TertiaryCaptionTextStyle}"
                                             Text="{x:Bind Time}" />
 

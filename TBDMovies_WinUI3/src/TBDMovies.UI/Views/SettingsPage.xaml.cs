@@ -449,6 +449,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
     }
 
+    private void RefreshAllMetadataInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
+    }
+
     private async void RefreshAllMetadataButton_Click(object sender, RoutedEventArgs e)
     {
         try

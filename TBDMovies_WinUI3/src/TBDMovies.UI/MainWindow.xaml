@@ -312,11 +312,11 @@
                 PointerPressed="QuickSearchBackdrop_PointerPressed" />
             <Border
                 x:Name="QuickSearchCard"
-                Width="560"
+                MaxWidth="560"
                 MaxHeight="480"
                 Margin="24,48,24,24"
                 Padding="16"
-                HorizontalAlignment="Center"
+                HorizontalAlignment="Stretch"
                 VerticalAlignment="Top"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"

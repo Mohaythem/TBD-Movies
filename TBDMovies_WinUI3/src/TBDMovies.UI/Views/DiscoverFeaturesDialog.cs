@@ -53,7 +53,7 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         FlowDirection = LocalizationService.FlowDirection;
         Resources["ContentDialogMaxWidth"] = 720d;
 
-        var root = new StackPanel { Spacing = 12, MinWidth = 620 };
+        var root = new StackPanel { Spacing = 12, MinWidth = 480 };
 
         var subtitle = new TextBlock
         {
@@ -100,7 +100,7 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         };
         root.Children.Add(selector);
 
-        _cardsPanel = new StackPanel { Spacing = 10, MinWidth = 580 };
+        _cardsPanel = new StackPanel { Spacing = 10, MinWidth = 480 };
         root.Children.Add(new ScrollViewer
         {
             MaxHeight = 420,
@@ -186,18 +186,24 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         };
         grid.Children.Add(medallion);
 
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        titleRow.Children.Add(new TextBlock
+        var titleRow = new Grid { ColumnSpacing = 8 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var titleBlock = new TextBlock
         {
             Text = LocalizationService.Text(card.TitleKey),
             FontWeight = FontWeights.SemiBold,
             FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-        });
+        };
+        Grid.SetColumn(titleBlock, 0);
+        titleRow.Children.Add(titleBlock);
+
         if (card.Shortcut is not null)
         {
-            titleRow.Children.Add(new Border
+            var shortcutBadge = new Border
             {
                 FlowDirection = FlowDirection.LeftToRight,
                 Padding = new Thickness(8, 2, 8, 2),
@@ -212,7 +218,9 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
                     FontSize = 12,
                     Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
                 },
-            });
+            };
+            Grid.SetColumn(shortcutBadge, 1);
+            titleRow.Children.Add(shortcutBadge);
         }
 
         var desc = new TextBlock

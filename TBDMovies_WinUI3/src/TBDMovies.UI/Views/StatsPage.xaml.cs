@@ -29,6 +29,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     private LibraryStatistics _stats = LibraryStatistics.Empty;
     private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
     private LibrarySnapshotToken? _lastLoadedSnapshot;
+    private string _currentVisualState = string.Empty;
 
     public event EventHandler? CheckLibraryRequested;
     public event EventHandler<int>? MovieReviewRequested;
@@ -105,7 +106,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             ? LocalizationService.Digits(LocalizationService.Format("StatsWatchDaysHoursFormat", days, remHours))
             : LocalizationService.Digits(LocalizationService.Format("StatsWatchHoursFormat", totalHours));
         WatchTimeSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsWatchHoursFormat", totalHours));
-        WatchTimeSubText.Visibility = days > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WatchTimeSubText.Opacity = days == 0 ? 0 : 1;
 
         MoviesWatchedValueText.Text = LocalizationService.Number(_stats.WatchedMovies);
         MoviesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsOfTotalFormat", _stats.TotalMovies));
@@ -281,9 +282,9 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
                 var kindLabel = string.Equals(item.Kind, "Show", StringComparison.OrdinalIgnoreCase)
                     ? showKindLabel
                     : movieKindLabel;
-                var metaText = item.FileCount == 1
+                var metaText = LocalizationService.Digits(item.FileCount == 1
                     ? LocalizationService.Format("StorageLargestItemSingleMetaFormat", kindLabel)
-                    : LocalizationService.Format("StorageLargestItemMetaFormat", kindLabel, item.FileCount);
+                    : LocalizationService.Format("StorageLargestItemMetaFormat", kindLabel, item.FileCount));
 
                 return new StorageLargestItemRow(
                     item.Kind,
@@ -302,9 +303,44 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     private static string FormatBucketValue(StorageBreakdownBucket bucket)
     {
         var size = StorageAnalysisService.FormatBytes(bucket.TotalBytes);
-        return bucket.FileCount == 1
+        return LocalizationService.Digits(bucket.FileCount == 1
             ? LocalizationService.Format("StorageBucketValueSingleFormat", size)
-            : LocalizationService.Format("StorageBucketValueFormat", size, bucket.FileCount);
+            : LocalizationService.Format("StorageBucketValueFormat", size, bucket.FileCount));
+    }
+
+    private void StatsRootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var width = e.NewSize.Width;
+        if (width <= 0)
+        {
+            return;
+        }
+
+        string targetState;
+        if (string.IsNullOrEmpty(_currentVisualState))
+        {
+            targetState = width < 800 ? "CompactState" : "WideState";
+        }
+        else if (width < 780)
+        {
+            targetState = "CompactState";
+        }
+        else if (width > 820)
+        {
+            targetState = "WideState";
+        }
+        else
+        {
+            return;
+        }
+
+        if (string.Equals(_currentVisualState, targetState, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _currentVisualState = targetState;
+        VisualStateManager.GoToState(this, targetState, useTransitions: false);
     }
 
     private void AnalyzeStorageButton_Click(object sender, RoutedEventArgs e)

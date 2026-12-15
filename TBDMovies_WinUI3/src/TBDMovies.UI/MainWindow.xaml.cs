@@ -1300,6 +1300,8 @@ public sealed partial class MainWindow : Window
         QuickSearchBox.FontFamily = family;
         QuickSearchEmptyText.FontFamily = family;
         QuickSearchHintText.FontFamily = family;
+        QuickSearchKeyHintsText.FontFamily = family;
+        QuickSearchKeyHintsText.Text = LocalizationService.Text("QuickSearchKeyHints");
 
         Title = LocalizationService.Text("WindowTitle");
         AutomationProperties.SetName(QuickSearchBox, LocalizationService.Text("QuickSearchTitle"));
