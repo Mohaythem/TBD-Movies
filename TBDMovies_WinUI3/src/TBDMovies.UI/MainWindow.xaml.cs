@@ -51,7 +51,11 @@ public sealed partial class MainWindow : Window
     private Action? _globalToastAction;
     private bool _isPlaybackTrackingWired;
 
-    internal void PrepareForShellRestart() => _suppressShutdownOnClose = true;
+    internal void PrepareForShellRestart()
+    {
+        _suppressShutdownOnClose = true;
+        SaveWindowBounds();
+    }
 
     public MainWindow()
     {
@@ -339,7 +343,10 @@ public sealed partial class MainWindow : Window
         AppToastService.Unregister(ShowGlobalToast);
         AppToastService.UnregisterNavigator(NavigateFromService);
         UnwirePlaybackTracking();
-        SaveWindowBounds();
+        if (!_suppressShutdownOnClose)
+        {
+            SaveWindowBounds();
+        }
         if (_appWindow is not null)
         {
             _appWindow.Changed -= OnAppWindowChanged;
