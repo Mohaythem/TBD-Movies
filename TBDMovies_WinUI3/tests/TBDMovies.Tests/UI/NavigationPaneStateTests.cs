@@ -148,7 +148,7 @@ public sealed class NavigationPaneStateTests
 
         var themes = XDocument.Load(Path.Combine(directory.FullName, "src", "TBDMovies.UI", "Resources", "ThemeResources.xaml"));
         var paneBrushes = themes.Descendants().Where(e => (string?)e.Attribute(x + "Key") == "NavigationViewDefaultPaneBackground").ToArray();
-        Assert.Equal(3, paneBrushes.Length);
+        Assert.Equal(2, paneBrushes.Length);
         Assert.All(paneBrushes, brush => Assert.Contains("{ThemeResource ", (string?)brush.Attribute("Color")));
     }
 
@@ -180,7 +180,7 @@ public sealed class NavigationPaneStateTests
     }
 
     [Fact]
-    public void Scoped_pane_surfaces_preserve_native_light_and_high_contrast_resources()
+    public void Scoped_pane_surfaces_preserve_native_dark_and_high_contrast_resources()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "src", "TBDMovies.UI")))
@@ -191,8 +191,8 @@ public sealed class NavigationPaneStateTests
         var navigation = Assert.Single(shell.Descendants(), e => e.Name.LocalName == "NavigationView");
         var dictionaries = navigation.Descendants().Where(e => e.Name.LocalName == "ResourceDictionary"
             && e.Attribute(x + "Key") is not null).ToDictionary(e => (string)e.Attribute(x + "Key")!);
-        Assert.Equal(new[] { "Default", "HighContrast", "Light" }, dictionaries.Keys.OrderBy(key => key).ToArray());
-        foreach (var theme in new[] { "Default", "Light", "HighContrast" })
+        Assert.Equal(new[] { "Default", "HighContrast" }, dictionaries.Keys.OrderBy(key => key).ToArray());
+        foreach (var theme in new[] { "Default", "HighContrast" })
         {
             var brushes = dictionaries[theme].Elements().ToDictionary(e => (string)e.Attribute(x + "Key")!);
             Assert.Equal("{ThemeResource " + (theme == "HighContrast" ? "SystemColorWindowColor" : "SolidBackgroundFillColorBase") + "}",

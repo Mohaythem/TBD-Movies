@@ -57,31 +57,6 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock x:Name="ThemeLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock
-                                        x:Name="ThemeHelpText"
-                                        Style="{StaticResource SecondaryCaptionTextStyle}"
-                                        TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ComboBox
-                                    x:Name="ThemeSelector"
-                                    Grid.Column="1"
-                                    VerticalAlignment="Center"
-                                    SelectionChanged="ThemeSelector_SelectionChanged"
-                                    Style="{StaticResource NarrowSelectStyle}">
-                                    <ComboBoxItem x:Name="ThemeDarkItem" Content="Dark" Tag="dark" />
-                                    <ComboBoxItem x:Name="ThemeLightItem" Content="Light" Tag="light" />
-                                </ComboBox>
-                            </Grid>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Spacing="2">
                                     <TextBlock x:Name="LanguageLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock
                                         x:Name="LanguageHelpText"

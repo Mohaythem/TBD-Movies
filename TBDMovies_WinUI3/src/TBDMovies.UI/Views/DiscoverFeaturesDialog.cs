@@ -100,11 +100,13 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         };
         root.Children.Add(selector);
 
-        _cardsPanel = new StackPanel { Spacing = 10, MinWidth = 620 };
+        _cardsPanel = new StackPanel { Spacing = 10, MinWidth = 580 };
         root.Children.Add(new ScrollViewer
         {
             MaxHeight = 420,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 18, 0),
             Content = _cardsPanel,
         });
 

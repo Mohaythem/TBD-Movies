@@ -390,7 +390,6 @@ public sealed partial class MainWindow : Window
             if (_isClosed) return;
 
             WirePlaybackTracking();
-            _ = RefreshCheckLibraryBadgeAsync();
 
             // 4. Perceptual threshold: Ensure splash is visible for at least 700ms total from window
             //    activation to allow comfortable perception of branding and indeterminate progress.
@@ -557,7 +556,6 @@ public sealed partial class MainWindow : Window
                 InvalidateQuickSearchCache();
                 _libraryPage?.ReconcileCatalogChanges();
                 _homePage.Activate();
-                _ = RefreshCheckLibraryBadgeAsync();
             };
             HostLazyPage(_checkLibraryPage);
         }
@@ -584,7 +582,6 @@ public sealed partial class MainWindow : Window
                 {
                     _myListsPage?.Activate();
                 }
-                _ = RefreshCheckLibraryBadgeAsync();
             };
             HostLazyPage(_settingsPage);
         }
@@ -623,7 +620,6 @@ public sealed partial class MainWindow : Window
                 {
                     _myListsPage?.Activate();
                 }
-                _ = RefreshCheckLibraryBadgeAsync();
             };
             HostLazyPage(_operationsLogPage);
         }
@@ -1051,7 +1047,7 @@ public sealed partial class MainWindow : Window
             settingsIntegrationTarget = "subdl";
             destination = "settings";
         }
-        else if (destination is "settings:library" or "settings:data" or "settings:shortcuts")
+        else if (destination is "settings:library" or "settings:integrations" or "settings:data" or "settings:shortcuts")
         {
             settingsTabTarget = destination.Substring("settings:".Length);
             destination = "settings";
@@ -1148,7 +1144,6 @@ public sealed partial class MainWindow : Window
             PlayPageTransition(page, previousPage, destination);
             if (previousPage is CheckLibraryPage || page is CheckLibraryPage)
             {
-                _ = RefreshCheckLibraryBadgeAsync();
             }
         }
     }
@@ -1407,17 +1402,6 @@ public sealed partial class MainWindow : Window
             inline.ClearValue(SolidColorBrush.ColorProperty);
             inline.Color = Colors.Transparent;
         }
-
-        // When in Light theme, "Light" is the active dictionary rather than "Default".
-        // Ensure its expanded pane remains transparent and does not retain stale or clashing colors.
-        if (ShellNavigation.Resources.ThemeDictionaries.TryGetValue("Light", out var lightDictObj)
-            && lightDictObj is ResourceDictionary lightDict
-            && lightDict.TryGetValue("NavigationViewExpandedPaneBackground", out var lightInlineObj)
-            && lightInlineObj is SolidColorBrush lightInline)
-        {
-            lightInline.ClearValue(SolidColorBrush.ColorProperty);
-            lightInline.Color = Colors.Transparent;
-        }
     }
 
     private void UpdateTitleBarColors()
@@ -1427,7 +1411,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var isDark = ThemeService.ElementTheme != ElementTheme.Light;
+        var isDark = true;
         var foreground = isDark ? Colors.White : Colors.Black;
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
@@ -1714,12 +1698,10 @@ public sealed partial class MainWindow : Window
         var category = LocalizationService.Text("CommandPaletteQuickActions");
         return new QuickSearchRow[]
         {
-            new(null, LocalizationService.Text("CommandExploreFeatures"), category, CommandId: "discover-features"),
             new(null, LocalizationService.Text("CommandSyncTrakt"), category, CommandId: "sync-trakt"),
             new(null, LocalizationService.Text("CheckLibrary"), category, CommandId: "check-library", ShortcutHint: "Ctrl+5"),
             new(null, LocalizationService.Text("CommandOpenOperationsLog"), category, CommandId: "operations-log"),
             new(null, LocalizationService.Text("CommandPickRandom"), category, CommandId: "random-movie"),
-            new(null, LocalizationService.Text("CommandSwitchTheme"), category, CommandId: "switch-theme"),
             new(null, LocalizationService.Text("CommandShowShortcuts"), category, CommandId: "shortcuts", ShortcutHint: "Ctrl+/"),
             new(null, LocalizationService.Text("Settings"), category, CommandId: "settings", ShortcutHint: "Ctrl+,"),
         };
@@ -1731,7 +1713,6 @@ public sealed partial class MainWindow : Window
         "check-library" => "check library scan duplicates missing gaps فحص المكتبة",
         "operations-log" => "operations log undo history journal سجل العمليات التراجع",
         "random-movie" => "random movie pick surprise عشوائي فيلم",
-        "switch-theme" => "switch theme dark light slate appearance سمة داكن فاتح",
         "shortcuts" => "keyboard shortcuts help keys اختصارات لوحة المفاتيح",
         "settings" => "settings preferences options الإعدادات",
         _ => string.Empty,
@@ -1854,9 +1835,6 @@ public sealed partial class MainWindow : Window
     {
         switch (commandId)
         {
-            case "discover-features":
-                _ = ShowDiscoverFeaturesDialogAsync();
-                break;
             case "sync-trakt":
                 _ = TriggerTraktSyncFromPaletteAsync();
                 break;
@@ -1869,9 +1847,6 @@ public sealed partial class MainWindow : Window
             case "random-movie":
                 Navigate("library");
                 GetLibraryPage().TriggerRandomPicker();
-                break;
-            case "switch-theme":
-                ThemeService.SetTheme(ThemeService.CurrentTheme == AppTheme.Light ? AppTheme.Dark : AppTheme.Light);
                 break;
             case "shortcuts":
                 _ = ShowKeyboardShortcutsDialogAsync();
@@ -1999,6 +1974,8 @@ public sealed partial class MainWindow : Window
             Content = new ScrollViewer
             {
                 MaxHeight = 460,
+                Padding = new Thickness(0, 0, 18, 0),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = rootPanel,
             },
         };
@@ -2050,44 +2027,6 @@ public sealed partial class MainWindow : Window
 
         if (DispatcherQueue.HasThreadAccess) Apply();
         else DispatcherQueue.TryEnqueue(Apply);
-    }
-
-    private async Task RefreshCheckLibraryBadgeAsync()
-    {
-        if (_isClosed || !AppServices.IsAvailable) return;
-        try
-        {
-            var issueCount = await Task.Run(() =>
-            {
-                if (!AppServices.IsAvailable) return 0;
-                var gapsCount = AppServices.Tv.ListMissingEpisodeGaps().Count;
-                var (_, duplicates, _) = AppServices.GetStorageAnalysisSnapshot();
-                return gapsCount + duplicates.Count;
-            });
-
-            if (_isClosed) return;
-            void Apply()
-            {
-                if (_isClosed || CheckLibraryNavBadge is null) return;
-                if (issueCount > 0)
-                {
-                    CheckLibraryNavBadge.Value = issueCount;
-                    CheckLibraryNavBadge.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    CheckLibraryNavBadge.Value = -1;
-                    CheckLibraryNavBadge.Visibility = Visibility.Collapsed;
-                }
-            }
-
-            if (DispatcherQueue.HasThreadAccess) Apply();
-            else DispatcherQueue.TryEnqueue(Apply);
-        }
-        catch (Exception ex)
-        {
-            SecurityDiagnostics.Record("MainWindow.RefreshCheckLibraryBadge", ex, AppServices.DataFolder);
-        }
     }
 
     private void NavigateFromService(string destination)
@@ -2307,12 +2246,10 @@ public sealed record QuickSearchRow(
 
     public string IconGlyph => CommandId switch
     {
-        "discover-features" => "\uEA80",
         "sync-trakt" => "\uE895",
         "check-library" => "\uE73E",
         "operations-log" => "\uE81C",
         "random-movie" => "\uE8B1",
-        "switch-theme" => "\uE793",
         "shortcuts" => "\uE765",
         "settings" => "\uE713",
         _ => Entry?.Kind switch

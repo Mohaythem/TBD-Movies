@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using TBDMovies.Application.Services;
@@ -55,13 +55,13 @@ public sealed class StartupPreferencesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("light", AppTheme.Light)]
-    [InlineData("Light", AppTheme.Light)]
-    [InlineData("LIGHT", AppTheme.Light)]
-    [InlineData("  light  ", AppTheme.Light)]
-    [InlineData("\tLight\r\n", AppTheme.Light)]
-    [InlineData("light_blue", AppTheme.Light)]
-    [InlineData("Light_Blue", AppTheme.Light)]
+    [InlineData("light", AppTheme.Dark)]
+    [InlineData("Light", AppTheme.Dark)]
+    [InlineData("LIGHT", AppTheme.Dark)]
+    [InlineData("  light  ", AppTheme.Dark)]
+    [InlineData("\tLight\r\n", AppTheme.Dark)]
+    [InlineData("light_blue", AppTheme.Dark)]
+    [InlineData("Light_Blue", AppTheme.Dark)]
     [InlineData("dark", AppTheme.Dark)]
     [InlineData("Dark", AppTheme.Dark)]
     [InlineData("DARK", AppTheme.Dark)]
@@ -90,8 +90,8 @@ public sealed class StartupPreferencesTests : IDisposable
         try
         {
             CultureInfo.CurrentCulture = new CultureInfo("tr-TR");
-            Assert.Equal(AppTheme.Light, StartupPreferences.ParseTheme("LIGHT"));
-            Assert.Equal(AppTheme.Light, StartupPreferences.ParseTheme("Light"));
+            Assert.Equal(AppTheme.Dark, StartupPreferences.ParseTheme("LIGHT"));
+            Assert.Equal(AppTheme.Dark, StartupPreferences.ParseTheme("Light"));
             Assert.Equal(UiLanguage.Arabic, StartupPreferences.ParseLanguage("ARABIC"));
             Assert.Equal(UiLanguage.English, StartupPreferences.ParseLanguage("ENGLISH"));
         }
@@ -150,12 +150,12 @@ public sealed class StartupPreferencesTests : IDisposable
         // Fresh migrated DB defaults to (Dark, English)
         Assert.Equal((AppTheme.Dark, UiLanguage.English), StartupPreferences.RestoreFast(_tempDir));
 
-        // User selects Light + Arabic via SettingsService (writes "light" and "ar")
+        // User selects legacy Light + Arabic (Light now resolves to Dark) via SettingsService (writes "light" and "ar")
         settingsService.SetUiTheme(DomainUiTheme.Light);
         settingsService.SetUiLanguage(DomainUiLanguage.Arabic);
         Assert.Equal("light", settingsRepo.Get("ui_theme"));
         Assert.Equal("ar", settingsRepo.Get("ui_language"));
-        Assert.Equal((AppTheme.Light, UiLanguage.Arabic), StartupPreferences.RestoreFast(_tempDir));
+        Assert.Equal((AppTheme.Dark, UiLanguage.Arabic), StartupPreferences.RestoreFast(_tempDir));
 
         // User switches to Dark + English via SettingsService (writes "dark" and "en")
         settingsService.SetUiTheme(DomainUiTheme.Dark);
@@ -167,7 +167,7 @@ public sealed class StartupPreferencesTests : IDisposable
         // Legacy / regional values stored directly in SQLite roundtrip identically in both StartupPreferences and SettingsService
         settingsRepo.Set("ui_theme", "  Light  ", DateTimeOffset.UtcNow);
         settingsRepo.Set("ui_language", "  Arabic  ", DateTimeOffset.UtcNow);
-        Assert.Equal((AppTheme.Light, UiLanguage.Arabic), StartupPreferences.RestoreFast(_tempDir));
+        Assert.Equal((AppTheme.Dark, UiLanguage.Arabic), StartupPreferences.RestoreFast(_tempDir));
         Assert.Equal(DomainUiTheme.Light, settingsService.CurrentUiTheme());
         Assert.Equal(DomainUiLanguage.Arabic, settingsService.CurrentUiLanguage());
 

@@ -138,9 +138,7 @@ public sealed class TabPillStyleTests
 
     [Theory]
     [InlineData("Default", "TabPillForegroundChecked", "TabPillBackgroundChecked", 4.5)]
-    [InlineData("Light", "TabPillForegroundChecked", "TabPillBackgroundChecked", 4.5)]
     [InlineData("Default", "TabPillForeground", "TabPillBackground", 4.5)]
-    [InlineData("Light", "TabPillForeground", "TabPillBackground", 4.5)]
     public void TabPill_Rest_States_Meet_WCAG_AA_Contrast(string theme, string fgKey, string bgKey, double minContrast)
     {
         var palette = LoadThemeDictionary(theme);
@@ -153,7 +151,6 @@ public sealed class TabPillStyleTests
 
     [Theory]
     [InlineData("Default")]
-    [InlineData("Light")]
     public void TabPill_Checked_Hover_Darkening_Meets_WCAG_AA_Contrast(string theme)
     {
         var palette = LoadThemeDictionary(theme);

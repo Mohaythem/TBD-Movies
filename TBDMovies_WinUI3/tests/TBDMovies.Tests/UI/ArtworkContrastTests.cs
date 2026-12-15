@@ -8,8 +8,6 @@ public sealed class ArtworkContrastTests
     [Theory]
     [InlineData("Default", 0)]
     [InlineData("Default", 255)]
-    [InlineData("Light", 0)]
-    [InlineData("Light", 255)]
     public void Episode_badge_text_has_readable_contrast_over_dark_and_bright_artwork(string theme, int backdrop)
     {
         var palette = Palette(theme);
@@ -17,15 +15,6 @@ public sealed class ArtworkContrastTests
         var background = Color(palette, "ArtworkBadgeBackgroundBrush");
         var surface = Composite(background, (backdrop, backdrop, backdrop, 255));
         Assert.True(Contrast(foreground, surface) >= 4.5, $"Insufficient badge contrast in {theme}.");
-    }
-
-    [Fact]
-    public void Light_action_text_has_readable_contrast_on_control_surfaces()
-    {
-        var palette = Palette("Light");
-        var surface = Color(palette, "FigmaSurfaceControlBrush");
-        Assert.True(Contrast(Color(palette, "FigmaTextPrimaryBrush"), surface) >= 4.5);
-        Assert.True(Contrast(Color(palette, "FigmaTextSecondaryBrush"), surface) >= 4.5);
     }
 
     [Fact]
@@ -38,7 +27,6 @@ public sealed class ArtworkContrastTests
 
     [Theory]
     [InlineData("Default", "#FF000000", "#FF000000")]
-    [InlineData("Light", "#FF202020", "#FF202020")]
     public void Artwork_viewer_has_distinct_frame_and_canvas(string theme, string frame, string canvas)
     {
         var palette = Palette(theme);

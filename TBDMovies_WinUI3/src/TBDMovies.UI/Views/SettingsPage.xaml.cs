@@ -131,10 +131,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         LoadVersionInfo();
 
         AppearanceHeadingText.Text = LocalizationService.Text("Appearance");
-        ThemeLabelText.Text = LocalizationService.Text("Theme");
-        RefreshThemeHelp();
-        ThemeDarkItem.Content = LocalizationService.Text("Dark");
-        ThemeLightItem.Content = LocalizationService.Text("Light");
         LanguageLabelText.Text = LocalizationService.Text("Language");
         LanguageHelpText.Text = LocalizationService.Text("LanguageHelp");
         KeepForeignTitlesLabelText.Text = LocalizationService.Text("KeepForeignTitlesLabel");
@@ -296,11 +292,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private void SyncSelectors()
     {
         _isSyncing = true;
-        ThemeSelector.SelectedIndex = ThemeService.CurrentTheme switch
-        {
-            AppTheme.Light => 1,
-            _ => 0,
-        };
         LanguageSelector.SelectedIndex = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? 1 : 0;
         if (KeepForeignTitlesToggle is not null && AppServices.IsAvailable)
         {
@@ -381,30 +372,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ClearTokenButton.IsEnabled = !_credentialBusy;
         TestConnectionButton.IsEnabled = configured && !_credentialBusy;
         TokenBox.IsEnabled = !_credentialBusy;
-    }
-
-    private void ThemeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isSyncing || !_hasBeenShown)
-        {
-            return;
-        }
-
-        ThemeService.SetTheme(ThemeSelector.SelectedIndex switch
-        {
-            1 => AppTheme.Light,
-            _ => AppTheme.Dark,
-        });
-        RefreshThemeHelp();
-    }
-
-    private void RefreshThemeHelp()
-    {
-        ThemeHelpText.Text = LocalizationService.Text(ThemeService.CurrentTheme switch
-        {
-            AppTheme.Light => "ThemeHelpLight",
-            _ => "ThemeHelpDark",
-        });
     }
 
     private void LanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)

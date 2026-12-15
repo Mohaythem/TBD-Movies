@@ -276,83 +276,144 @@
                         Closed="InboundQuickScanInfoBar_Closed" />
                 </StackPanel>
 
-                <Border x:Name="HomeFeatureTipCard" Style="{StaticResource CardBorderStyle}" Padding="14,10">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xEA80;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                            <TextBlock x:Name="HomeTipText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                <!-- State 1: Empty Library Welcome & Feature Showcase -->
+                <StackPanel x:Name="OnboardingCard" Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch" Visibility="Collapsed">
+                <Border Style="{StaticResource CardBorderStyle}" Padding="28">
+                <Grid ColumnSpacing="20">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Border Width="56" Height="56" CornerRadius="28" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="24" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE714;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <TextBlock x:Name="OnboardingTitleText" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="OnboardingSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+                            <Button x:Name="OnboardingAddMediaButton" Click="OnboardingAddMedia_Click" Style="{StaticResource AccentControlButtonStyle}" />
+                            <Button x:Name="OnboardingExploreFeaturesButton" Click="OnboardingExploreFeatures_Click" Style="{StaticResource SubtleControlButtonStyle}" />
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <Button x:Name="HomeTipActionButton" Style="{StaticResource SubtleControlButtonStyle}" Click="HomeTipActionButton_Click" />
-                            <Button x:Name="HomeTipExploreAllButton" Style="{StaticResource TextActionButtonStyle}" Click="HomeTipExploreAllButton_Click" />
-                            <Button x:Name="HomeTipNextButton" Style="{StaticResource SubtleIconActionButtonStyle}" Click="HomeTipNextButton_Click">
-                                <FontIcon Glyph="&#xE72A;" FontSize="12" MirroredWhenRightToLeft="True" />
-                            </Button>
-                            <Button x:Name="HomeTipDismissButton" Style="{StaticResource SubtleIconActionButtonStyle}" Click="HomeTipDismissButton_Click">
-                                <FontIcon Glyph="&#xE711;" FontSize="12" />
-                            </Button>
+                    </StackPanel>
+                </Grid>
+                </Border>
+                <Border Style="{StaticResource CardBorderStyle}" Padding="24">
+                <StackPanel Spacing="16">
+                <TextBlock x:Name="OnboardingSetupHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Border Width="28" Height="28" CornerRadius="14" Background="{ThemeResource BadgeAccentBackgroundBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="1" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="OnboardingStep1TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="OnboardingStep1DescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button x:Name="OnboardingStep1Button" Grid.Column="2" VerticalAlignment="Center" Click="OnboardingAddMedia_Click" Style="{StaticResource SubtleControlButtonStyle}" />
+                </Grid>
+                <Border Style="{StaticResource HairlineDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Border Width="28" Height="28" CornerRadius="14" Background="{ThemeResource BadgeAccentBackgroundBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="2" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="OnboardingStep2TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="OnboardingStep2DescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button x:Name="OnboardingSettingsButton" Grid.Column="2" VerticalAlignment="Center" Click="OnboardingSettings_Click" Style="{StaticResource SubtleControlButtonStyle}" />
+                </Grid>
+                <Border Style="{StaticResource HairlineDividerStyle}" />
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Border Width="28" Height="28" CornerRadius="14" Background="{ThemeResource BadgeAccentBackgroundBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="3" FontWeight="SemiBold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="OnboardingStep3TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="OnboardingStep3DescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button x:Name="OnboardingConnectTraktButton" Grid.Column="2" VerticalAlignment="Center" Click="OnboardingConnectTrakt_Click" Style="{StaticResource SubtleControlButtonStyle}" />
+                </Grid>
+                </StackPanel>
+                </Border>
+                <StackPanel Spacing="12">
+                <TextBlock x:Name="OnboardingFeaturesHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <Grid ColumnSpacing="16" RowSpacing="16">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="*" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="20">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE773;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="OnboardingFeatureMatchTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="OnboardingFeatureMatchDescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Grid>
                 </Border>
-
-                <!-- State 1: Empty Library Onboarding -->
-                <Border
-                    x:Name="OnboardingCard"
-                    MaxWidth="640"
-                    HorizontalAlignment="Center"
-                    Padding="32"
-                    CornerRadius="8"
-                    Style="{StaticResource CardBorderStyle}"
-                    Visibility="Collapsed">
-                    <StackPanel Spacing="20">
-                        <StackPanel Spacing="8">
-                            <TextBlock x:Name="OnboardingTitleText" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="OnboardingSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock x:Name="OnboardingStep1TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="OnboardingStep1DescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Button
-                                x:Name="OnboardingAddMediaButton"
-                                Grid.Column="1"
-                                VerticalAlignment="Center"
-                                Click="OnboardingAddMedia_Click"
-                                Style="{StaticResource AccentControlButtonStyle}" />
-                        </Grid>
-                        <Grid ColumnSpacing="16">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="2" VerticalAlignment="Center">
-                                <TextBlock x:Name="OnboardingStep2TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="OnboardingStep2DescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <Button
-                                x:Name="OnboardingSettingsButton"
-                                Grid.Column="1"
-                                VerticalAlignment="Center"
-                                Click="OnboardingSettings_Click"
-                                Style="{StaticResource SubtleControlButtonStyle}" />
-                        </Grid>
-                        <StackPanel Spacing="2">
-                            <TextBlock x:Name="OnboardingStep3TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <TextBlock x:Name="OnboardingStep3DescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </StackPanel>
+                <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE72E;" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="OnboardingFeatureSafetyTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="OnboardingFeatureSafetyDescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="20">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE768;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="OnboardingFeatureTrackingTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="OnboardingFeatureTrackingDescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xED1E;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="OnboardingFeatureSubtitlesTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="OnboardingFeatureSubtitlesDescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="20">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE74E;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="OnboardingFeaturePrivacyTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="OnboardingFeaturePrivacyDescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="2" Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20">
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Border Width="36" Height="36" CornerRadius="18" Background="{ThemeResource BadgeAccentBackgroundBrush}" BorderBrush="{ThemeResource BadgeAccentBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE9D2;" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock x:Name="OnboardingFeatureCleanupTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="OnboardingFeatureCleanupDescText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                </Grid>
+                </StackPanel>
+                </StackPanel>
 
                 <!-- State 2: Continue Watching Shelf -->
                 <StackPanel x:Name="ContinueSection" Spacing="12" Visibility="Collapsed">

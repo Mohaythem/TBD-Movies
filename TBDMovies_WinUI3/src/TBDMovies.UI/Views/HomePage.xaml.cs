@@ -140,54 +140,6 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     public event EventHandler<string>? ActivityListRequested;
 
-    private static readonly (string TextKey, string ActionKey, string Route)[] HomeTips = new[]
-    {
-        ("HomeTip1", "FeatureActionOpenPalette", "quick-search"),
-        ("HomeTip2", "HomeTipExploreAll", "discover-features"),
-        ("HomeTip3", "FeatureActionOpenCheck", "check"),
-        ("HomeTip4", "FeatureActionConnectTrakt", "settings:trakt"),
-        ("HomeTip5", "FeatureActionSetupSubDl", "settings:subdl"),
-        ("HomeTip6", "FeatureActionPickMovie", "random-movie"),
-        ("HomeTip7", "FeatureActionOpenCheck", "check"),
-        ("HomeTip8", "FeatureActionOpenLog", "operations-log"),
-    };
-
-    private int _currentTipIndex;
-
-    private void RefreshHomeTip()
-    {
-        HomeFeatureTipCard.Visibility = AppSettingsStore.ReadHomeTipsDismissed() ? Visibility.Collapsed : Visibility.Visible;
-        var tip = HomeTips[_currentTipIndex];
-        HomeTipText.Text = LocalizationService.Text(tip.TextKey);
-        HomeTipActionButton.Content = LocalizationService.Text(tip.ActionKey);
-        HomeTipExploreAllButton.Content = LocalizationService.Text("HomeTipExploreAll");
-        HomeTipExploreAllButton.Visibility = tip.Route == "discover-features" ? Visibility.Collapsed : Visibility.Visible;
-        var next = LocalizationService.Text("HomeTipNextTooltip");
-        ToolTipService.SetToolTip(HomeTipNextButton, next);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(HomeTipNextButton, next);
-        var dismiss = LocalizationService.Text("HomeTipDismissTooltip");
-        ToolTipService.SetToolTip(HomeTipDismissButton, dismiss);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(HomeTipDismissButton, dismiss);
-    }
-
-    private void HomeTipActionButton_Click(object sender, RoutedEventArgs e) =>
-        AppToastService.Navigate(HomeTips[_currentTipIndex].Route);
-
-    private void HomeTipExploreAllButton_Click(object sender, RoutedEventArgs e) =>
-        AppToastService.Navigate("discover-features");
-
-    private void HomeTipNextButton_Click(object sender, RoutedEventArgs e)
-    {
-        _currentTipIndex = (_currentTipIndex + 1) % HomeTips.Length;
-        RefreshHomeTip();
-    }
-
-    private void HomeTipDismissButton_Click(object sender, RoutedEventArgs e)
-    {
-        AppSettingsStore.WriteHomeTipsDismissed(true);
-        HomeFeatureTipCard.Visibility = Visibility.Collapsed;
-    }
-
     public void Activate()
     {
         EnsurePlaybackTrackingSubscribed();
@@ -268,14 +220,31 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         UpdateGreetingText(_movies.Count + _shows.Count == 0);
         OnboardingTitleText.Text = LocalizationService.Text("HomeOnboardingTitle");
         OnboardingSubtitleText.Text = LocalizationService.Text("HomeOnboardingSubtitle");
+        OnboardingSetupHeadingText.Text = LocalizationService.Text("OnboardingSetupHeading");
+        OnboardingFeaturesHeadingText.Text = LocalizationService.Text("OnboardingFeaturesHeading");
+        OnboardingExploreFeaturesButton.Content = LocalizationService.Text("OnboardingExploreFeaturesAction");
+        OnboardingConnectTraktButton.Content = LocalizationService.Text("OnboardingConnectTraktAction");
+        OnboardingAddMediaButton.Content = LocalizationService.Text("OnboardingAddMedia");
+        OnboardingStep1Button.Content = LocalizationService.Text("OnboardingAddMedia");
+        OnboardingSettingsButton.Content = LocalizationService.Text("OnboardingOpenSettings");
         OnboardingStep1TitleText.Text = LocalizationService.Text("HomeOnboardingStep1Title");
         OnboardingStep1DescText.Text = LocalizationService.Text("HomeOnboardingStep1Desc");
-        OnboardingAddMediaButton.Content = LocalizationService.Text("HomeOnboardingStep1Action");
         OnboardingStep2TitleText.Text = LocalizationService.Text("HomeOnboardingStep2Title");
         OnboardingStep2DescText.Text = LocalizationService.Text("HomeOnboardingStep2Desc");
-        OnboardingSettingsButton.Content = LocalizationService.Text("HomeOnboardingStep2Action");
         OnboardingStep3TitleText.Text = LocalizationService.Text("HomeOnboardingStep3Title");
         OnboardingStep3DescText.Text = LocalizationService.Text("HomeOnboardingStep3Desc");
+        OnboardingFeatureMatchTitleText.Text = LocalizationService.Text("OnboardingFeatureMatchTitle");
+        OnboardingFeatureMatchDescText.Text = LocalizationService.Text("OnboardingFeatureMatchDesc");
+        OnboardingFeatureSafetyTitleText.Text = LocalizationService.Text("OnboardingFeatureSafetyTitle");
+        OnboardingFeatureSafetyDescText.Text = LocalizationService.Text("OnboardingFeatureSafetyDesc");
+        OnboardingFeatureTrackingTitleText.Text = LocalizationService.Text("OnboardingFeatureTrackingTitle");
+        OnboardingFeatureTrackingDescText.Text = LocalizationService.Text("OnboardingFeatureTrackingDesc");
+        OnboardingFeatureSubtitlesTitleText.Text = LocalizationService.Text("OnboardingFeatureSubtitlesTitle");
+        OnboardingFeatureSubtitlesDescText.Text = LocalizationService.Text("OnboardingFeatureSubtitlesDesc");
+        OnboardingFeaturePrivacyTitleText.Text = LocalizationService.Text("OnboardingFeaturePrivacyTitle");
+        OnboardingFeaturePrivacyDescText.Text = LocalizationService.Text("OnboardingFeaturePrivacyDesc");
+        OnboardingFeatureCleanupTitleText.Text = LocalizationService.Text("OnboardingFeatureCleanupTitle");
+        OnboardingFeatureCleanupDescText.Text = LocalizationService.Text("OnboardingFeatureCleanupDesc");
         ContinueHeadingText.Text = LocalizationService.Text("ContinueWatching");
         WatchlistHeadingText.Text = LocalizationService.Text("HomeFromWatchlist");
         CompactStripMessageText.Text = LocalizationService.Text("HomeCompactStripMessage");
@@ -912,10 +881,16 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         ActivityListRequested?.Invoke(this, "watch-later");
 
     private void OnboardingAddMedia_Click(object sender, RoutedEventArgs e) =>
-        SettingsRequested?.Invoke(this, EventArgs.Empty);
+        AppToastService.Navigate("settings:library");
+
+    private void OnboardingExploreFeatures_Click(object sender, RoutedEventArgs e) =>
+        AppToastService.Navigate("discover-features");
 
     private void OnboardingSettings_Click(object sender, RoutedEventArgs e) =>
-        SettingsRequested?.Invoke(this, EventArgs.Empty);
+        AppToastService.Navigate("settings:integrations");
+
+    private void OnboardingConnectTrakt_Click(object sender, RoutedEventArgs e) =>
+        AppToastService.Navigate("settings:trakt");
 
     private void CompactOpenLibraryButton_Click(object sender, RoutedEventArgs e) =>
         LibraryRequested?.Invoke(this, EventArgs.Empty);

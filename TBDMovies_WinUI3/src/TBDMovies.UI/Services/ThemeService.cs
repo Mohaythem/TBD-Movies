@@ -16,12 +16,12 @@ public static class ThemeService
     /// its own hover/pressed/disabled brushes instead of a bespoke palette.
     /// </summary>
     public static ElementTheme ElementTheme =>
-        CurrentTheme == AppTheme.Light ? ElementTheme.Light : ElementTheme.Dark;
+        ElementTheme.Dark;
 
-    public static bool UsesSlateSurface => CurrentTheme == AppTheme.Dark;
+    public static bool UsesSlateSurface => true;
 
     /// <summary>
-    /// Resolves a theme-aware brush from the active theme dictionary (HighContrast, Light, or Default)
+    /// Resolves a theme-aware brush from the active theme dictionary (HighContrast or Default)
     /// across Application.Current.Resources.ThemeDictionaries and MergedDictionaries before falling back
     /// to Application.Current.Resources.TryGetValue and the caller's fallback brush.
     /// </summary>
@@ -40,9 +40,7 @@ public static class ThemeService
 
         var themeKey = IsHighContrast()
             ? "HighContrast"
-            : ElementTheme == ElementTheme.Light
-                ? "Light"
-                : "Default";
+            : "Default";
 
         if (TryResolveFromThemeDictionaries(resources, themeKey, resourceKey, out var themedBrush) &&
             themedBrush is not null)

@@ -29,13 +29,8 @@ internal static class StartupPreferences
             return AppTheme.Dark;
         }
 
-        return rawValue.Trim().ToLowerInvariant() switch
-        {
-            "light" or "light_blue" => AppTheme.Light,
-            "dark" or "charcoal" or "slate" or "main" or "deep_ink" or "system" => AppTheme.Dark,
-            _ => AppTheme.Dark,
-        };
-    }
+        // Dark-only: legacy "light" rows resolve to Dark.
+        return AppTheme.Dark;    }
 
     internal static UiLanguage ParseLanguage(string? rawValue)
     {
