@@ -549,15 +549,15 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        var filtered = _query.Length > 0 || _unwatchedOnly;
-        EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
-        EmptyState.Title = LocalizationService.Text(filtered ? "NoResults" : "ListEmpty");
+        var isFiltered = _query.Length > 0 || _unwatchedOnly;
+        EmptyState.Kind = isFiltered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
+        EmptyState.Title = LocalizationService.Text(isFiltered ? "NoResults" : "ListEmpty");
         EmptyState.Message = LocalizationService.Text(
-            filtered ? "NoResultsHelp" : isCustom ? "CustomListEmptyHelp" : "ListEmptyHelp");
+            isFiltered ? "NoResultsHelp" : isCustom ? "CustomListEmptyHelp" : "ListEmptyHelp");
 
         // The empty-state action clears active search/filters while filtered, and otherwise opens the picker for
         // every list type.
-        if (filtered)
+        if (isFiltered)
         {
             EmptyState.ActionText = LocalizationService.Text(_unwatchedOnly ? "ClearFilters" : "ClearSearch");
             EmptyState.IsActionVisible = true;
