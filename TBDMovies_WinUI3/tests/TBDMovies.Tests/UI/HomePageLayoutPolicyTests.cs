@@ -46,27 +46,36 @@ public sealed class HomePageLayoutPolicyTests
     }
 
     [Fact]
-    public void ResolveVisibility_State2_ContinueWatchingActive_PrioritizesContinueOverWatchlist()
+    public void ResolveVisibility_State2_ContinueWatchingActive_ShowsWatchlistAlongsideWhenPopulated()
     {
-        var withHistory = HomePageLayoutPolicy.ResolveVisibility(
+        var withWatchlist = HomePageLayoutPolicy.ResolveVisibility(
             totalMediaCount: 10,
             continueWatchingCount: 2,
             watchlistCount: 4,
             historyCount: 3,
             recentCount: 6);
 
-        Assert.Equal(HomeLayoutState.ContinueWatching, withHistory.State);
-        Assert.False(withHistory.ShowOnboarding);
-        Assert.False(withHistory.ShowStats);
-        Assert.True(withHistory.ShowContinueShelf);
-        Assert.False(withHistory.ShowWatchlistShelf);
-        Assert.False(withHistory.ShowCompactStrip);
-        Assert.True(withHistory.ShowHistoryShelf);
-        Assert.True(withHistory.ShowRecentShelf);
+        Assert.Equal(HomeLayoutState.ContinueWatching, withWatchlist.State);
+        Assert.False(withWatchlist.ShowOnboarding);
+        Assert.False(withWatchlist.ShowStats);
+        Assert.True(withWatchlist.ShowContinueShelf);
+        Assert.True(withWatchlist.ShowWatchlistShelf);
+        Assert.False(withWatchlist.ShowCompactStrip);
+        Assert.True(withWatchlist.ShowHistoryShelf);
+        Assert.True(withWatchlist.ShowRecentShelf);
 
-        var withoutHistory = HomePageLayoutPolicy.ResolveVisibility(10, 1, 2, 0, 0);
-        Assert.False(withoutHistory.ShowHistoryShelf);
-        Assert.False(withoutHistory.ShowRecentShelf);
+        var withoutWatchlist = HomePageLayoutPolicy.ResolveVisibility(
+            totalMediaCount: 10,
+            continueWatchingCount: 1,
+            watchlistCount: 0,
+            historyCount: 0,
+            recentCount: 0);
+
+        Assert.Equal(HomeLayoutState.ContinueWatching, withoutWatchlist.State);
+        Assert.True(withoutWatchlist.ShowContinueShelf);
+        Assert.False(withoutWatchlist.ShowWatchlistShelf);
+        Assert.False(withoutWatchlist.ShowHistoryShelf);
+        Assert.False(withoutWatchlist.ShowRecentShelf);
     }
 
     [Fact]
@@ -147,5 +156,17 @@ public sealed class HomePageLayoutPolicyTests
         Assert.Contains("Width=\"24\"", templates, StringComparison.Ordinal);
         Assert.Contains("Height=\"24\"", templates, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"{x:Bind ReviewMatchLabel, Mode=OneWay}\"", templates, StringComparison.Ordinal);
+
+        // Wave 2: Calm onboarding hero + 3 capability tiles, no bloated step checklist
+        Assert.Contains("x:Name=\"OnboardingCard\" Spacing=\"24\" MaxWidth=\"780\" HorizontalAlignment=\"Center\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("OnboardingStep1TitleText", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("OnboardingStep1TitleText", codeBehind, StringComparison.Ordinal);
+        Assert.DoesNotContain("OnboardingFeatureSafetyTitleText", xaml, StringComparison.Ordinal);
+        Assert.Contains("PageTitleText.Visibility", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("PageSubtitleText.Visibility", codeBehind, StringComparison.Ordinal);
+
+        // Wave 2: ContinueWatchingTemplate inset poster 72x108 + wider Play spacer 120
+        Assert.Contains("Width=\"72\" Height=\"108\" Margin=\"12,8,12,0\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("MinWidth=\"120\"", xaml, StringComparison.Ordinal);
     }
 }

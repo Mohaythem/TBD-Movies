@@ -217,48 +217,33 @@
                     Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
                     Opacity="0.4"
                     Visibility="Collapsed" />
-                <StackPanel
-                    x:Name="NewListActionGroup"
-                    Orientation="Horizontal"
-                    Spacing="2"
+                <Button
+                    x:Name="NewListButton"
+                    Click="NewListButton_Click"
+                    Style="{StaticResource SubtleControlButtonStyle}"
                     VerticalAlignment="Center">
-                    <Button
-                        x:Name="NewListButton"
-                        Click="NewListButton_Click"
-                        Style="{StaticResource SubtleControlButtonStyle}"
-                        CornerRadius="4,0,0,4"
-                        VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <FontIcon
-                                FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                FontSize="12"
-                                Glyph="&#xE710;" />
-                            <TextBlock x:Name="NewListButtonText" FontSize="13" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        x:Name="NewListMoreButton"
-                        Style="{StaticResource SubtleControlButtonStyle}"
-                        CornerRadius="0,4,4,0"
-                        Height="32"
-                        Width="32"
-                        Padding="0"
-                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <FontIcon
                             FontFamily="{StaticResource SymbolThemeFontFamily}"
-                            FontSize="10"
-                            Glyph="&#xE70D;" />
-                        <Button.Flyout>
-                            <MenuFlyout x:Name="NewListMoreFlyout" Placement="BottomEdgeAlignedRight">
-                                <MenuFlyoutItem x:Name="ImportCsvMenuItem" Click="ImportCsvButton_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE8B5;" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
-                </StackPanel>
+                            FontSize="12"
+                            Glyph="&#xE710;" />
+                        <TextBlock x:Name="NewListButtonText" FontSize="13" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button
+                    x:Name="ImportCsvButton"
+                    Click="ImportCsvButton_Click"
+                    Style="{StaticResource SubtleControlButtonStyle}"
+                    Height="32"
+                    VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <FontIcon
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="12"
+                            Glyph="&#xE8B5;" />
+                        <TextBlock x:Name="ImportCsvButtonText" FontSize="13" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
             </controls:WrapPanel>
 
             <InfoBar
@@ -302,7 +287,7 @@
                         x:Name="UnwatchedOnlyToggle"
                         AutomationProperties.AutomationId="MyListsUnwatchedOnlyToggle"
                         Click="UnwatchedOnlyToggle_Click"
-                        CornerRadius="4"
+                        CornerRadius="6"
                         MinHeight="32"
                         VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -316,7 +301,7 @@
                     <DropDownButton
                         x:Name="SortButton"
                         AutomationProperties.AutomationId="MyListsSortButton"
-                        CornerRadius="4"
+                        CornerRadius="6"
                         MinHeight="32"
                         VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -325,6 +310,13 @@
                                 FontSize="13"
                                 Glyph="&#xE8CB;" />
                             <TextBlock x:Name="SortButtonText" FontSize="13" VerticalAlignment="Center" />
+                            <FontIcon
+                                x:Name="SortDirectionIcon"
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="10"
+                                VerticalAlignment="Center"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Glyph="&#xE74B;" />
                         </StackPanel>
                         <DropDownButton.Flyout>
                             <MenuFlyout x:Name="SortMenuFlyout" Placement="BottomEdgeAlignedRight">
@@ -363,7 +355,7 @@
                         AutomationProperties.AutomationId="MyListsRandomPickerButton"
                         Click="RandomPickerButton_Click"
                         Style="{StaticResource SubtleControlButtonStyle}"
-                        CornerRadius="8"
+                        CornerRadius="6"
                         Height="32"
                         Width="32"
                         Padding="0"
@@ -377,7 +369,7 @@
                         x:Name="AddMoviesButton"
                         Click="AddMoviesButton_Click"
                         Style="{StaticResource AccentControlButtonStyle}"
-                        CornerRadius="4"
+                        CornerRadius="6"
                         VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <FontIcon
@@ -390,7 +382,7 @@
                     <Button
                         x:Name="ListMoreOptionsButton"
                         Style="{StaticResource SubtleControlButtonStyle}"
-                        CornerRadius="8"
+                        CornerRadius="6"
                         Height="32"
                         Width="32"
                         Padding="0"
@@ -509,7 +501,7 @@
                 ScrollViewer.VerticalScrollMode="Enabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="{StaticResource MediaCardItemHeight}" Orientation="Horizontal" />
+                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="380" Orientation="Horizontal" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>

@@ -79,7 +79,7 @@ public static class HomePageLayoutPolicy
             ShowOnboarding: false,
             ShowStats: false,
             ShowContinueShelf: state == HomeLayoutState.ContinueWatching,
-            ShowWatchlistShelf: state == HomeLayoutState.WatchlistPromoted,
+            ShowWatchlistShelf: watchlistCount > 0,
             ShowCompactStrip: state == HomeLayoutState.CompactStrip,
             ShowHistoryShelf: historyCount > 0,
             ShowRecentShelf: recentCount > 0,

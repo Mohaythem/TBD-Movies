@@ -309,7 +309,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("MyLists");
         NewListButtonText.Text = LocalizationService.Text("NewList");
-        ImportCsvMenuItem.Text = LocalizationService.Text("ImportCsv");
+        var importCsvLabel = LocalizationService.Text("ImportCsv");
+        ImportCsvButtonText.Text = importCsvLabel;
+        ToolTipService.SetToolTip(ImportCsvButton, importCsvLabel);
+        ImportCsvButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, importCsvLabel);
         TraktSync.ApplyLocalization();
         ConnectTraktButtonText.Text = LocalizationService.Text("ConnectTraktAction");
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
@@ -318,12 +321,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         var moreOptionsLabel = LocalizationService.Text("MoreOptions");
         ToolTipService.SetToolTip(ListMoreOptionsButton, moreOptionsLabel);
         ListMoreOptionsButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
-        ToolTipService.SetToolTip(NewListMoreButton, moreOptionsLabel);
-        NewListMoreButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
         ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
             : FlyoutPlacementMode.BottomEdgeAlignedRight;
-        NewListMoreFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
         SortMenuFlyout.Placement = ListMoreOptionsMenuFlyout.Placement;
         UnwatchedOnlyToggleText.Text = LocalizationService.Text("UnwatchedOnly");
         var randomLabel = LocalizationService.Text("PickRandomUnwatched");
@@ -430,7 +430,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
 
         _dynamicTabs.Clear();
-        ListSelector.Children.Remove(NewListActionGroup);
+        ListSelector.Children.Remove(NewListButton);
+        ListSelector.Children.Remove(ImportCsvButton);
 
         foreach (var list in _customLists)
         {
@@ -448,7 +449,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             _dynamicTabs.Add((tab, label, list.Id));
         }
 
-        ListSelector.Children.Add(NewListActionGroup);
+        ListSelector.Children.Add(NewListButton);
+        ListSelector.Children.Add(ImportCsvButton);
         TabsSeparator.Visibility = _customLists.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         _rebuilding = false;
@@ -1502,7 +1504,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 ImportRatings: importRatingsBox.IsChecked != false,
                 CreateCloudCardsForUnmatched: createCloudCardsBox.IsChecked == true);
 
-            ImportCsvMenuItem.IsEnabled = false;
+            ImportCsvButton.IsEnabled = false;
             try
             {
                 var csvText = await Windows.Storage.FileIO.ReadTextAsync(file);
@@ -1521,7 +1523,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             }
             finally
             {
-                ImportCsvMenuItem.IsEnabled = true;
+                ImportCsvButton.IsEnabled = true;
             }
         }
         catch (Exception error)
@@ -1898,6 +1900,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         if (SortRatingItem is not null) SortRatingItem.IsChecked = _sort == "rating";
         if (SortAscendingItem is not null) SortAscendingItem.IsChecked = !_sortDescending;
         if (SortDescendingItem is not null) SortDescendingItem.IsChecked = _sortDescending;
+        if (SortDirectionIcon is not null) SortDirectionIcon.Glyph = _sortDescending ? "\uE74B" : "\uE74A";
     }
 
     private void UpdateSortButtonText()

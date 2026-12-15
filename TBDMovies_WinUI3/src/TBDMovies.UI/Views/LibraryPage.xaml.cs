@@ -309,8 +309,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         _isActivated = false;
         _searchDebounceTimer?.Stop();
-        _headerNotificationTimer?.Stop();
-        HeaderNotificationBadge.Visibility = Visibility.Collapsed;
         SetSkeletonCardsAnimating(false);
         ClearSelection();
     }
@@ -2659,26 +2657,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         return string.IsNullOrWhiteSpace(name) ? null : name;
     }
 
-    private DispatcherQueueTimer? _headerNotificationTimer;
-
-    private void ShowHeaderNotification(string message, bool isSuccess)
+    private static void ShowHeaderNotification(string message, bool isSuccess)
     {
-        HeaderNotificationText.Text = message;
-        HeaderNotificationIcon.Glyph = isSuccess ? "\uE73E" : "\uE946";
-        HeaderNotificationIcon.Foreground = (Brush)XamlApplication.Current.Resources[
-            isSuccess ? "SystemFillColorSuccessBrush" : "SystemFillColorAttentionBrush"];
-        HeaderNotificationBadge.Visibility = Visibility.Visible;
-
-        _headerNotificationTimer?.Stop();
-        _headerNotificationTimer = DispatcherQueue.CreateTimer();
-        _headerNotificationTimer.Interval = TimeSpan.FromSeconds(3);
-        _headerNotificationTimer.IsRepeating = false;
-        _headerNotificationTimer.Tick += (_, _) =>
-        {
-            _headerNotificationTimer?.Stop();
-            HeaderNotificationBadge.Visibility = Visibility.Collapsed;
-        };
-        _headerNotificationTimer.Start();
+        AppToastService.Show(message, isSuccess ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
     }
 
     private void EscapeAccelerator_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

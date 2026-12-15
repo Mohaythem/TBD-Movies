@@ -70,14 +70,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Storyboard? _activeSeasonTransitionStoryboard;
     private string _currentVisualState = string.Empty;
-    private readonly Button[] _quickRateButtons = new Button[10];
-    private Button? _quickRateClearButton;
-    private int? _quickRateHoverPreview;
 
     public TVShowDetailsPage()
     {
         InitializeComponent();
-        InitializeQuickRateStrip();
         _titleController = new TitleInteractionController(
             new WindowsClipboardService(this.DispatcherQueue),
             uiDispatcher: action =>
@@ -563,7 +559,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        QuickRateStripContainer.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        HeroRateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _showRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("SHOW", show.Id) : null;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
         UpdateExternalLinksVisibility();
@@ -580,6 +576,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     public static Brush EpisodeRatingBrush(int? rating)
     {
         var key = rating is > 0 ? "FigmaStatusStorageGoldBrush" : "FigmaTextSecondaryBrush";
+        return ThemeService.ResolveThemeBrush(key)
+            ?? ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
+            ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+    }
+
+    public static Brush EpisodeWatchedBrush(bool watched)
+    {
+        var key = watched ? "AccentTextFillColorPrimaryBrush" : "FigmaTextSecondaryBrush";
         return ThemeService.ResolveThemeBrush(key)
             ?? ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
             ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -842,110 +846,40 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ShowWatchLaterButton.Style = (Style)Resources[_showWatchLater ? "TvDetailsSelectedButtonStyle" : "TvDetailsButtonStyle"];
         ToolTipService.SetToolTip(ShowFavoriteButton, LocalizationService.Text(_showFavorite ? "RemoveFromFavorites" : "AddToFavorites"));
         ToolTipService.SetToolTip(ShowWatchLaterButton, LocalizationService.Text(_showWatchLater ? "RemoveFromWatchLater" : "AddToWatchLater"));
-        UpdateQuickRateStripVisuals();
+        UpdateHeroRateButtonVisuals();
     }
 
-    private void InitializeQuickRateStrip()
+    private void HeroRateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (QuickRateStripPanel is null) return;
-        QuickRateStripPanel.Children.Clear();
-
-        for (int i = 0; i < 10; i++)
-        {
-            int score = i + 1;
-            var btn = new Button
-            {
-                Width = 32,
-                Height = 32,
-                MinHeight = 32,
-                MinWidth = 32,
-                Padding = new Thickness(0),
-                Margin = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                FontSize = 12,
-                Tag = score
-            };
-            btn.Click += (_, _) =>
-            {
-                if (_show.Id <= 0 || !AppServices.IsAvailable) return;
-                _quickRateHoverPreview = null;
-                ApplyShowRating(score);
-            };
-            btn.PointerEntered += (_, _) =>
-            {
-                _quickRateHoverPreview = score;
-                UpdateQuickRateStripVisuals();
-            };
-            btn.PointerExited += (_, _) =>
-            {
-                if (_quickRateHoverPreview == score)
-                {
-                    _quickRateHoverPreview = null;
-                    UpdateQuickRateStripVisuals();
-                }
-            };
-            _quickRateButtons[i] = btn;
-            QuickRateStripPanel.Children.Add(btn);
-        }
-
-        _quickRateClearButton = new Button
-        {
-            Width = 32,
-            Height = 32,
-            MinHeight = 32,
-            MinWidth = 32,
-            Padding = new Thickness(0),
-            Margin = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
-            Visibility = Visibility.Visible
-        };
-        _quickRateClearButton.Click += (_, _) =>
-        {
-            if (_show.Id <= 0 || !AppServices.IsAvailable) return;
-            _quickRateHoverPreview = null;
-            ApplyShowRating(null);
-        };
-        QuickRateStripPanel.Children.Add(_quickRateClearButton);
-        UpdateQuickRateStripVisuals();
+        if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+        RatingFlyoutHelper.Show(HeroRateButton, _showRating, ApplyShowRating);
     }
 
-    private void UpdateQuickRateStripVisuals()
+    private void UpdateHeroRateButtonVisuals()
     {
-        if (QuickRateStripPanel is null) return;
-        var accentStyle = Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("AccentButtonStyle", out var s) && s is Style style ? style : null;
-        var baseStyle = Resources.TryGetValue("TvDetailsButtonStyle", out var b) && b is Style dStyle ? dStyle : null;
-        int? activeScore = _quickRateHoverPreview ?? _showRating;
-
-        for (int i = 0; i < _quickRateButtons.Length; i++)
+        if (_showRating is int rating)
         {
-            var btn = _quickRateButtons[i];
-            if (btn is null) continue;
-            int score = i + 1;
-            btn.Content = LocalizationService.Digits(score.ToString(CultureInfo.InvariantCulture));
-            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", score));
-            AutomationProperties.SetName(btn, label);
-            ToolTipService.SetToolTip(btn, label);
-            btn.Style = activeScore == score ? accentStyle : baseStyle;
+            HeroRateGlyph.Glyph = "\uE735";
+            HeroRateGlyph.Foreground = ThemeService.ResolveThemeBrush("FigmaStatusStorageGoldBrush")
+                ?? ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush");
+            HeroRateText.Text = LocalizationService.Digits($"{rating}/10");
+            HeroRateButton.Style = (Style)Resources["TvDetailsSelectedButtonStyle"];
+            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", rating));
+            AutomationProperties.SetName(HeroRateButton, label);
+            ToolTipService.SetToolTip(HeroRateButton, label);
         }
-
-        if (_quickRateClearButton is not null)
+        else
         {
-            var clearLabel = LocalizationService.Text("ClearRating");
-            AutomationProperties.SetName(_quickRateClearButton, clearLabel);
-            ToolTipService.SetToolTip(_quickRateClearButton, clearLabel);
-            _quickRateClearButton.Style = baseStyle;
-            _quickRateClearButton.Visibility = Visibility.Visible;
-            _quickRateClearButton.IsEnabled = _showRating is not null;
-            _quickRateClearButton.Opacity = _showRating is not null ? 1.0 : 0.45;
+            HeroRateGlyph.Glyph = "\uE734";
+            HeroRateGlyph.ClearValue(FontIcon.ForegroundProperty);
+            var label = LocalizationService.Text("RateTitle");
+            HeroRateText.Text = label;
+            if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SubtleControlButtonStyle", out var styleObj) && styleObj is Style subtleStyle)
+            {
+                HeroRateButton.Style = subtleStyle;
+            }
+            AutomationProperties.SetName(HeroRateButton, label);
+            ToolTipService.SetToolTip(HeroRateButton, label);
         }
     }
 
@@ -954,7 +888,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (_show.Id <= 0 || !AppServices.IsAvailable) return;
         _showRating = rating;
         AppServices.SetPersonalRating("SHOW", _show.Id, rating);
-        UpdateQuickRateStripVisuals();
+        UpdateHeroRateButtonVisuals();
 
         int? showTmdbId = ResolveShowTmdbId();
         if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -1514,6 +1448,42 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
+    private void EpisodeRowGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not Grid grid || grid.Children.Count < 3) return;
+        if (grid.Children[0] is not Button thumbButton ||
+            grid.Children[1] is not FrameworkElement infoPanel ||
+            grid.Children[2] is not FrameworkElement actionsPanel)
+        {
+            return;
+        }
+
+        bool isCompactRow = e.NewSize.Width < 640;
+        int targetActionsRow = isCompactRow ? 1 : 0;
+        if (Grid.GetRow(actionsPanel) == targetActionsRow) return;
+
+        if (thumbButton.Content is Border thumbBorder)
+        {
+            thumbBorder.Width = isCompactRow ? 128 : 192;
+            thumbBorder.Height = isCompactRow ? 72 : 108;
+        }
+
+        if (isCompactRow)
+        {
+            Grid.SetColumnSpan(infoPanel, 2);
+            Grid.SetRow(actionsPanel, 1);
+            Grid.SetColumn(actionsPanel, 0);
+            Grid.SetColumnSpan(actionsPanel, 3);
+        }
+        else
+        {
+            Grid.SetColumnSpan(infoPanel, 1);
+            Grid.SetRow(actionsPanel, 0);
+            Grid.SetColumn(actionsPanel, 2);
+            Grid.SetColumnSpan(actionsPanel, 1);
+        }
+    }
+
     private async void EpisodePlay_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: EpisodeDisplayRecord row })
@@ -1605,6 +1575,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (seasons.Count == 0)
         {
             _activeSeasonNumber = 0;
+            SeasonsSection.Visibility = Visibility.Collapsed;
             SeasonTabsScrollViewer.Visibility = Visibility.Collapsed;
             MarkSeasonWatchedButton.Visibility = Visibility.Collapsed;
             DownloadSeasonSubtitlesButton.Visibility = Visibility.Collapsed;
@@ -1615,6 +1586,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             return;
         }
 
+        SeasonsSection.Visibility = Visibility.Visible;
         SeasonTabsScrollViewer.Visibility = Visibility.Visible;
         _seasonTabs = [];
 

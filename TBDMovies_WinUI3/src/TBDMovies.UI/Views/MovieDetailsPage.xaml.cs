@@ -65,14 +65,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private bool _watchingContrast;
     private string _currentVisualState = string.Empty;
-    private readonly Button[] _quickRateButtons = new Button[10];
-    private Button? _quickRateClearButton;
-    private int? _quickRateHoverPreview;
 
     public MovieDetailsPage()
     {
         InitializeComponent();
-        InitializeQuickRateStrip();
         _titleController = new TitleInteractionController(
             new WindowsClipboardService(this.DispatcherQueue),
             uiDispatcher: action =>
@@ -494,17 +490,18 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         var isLocalCatalogEntry = movie.Id > 0;
         PlayButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         MatchButton.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
-        MatchButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        RefreshMetadataMenuItem.IsEnabled = isLocalCatalogEntry;
-        ChangeMatchButton.IsEnabled = isLocalCatalogEntry;
+        RefreshMetadataMenuItem.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
+        ChangeMatchButton.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
+        MoreRefreshMetadataItem.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
+        MoreChangeMatchItem.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
         MoveToSeriesItem.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         RemoveFromLibraryItem.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchlistButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        QuickRateStripContainer.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        HeroRateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _userRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("MOVIE", movie.Id) : null;
-        UpdateQuickRateStripVisuals();
+        UpdateHeroRateButtonVisuals();
         MarkWatchedButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         WatchedDatePicker.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         MarkOnDateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -944,7 +941,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     public void ApplyLocalization()
     {
-        DownloadMovieSubtitlesText.Text = AddSubtitleLabel;
         HeroSubtitlesText.Text = LocalizationService.Text("SubtitlesAction");
         FlowDirection = LocalizationService.FlowDirection;
         Root.FlowDirection = LocalizationService.FlowDirection;
@@ -974,6 +970,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MoveMovieText.Text = LocalizationService.Text("MovieMoveAction");
         RefreshMetadataMenuItem.Text = LocalizationService.Text("RefreshMetadata");
         ChangeMatchButton.Text = LocalizationService.Text("DetailsChangeMatch");
+        MoreRefreshMetadataItem.Text = LocalizationService.Text("RefreshMetadata");
+        MoreChangeMatchItem.Text = LocalizationService.Text("DetailsChangeMatch");
         MoveToSeriesItem.Text = LocalizationService.Text("AddOrMoveToSeries");
         RemoveFromLibraryItem.Text = LocalizationService.Text("RemoveFromLibrary");
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
@@ -1008,7 +1006,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         UpdatePreferenceVisuals();
         UpdateWatchlistVisuals();
-        UpdateQuickRateStripVisuals();
+        UpdateHeroRateButtonVisuals();
         RelabelHistory();
         UpdateMatchButtonVisuals();
     }
@@ -1370,6 +1368,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MatchButton.IsEnabled = !isOrganizing && !_isMatching;
         RefreshMetadataMenuItem.IsEnabled = !isOrganizing && !_isMatching;
         ChangeMatchButton.IsEnabled = !isOrganizing && !_isMatching;
+        MoreRefreshMetadataItem.IsEnabled = !isOrganizing && !_isMatching;
+        MoreChangeMatchItem.IsEnabled = !isOrganizing && !_isMatching;
         MoveToSeriesItem.IsEnabled = !isOrganizing;
     }
 
@@ -1433,107 +1433,37 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private void FavoriteButton_Click(object sender, RoutedEventArgs e) =>
         WritePreference(_preference == "liked" ? null : "liked");
 
-    private void InitializeQuickRateStrip()
+    private void HeroRateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (QuickRateStripPanel is null) return;
-        QuickRateStripPanel.Children.Clear();
-
-        for (int i = 0; i < 10; i++)
-        {
-            int score = i + 1;
-            var btn = new Button
-            {
-                Width = 32,
-                Height = 32,
-                MinHeight = 32,
-                MinWidth = 32,
-                Padding = new Thickness(0),
-                Margin = new Thickness(0),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                FontSize = 12,
-                Tag = score
-            };
-            btn.Click += (_, _) =>
-            {
-                if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
-                _quickRateHoverPreview = null;
-                ApplyPersonalRating(score);
-            };
-            btn.PointerEntered += (_, _) =>
-            {
-                _quickRateHoverPreview = score;
-                UpdateQuickRateStripVisuals();
-            };
-            btn.PointerExited += (_, _) =>
-            {
-                if (_quickRateHoverPreview == score)
-                {
-                    _quickRateHoverPreview = null;
-                    UpdateQuickRateStripVisuals();
-                }
-            };
-            _quickRateButtons[i] = btn;
-            QuickRateStripPanel.Children.Add(btn);
-        }
-
-        _quickRateClearButton = new Button
-        {
-            Width = 32,
-            Height = 32,
-            MinHeight = 32,
-            MinWidth = 32,
-            Padding = new Thickness(0),
-            Margin = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Content = new FontIcon { FontSize = 11, Glyph = "\uE711" },
-            Visibility = Visibility.Visible
-        };
-        _quickRateClearButton.Click += (_, _) =>
-        {
-            if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
-            _quickRateHoverPreview = null;
-            ApplyPersonalRating(null);
-        };
-        QuickRateStripPanel.Children.Add(_quickRateClearButton);
-        UpdateQuickRateStripVisuals();
+        if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
+        RatingFlyoutHelper.Show(HeroRateButton, _userRating, ApplyPersonalRating);
     }
 
-    private void UpdateQuickRateStripVisuals()
+    private void UpdateHeroRateButtonVisuals()
     {
-        if (QuickRateStripPanel is null) return;
-        var accentStyle = Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("AccentButtonStyle", out var s) && s is Style style ? style : null;
-        var baseStyle = Resources.TryGetValue("DetailsButtonStyle", out var b) && b is Style dStyle ? dStyle : null;
-        int? activeScore = _quickRateHoverPreview ?? _userRating;
-
-        for (int i = 0; i < _quickRateButtons.Length; i++)
+        if (_userRating is int rating)
         {
-            var btn = _quickRateButtons[i];
-            if (btn is null) continue;
-            int score = i + 1;
-            btn.Content = LocalizationService.Digits(score.ToString(CultureInfo.InvariantCulture));
-            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", score));
-            AutomationProperties.SetName(btn, label);
-            ToolTipService.SetToolTip(btn, label);
-            btn.Style = activeScore == score ? accentStyle : baseStyle;
+            HeroRateGlyph.Glyph = "\uE735";
+            HeroRateGlyph.Foreground = ThemeService.ResolveThemeBrush("FigmaStatusStorageGoldBrush")
+                ?? ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush");
+            HeroRateText.Text = LocalizationService.Digits($"{rating}/10");
+            HeroRateButton.Style = (Style)Resources["DetailsSelectedButtonStyle"];
+            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", rating));
+            AutomationProperties.SetName(HeroRateButton, label);
+            ToolTipService.SetToolTip(HeroRateButton, label);
         }
-
-        if (_quickRateClearButton is not null)
+        else
         {
-            var clearLabel = LocalizationService.Text("ClearRating");
-            AutomationProperties.SetName(_quickRateClearButton, clearLabel);
-            ToolTipService.SetToolTip(_quickRateClearButton, clearLabel);
-            _quickRateClearButton.Style = baseStyle;
-            _quickRateClearButton.Visibility = Visibility.Visible;
-            _quickRateClearButton.IsEnabled = _userRating is not null;
-            _quickRateClearButton.Opacity = _userRating is not null ? 1.0 : 0.45;
+            HeroRateGlyph.Glyph = "\uE734";
+            HeroRateGlyph.ClearValue(FontIcon.ForegroundProperty);
+            var label = LocalizationService.Text("RateTitle");
+            HeroRateText.Text = label;
+            if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SubtleControlButtonStyle", out var styleObj) && styleObj is Style subtleStyle)
+            {
+                HeroRateButton.Style = subtleStyle;
+            }
+            AutomationProperties.SetName(HeroRateButton, label);
+            ToolTipService.SetToolTip(HeroRateButton, label);
         }
     }
 
@@ -1542,7 +1472,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
         _userRating = rating;
         AppServices.SetPersonalRating("MOVIE", _movie.Id, rating);
-        UpdateQuickRateStripVisuals();
+        UpdateHeroRateButtonVisuals();
 
         var tmdbId = (int.TryParse(_movie.ExternalId, out var parsed) && parsed > 0 ? (int?)parsed : null) ?? AppServices.GetMovieTmdbId(_movie.Id);
         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -1958,10 +1888,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void UpdateHistoryVisibility()
     {
+        var isWatched = _history.Count > 0;
         HistoryTitleText.Text = LocalizationService.Format("DetailsViewings", LocalizationService.Number(_history.Count));
-        WatchingTitleText.Text = LocalizationService.Text(_history.Count == 0 ? "DetailsNotWatched" : "DetailsWatched");
-        NoHistoryText.Visibility = _history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        HistoryRepeater.Visibility = _history.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        WatchingTitleText.Text = LocalizationService.Text(isWatched ? "DetailsWatched" : "DetailsNotWatched");
+        NoHistoryText.Visibility = isWatched ? Visibility.Collapsed : Visibility.Visible;
+        HistoryRepeater.Visibility = isWatched ? Visibility.Visible : Visibility.Collapsed;
+        MarkWatchedText.Text = LocalizationService.Text(isWatched ? "DetailsWatched" : "MarkWatched");
+        MarkWatchedButton.Style = (Style)Resources[isWatched ? "DetailsSelectedButtonStyle" : "DetailsButtonStyle"];
+        ToolTipService.SetToolTip(MarkWatchedButton, LocalizationService.Text("MarkWatched"));
     }
 
     private void DetailsHighContrastChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
@@ -2259,6 +2193,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         var hasId = HasExternalId();
         MatchText.Text = LocalizationService.Text(hasId ? "RefreshMetadata" : "MatchMetadata");
+        MatchButton.Visibility = _movie.Id > 0 && (!hasId || _isMatching)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void SetMatchingState(bool isMatching)
@@ -2267,12 +2204,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MatchButton.IsEnabled = !isMatching && !_isOrganizing;
         RefreshMetadataMenuItem.IsEnabled = !isMatching && !_isOrganizing;
         ChangeMatchButton.IsEnabled = !isMatching && !_isOrganizing;
+        MoreRefreshMetadataItem.IsEnabled = !isMatching && !_isOrganizing;
+        MoreChangeMatchItem.IsEnabled = !isMatching && !_isOrganizing;
         MatchProgress.IsActive = isMatching;
         MatchProgress.Visibility = isMatching ? Visibility.Visible : Visibility.Collapsed;
         MatchGlyph.Visibility = isMatching ? Visibility.Collapsed : Visibility.Visible;
         if (isMatching)
         {
             MatchText.Text = LocalizationService.Text("MatchingProgress");
+            MatchButton.Visibility = _movie.Id > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         else
         {
@@ -2464,6 +2404,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         OpenOnLetterboxdItem.Visibility = externalVisibility;
         var hasExternal = externalVisibility == Visibility.Visible;
         var hasLocal = _movie.Id > 0;
+        MoreRefreshMetadataItem.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
+        MoreChangeMatchItem.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
+        MoreMetadataSeparator.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
         MoveToSeriesItem.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
         RemoveFromLibraryItem.Visibility = hasLocal ? Visibility.Visible : Visibility.Collapsed;
         MoreExternalSeparator.Visibility = hasExternal && hasLocal ? Visibility.Visible : Visibility.Collapsed;

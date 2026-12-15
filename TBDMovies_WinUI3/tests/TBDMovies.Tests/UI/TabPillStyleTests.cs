@@ -95,9 +95,9 @@ public sealed class TabPillStyleTests
             .Single(b => (string?)b.Attribute(XNs + "Name") == "NewListButton");
         Assert.Null(newListButton.Attribute("Height"));
 
-        var newListMoreButton = myListsDoc.Descendants(XamlNs + "Button")
-            .Single(b => (string?)b.Attribute(XNs + "Name") == "NewListMoreButton");
-        Assert.Equal("32", (string?)newListMoreButton.Attribute("Height"));
+        var importCsvButton = myListsDoc.Descendants(XamlNs + "Button")
+            .Single(b => (string?)b.Attribute(XNs + "Name") == "ImportCsvButton");
+        Assert.Equal("32", (string?)importCsvButton.Attribute("Height"));
 
         var tabsSeparator = myListsDoc.Descendants(XamlNs + "Rectangle")
             .Single(r => (string?)r.Attribute(XNs + "Name") == "TabsSeparator");

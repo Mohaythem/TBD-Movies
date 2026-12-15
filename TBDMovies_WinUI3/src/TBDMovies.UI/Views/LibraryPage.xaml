@@ -17,9 +17,6 @@
         <ItemsPanelTemplate x:Key="LibraryMoviePosterItemsPanel">
             <ItemsWrapGrid ItemHeight="{StaticResource MediaCardItemHeight}" ItemWidth="{StaticResource MediaCardItemWidth}" Orientation="Horizontal" EffectiveViewportChanged="HorizontalPanel_EffectiveViewportChanged" />
         </ItemsPanelTemplate>
-        <ItemsPanelTemplate x:Key="LibraryShowPosterItemsPanel">
-            <ItemsWrapGrid ItemHeight="{StaticResource ShowCardItemHeight}" ItemWidth="{StaticResource MediaCardItemWidth}" Orientation="Horizontal" EffectiveViewportChanged="HorizontalPanel_EffectiveViewportChanged" />
-        </ItemsPanelTemplate>
         <ItemsPanelTemplate x:Key="LibraryHorizontalItemsPanel">
             <ItemsWrapGrid ItemHeight="{StaticResource LibraryHorizontalCellHeight}" ItemWidth="{StaticResource LibraryHorizontalFallbackCellWidth}" Orientation="Horizontal" EffectiveViewportChanged="HorizontalPanel_EffectiveViewportChanged" />
         </ItemsPanelTemplate>
@@ -168,51 +165,6 @@
             </StackPanel>
         </DataTemplate>
 
-        <DataTemplate x:Key="LibraryShowCardTemplate" x:DataType="models:ShowCardItem">
-            <StackPanel Spacing="8">
-                <Border
-                    Height="{StaticResource MediaCardPosterHeight}"
-                    HorizontalAlignment="Stretch" SizeChanged="PosterSurface_SizeChanged" Style="{StaticResource ShowPosterSurfaceStyle}">
-                    <Grid>
-                        <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
-                        <Border
-                            Margin="12"
-                            Background="{ThemeResource LayerFillColorAltBrush}"
-                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="{ThemeResource ControlCornerRadius}"
-                            Padding="12"
-                            Visibility="{x:Bind IsPosterMissing, Mode=OneWay}">
-                            <TextBlock
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center"
-                                MaxLines="4"
-                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Style="{StaticResource BodyStrongTextBlockStyle}"
-                                Text="{x:Bind Title}"
-                                TextAlignment="Center"
-                                TextTrimming="CharacterEllipsis"
-                                TextWrapping="Wrap" />
-                        </Border>
-                    </Grid>
-                </Border>
-                <StackPanel Margin="4,0,4,12" Spacing="2">
-                    <TextBlock
-                        Height="{StaticResource MediaCardTitleHeight}"
-                        MaxLines="2"
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="{x:Bind Title}"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="Wrap" />
-                    <TextBlock
-                        Style="{StaticResource SecondaryCaptionTextStyle}"
-                        Text="{x:Bind SecondaryLine}"
-                        TextTrimming="CharacterEllipsis"
-                        TextWrapping="NoWrap" />
-                </StackPanel>
-            </StackPanel>
-        </DataTemplate>
-
         <DataTemplate x:Key="LibraryHorizontalCardTemplate" x:DataType="models:LibraryCardItem">
             <Border CornerRadius="8" PointerEntered="Card_PointerEntered" PointerExited="Card_PointerExited">
                 <Grid Background="{ThemeResource PosterMoviePlaceholderBrush}">
@@ -278,15 +230,7 @@
                                 Visibility="{x:Bind SelectionCheckmarkVisibility, Mode=OneWay}" />
                         </Border>
                     </ContentControl>
-                    <Border Margin="8" Padding="8,2" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                            Background="{ThemeResource BadgeCautionBackgroundBrush}" BorderBrush="{ThemeResource BadgeCautionBorderBrush}" BorderThickness="1"
-                            CornerRadius="4" Canvas.ZIndex="5"
-                            Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
-                        <TextBlock Foreground="{ThemeResource BadgeCautionForegroundBrush}" FontWeight="Medium"
-                                   Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
-                                   TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
-                    </Border>
-                    <StackPanel Margin="16,16,96,16" VerticalAlignment="Bottom" Spacing="2">
+                    <StackPanel Margin="16,16,108,16" VerticalAlignment="Bottom" Spacing="2">
                         <TextBlock Foreground="{ThemeResource LandscapeCardTextBrush}"
                                    Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind Title}"
                                    MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap"
@@ -294,9 +238,24 @@
                         <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
                                    Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind YearText}"
                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="{x:Bind YearVisibility}" />
-                        <TextBlock Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
-                                   Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind HorizontalSummaryLine}"
-                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock VerticalAlignment="Center"
+                                       Foreground="{ThemeResource LandscapeCardSecondaryTextBrush}"
+                                       Style="{StaticResource SecondaryCaptionTextStyle}" Text="{x:Bind HorizontalSummaryLine}"
+                                       TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <Border Grid.Column="1" Padding="8,2" VerticalAlignment="Center"
+                                    Background="{ThemeResource BadgeCautionBackgroundBrush}" BorderBrush="{ThemeResource BadgeCautionBorderBrush}" BorderThickness="1"
+                                    CornerRadius="4" Canvas.ZIndex="5"
+                                    Visibility="{x:Bind ReviewMatchBadgeVisibility, Mode=OneWay}">
+                                <TextBlock Foreground="{ThemeResource BadgeCautionForegroundBrush}" FontWeight="Medium"
+                                           Style="{StaticResource CaptionTextBlockStyle}" Text="{x:Bind ReviewMatchLabel}"
+                                           TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind ReviewMatchLabel}" />
+                            </Border>
+                        </Grid>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -329,7 +288,6 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel
@@ -348,34 +306,8 @@
                         Style="{StaticResource SecondaryCaptionTextStyle}" />
                 </StackPanel>
 
-                <!-- Center Notification Banner in the Header -->
-                <Border
-                    x:Name="HeaderNotificationBadge"
-                    Grid.Column="1"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Visibility="Collapsed"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="16,8">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon
-                            x:Name="HeaderNotificationIcon"
-                            FontFamily="{StaticResource SymbolThemeFontFamily}"
-                            FontSize="14"
-                            Foreground="{ThemeResource SystemFillColorSuccessBrush}"
-                            Glyph="&#xE73E;" />
-                        <TextBlock
-                            x:Name="HeaderNotificationText"
-                            Style="{StaticResource BodyTextBlockStyle}"
-                            VerticalAlignment="Center" />
-                    </StackPanel>
-                </Border>
-
                 <StackPanel
-                    Grid.Column="2"
+                    Grid.Column="1"
                     VerticalAlignment="Center"
                     Orientation="Horizontal"
                     Spacing="8">
@@ -402,7 +334,7 @@
                         x:Name="SortButton"
                         MinHeight="32"
                         Padding="12,4,12,4"
-                        CornerRadius="4"
+                        CornerRadius="6"
                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1">
@@ -623,7 +555,7 @@
                                             Click="FilterCheckBox_Click"
                                             Content="Show excluded" />
                                     </Grid>
-                                    <MenuFlyoutSeparator />
+                                    <Border Style="{StaticResource HairlineDividerStyle}" />
                                     <TextBlock
                                         x:Name="FilterDetailsHeader"
                                         Style="{StaticResource CaptionTextBlockStyle}"
@@ -727,34 +659,33 @@
                         VerticalAlignment="Center"
                         Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
                         Opacity="0.4" />
-                    <Border
-                        VerticalAlignment="Center"
-                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="12"
-                        Padding="4">
-                        <StackPanel
-                            VerticalAlignment="Center"
-                            Orientation="Horizontal"
-                            Spacing="2">
-                            <ToggleButton
-                                x:Name="QuickUnwatchedChip"
-                                AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
-                                Click="QuickChip_Click"
-                                Style="{StaticResource SegmentedChipToggleButtonStyle}" />
-                            <ToggleButton
-                                x:Name="QuickLocalChip"
-                                AutomationProperties.AutomationId="LibraryQuickLocalChip"
-                                Click="QuickChip_Click"
-                                Style="{StaticResource SegmentedChipToggleButtonStyle}" />
-                            <ToggleButton
-                                x:Name="QuickUnder2hChip"
-                                AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
-                                Click="QuickChip_Click"
-                                Style="{StaticResource SegmentedChipToggleButtonStyle}" />
-                        </StackPanel>
-                    </Border>
+                    <ToggleButton
+                        x:Name="QuickUnwatchedChip"
+                        AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
+                        Click="QuickChip_Click"
+                        CornerRadius="16"
+                        MinHeight="32"
+                        Padding="12,4"
+                        FontSize="12"
+                        VerticalAlignment="Center" />
+                    <ToggleButton
+                        x:Name="QuickLocalChip"
+                        AutomationProperties.AutomationId="LibraryQuickLocalChip"
+                        Click="QuickChip_Click"
+                        CornerRadius="16"
+                        MinHeight="32"
+                        Padding="12,4"
+                        FontSize="12"
+                        VerticalAlignment="Center" />
+                    <ToggleButton
+                        x:Name="QuickUnder2hChip"
+                        AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
+                        Click="QuickChip_Click"
+                        CornerRadius="16"
+                        MinHeight="32"
+                        Padding="12,4"
+                        FontSize="12"
+                        VerticalAlignment="Center" />
                 </controls:WrapPanel>
 
                 <!-- Actions on trailing edge: Random Picker + View Mode Toggle -->
@@ -769,7 +700,7 @@
                         AutomationProperties.AutomationId="LibraryRandomPickerButton"
                         Click="RandomPickerButton_Click"
                         Style="{StaticResource SubtleControlButtonStyle}"
-                        CornerRadius="8"
+                        CornerRadius="6"
                         Height="32"
                         Width="32"
                         Padding="0"
@@ -784,7 +715,7 @@
                         AutomationProperties.AutomationId="LibraryViewModeButton"
                         MinHeight="32"
                         Padding="12,4,12,4"
-                        CornerRadius="4"
+                        CornerRadius="6"
                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
                         BorderThickness="1"

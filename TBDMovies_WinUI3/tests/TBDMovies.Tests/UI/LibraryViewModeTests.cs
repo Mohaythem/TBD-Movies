@@ -180,12 +180,9 @@ public sealed class LibraryViewModeTests
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
         var movie = FindPanel(page, x, "LibraryMoviePosterItemsPanel");
-        var show = FindPanel(page, x, "LibraryShowPosterItemsPanel");
         var horizontal = FindPanel(page, x, "LibraryHorizontalItemsPanel");
         Assert.Equal("{StaticResource MediaCardItemWidth}", movie.Attribute("ItemWidth")?.Value);
         Assert.Equal("{StaticResource MediaCardItemHeight}", movie.Attribute("ItemHeight")?.Value);
-        Assert.Equal("{StaticResource MediaCardItemWidth}", show.Attribute("ItemWidth")?.Value);
-        Assert.Equal("{StaticResource ShowCardItemHeight}", show.Attribute("ItemHeight")?.Value);
         Assert.Equal("{StaticResource LibraryHorizontalFallbackCellWidth}", horizontal.Attribute("ItemWidth")?.Value);
         Assert.Equal("{StaticResource LibraryHorizontalCellHeight}", horizontal.Attribute("ItemHeight")?.Value);
 
@@ -366,20 +363,19 @@ public sealed class LibraryViewModeTests
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         var page = XDocument.Parse(ReadUi("Views", "LibraryPage.xaml"));
         var shared = XDocument.Parse(ReadUi("Resources", "Templates.xaml"));
+        var localMovie = FindTemplate(page, x, "LibraryMovieCardTemplate");
+        Assert.Contains("SizeChanged=\"PosterSurface_SizeChanged\"", localMovie.ToString(), StringComparison.Ordinal);
+        Assert.Contains("HorizontalAlignment=\"Stretch\"", localMovie.ToString(), StringComparison.Ordinal);
+        Assert.Contains("UniformToFill", localMovie.ToString(), StringComparison.Ordinal);
+        Assert.Contains("IsPosterMissing", localMovie.ToString(), StringComparison.Ordinal);
         foreach (var key in new[] { "MovieCardTemplate", "ShowCardTemplate" })
         {
-            var local = FindTemplate(page, x, "Library" + key);
-            Assert.Contains("SizeChanged=\"PosterSurface_SizeChanged\"", local.ToString(), StringComparison.Ordinal);
-            Assert.Contains("HorizontalAlignment=\"Stretch\"", local.ToString(), StringComparison.Ordinal);
-            Assert.Contains("UniformToFill", local.ToString(), StringComparison.Ordinal);
-            Assert.Contains("IsPosterMissing", local.ToString(), StringComparison.Ordinal);
             Assert.Contains("MediaCardPosterWidth", FindTemplate(shared, x, key).ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain("PosterSurface_SizeChanged", FindTemplate(shared, x, key).ToString(), StringComparison.Ordinal);
         }
-        var movie = FindTemplate(page, x, "LibraryMovieCardTemplate").ToString();
+        var movie = localMovie.ToString();
         Assert.Contains("MultiFileBadgeText", movie, StringComparison.Ordinal);
         Assert.Contains("ReviewMatchLabel", movie, StringComparison.Ordinal);
-        Assert.Contains("SecondaryLine", FindTemplate(page, x, "LibraryShowCardTemplate").ToString(), StringComparison.Ordinal);
     }
 
     private static XElement FindTemplate(XDocument document, XNamespace x, string key) =>

@@ -218,31 +218,14 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         UpdateGreetingText(_movies.Count + _shows.Count == 0);
         OnboardingTitleText.Text = LocalizationService.Text("HomeOnboardingTitle");
         OnboardingSubtitleText.Text = LocalizationService.Text("HomeOnboardingSubtitle");
-        OnboardingSetupHeadingText.Text = LocalizationService.Text("OnboardingSetupHeading");
-        OnboardingFeaturesHeadingText.Text = LocalizationService.Text("OnboardingFeaturesHeading");
-        OnboardingExploreFeaturesButton.Content = LocalizationService.Text("OnboardingExploreFeaturesAction");
-        OnboardingConnectTraktButton.Content = LocalizationService.Text("OnboardingConnectTraktAction");
         OnboardingAddMediaButton.Content = LocalizationService.Text("OnboardingAddMedia");
-        OnboardingStep1Button.Content = LocalizationService.Text("OnboardingAddMedia");
         OnboardingSettingsButton.Content = LocalizationService.Text("OnboardingOpenSettings");
-        OnboardingStep1TitleText.Text = LocalizationService.Text("HomeOnboardingStep1Title");
-        OnboardingStep1DescText.Text = LocalizationService.Text("HomeOnboardingStep1Desc");
-        OnboardingStep2TitleText.Text = LocalizationService.Text("HomeOnboardingStep2Title");
-        OnboardingStep2DescText.Text = LocalizationService.Text("HomeOnboardingStep2Desc");
-        OnboardingStep3TitleText.Text = LocalizationService.Text("HomeOnboardingStep3Title");
-        OnboardingStep3DescText.Text = LocalizationService.Text("HomeOnboardingStep3Desc");
         OnboardingFeatureMatchTitleText.Text = LocalizationService.Text("OnboardingFeatureMatchTitle");
         OnboardingFeatureMatchDescText.Text = LocalizationService.Text("OnboardingFeatureMatchDesc");
-        OnboardingFeatureSafetyTitleText.Text = LocalizationService.Text("OnboardingFeatureSafetyTitle");
-        OnboardingFeatureSafetyDescText.Text = LocalizationService.Text("OnboardingFeatureSafetyDesc");
         OnboardingFeatureTrackingTitleText.Text = LocalizationService.Text("OnboardingFeatureTrackingTitle");
         OnboardingFeatureTrackingDescText.Text = LocalizationService.Text("OnboardingFeatureTrackingDesc");
         OnboardingFeatureSubtitlesTitleText.Text = LocalizationService.Text("OnboardingFeatureSubtitlesTitle");
         OnboardingFeatureSubtitlesDescText.Text = LocalizationService.Text("OnboardingFeatureSubtitlesDesc");
-        OnboardingFeaturePrivacyTitleText.Text = LocalizationService.Text("OnboardingFeaturePrivacyTitle");
-        OnboardingFeaturePrivacyDescText.Text = LocalizationService.Text("OnboardingFeaturePrivacyDesc");
-        OnboardingFeatureCleanupTitleText.Text = LocalizationService.Text("OnboardingFeatureCleanupTitle");
-        OnboardingFeatureCleanupDescText.Text = LocalizationService.Text("OnboardingFeatureCleanupDesc");
         ContinueHeadingText.Text = LocalizationService.Text("ContinueWatching");
         WatchlistHeadingText.Text = LocalizationService.Text("HomeFromWatchlist");
         CompactStripMessageText.Text = LocalizationService.Text("HomeCompactStripMessage");
@@ -546,6 +529,9 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             _upcomingCards.Count);
 
         UpdateGreetingText(layout.ShowOnboarding);
+        var headerVisibility = layout.ShowOnboarding ? Visibility.Collapsed : Visibility.Visible;
+        PageTitleText.Visibility = headerVisibility;
+        PageSubtitleText.Visibility = headerVisibility;
         OnboardingCard.Visibility = layout.ShowOnboarding ? Visibility.Visible : Visibility.Collapsed;
         ContinueSection.Visibility = layout.ShowContinueShelf ? Visibility.Visible : Visibility.Collapsed;
         WatchlistSection.Visibility = layout.ShowWatchlistShelf ? Visibility.Visible : Visibility.Collapsed;
@@ -713,6 +699,9 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     {
         PageTitleText.Text = LocalizationService.Text(isEmptyLibrary ? "WelcomeFirstTime" : "WelcomeBack");
         PageSubtitleText.Text = LocalizationService.Text(isEmptyLibrary ? "YourLibraryEmpty" : "YourLibrary");
+        var headerVisibility = isEmptyLibrary ? Visibility.Collapsed : Visibility.Visible;
+        PageTitleText.Visibility = headerVisibility;
+        PageSubtitleText.Visibility = headerVisibility;
     }
 
     private void ContinueDetails_Click(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
@@ -881,14 +870,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
     private void OnboardingAddMedia_Click(object sender, RoutedEventArgs e) =>
         AppToastService.Navigate("settings:library");
 
-    private void OnboardingExploreFeatures_Click(object sender, RoutedEventArgs e) =>
-        AppToastService.Navigate("discover-features");
-
     private void OnboardingSettings_Click(object sender, RoutedEventArgs e) =>
-        AppToastService.Navigate("settings:integrations");
-
-    private void OnboardingConnectTrakt_Click(object sender, RoutedEventArgs e) =>
-        AppToastService.Navigate("settings:trakt");
+        AppToastService.Navigate("settings");
 
     private void CompactOpenLibraryButton_Click(object sender, RoutedEventArgs e) =>
         LibraryRequested?.Invoke(this, EventArgs.Empty);
