@@ -274,13 +274,13 @@
                                         </StackPanel>
                                         <DropDownButton.Flyout><MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" Placement="BottomEdgeAlignedLeft" /></DropDownButton.Flyout>
                                     </DropDownButton>
-                                    <Button x:Name="HeroRateButton" HorizontalAlignment="Left" Click="HeroRateButton_Click" Style="{StaticResource SubtleControlButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Button x:Name="HeroRateButton" HorizontalAlignment="Left" Click="HeroRateButton_Click" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon x:Name="HeroRateGlyph" FontSize="14" Glyph="&#xE734;" VerticalAlignment="Center" />
                                             <TextBlock x:Name="HeroRateText" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
-                                    <DropDownButton x:Name="MatchButton" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
+                                    <DropDownButton x:Name="MatchButton" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40" Visibility="Collapsed">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <FontIcon x:Name="MatchGlyph" FontSize="14" Glyph="&#xE72C;" VerticalAlignment="Center" />
                                             <ProgressRing x:Name="MatchProgress" Width="16" Height="16" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
@@ -303,7 +303,21 @@
                                     </DropDownButton>
                                     <Button x:Name="MoreButton" Width="40" MinHeight="40" Padding="4" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}">
                                         <FontIcon FontSize="16" Glyph="&#xE712;" />
-                                        <Button.Flyout><MenuFlyout Placement="Bottom"><MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbItem_Click" Visibility="Collapsed"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutItem x:Name="MarkShowWatchedItem" IsEnabled="False" Click="MarkShowWatchedItem_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem><MenuFlyoutSeparator /><MenuFlyoutItem x:Name="RemoveShowFromLibraryItem" Click="RemoveShowFromLibrary_Click" Foreground="{ThemeResource SystemFillColorCriticalBrush}"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" Foreground="{ThemeResource SystemFillColorCriticalBrush}" /></MenuFlyoutItem.Icon></MenuFlyoutItem></MenuFlyout></Button.Flyout>
+                                        <Button.Flyout>
+                                            <MenuFlyout Placement="Bottom">
+                                                <MenuFlyoutItem x:Name="MoreRefreshMetadataItem" Click="RefreshMetadataMenuItem_Click" Visibility="Collapsed">
+                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutItem x:Name="MoreChangeMatchItem" Click="ChangeMatchMenuItem_Click" Visibility="Collapsed">
+                                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE721;" /></MenuFlyoutItem.Icon>
+                                                </MenuFlyoutItem>
+                                                <MenuFlyoutSeparator x:Name="MoreMetadataSeparator" Visibility="Collapsed" />
+                                                <MenuFlyoutItem x:Name="OpenOnTmdbItem" Click="OpenOnTmdbItem_Click" Visibility="Collapsed"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" MirroredWhenRightToLeft="True" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                                                <MenuFlyoutItem x:Name="MarkShowWatchedItem" IsEnabled="False" Click="MarkShowWatchedItem_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                                                <MenuFlyoutSeparator />
+                                                <MenuFlyoutItem x:Name="RemoveShowFromLibraryItem" Click="RemoveShowFromLibrary_Click" Foreground="{ThemeResource SystemFillColorCriticalBrush}"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" Foreground="{ThemeResource SystemFillColorCriticalBrush}" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+                                            </MenuFlyout>
+                                        </Button.Flyout>
                                     </Button>
                                 </controls:WrapPanel>
                             </StackPanel>

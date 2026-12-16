@@ -508,7 +508,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         WatchCard.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FilesCard.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
-        CloudOnlyBadge.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
         UpdateExternalLinksVisibility();
         MissingBadge.Visibility = isLocalCatalogEntry && !hasFile ? Visibility.Visible : Visibility.Collapsed;
 
@@ -932,7 +931,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 HeroSubtitlesButton.Visibility = isLocalCatalogEntry && effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
                 HeroSubtitlesButton.IsEnabled = canOpenFile;
                 MissingBadge.Visibility = isLocalCatalogEntry && !effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
-                CloudOnlyBadge.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
             });
         });
     }
@@ -952,7 +950,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         KindText.Text = LocalizationService.Text("DetailsLibraryIdentity");
         MissingBadgeText.Text = LocalizationService.Text("Missing");
-        CloudOnlyBadgeText.Text = LocalizationService.Text("CloudOnlyNoLocalFile");
         MovieTitleCopiedText.Text = LocalizationService.Text("TitleCopied");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(MovieTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         Root.Language = LocalizationService.Culture.Name;
@@ -1458,10 +1455,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             HeroRateGlyph.ClearValue(FontIcon.ForegroundProperty);
             var label = LocalizationService.Text("RateTitle");
             HeroRateText.Text = label;
-            if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SubtleControlButtonStyle", out var styleObj) && styleObj is Style subtleStyle)
-            {
-                HeroRateButton.Style = subtleStyle;
-            }
+            HeroRateButton.Style = (Style)Resources["DetailsButtonStyle"];
             AutomationProperties.SetName(HeroRateButton, label);
             ToolTipService.SetToolTip(HeroRateButton, label);
         }

@@ -553,9 +553,13 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateShowSummary();
         var isLocalCatalogEntry = show.Id > 0;
         MatchButton.IsEnabled = isLocalCatalogEntry && !_isMatching;
-        MatchButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         RefreshMetadataMenuItem.IsEnabled = isLocalCatalogEntry && !_isMatching;
         ChangeMatchMenuItem.IsEnabled = isLocalCatalogEntry && !_isMatching;
+        MoreRefreshMetadataItem.IsEnabled = isLocalCatalogEntry && !_isMatching;
+        MoreChangeMatchItem.IsEnabled = isLocalCatalogEntry && !_isMatching;
+        MoreRefreshMetadataItem.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        MoreChangeMatchItem.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        MoreMetadataSeparator.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         AddToListButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowFavoriteButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         ShowWatchLaterButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
@@ -639,6 +643,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         AddToListText.Text = LocalizationService.Text("AddToList");
         RefreshMetadataMenuItem.Text = LocalizationService.Text("RefreshMetadata");
         ChangeMatchMenuItem.Text = LocalizationService.Text("DetailsChangeMatch");
+        MoreRefreshMetadataItem.Text = LocalizationService.Text("RefreshMetadata");
+        MoreChangeMatchItem.Text = LocalizationService.Text("DetailsChangeMatch");
         UpdateShowPersonalVisuals();
         UpdateNextAirDateVisuals();
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
@@ -874,10 +880,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             HeroRateGlyph.ClearValue(FontIcon.ForegroundProperty);
             var label = LocalizationService.Text("RateTitle");
             HeroRateText.Text = label;
-            if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SubtleControlButtonStyle", out var styleObj) && styleObj is Style subtleStyle)
-            {
-                HeroRateButton.Style = subtleStyle;
-            }
+            HeroRateButton.Style = (Style)Resources["TvDetailsButtonStyle"];
             AutomationProperties.SetName(HeroRateButton, label);
             ToolTipService.SetToolTip(HeroRateButton, label);
         }
@@ -2973,6 +2976,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private void UpdateMatchButtonVisuals()
     {
         var hasId = HasExternalId();
+        var isLocal = _show.Id > 0;
+        MatchButton.Visibility = isLocal && (!hasId || _isMatching) ? Visibility.Visible : Visibility.Collapsed;
         MatchText.Text = LocalizationService.Text(hasId ? "RefreshMetadata" : "MatchMetadata");
     }
 
@@ -2982,11 +2987,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         MatchButton.IsEnabled = !isMatching;
         RefreshMetadataMenuItem.IsEnabled = !isMatching;
         ChangeMatchMenuItem.IsEnabled = !isMatching;
+        MoreRefreshMetadataItem.IsEnabled = !isMatching;
+        MoreChangeMatchItem.IsEnabled = !isMatching;
         MatchProgress.IsActive = isMatching;
         MatchProgress.Visibility = isMatching ? Visibility.Visible : Visibility.Collapsed;
         MatchGlyph.Visibility = isMatching ? Visibility.Collapsed : Visibility.Visible;
         if (isMatching)
         {
+            MatchButton.Visibility = _show.Id > 0 ? Visibility.Visible : Visibility.Collapsed;
             MatchText.Text = LocalizationService.Text("MatchingProgress");
         }
         else

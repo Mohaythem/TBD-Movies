@@ -254,19 +254,6 @@
                                     <TextBlock x:Name="MissingBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
-                            <Border x:Name="CloudOnlyBadge"
-                                    Style="{StaticResource StatusPillStyle}"
-                                    Background="{ThemeResource LayerFillColorAltBrush}"
-                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    Padding="8,2"
-                                    VerticalAlignment="Center"
-                                    Visibility="Collapsed">
-                                <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE753;" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="CloudOnlyBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Border>
                         </controls:WrapPanel>
                         <ItemsControl x:Name="GenresControl" Visibility="Collapsed">
                             <ItemsControl.ItemsPanel>
@@ -326,7 +313,7 @@
                                     <MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" Placement="BottomEdgeAlignedLeft" />
                                 </DropDownButton.Flyout>
                             </DropDownButton>
-                            <Button x:Name="HeroRateButton" Click="HeroRateButton_Click" Style="{StaticResource SubtleControlButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
+                            <Button x:Name="HeroRateButton" Click="HeroRateButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon x:Name="HeroRateGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE734;" />
                                     <TextBlock x:Name="HeroRateText" VerticalAlignment="Center" />
