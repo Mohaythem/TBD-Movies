@@ -31,7 +31,10 @@ public sealed record EpisodeRecord(
     string? FilePath = null,
     string? StillReference = null,
     string? Overview = null,
-    string? AirDate = null);
+    string? AirDate = null)
+{
+    public bool IsNextEpisode { get; init; }
+}
 
 public sealed record SeasonRecord(int Id, int Number, IReadOnlyList<EpisodeRecord> Episodes, string? PosterReference = null)
 {
@@ -389,6 +392,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
     private bool _hasLocalFile;
     private bool _isFileMissing;
     private bool _storageUnavailable;
+    private bool _isNextEpisode;
     private int? _userRating;
 
     public EpisodeDisplayRecord(
@@ -411,7 +415,8 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
         string? filePath = null,
         IReadOnlyList<DetectedSubtitle>? subtitles = null,
         double? resumeSeconds = null,
-        double? durationSeconds = null)
+        double? durationSeconds = null,
+        bool isNextEpisode = false)
     {
         ShowId = showId;
         SeasonNumber = seasonNumber;
@@ -425,6 +430,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
         _isFileMissing = isFileMissing;
         Labels = labels;
         _storageUnavailable = StorageUnavailable;
+        _isNextEpisode = isNextEpisode;
         StillReference = stillReference;
         Overview = overview ?? string.Empty;
         AirDate = airDate ?? string.Empty;
@@ -652,6 +658,18 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
         : Labels.MarkWatched;
 
     public bool IsMissing => _isFileMissing;
+    public bool IsNextEpisode
+    {
+        get => _isNextEpisode;
+        set
+        {
+            if (_isNextEpisode != value)
+            {
+                _isNextEpisode = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsNextEpisode)));
+            }
+        }
+    }
     public bool CanMarkWatched => _hasLocalFile || _isFileMissing;
     public bool CanOpenFile => _hasLocalFile && !_storageUnavailable && !_isFileMissing;
     public Visibility CanDownloadSubtitlesVisibility => CanOpenFile ? Visibility.Visible : Visibility.Collapsed;

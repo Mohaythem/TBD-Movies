@@ -1219,6 +1219,11 @@ public static class LocalizationService
         ["TraktSyncStartedToast"] = "Syncing with Trakt…",
         ["TraktSyncCompletedToast"] = "Trakt sync completed",
         ["TraktSyncFailedToast"] = "Trakt sync failed",
+        ["PickCustomDate"] = "Log on a specific date",
+        ["EpisodeRateAction"] = "Rate episode",
+        ["EpisodeSubtitlesAction"] = "Download subtitles",
+        ["DateAddedLabel"] = "Date added",
+        ["MetadataStatusLabel"] = "Metadata status",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2435,6 +2440,11 @@ public static class LocalizationService
         ["TraktSyncStartedToast"] = "جارٍ المزامنة مع Trakt…",
         ["TraktSyncCompletedToast"] = "اكتملت مزامنة Trakt",
         ["TraktSyncFailedToast"] = "فشلت مزامنة Trakt",
+        ["PickCustomDate"] = "تسجيل بتاريخ محدد",
+        ["EpisodeRateAction"] = "تقييم الحلقة",
+        ["EpisodeSubtitlesAction"] = "تحميل الترجمة",
+        ["DateAddedLabel"] = "تاريخ الإضافة",
+        ["MetadataStatusLabel"] = "حالة البيانات",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

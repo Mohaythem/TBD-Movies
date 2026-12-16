@@ -247,6 +247,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 tab.NotifyProgressChanged();
             }
+            UpdateNextEpisodeHighlights();
             UpdateShowSummary();
             UpdateMarkShowWatchedItem();
             var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
@@ -575,14 +576,16 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         PreloadSeasonPosters(show);
     }
 
-    public static string AddSubtitleLabel => LocalizationService.Text("AddSubtitleShort");
-
-    public static Brush EpisodeRatingBrush(int? rating)
+    public static Style EpisodePlayButtonStyle(bool isNextEpisode)
     {
-        var key = rating is > 0 ? "FigmaStatusStorageGoldBrush" : "FigmaTextSecondaryBrush";
-        return ThemeService.ResolveThemeBrush(key)
-            ?? ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
-            ?? new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        return (Style)Microsoft.UI.Xaml.Application.Current.Resources[
+            isNextEpisode ? "AccentControlButtonStyle" : "SubtleControlButtonStyle"];
+    }
+
+    public static Style SeasonTabButtonStyle(bool isSelected)
+    {
+        return (Style)Microsoft.UI.Xaml.Application.Current.Resources[
+            isSelected ? "AccentControlButtonStyle" : "SubtleControlButtonStyle"];
     }
 
     public static Brush EpisodeWatchedBrush(bool watched)
@@ -639,6 +642,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         ShowTitleCopiedText.Text = LocalizationService.Text("TitleCopied");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ShowTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
         ProgressLabelText.Text = LocalizationService.Text("EpisodesOnDisk");
+        ContinueWatchingCardTitleText.Text = LocalizationService.Text("ContinueWatching");
         PlayNextText.Text = LocalizationService.Text("PlayNextEpisode");
         AddToListText.Text = LocalizationService.Text("AddToList");
         RefreshMetadataMenuItem.Text = LocalizationService.Text("RefreshMetadata");
@@ -661,6 +665,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
 
         UpdateShowSummary();
+        UpdateMetadataFooter();
         UpdateSeasonsUI(BuildSeasons(_show));
         UpdateMatchButtonVisuals();
         ProbeEpisodeStorageAvailability(_show);
@@ -771,6 +776,48 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 PlayNextButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("PlayNextEpisode"));
             }
         }
+
+        UpdateContinueWatchingCardVisibility();
+    }
+
+    private void UpdateContinueWatchingCardVisibility()
+    {
+        ContinueWatchingCard.Visibility =
+            ShowWatchedProgressPanel.Visibility == Visibility.Visible
+            || PlayNextEpisodeText.Visibility == Visibility.Visible
+            || NextAirDateText.Visibility == Visibility.Visible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+    }
+
+    private void UpdateMetadataFooter()
+    {
+        var hasPendingMetadata = string.IsNullOrWhiteSpace(_show.ExternalId)
+            || _show.MetadataStatus is MetadataStatus.Pending or MetadataStatus.Failed;
+        var needsReview = _show.MetadataStatus == MetadataStatus.NeedsMatch;
+
+        MetadataStatusText.Text = LocalizationService.Text(
+            hasPendingMetadata ? "DetailsUnmatched" : needsReview ? "ReviewMatch" : "Matched");
+
+        var identityText = hasPendingMetadata
+            ? string.Empty
+            : (_show.CanonicalTitle ?? _show.Title)
+              + (_show.Year > 0 ? " (" + LocalizationService.Digits(_show.Year.ToString(CultureInfo.InvariantCulture)) + ")" : string.Empty);
+        MatchedIdentityText.Text = identityText;
+        MatchedIdentityText.Visibility = string.IsNullOrWhiteSpace(identityText)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        DateAddedText.Text = _show.DateAdded == default
+            ? string.Empty
+            : LocalizationService.Format(
+                "DetailsDateAdded",
+                LocalizationService.Digits(_show.DateAdded.ToLocalTime().ToString("d", LocalizationService.Culture)));
+        DateAddedText.Visibility = _show.DateAdded == default
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        MetadataFooter.Visibility = _show.Id > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateNextAirDateVisuals()
@@ -819,6 +866,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             NextAirDateText.Text = string.Empty;
             NextAirDateText.Visibility = Visibility.Collapsed;
         }
+
+        UpdateContinueWatchingCardVisibility();
     }
 
     private void ReloadShowPersonalState()
@@ -844,14 +893,16 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     {
         ShowFavoriteButton.IsEnabled = _showPersonalAvailable;
         ShowWatchLaterButton.IsEnabled = _showPersonalAvailable;
-        ShowFavoriteText.Text = LocalizationService.Text(_showFavorite ? "InFavorites" : "AddToFavorites");
-        ShowWatchLaterText.Text = LocalizationService.Text(_showWatchLater ? "InWatchLater" : "AddToWatchLater");
         ShowFavoriteGlyph.Glyph = _showFavorite ? "\uEB52" : "\uEB51";
         ShowWatchLaterGlyph.Glyph = _showWatchLater ? "\uE735" : "\uE734";
         ShowFavoriteButton.Style = (Style)Resources[_showFavorite ? "TvDetailsSelectedButtonStyle" : "TvDetailsButtonStyle"];
         ShowWatchLaterButton.Style = (Style)Resources[_showWatchLater ? "TvDetailsSelectedButtonStyle" : "TvDetailsButtonStyle"];
-        ToolTipService.SetToolTip(ShowFavoriteButton, LocalizationService.Text(_showFavorite ? "RemoveFromFavorites" : "AddToFavorites"));
-        ToolTipService.SetToolTip(ShowWatchLaterButton, LocalizationService.Text(_showWatchLater ? "RemoveFromWatchLater" : "AddToWatchLater"));
+        var favoriteLabel = LocalizationService.Text(_showFavorite ? "RemoveFromFavorites" : "AddToFavorites");
+        var watchLaterLabel = LocalizationService.Text(_showWatchLater ? "RemoveFromWatchLater" : "AddToWatchLater");
+        ToolTipService.SetToolTip(ShowFavoriteButton, favoriteLabel);
+        AutomationProperties.SetName(ShowFavoriteButton, favoriteLabel);
+        ToolTipService.SetToolTip(ShowWatchLaterButton, watchLaterLabel);
+        AutomationProperties.SetName(ShowWatchLaterButton, watchLaterLabel);
         UpdateHeroRateButtonVisuals();
     }
 
@@ -909,29 +960,26 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
-    private void EpisodeRate_Click(object sender, RoutedEventArgs e)
+    private void ApplyEpisodeRating(EpisodeDisplayRecord row, int? rating)
     {
-        if (sender is not Button btn || btn.Tag is not EpisodeDisplayRecord row || row.EpisodeId <= 0 || !AppServices.IsAvailable) return;
-        RatingFlyoutHelper.Show(btn, row.UserRating, rating =>
-        {
-            row.UserRating = rating;
-            AppServices.SetPersonalRating("EPISODE", row.EpisodeId, rating);
+        if (row.EpisodeId <= 0 || !AppServices.IsAvailable) return;
+        row.UserRating = rating;
+        AppServices.SetPersonalRating("EPISODE", row.EpisodeId, rating);
 
-            int? showTmdbId = ResolveShowTmdbId();
-            if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+        int? showTmdbId = ResolveShowTmdbId();
+        if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+        {
+            var auth = trakt.GetSyncState().AuthState;
+            if (auth.IsConnected || auth.RequiresReconnect)
             {
-                var auth = trakt.GetSyncState().AuthState;
-                if (auth.IsConnected || auth.RequiresReconnect)
+                var ratedAt = DateTimeOffset.UtcNow;
+                _ = Task.Run(async () =>
                 {
-                    var ratedAt = DateTimeOffset.UtcNow;
-                    _ = Task.Run(async () =>
-                    {
-                        try { await trakt.PushEpisodeRatingAsync(showTmdbId.Value, row.SeasonNumber, row.EpisodeNumber, rating, ratedAt).ConfigureAwait(false); }
-                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] PushEpisodeRatingAsync failed: {ex.Message}"); }
-                    });
-                }
+                    try { await trakt.PushEpisodeRatingAsync(showTmdbId.Value, row.SeasonNumber, row.EpisodeNumber, rating, ratedAt).ConfigureAwait(false); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[TVShowDetailsPage] PushEpisodeRatingAsync failed: {ex.Message}"); }
+                });
             }
-        });
+        }
     }
 
     private void ShowFavoriteButton_Click(object sender, RoutedEventArgs e) => ToggleShowPersonal(favorite: true);
@@ -1119,6 +1167,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     {
         _show = enriched;
         UpdateShowSummary();
+        UpdateMetadataFooter();
         UpdateSeasonsUI(BuildSeasons(_show));
         ProbeEpisodeStorageAvailability(_show);
         PreloadSeasonPosters(enriched);
@@ -1654,25 +1703,27 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         });
     }
 
-    private async void EpisodeDownloadSubtitles_Click(object sender, RoutedEventArgs e)
+    private async Task DownloadEpisodeSubtitlesAsync(EpisodeDisplayRecord ep)
     {
-        if (sender is Button { Tag: EpisodeDisplayRecord ep } && !string.IsNullOrWhiteSpace(ep.FilePath))
+        if (string.IsNullOrWhiteSpace(ep.FilePath))
         {
-            var epTitle = $"{_show.CanonicalTitle ?? _show.Title} - S{ep.SeasonNumber:D2}E{ep.EpisodeNumber:D2}";
-            var success = await SubtitleDialog.ShowAsync(
-                parent: this,
-                title: epTitle,
-                targetMediaFilePath: ep.FilePath,
-                externalId: _show.ExternalId,
-                mediaType: "tv",
-                season: ep.SeasonNumber,
-                episode: ep.EpisodeNumber);
+            return;
+        }
 
-            if (success)
-            {
-                var subs = await Task.Run(() => AppServices.Subtitles.DetectSubtitles(ep.FilePath, ep.SeasonNumber, ep.EpisodeNumber));
-                ep.Subtitles = subs;
-            }
+        var epTitle = $"{_show.CanonicalTitle ?? _show.Title} - S{ep.SeasonNumber:D2}E{ep.EpisodeNumber:D2}";
+        var success = await SubtitleDialog.ShowAsync(
+            parent: this,
+            title: epTitle,
+            targetMediaFilePath: ep.FilePath,
+            externalId: _show.ExternalId,
+            mediaType: "tv",
+            season: ep.SeasonNumber,
+            episode: ep.EpisodeNumber);
+
+        if (success)
+        {
+            var subs = await Task.Run(() => AppServices.Subtitles.DetectSubtitles(ep.FilePath, ep.SeasonNumber, ep.EpisodeNumber));
+            ep.Subtitles = subs;
         }
     }
 
@@ -2264,7 +2315,11 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             try
             {
                 var element = SeasonTabsRepeater.GetOrCreateElement(index);
-                if (element is Panel panel)
+                if (element is Button singleButton)
+                {
+                    singleButton.Focus(FocusState.Programmatic);
+                }
+                else if (element is Panel panel)
                 {
                     Button? fallback = null;
                     foreach (var child in panel.Children)
@@ -2401,10 +2456,25 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             tab.NotifyProgressChanged();
         }
+        UpdateNextEpisodeHighlights();
         UpdateShowSummary();
         UpdateMarkShowWatchedItem();
         var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
         UpdateMarkSeasonWatchedButton(activeSeason);
+    }
+
+    private void UpdateNextEpisodeHighlights()
+    {
+        var next = _show.NextPlayableEpisode;
+        foreach (var season in _seasons)
+        {
+            foreach (var ep in season.Episodes)
+            {
+                ep.IsNextEpisode = next is not null
+                    && ep.SeasonNumber == next.SeasonNumber
+                    && ep.EpisodeNumber == next.EpisodeNumber;
+            }
+        }
     }
 
     private void HandleEpisodeFileMissing(EpisodeDisplayRecord row, EpisodeRecord episode)
@@ -2455,6 +2525,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             tab.NotifyProgressChanged();
         }
+        UpdateNextEpisodeHighlights();
         UpdateShowSummary();
         UpdateMarkShowWatchedItem();
         var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
@@ -2560,6 +2631,39 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 Icon = new FontIcon { Glyph = "\uE7BA" }
             };
             flyout.Items.Add(noFileItem);
+        }
+
+        var canDownloadSubtitles = row.CanOpenFile && !string.IsNullOrWhiteSpace(row.FilePath);
+        var canRateEpisode = row.EpisodeId > 0 && AppServices.IsAvailable;
+        if (canDownloadSubtitles || canRateEpisode)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        if (canDownloadSubtitles)
+        {
+            var subtitleItem = new MenuFlyoutItem
+            {
+                Text = LocalizationService.Text("DownloadSubtitles"),
+                Icon = new FontIcon { Glyph = "\uE190" }
+            };
+            subtitleItem.Click += async (_, _) => await DownloadEpisodeSubtitlesAsync(row);
+            flyout.Items.Add(subtitleItem);
+        }
+
+        if (canRateEpisode)
+        {
+            var rateText = row.UserRating is > 0
+                ? $"{LocalizationService.Text("EpisodeRateAction")} ({row.UserRatingLabel})"
+                : LocalizationService.Text("EpisodeRateAction");
+            var rateItem = new MenuFlyoutItem
+            {
+                Text = rateText,
+                Icon = new FontIcon { Glyph = row.UserRating is > 0 ? "\uE735" : "\uE734" }
+            };
+            rateItem.Click += (_, _) =>
+                RatingFlyoutHelper.Show(button, row.UserRating, rating => ApplyEpisodeRating(row, rating));
+            flyout.Items.Add(rateItem);
         }
 
         flyout.ShowAt(button);
@@ -2709,6 +2813,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     /// <summary>Builds seasons applying strict Specials rules and enriching episodes with thumbnails and metadata.</summary>
     private IReadOnlyList<SeasonDisplayRecord> BuildSeasons(TVShowRecord show, IReadOnlySet<string>? unavailablePaths = null)
     {
+        var nextPlayable = show.NextPlayableEpisode;
         var episodeRatings = AppServices.IsAvailable ? AppServices.GetPersonalRatingsByKind("EPISODE") : new Dictionary<int, int>();
         var resumeByEpisode = show.Id > 0 && AppServices.IsAvailable
             ? AppServices.GetEpisodeResumeSecondsByShow(show.Id)
@@ -2769,7 +2874,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                         fallbackArtReferences: null,
                         filePath: episode.FilePath,
                         resumeSeconds: resumeSeconds,
-                        durationSeconds: durationSeconds);
+                        durationSeconds: durationSeconds,
+                        isNextEpisode: nextPlayable is not null
+                            && season.Number == nextPlayable.SeasonNumber
+                            && episode.Number == nextPlayable.EpisodeNumber);
                     if (episodeRatings.TryGetValue(episode.Id, out var r)) row.UserRating = r;
                     return row;
                 }).ToArray(),

@@ -475,18 +475,20 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         FilePathText.Text = movie.FilePath ?? string.Empty;
         FileFactsText.Text = movie.FileFacts ?? string.Empty;
         FileFactsText.Visibility = string.IsNullOrWhiteSpace(movie.FileFacts) ? Visibility.Collapsed : Visibility.Visible;
-        FilePresentPanel.Visibility = movie.FilePath is not null && movie.FileCount <= 1 ? Visibility.Visible : Visibility.Collapsed;
+        var hasMultipleFiles = movie.HasMultipleFilesListed;
+        FilePresentPanel.Visibility = movie.FilePath is not null && !hasMultipleFiles ? Visibility.Visible : Visibility.Collapsed;
         NoFilePanel.Visibility = hasFile ? Visibility.Collapsed : Visibility.Visible;
         PresentPill.Visibility = movie.FilePath is not null ? Visibility.Visible : Visibility.Collapsed;
-        // List every associated local file when the movie has more than one (multiple versions/copies).
-        MediaFilesRepeater.ItemsSource = movie.Files;
-        AllFilesPanel.Visibility = movie.MultiFileListVisibility;
-        AllFilesHeadingText.Text = LocalizationService.Format("FilesCountFormat", movie.FileCount);
+        // List every associated local file when the movie has more than one (multiple versions/copies);
+        // FilePresentPanel is collapsed in that case so the primary file never appears twice.
+        MediaFilesRepeater.ItemsSource = movie.Files.ToArray();
+        AllFilesPanel.Visibility = hasMultipleFiles ? Visibility.Visible : Visibility.Collapsed;
+        AllFilesHeadingText.Text = LocalizationService.Format("FilesCountFormat", Math.Max(movie.FileCount, movie.Files.Count));
         UpdatePlayButtonVisuals(hasFile && !_isOrganizing, !hasFile);
         OpenFolderButton.IsEnabled = hasFile && !_isOrganizing;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = hasFile && !_isOrganizing;
-        HeroSubtitlesButton.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
-        HeroSubtitlesButton.IsEnabled = hasFile && !_isOrganizing;
+        DownloadMovieSubtitlesButton.Visibility = hasFile ? Visibility.Visible : Visibility.Collapsed;
+        DownloadMovieSubtitlesButton.IsEnabled = hasFile && !_isOrganizing;
         var isLocalCatalogEntry = movie.Id > 0;
         PlayButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         MatchButton.IsEnabled = isLocalCatalogEntry && !_isOrganizing && !_isMatching;
@@ -502,9 +504,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         HeroRateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         _userRating = isLocalCatalogEntry && AppServices.IsAvailable ? AppServices.GetPersonalRating("MOVIE", movie.Id) : null;
         UpdateHeroRateButtonVisuals();
-        MarkWatchedButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        WatchedDatePicker.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
-        MarkOnDateButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        MarkWatchedSplitButton.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
+        MarkWatchedSplitButton.IsEnabled = isLocalCatalogEntry;
         WatchCard.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         FilesCard.Visibility = isLocalCatalogEntry ? Visibility.Visible : Visibility.Collapsed;
         CloudOnlyBanner.Visibility = isLocalCatalogEntry ? Visibility.Collapsed : Visibility.Visible;
@@ -701,13 +702,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 {
                     if (!request.IsCurrent || _movie.Id != movie.Id) return;
 
-                    MovieSubtitlesRepeater.ItemsSource = primaryBadges;
+                    MovieSubtitlesRepeater.ItemsSource = primaryBadges.ToArray();
 
                     if (files.Count > 1 && MediaFilesRepeater.ItemsSource is IEnumerable<MovieFileRecord> currentFiles)
                     {
                         MediaFilesRepeater.ItemsSource = currentFiles.Select(f =>
                             f with { Subtitles = fileSubMap.GetValueOrDefault(f.FilePath) ?? [] }
-                        ).ToList();
+                        ).ToArray();
                     }
                 });
             }
@@ -873,7 +874,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (movie.Files.Count == 0) return;
         var path = movie.FilePath;
         var request = _availabilityRequests.Begin();
-        MediaFilesRepeater.ItemsSource = movie.Files.Select(file => file with { Availability = LocalizationService.Text("UnknownMedia"), AvailabilityKey = "UnknownMedia", IsPresent = false }).ToList();
+        MediaFilesRepeater.ItemsSource = movie.Files.Select(file => file with { Availability = LocalizationService.Text("UnknownMedia"), AvailabilityKey = "UnknownMedia", IsPresent = false }).ToArray();
         PresentText.Text = LocalizationService.Text("UnknownMedia");
         _ = Task.Run(() =>
         {
@@ -928,8 +929,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 UpdatePlayButtonVisuals(canOpenFile, isLocalCatalogEntry && !effectiveHasLocalFile);
                 OpenFolderButton.IsEnabled = canOpenFile;
                 OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canOpenFile;
-                HeroSubtitlesButton.Visibility = isLocalCatalogEntry && effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
-                HeroSubtitlesButton.IsEnabled = canOpenFile;
+                DownloadMovieSubtitlesButton.Visibility = isLocalCatalogEntry && effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
+                DownloadMovieSubtitlesButton.IsEnabled = canOpenFile;
                 MissingBadge.Visibility = isLocalCatalogEntry && !effectiveHasLocalFile ? Visibility.Visible : Visibility.Collapsed;
             });
         });
@@ -939,7 +940,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     public void ApplyLocalization()
     {
-        HeroSubtitlesText.Text = LocalizationService.Text("SubtitlesAction");
+        DownloadMovieSubtitlesText.Text = LocalizationService.Text("DownloadSubtitles");
         FlowDirection = LocalizationService.FlowDirection;
         Root.FlowDirection = LocalizationService.FlowDirection;
         var flyoutPlacement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
@@ -947,8 +948,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             : Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft;
         AddToListFlyout.Placement = flyoutPlacement;
         MatchFlyout.Placement = flyoutPlacement;
+        MarkOnDateFlyout.Placement = flyoutPlacement;
 
-        KindText.Text = LocalizationService.Text("DetailsLibraryIdentity");
+        KindText.Text = LocalizationService.Text("Movie");
         MissingBadgeText.Text = LocalizationService.Text("Missing");
         MovieTitleCopiedText.Text = LocalizationService.Text("TitleCopied");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(MovieTitleText, LocalizationService.Text("CustomTitleAccessibleHelp"));
@@ -977,7 +979,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         OpenOnLetterboxdItem.Text = LocalizationService.Text("OpenOnLetterboxd");
         CloudOnlyNoticeText.Text = LocalizationService.Text("CloudOnlyDetailsNotice");
         UpdateExternalLinksVisibility();
-        FileDetailsTitleText.Text = LocalizationService.Text(_movie.FileCount > 1 ? "DetailsLocalFiles" : "DetailsLocalFile");
+        FileDetailsTitleText.Text = LocalizationService.Text(_movie.HasMultipleFilesListed || _movie.FileCount > 1 ? "DetailsLocalFiles" : "DetailsLocalFile");
         MetadataStatusText.Text = LocalizationService.Text(_movie.HasPendingMetadata ? "DetailsUnmatched" : _movie.ReviewMatch ? "ReviewMatch" : "Matched");
         DateAddedText.Text = _movie.DateAdded == default ? string.Empty : LocalizationService.Format("DetailsDateAdded",
             LocalizationService.Digits(_movie.DateAdded.ToLocalTime().ToString("d", LocalizationService.Culture)));
@@ -992,7 +994,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         ActivityHelpText.Text = LocalizationService.Text("ActivityHelp");
         WatchingTitleText.Text = LocalizationService.Text("Watching");
         MarkWatchedText.Text = LocalizationService.Text("MarkWatched");
-        WatchedDateLabel.Text = LocalizationService.Text("WatchedDate");
+        WatchedDateLabel.Text = LocalizationService.Text("PickCustomDate");
         WatchedDatePicker.Language = LocalizationService.Culture.Name;
         WatchedDatePicker.PlaceholderText = string.Empty;
         WatchedDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
@@ -1359,7 +1361,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         var canAct = !isOrganizing && _movie.HasLocalFile && !_storageUnavailable;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canAct;
-        HeroSubtitlesButton.IsEnabled = canAct;
+        DownloadMovieSubtitlesButton.IsEnabled = canAct;
         PlayButton.IsEnabled = canAct;
         OpenFolderButton.IsEnabled = canAct;
         MatchButton.IsEnabled = !isOrganizing && !_isMatching;
@@ -1677,7 +1679,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
     }
 
-    private void MarkWatchedButton_Click(object sender, RoutedEventArgs e)
+    private void MarkWatchedSplitButton_Click(SplitButton sender, SplitButtonClickEventArgs args)
     {
         AddWatch(DateTimeOffset.Now);
     }
@@ -1689,6 +1691,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             AddWatch(date);
             WatchedDatePicker.Date = null;
             MarkOnDateButton.IsEnabled = false;
+            MarkOnDateFlyout.Hide();
         }
     }
 
@@ -1849,8 +1852,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     /// <summary>Active states use the native accent / critical button styles, never literal colors.</summary>
     private void UpdatePreferenceVisuals()
     {
-        FavoriteText.Text = LocalizationService.Text(_preference == "liked" ? "InFavorites" : "AddToFavorites");
-        ToolTipService.SetToolTip(FavoriteButton, LocalizationService.Text(_preference == "liked" ? "RemoveFromFavorites" : "AddToFavorites"));
+        var label = LocalizationService.Text(_preference == "liked" ? "RemoveFromFavorites" : "AddToFavorites");
+        ToolTipService.SetToolTip(FavoriteButton, label);
+        AutomationProperties.SetName(FavoriteButton, label);
         FavoriteButton.Style = (Style)Resources[
             _preference == "liked" ? "DetailsSelectedButtonStyle" : "DetailsButtonStyle"];
         FavoriteGlyph.Glyph = _preference == "liked" ? "\uEB52" : "\uEB51";
@@ -1858,11 +1862,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void UpdateWatchlistVisuals()
     {
+        var label = LocalizationService.Text(_inWatchlist ? "RemoveFromWatchLater" : "AddToWatchLater");
         WatchlistButton.Style = (Style)Resources[
             _inWatchlist ? "DetailsSelectedButtonStyle" : "DetailsButtonStyle"];
         WatchlistGlyph.Glyph = "\uE8FD";
-        WatchlistText.Text = LocalizationService.Text(_inWatchlist ? "InWatchLater" : "AddToWatchLater");
-        ToolTipService.SetToolTip(WatchlistButton, LocalizationService.Text(_inWatchlist ? "RemoveFromWatchLater" : "AddToWatchLater"));
+        ToolTipService.SetToolTip(WatchlistButton, label);
+        AutomationProperties.SetName(WatchlistButton, label);
     }
 
     /// <summary>Re-stamps the localized remove-button label on rows created under another language.</summary>
@@ -1887,9 +1892,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         WatchingTitleText.Text = LocalizationService.Text(isWatched ? "DetailsWatched" : "DetailsNotWatched");
         NoHistoryText.Visibility = isWatched ? Visibility.Collapsed : Visibility.Visible;
         HistoryRepeater.Visibility = isWatched ? Visibility.Visible : Visibility.Collapsed;
-        MarkWatchedText.Text = LocalizationService.Text(isWatched ? "DetailsWatched" : "MarkWatched");
-        MarkWatchedButton.Style = (Style)Resources[isWatched ? "DetailsSelectedButtonStyle" : "DetailsButtonStyle"];
-        ToolTipService.SetToolTip(MarkWatchedButton, LocalizationService.Text("MarkWatched"));
+        var markWatchedLabel = LocalizationService.Text(isWatched ? "DetailsWatched" : "MarkWatched");
+        MarkWatchedText.Text = markWatchedLabel;
+        ToolTipService.SetToolTip(MarkWatchedSplitButton, LocalizationService.Text("MarkWatched"));
+        AutomationProperties.SetName(MarkWatchedSplitButton, markWatchedLabel);
     }
 
     private void DetailsHighContrastChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
@@ -2046,9 +2052,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         PlayButton.IsEnabled = canOpen;
         OpenFolderButton.IsEnabled = canOpen;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canOpen;
-        HeroSubtitlesButton.IsEnabled = canOpen;
+        DownloadMovieSubtitlesButton.IsEnabled = canOpen;
 
-        MediaFilesRepeater.ItemsSource = updatedFiles;
+        MediaFilesRepeater.ItemsSource = updatedFiles.ToArray();
     }
 
     private void UpdatePosterVisuals()
@@ -2121,7 +2127,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             IsPresent = _fileAvailability.GetValueOrDefault(file.FilePath, "UnknownMedia") == "Present"
         }).ToList();
         _movie = _movie with { MediaFiles = localizedFiles };
-        MediaFilesRepeater.ItemsSource = localizedFiles;
+        MediaFilesRepeater.ItemsSource = localizedFiles.ToArray();
         PresentText.Text = LocalizationService.Text(_movie.FilePath is null ? "UnknownMedia" :
             _fileAvailability.GetValueOrDefault(_movie.FilePath, "UnknownMedia"));
         if (!_movie.HasLocalFile && _movie.Files.Count > 0)

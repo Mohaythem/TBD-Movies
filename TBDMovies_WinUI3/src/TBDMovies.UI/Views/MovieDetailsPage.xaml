@@ -7,38 +7,12 @@
       xmlns:local="using:TBDMovies.UI.Views">
     <Page.Resources>
         <ResourceDictionary>
-            <Style TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}" x:Key="DetailsBodyStyle">
-                <Setter Property="Foreground" Value="{ThemeResource FigmaTextSecondaryBrush}" />
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="LineHeight" Value="21" />
-                <Setter Property="LineStackingStrategy" Value="MaxHeight" />
-            </Style>
-            <Style TargetType="TextBlock" BasedOn="{StaticResource DetailsBodyStyle}" x:Key="DetailsSmallStyle">
-                <Setter Property="FontSize" Value="13" />
-                <Setter Property="LineHeight" Value="19" />
-            </Style>
-            <Style TargetType="TextBlock" BasedOn="{StaticResource DetailsSmallStyle}" x:Key="DetailsCaptionStyle">
-                <Setter Property="FontSize" Value="12" />
-                <Setter Property="LineHeight" Value="18" />
-            </Style>
             <Style TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}" x:Key="DetailsTitleStyle">
                 <Setter Property="Foreground" Value="{ThemeResource FigmaTextPrimaryBrush}" />
                 <Setter Property="FontSize" Value="32" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="LineHeight" Value="40" />
                 <Setter Property="LineStackingStrategy" Value="MaxHeight" />
-            </Style>
-            <Style TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}" x:Key="DetailsHeadingStyle">
-                <Setter Property="Foreground" Value="{ThemeResource FigmaTextPrimaryBrush}" />
-                <Setter Property="FontSize" Value="21" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-            </Style>
-            <Style TargetType="TextBlock" BasedOn="{StaticResource DetailsBodyStyle}" x:Key="DetailsOverviewStyle">
-                <Setter Property="FontSize" Value="16" />
-                <Setter Property="LineHeight" Value="24" />
-            </Style>
-            <Style TargetType="TextBlock" BasedOn="{StaticResource DetailsSmallStyle}" x:Key="DetailsStatusStyle">
-                <Setter Property="Foreground" Value="{ThemeResource FigmaStatusAvailableBrush}" />
             </Style>
             <Style TargetType="Button" BasedOn="{StaticResource SubtleControlButtonStyle}" x:Key="DetailsButtonStyle">
                 <Setter Property="Background" Value="{ThemeResource FigmaSurfaceControlBrush}" />
@@ -88,7 +62,6 @@
                         <Setter Target="FilesCard.(Grid.Row)" Value="0" />
                         <Setter Target="FilesCard.(Grid.Column)" Value="1" />
                         <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="DetailsMediumState">
@@ -111,7 +84,6 @@
                         <Setter Target="FilesCard.(Grid.Row)" Value="0" />
                         <Setter Target="FilesCard.(Grid.Column)" Value="1" />
                         <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="1" />
-                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="DetailsNarrowState">
@@ -134,7 +106,6 @@
                         <Setter Target="FilesCard.(Grid.Row)" Value="1" />
                         <Setter Target="FilesCard.(Grid.Column)" Value="0" />
                         <Setter Target="FilesCard.(Grid.ColumnSpan)" Value="2" />
-                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Horizontal" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="DetailsCompactState">
@@ -150,7 +121,6 @@
                         <Setter Target="GalleryPanel.MaxWidth" Value="220" />
                         <Setter Target="PosterSurface.Width" Value="220" />
                         <Setter Target="PosterSurface.Height" Value="330" />
-                        <Setter Target="WatchedDateControlsPanel.Orientation" Value="Vertical" />
                         <Setter Target="WatchCard.(Grid.Row)" Value="0" />
                         <Setter Target="WatchCard.(Grid.Column)" Value="0" />
                         <Setter Target="WatchCard.(Grid.ColumnSpan)" Value="2" />
@@ -183,7 +153,7 @@
                     </Border>
                 </Border>
                 <StackPanel Spacing="16" x:Name="HeroCopyPanel" Grid.Column="1" Grid.Row="0">
-                    <TextBlock x:Name="KindText" Style="{StaticResource DetailsCaptionStyle}" />
+                    <TextBlock x:Name="KindText" Style="{StaticResource SharedDetailsCaptionStyle}" />
                         <Grid x:Name="MovieTitleContainer" VerticalAlignment="Center">
                             <controls:WrapPanel x:Name="MovieTitleViewPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" VerticalAlignment="Center">
                                 <TextBlock x:Name="MovieTitleText"
@@ -228,7 +198,7 @@
                                     VerticalAlignment="Center">
                                 <TextBlock x:Name="YearButtonText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
                             </Button>
-                            <TextBlock x:Name="MovieMetaText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <TextBlock x:Name="MovieMetaText" Style="{StaticResource SharedDetailsBodyStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                             <Border x:Name="RatingPanel"
                                     Style="{StaticResource StatusPillStyle}"
                                     Background="{ThemeResource LayerFillColorAltBrush}"
@@ -238,7 +208,7 @@
                                     VerticalAlignment="Center">
                                 <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE735;" FontSize="14" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" VerticalAlignment="Center" />
-                                <TextBlock Style="{StaticResource DetailsBodyStyle}" x:Name="RatingText" FlowDirection="LeftToRight" VerticalAlignment="Center" />
+                                <TextBlock Style="{StaticResource SharedDetailsBodyStyle}" x:Name="RatingText" FlowDirection="LeftToRight" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                             <Border x:Name="MissingBadge"
@@ -251,7 +221,7 @@
                                     Visibility="Collapsed">
                                 <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                     <FontIcon Glyph="&#xE7BA;" FontSize="12" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="MissingBadgeText" Style="{StaticResource DetailsBodyStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="MissingBadgeText" Style="{StaticResource SharedDetailsBodyStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                         </controls:WrapPanel>
@@ -276,12 +246,12 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                        <TextBlock x:Name="OriginalTitleText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
-                        <TextBlock x:Name="TaglineText" Style="{StaticResource DetailsSmallStyle}" FontStyle="Italic" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="OriginalTitleText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+                        <TextBlock x:Name="TaglineText" Style="{StaticResource SharedDetailsCaptionStyle}" FontStyle="Italic" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Border x:Name="OverviewSection" BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" BorderThickness="0" Padding="0">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="OverviewTitleText" Style="{StaticResource BodyStrongTextBlockStyle}" Visibility="Collapsed" />
-                                <TextBlock x:Name="OverviewText" MaxLines="5" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" MaxWidth="{StaticResource ProseMaxWidth}" Style="{StaticResource DetailsOverviewStyle}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="OverviewText" MaxLines="5" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" MaxWidth="{StaticResource ProseMaxWidth}" Style="{StaticResource SharedDetailsOverviewStyle}" TextWrapping="Wrap" />
                                 <Button x:Name="OverviewToggleButton" Click="OverviewToggleButton_Click" HorizontalAlignment="Left" Style="{StaticResource DetailsLinkStyle}" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
@@ -292,17 +262,11 @@
                                     <TextBlock x:Name="PlayText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="FavoriteButton" Click="FavoriteButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon x:Name="FavoriteGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xEB51;" />
-                                    <TextBlock x:Name="FavoriteText" VerticalAlignment="Center" />
-                                </StackPanel>
+                            <Button x:Name="FavoriteButton" Click="FavoriteButton_Click" Style="{StaticResource DetailsButtonStyle}" Width="40" MinHeight="40" Padding="4" VerticalAlignment="Center">
+                                <FontIcon x:Name="FavoriteGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xEB51;" />
                             </Button>
-                            <Button x:Name="WatchlistButton" Click="WatchlistButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon x:Name="WatchlistGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE8FD;" />
-                                    <TextBlock x:Name="WatchlistText" VerticalAlignment="Center" />
-                                </StackPanel>
+                            <Button x:Name="WatchlistButton" Click="WatchlistButton_Click" Style="{StaticResource DetailsButtonStyle}" Width="40" MinHeight="40" Padding="4" VerticalAlignment="Center">
+                                <FontIcon x:Name="WatchlistGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE8FD;" />
                             </Button>
                             <DropDownButton x:Name="AddToListButton" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" Spacing="8">
@@ -317,12 +281,6 @@
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <FontIcon x:Name="HeroRateGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE734;" />
                                     <TextBlock x:Name="HeroRateText" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="HeroSubtitlesButton" Click="DownloadMovieSubtitlesButton_Click" Style="{StaticResource SubtleControlButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon VerticalAlignment="Center" FontSize="14" Glyph="&#xED1E;" />
-                                    <TextBlock x:Name="HeroSubtitlesText" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                             <DropDownButton x:Name="MatchButton" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
@@ -398,7 +356,7 @@
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <Grid ColumnSpacing="24" RowSpacing="24" x:Name="RecordsGrid">
@@ -425,24 +383,26 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ActivityTitleText" Style="{StaticResource DetailsHeadingStyle}" />
-                                <TextBlock x:Name="WatchingTitleText" Style="{StaticResource DetailsStatusStyle}" Visibility="Visible" Grid.Column="1" VerticalAlignment="Center" />
+                                <TextBlock x:Name="ActivityTitleText" Style="{StaticResource SharedDetailsHeadingStyle}" />
+                                <TextBlock x:Name="WatchingTitleText" Style="{StaticResource SharedDetailsStatusStyle}" Visibility="Visible" Grid.Column="1" VerticalAlignment="Center" />
                             </Grid>
-                            <TextBlock x:Name="ActivityHelpText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="ActivityHelpText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
                             <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" x:Name="WatchControlsGrid">
-                                <Button x:Name="MarkWatchedButton" Click="MarkWatchedButton_Click" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center">
+                                <SplitButton x:Name="MarkWatchedSplitButton" Click="MarkWatchedSplitButton_Click" MinHeight="40" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <FontIcon x:Name="MarkWatchedGlyph" VerticalAlignment="Center" FontSize="14" Glyph="&#xE73E;" />
                                         <TextBlock x:Name="MarkWatchedText" VerticalAlignment="Center" />
                                     </StackPanel>
-                                </Button>
-                                <StackPanel x:Name="WatchedDateGroup" Spacing="0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="WatchedDateLabel" Style="{StaticResource BodyStrongTextBlockStyle}" Visibility="Collapsed" />
-                                    <StackPanel x:Name="WatchedDateControlsPanel" Orientation="Horizontal" Spacing="8">
-                                        <CalendarDatePicker x:Name="WatchedDatePicker" Height="40" MinWidth="0" DateChanged="WatchedDatePicker_DateChanged" Width="150" />
-                                        <Button x:Name="MarkOnDateButton" VerticalAlignment="Center" Click="MarkOnDateButton_Click" IsEnabled="False" Style="{StaticResource DetailsButtonStyle}" MinHeight="40" />
-                                    </StackPanel>
-                                </StackPanel>
+                                    <SplitButton.Flyout>
+                                        <Flyout x:Name="MarkOnDateFlyout" Placement="BottomEdgeAlignedLeft">
+                                            <StackPanel Spacing="12" Padding="4">
+                                                <TextBlock x:Name="WatchedDateLabel" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <CalendarDatePicker x:Name="WatchedDatePicker" HorizontalAlignment="Stretch" MinWidth="200" DateChanged="WatchedDatePicker_DateChanged" />
+                                                <Button x:Name="MarkOnDateButton" HorizontalAlignment="Stretch" Click="MarkOnDateButton_Click" IsEnabled="False" Style="{StaticResource AccentControlButtonStyle}" MinHeight="36" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </SplitButton.Flyout>
+                                </SplitButton>
                             </controls:WrapPanel>
                             <Border BorderBrush="{ThemeResource FigmaBorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0">
                                 <StackPanel Spacing="8">
@@ -487,16 +447,16 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="FileDetailsTitleText" VerticalAlignment="Center" Style="{StaticResource DetailsHeadingStyle}" />
+                                <TextBlock x:Name="FileDetailsTitleText" VerticalAlignment="Center" Style="{StaticResource SharedDetailsHeadingStyle}" />
                                 <Border x:Name="PresentPill" Grid.Column="1" Background="Transparent" BorderThickness="0">
                                     <StackPanel Orientation="Horizontal" Spacing="4">
                                         <FontIcon VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Glyph="&#xE73E;" />
-                                        <TextBlock x:Name="PresentText" VerticalAlignment="Center" Style="{StaticResource DetailsStatusStyle}" />
+                                        <TextBlock x:Name="PresentText" VerticalAlignment="Center" Style="{StaticResource SharedDetailsStatusStyle}" />
                                     </StackPanel>
                                 </Border>
                             </Grid>
                             <StackPanel x:Name="FilePresentPanel" Spacing="4">
-                                <TextBlock x:Name="FileNameText" Style="{StaticResource DetailsBodyStyle}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="FileNameText" Style="{StaticResource SharedDetailsBodyStyle}" TextWrapping="Wrap" />
                                 <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="4">
                                     <ItemsRepeater x:Name="MovieSubtitlesRepeater" VerticalAlignment="Center">
                                         <ItemsRepeater.Layout>
@@ -563,7 +523,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="FilePathText" FlowDirection="LeftToRight" IsTextSelectionEnabled="True" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" IsTextTrimmedChanged="FilePathText_IsTextTrimmedChanged" />
+                                    <TextBlock x:Name="FilePathText" FlowDirection="LeftToRight" IsTextSelectionEnabled="True" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2" IsTextTrimmedChanged="FilePathText_IsTextTrimmedChanged" />
                                     <StackPanel Spacing="8" x:Name="PathActionsPanel" Orientation="Horizontal" Grid.Column="1">
                                         <Button Click="CopyPathButton_Click" Style="{StaticResource DetailsIconButtonStyle}" x:Name="CopyPathButton">
                                             <FontIcon Glyph="&#xE8C8;" FontSize="14" Foreground="{ThemeResource FigmaTextPrimaryBrush}" />
@@ -573,7 +533,7 @@
                                         </Button>
                                     </StackPanel>
                                 </Grid>
-                                <TextBlock x:Name="FileFactsText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="FileFactsText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />
                             </StackPanel>
                             <StackPanel x:Name="AllFilesPanel" Spacing="8" Visibility="Collapsed">
                                 <TextBlock x:Name="AllFilesHeadingText" Style="{StaticResource TertiaryCaptionTextStyle}" />
@@ -761,6 +721,12 @@
                                         <TextBlock x:Name="MoveMovieText" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
+                                <Button x:Name="DownloadMovieSubtitlesButton" Click="DownloadMovieSubtitlesButton_Click" Style="{StaticResource DetailsButtonStyle}" Visibility="Collapsed">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon VerticalAlignment="Center" FontSize="14" Glyph="&#xED1E;" />
+                                        <TextBlock x:Name="DownloadMovieSubtitlesText" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                             </controls:WrapPanel>
                         </StackPanel>
                         </Border>
@@ -815,9 +781,9 @@
                     </StackPanel>
                     <Border BorderBrush="{ThemeResource FigmaBorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0" x:Name="MetadataFooter">
                         <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="12">
-                            <TextBlock x:Name="MetadataStatusText" Style="{StaticResource DetailsStatusStyle}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="MatchedIdentityText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" />
-                            <TextBlock x:Name="DateAddedText" Style="{StaticResource DetailsSmallStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="MetadataStatusText" Style="{StaticResource SharedDetailsStatusStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="MatchedIdentityText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="DateAddedText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />
                         </controls:WrapPanel>
                     </Border>
                 </StackPanel>

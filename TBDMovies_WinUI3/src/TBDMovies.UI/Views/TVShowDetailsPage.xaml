@@ -28,12 +28,6 @@
             <Setter Property="LineStackingStrategy" Value="MaxHeight" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style TargetType="TextBlock" x:Key="TvDetailsOverviewStyle" BasedOn="{StaticResource SecondaryBodyTextStyle}">
-            <Setter Property="Foreground" Value="{ThemeResource FigmaTextSecondaryBrush}" />
-            <Setter Property="FontSize" Value="16" />
-            <Setter Property="LineHeight" Value="24" />
-            <Setter Property="LineStackingStrategy" Value="MaxHeight" />
-        </Style>
         <Style TargetType="Button" x:Key="TvDetailsButtonStyle" BasedOn="{StaticResource SubtleControlButtonStyle}">
             <Setter Property="Background" Value="{ThemeResource FigmaSurfaceControlBrush}" />
             <Setter Property="BorderBrush" Value="{ThemeResource FigmaBorderDefaultBrush}" />
@@ -151,7 +145,7 @@
                         </Border>
 
                         <StackPanel x:Name="HeroCopyPanel" Grid.Column="1" Grid.Row="0" Spacing="16">
-                            <TextBlock x:Name="KindText" Style="{StaticResource SecondaryCaptionTextStyle}" />
+                            <TextBlock x:Name="KindText" Style="{StaticResource SharedDetailsCaptionStyle}" />
                             <StackPanel x:Name="ReadingPane" Spacing="8">
                                 <Grid x:Name="ShowTitleContainer" VerticalAlignment="Center">
                                     <controls:WrapPanel x:Name="ShowTitleViewPanel" Orientation="Horizontal" RowSpacing="4" ColumnSpacing="8" VerticalAlignment="Center">
@@ -197,7 +191,7 @@
                                             VerticalAlignment="Center">
                                         <TextBlock x:Name="YearButtonText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
                                     </Button>
-                                    <TextBlock x:Name="ShowMetaText" Style="{StaticResource SecondaryBodyTextStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="ShowMetaText" Style="{StaticResource SharedDetailsBodyStyle}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <Border x:Name="RatingPanel"
                                             Style="{StaticResource StatusPillStyle}"
                                             Background="{ThemeResource LayerFillColorAltBrush}"
@@ -208,7 +202,7 @@
                                             Visibility="Collapsed">
                                         <StackPanel Spacing="4" Orientation="Horizontal" VerticalAlignment="Center">
                                             <FontIcon Glyph="&#xE735;" FontSize="14" Foreground="{ThemeResource FigmaStatusStorageGoldBrush}" VerticalAlignment="Center" />
-                                            <TextBlock Style="{StaticResource SecondaryBodyTextStyle}" x:Name="RatingText" VerticalAlignment="Center" />
+                                            <TextBlock Style="{StaticResource SharedDetailsBodyStyle}" x:Name="RatingText" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Border>
                                 </controls:WrapPanel>
@@ -232,22 +226,35 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <TextBlock x:Name="OriginalTitleText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
-                                <TextBlock x:Name="TaglineText" Style="{StaticResource SecondaryBodyTextStyle}" FontStyle="Italic" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
-                                <TextBlock x:Name="OverviewText" HorizontalAlignment="Left" MaxWidth="{StaticResource ProseMaxWidth}" MaxLines="5" Style="{StaticResource TvDetailsOverviewStyle}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" IsTextTrimmedChanged="OverviewText_IsTextTrimmedChanged" />
+                                <TextBlock x:Name="OriginalTitleText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <TextBlock x:Name="TaglineText" Style="{StaticResource SharedDetailsCaptionStyle}" FontStyle="Italic" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <TextBlock x:Name="OverviewText" HorizontalAlignment="Left" MaxWidth="{StaticResource ProseMaxWidth}" MaxLines="5" Style="{StaticResource SharedDetailsOverviewStyle}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" IsTextTrimmedChanged="OverviewText_IsTextTrimmedChanged" />
                                 <Button x:Name="OverviewToggleButton" Click="OverviewToggleButton_Click" HorizontalAlignment="Left" Style="{StaticResource DetailsLinkStyle}" Visibility="Collapsed" />
-                                <StackPanel x:Name="ShowWatchedProgressPanel" Spacing="6" MaxWidth="420" HorizontalAlignment="Left" Visibility="Collapsed">
-                                    <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="12" VerticalAlignment="Center">
-                                        <TextBlock x:Name="ShowWatchedProgressText" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13" VerticalAlignment="Center" />
-                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                            <TextBlock x:Name="ProgressValueText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="ProgressLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
+                                <Border x:Name="ContinueWatchingCard"
+                                        Background="{ThemeResource LayerFillColorAltBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="14,12"
+                                        MaxWidth="480"
+                                        HorizontalAlignment="Left"
+                                        Visibility="Collapsed">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock x:Name="ContinueWatchingCardTitleText" Style="{StaticResource SharedDetailsCaptionStyle}" FontWeight="SemiBold" />
+                                        <StackPanel x:Name="ShowWatchedProgressPanel" Spacing="6" HorizontalAlignment="Left" Visibility="Collapsed">
+                                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="12" VerticalAlignment="Center">
+                                                <TextBlock x:Name="ShowWatchedProgressText" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="13" VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="ProgressValueText" Style="{StaticResource SharedDetailsCaptionStyle}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="ProgressLabelText" Style="{StaticResource SharedDetailsCaptionStyle}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </controls:WrapPanel>
+                                            <ProgressBar x:Name="ShowWatchedProgressBar" Minimum="0" Maximum="100" Height="4" CornerRadius="2" MaxWidth="360" HorizontalAlignment="Left" />
                                         </StackPanel>
-                                    </controls:WrapPanel>
-                                    <ProgressBar x:Name="ShowWatchedProgressBar" Minimum="0" Maximum="100" Height="4" CornerRadius="2" MaxWidth="360" HorizontalAlignment="Left" />
-                                </StackPanel>
-                                <TextBlock x:Name="PlayNextEpisodeText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="NextAirDateText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                        <TextBlock x:Name="PlayNextEpisodeText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                        <TextBlock x:Name="NextAirDateText" Style="{StaticResource SharedDetailsCaptionStyle}" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Border>
                                 <controls:WrapPanel x:Name="CommandsPanel" Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8" HorizontalAlignment="Left" Visibility="Visible">
                                     <Button x:Name="PlayNextButton" HorizontalAlignment="Left" Click="PlayNextButton_Click" Style="{StaticResource TvDetailsAccentButtonStyle}" MinHeight="40">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -255,17 +262,11 @@
                                             <TextBlock x:Name="PlayNextText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="ShowFavoriteButton" HorizontalAlignment="Left" Click="ShowFavoriteButton_Click" AutomationProperties.AutomationId="ShowFavoriteButton" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon x:Name="ShowFavoriteGlyph" FontSize="14" Glyph="&#xEB51;" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="ShowFavoriteText" VerticalAlignment="Center" />
-                                        </StackPanel>
+                                    <Button x:Name="ShowFavoriteButton" Width="40" MinHeight="40" Padding="4" HorizontalAlignment="Left" Click="ShowFavoriteButton_Click" AutomationProperties.AutomationId="ShowFavoriteButton" Style="{StaticResource TvDetailsButtonStyle}">
+                                        <FontIcon x:Name="ShowFavoriteGlyph" FontSize="15" Glyph="&#xEB51;" VerticalAlignment="Center" />
                                     </Button>
-                                    <Button x:Name="ShowWatchLaterButton" HorizontalAlignment="Left" Click="ShowWatchLaterButton_Click" AutomationProperties.AutomationId="ShowWatchLaterButton" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <FontIcon x:Name="ShowWatchLaterGlyph" FontSize="14" Glyph="&#xE8FD;" VerticalAlignment="Center" />
-                                            <TextBlock x:Name="ShowWatchLaterText" VerticalAlignment="Center" />
-                                        </StackPanel>
+                                    <Button x:Name="ShowWatchLaterButton" Width="40" MinHeight="40" Padding="4" HorizontalAlignment="Left" Click="ShowWatchLaterButton_Click" AutomationProperties.AutomationId="ShowWatchLaterButton" Style="{StaticResource TvDetailsButtonStyle}">
+                                        <FontIcon x:Name="ShowWatchLaterGlyph" FontSize="15" Glyph="&#xE8FD;" VerticalAlignment="Center" />
                                     </Button>
                                     <DropDownButton x:Name="AddToListButton" HorizontalAlignment="Left" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
@@ -333,7 +334,7 @@
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
-                        <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource SecondaryBodyTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CloudOnlyNoticeText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
                 <StackPanel x:Name="SeasonsSection" Spacing="24">
@@ -347,8 +348,8 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <StackPanel Spacing="4">
-                            <TextBlock x:Name="SeasonsTitleText" Style="{StaticResource SubtitleTextBlockStyle}" FontSize="20" FontWeight="SemiBold" />
-                            <TextBlock x:Name="CurrentSeasonMetaText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
+                            <TextBlock x:Name="SeasonsTitleText" Style="{StaticResource SharedDetailsHeadingStyle}" FontSize="20" />
+                            <TextBlock x:Name="CurrentSeasonMetaText" Style="{StaticResource SharedDetailsCaptionStyle}" />
                         </StackPanel>
                         <controls:WrapPanel
                             x:Name="SeasonHeaderActionsPanel"
@@ -395,38 +396,20 @@
                             </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:SeasonTabItem">
-                                    <Grid>
-                                        <Button
-                                            Click="SeasonTab_Click"
-                                            KeyDown="SeasonTabs_KeyDown"
-                                            Tag="{x:Bind}"
-                                            AutomationProperties.Name="{x:Bind Title}"
-                                            Style="{StaticResource TvDetailsSelectedButtonStyle}"
-                                            Visibility="{x:Bind IsSelected, Mode=OneWay}">
-                                            <StackPanel Spacing="4" MinWidth="72">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" />
-                                                    <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Opacity="0.85" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
-                                                </StackPanel>
-                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="4" CornerRadius="2" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                    <Button
+                                        Click="SeasonTab_Click"
+                                        KeyDown="SeasonTabs_KeyDown"
+                                        Tag="{x:Bind}"
+                                        AutomationProperties.Name="{x:Bind Title}"
+                                        Style="{x:Bind local:TVShowDetailsPage.SeasonTabButtonStyle(IsSelected), Mode=OneWay}">
+                                        <StackPanel Spacing="4" MinWidth="72">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" />
+                                                <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" VerticalAlignment="Center" Opacity="0.85" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
                                             </StackPanel>
-                                        </Button>
-                                        <Button
-                                            Click="SeasonTab_Click"
-                                            KeyDown="SeasonTabs_KeyDown"
-                                            Tag="{x:Bind}"
-                                            AutomationProperties.Name="{x:Bind Title}"
-                                            Style="{StaticResource TvDetailsButtonStyle}"
-                                            Visibility="{x:Bind IsUnselected, Mode=OneWay}">
-                                            <StackPanel Spacing="4" MinWidth="72">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="Normal" />
-                                                    <TextBlock Text="{x:Bind WatchedBadgeText, Mode=OneWay}" FontSize="11" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
-                                                </StackPanel>
-                                                <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="4" CornerRadius="2" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
+                                            <ProgressBar Minimum="0" Maximum="100" Value="{x:Bind WatchedPercent, Mode=OneWay}" Height="4" CornerRadius="2" Visibility="{x:Bind WatchedBarVisibility, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Button>
                                 </DataTemplate>
                             </ItemsRepeater.ItemTemplate>
                         </ItemsRepeater>
@@ -541,15 +524,13 @@
                                                 Text="{x:Bind FormattedTitle}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
-                                                Style="{StaticResource SecondaryCaptionTextStyle}"
-                                                Foreground="{ThemeResource FigmaTextSecondaryBrush}"
+                                                Style="{StaticResource SharedDetailsCaptionStyle}"
                                                 Text="{x:Bind SubtitleMeta}"
                                                 TextTrimming="CharacterEllipsis" />
                                             <TextBlock
-                                                Style="{StaticResource TvDetailsOverviewStyle}"
+                                                Style="{StaticResource SharedDetailsOverviewStyle}"
                                                 FontSize="13"
                                                 LineHeight="18"
-                                                Foreground="{ThemeResource FigmaTextSecondaryBrush}"
                                                 Text="{x:Bind Overview}"
                                                 TextWrapping="Wrap"
                                                 MaxLines="3"
@@ -620,35 +601,6 @@
                                                         </DataTemplate>
                                                     </ItemsRepeater.ItemTemplate>
                                                 </ItemsRepeater>
-                                                <Button
-                                                    Height="24"
-                                                    MinHeight="24"
-                                                    VerticalAlignment="Center"
-                                                    CornerRadius="4"
-                                                    Padding="8,0"
-                                                    Style="{StaticResource SubtleControlButtonStyle}"
-                                                    Click="EpisodeDownloadSubtitles_Click"
-                                                    Tag="{x:Bind}"
-                                                    Visibility="{x:Bind CanDownloadSubtitlesVisibility, Mode=OneWay}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                        <FontIcon Glyph="&#xE190;" FontSize="12" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{x:Bind local:TVShowDetailsPage.AddSubtitleLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                </Button>
-                                                <Button
-                                                    Height="24"
-                                                    MinHeight="24"
-                                                    VerticalAlignment="Center"
-                                                    CornerRadius="4"
-                                                    Padding="8,0"
-                                                    Style="{StaticResource SubtleControlButtonStyle}"
-                                                    Click="EpisodeRate_Click"
-                                                    Tag="{x:Bind}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                        <FontIcon Glyph="{x:Bind UserRatingGlyph, Mode=OneWay}" FontSize="12" VerticalAlignment="Center" Foreground="{x:Bind local:TVShowDetailsPage.EpisodeRatingBrush(UserRating), Mode=OneWay}" />
-                                                        <TextBlock Text="{x:Bind UserRatingLabel, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{x:Bind local:TVShowDetailsPage.EpisodeRatingBrush(UserRating), Mode=OneWay}" />
-                                                    </StackPanel>
-                                                </Button>
                                                 <Border Style="{StaticResource StatusPillStyle}" Height="24" MinHeight="24" VerticalAlignment="Center" Padding="8,0" Visibility="{x:Bind ResumeProgressVisibility, Mode=OneWay}">
                                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                         <FontIcon
@@ -717,7 +669,7 @@
                                                 AutomationProperties.Name="{x:Bind PlayOrRelinkLabel, Mode=OneWay}"
                                                 Click="EpisodePlay_Click"
                                                 IsEnabled="{x:Bind CanPlayOrRelink, Mode=OneWay}"
-                                                Style="{StaticResource TvDetailsAccentButtonStyle}"
+                                                Style="{x:Bind local:TVShowDetailsPage.EpisodePlayButtonStyle(IsNextEpisode), Mode=OneWay}"
                                                 Padding="16,8"
                                                 MinHeight="32"
                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
@@ -752,6 +704,13 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
                 </StackPanel>
+                <Border x:Name="MetadataFooter" BorderBrush="{ThemeResource FigmaBorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0">
+                    <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="12">
+                        <TextBlock x:Name="MetadataStatusText" Style="{StaticResource SharedDetailsStatusStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="MatchedIdentityText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="DateAddedText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />
+                    </controls:WrapPanel>
+                </Border>
             </StackPanel>
         </Grid>
     </ScrollViewer>
