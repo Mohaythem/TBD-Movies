@@ -24,63 +24,140 @@ public static class RatingFlyoutHelper
 
         var root = new StackPanel
         {
-            Spacing = 8,
+            Spacing = 12,
             Padding = new Thickness(4),
+            MinWidth = 240,
             FlowDirection = LocalizationService.FlowDirection
         };
+
+        int initialScore = currentRating is int r and >= 1 and <= 10 ? r : 7; // Default 3.5 / 5
+        var headerGrid = new Grid { ColumnSpacing = 12 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var header = new TextBlock
         {
             Text = LocalizationService.Text("YourRating"),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            FontSize = 13
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        root.Children.Add(header);
+        Grid.SetColumn(header, 0);
 
-        for (int rowStart = 1; rowStart <= 6; rowStart += 5)
+        var readoutPanel = new StackPanel
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            for (int score = rowStart; score < rowStart + 5; score++)
-            {
-                int captured = score;
-                bool isSelected = currentRating == captured;
-                var btn = new Button
-                {
-                    Content = LocalizationService.Digits(FormatFiveScaleValue(captured)),
-                    MinWidth = 42,
-                    Height = 32,
-                    Padding = new Thickness(6, 2, 6, 2),
-                    CornerRadius = new CornerRadius(6)
-                };
-                if (isSelected && Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("AccentButtonStyle", out var accentStyle) && accentStyle is Style s)
-                {
-                    btn.Style = s;
-                }
-                btn.Click += (_, _) =>
-                {
-                    flyout.Hide();
-                    onSelected(captured);
-                };
-                row.Children.Add(btn);
-            }
-            root.Children.Add(row);
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+            VerticalAlignment = VerticalAlignment.Center,
+            FlowDirection = FlowDirection.LeftToRight
+        };
+        var starIcon = new FontIcon
+        {
+            Glyph = "\uE735",
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeService.ResolveThemeBrush("FigmaStatusStorageGoldBrush")
+                ?? ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush")
+        };
+        var valueText = new TextBlock
+        {
+            Text = FormatFiveScaleCompact(initialScore),
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 15,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        readoutPanel.Children.Add(starIcon);
+        readoutPanel.Children.Add(valueText);
+        Grid.SetColumn(readoutPanel, 1);
+
+        headerGrid.Children.Add(header);
+        headerGrid.Children.Add(readoutPanel);
+        root.Children.Add(headerGrid);
+
+        var sliderStack = new StackPanel { Spacing = 2, FlowDirection = FlowDirection.LeftToRight };
+        var slider = new Slider
+        {
+            Minimum = 0.5,
+            Maximum = 5.0,
+            StepFrequency = 0.5,
+            SmallChange = 0.5,
+            LargeChange = 1.0,
+            Value = initialScore / 2.0,
+            IsThumbToolTipEnabled = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        slider.ValueChanged += (sender, args) =>
+        {
+            int liveScore = (int)Math.Clamp(Math.Round(args.NewValue * 2.0), 1, 10);
+            valueText.Text = FormatFiveScaleCompact(liveScore);
+        };
+        sliderStack.Children.Add(slider);
+
+        var scaleGrid = new Grid();
+        scaleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        scaleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var minLabel = new TextBlock
+        {
+            Text = LocalizationService.Digits("0.5"),
+            FontSize = 11,
+            Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
+        };
+        var maxLabel = new TextBlock
+        {
+            Text = LocalizationService.Digits("5"),
+            FontSize = 11,
+            Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush")
+        };
+        Grid.SetColumn(minLabel, 0);
+        Grid.SetColumn(maxLabel, 1);
+        scaleGrid.Children.Add(minLabel);
+        scaleGrid.Children.Add(maxLabel);
+        sliderStack.Children.Add(scaleGrid);
+        root.Children.Add(sliderStack);
+
+        var actionsGrid = new Grid { ColumnSpacing = 8 };
+        actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (currentRating.HasValue)
+        {
+            actionsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         }
+
+        var saveBtn = new Button
+        {
+            Content = LocalizationService.Text("Save"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(6)
+        };
+        if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("AccentButtonStyle", out var accentStyle) && accentStyle is Style s)
+        {
+            saveBtn.Style = s;
+        }
+        saveBtn.Click += (sender, args) =>
+        {
+            int chosen = (int)Math.Clamp(Math.Round(slider.Value * 2.0), 1, 10);
+            flyout.Hide();
+            onSelected(chosen);
+        };
+        Grid.SetColumn(saveBtn, 0);
+        actionsGrid.Children.Add(saveBtn);
 
         if (currentRating.HasValue)
         {
             var clearBtn = new Button
             {
                 Content = LocalizationService.Text("ClearRating"),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
                 CornerRadius = new CornerRadius(6)
             };
-            clearBtn.Click += (_, _) =>
+            clearBtn.Click += (sender, args) =>
             {
                 flyout.Hide();
                 onSelected(null);
             };
-            root.Children.Add(clearBtn);
+            Grid.SetColumn(clearBtn, 1);
+            actionsGrid.Children.Add(clearBtn);
         }
+
+        root.Children.Add(actionsGrid);
 
         flyout.Content = root;
         flyout.ShowAt(anchor);
