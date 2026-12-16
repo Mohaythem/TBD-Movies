@@ -6,9 +6,15 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace TBDMovies.UI.Services;
 
-/// <summary>Shared 1-10 rating flyout builder for Movies, TV Shows, and Episodes.</summary>
+/// <summary>Shared 0.5-5.0 half-star rating flyout builder (stored as 1-10 integers for full Trakt parity).</summary>
 public static class RatingFlyoutHelper
 {
+    public static string FormatFiveScaleValue(int rating10) =>
+        (rating10 / 2.0).ToString("0.#", CultureInfo.InvariantCulture);
+
+    public static string FormatFiveScaleCompact(int rating10) =>
+        LocalizationService.Digits($"{FormatFiveScaleValue(rating10)}/5");
+
     public static void Show(FrameworkElement anchor, int? currentRating, Action<int?> onSelected)
     {
         var flyout = new Flyout
@@ -40,8 +46,8 @@ public static class RatingFlyoutHelper
                 bool isSelected = currentRating == captured;
                 var btn = new Button
                 {
-                    Content = LocalizationService.Digits(captured.ToString(CultureInfo.InvariantCulture)),
-                    MinWidth = 36,
+                    Content = LocalizationService.Digits(FormatFiveScaleValue(captured)),
+                    MinWidth = 42,
                     Height = 32,
                     Padding = new Thickness(6, 2, 6, 2),
                     CornerRadius = new CornerRadius(6)

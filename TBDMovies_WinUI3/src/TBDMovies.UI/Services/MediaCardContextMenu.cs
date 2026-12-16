@@ -973,7 +973,7 @@ public static class MediaCardContextMenu
             int captured = score;
             var item = new ToggleMenuFlyoutItem
             {
-                Text = LocalizationService.Digits(captured.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                Text = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(captured))),
                 IsChecked = currentRating == captured
             };
             item.Click += (_, _) => PersistQuickRating(owner, mediaKind, mediaId, tmdbId, captured, changed);

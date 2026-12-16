@@ -587,7 +587,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
     }
 
     public string UserRatingLabel => _userRating is > 0
-        ? LocalizationService.Digits($"{_userRating.Value}/10")
+        ? RatingFlyoutHelper.FormatFiveScaleCompact(_userRating.Value)
         : string.Empty;
 
     public string UserRatingGlyph => _userRating is > 0 ? "\uE735" : "\uE734";

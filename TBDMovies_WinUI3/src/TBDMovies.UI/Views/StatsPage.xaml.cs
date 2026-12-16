@@ -117,7 +117,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         if (_stats.TotalRatings > 0)
         {
             AvgRatingValueText.Text = LocalizationService.Digits(
-                LocalizationService.Format("PersonalRatingFormat", _stats.AverageRating.ToString("0.0", CultureInfo.InvariantCulture)));
+                LocalizationService.Format("PersonalRatingFormat", (_stats.AverageRating / 2.0).ToString("0.0", CultureInfo.InvariantCulture)));
             AvgRatingSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsRatingsCountFormat", _stats.TotalRatings));
         }
         else
@@ -197,7 +197,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             RatingDistributionList.ItemsSource = _stats.RatingDistribution
                 .OrderByDescending(r => r.Rating)
                 .Select(r => new StatBarDisplayItem(
-                    LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", r.Rating)),
+                    LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(r.Rating))),
                     LocalizationService.Number(r.Count),
                     r.PercentOfMax))
                 .ToArray();

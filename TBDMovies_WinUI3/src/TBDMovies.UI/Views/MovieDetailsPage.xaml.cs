@@ -1446,9 +1446,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             HeroRateGlyph.Glyph = "\uE735";
             HeroRateGlyph.Foreground = ThemeService.ResolveThemeBrush("FigmaStatusStorageGoldBrush")
                 ?? ThemeService.ResolveThemeBrush("AccentTextFillColorPrimaryBrush");
-            HeroRateText.Text = LocalizationService.Digits($"{rating}/10");
+            HeroRateText.Text = RatingFlyoutHelper.FormatFiveScaleCompact(rating);
             HeroRateButton.Style = (Style)Resources["DetailsSelectedButtonStyle"];
-            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", rating));
+            var label = LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(rating)));
             AutomationProperties.SetName(HeroRateButton, label);
             ToolTipService.SetToolTip(HeroRateButton, label);
         }
