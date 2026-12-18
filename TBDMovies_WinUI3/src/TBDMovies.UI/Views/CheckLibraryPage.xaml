@@ -146,6 +146,12 @@
                     </InfoBar.Content>
                 </InfoBar>
 
+                <InfoBar x:Name="OfflineDrivesInfo" IsOpen="False" IsClosable="False" Severity="Warning">
+                    <InfoBar.Content>
+                        <TextBlock x:Name="OfflineDriveRootsText" FlowDirection="LeftToRight" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    </InfoBar.Content>
+                </InfoBar>
+
                 <StackPanel x:Name="IssuesSection" Spacing="12" Visibility="Collapsed">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -243,7 +249,6 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <Button
                                                 HorizontalAlignment="Stretch"
@@ -254,11 +259,13 @@
                                                 Padding="12,8"
                                                 Click="ShowGroupToggle_Click"
                                                 Tag="{x:Bind}"
-                                                AutomationProperties.Name="{x:Bind ExpandLabel, Mode=OneWay}">
+                                                AutomationProperties.Name="{x:Bind ExpandLabel, Mode=OneWay}"
+                                                ToolTipService.ToolTip="{x:Bind ExpandLabel, Mode=OneWay}">
                                                 <Grid ColumnSpacing="12">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
                                                     <FontIcon
                                                         VerticalAlignment="Center"
@@ -279,6 +286,13 @@
                                                             Text="{x:Bind MissingCountText, Mode=OneTime}"
                                                             TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
+                                                    <FontIcon
+                                                        Grid.Column="2"
+                                                        VerticalAlignment="Center"
+                                                        FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" />
                                                 </Grid>
                                             </Button>
                                             <Button
@@ -291,19 +305,6 @@
                                                     <FontIcon Glyph="&#xE890;" FontSize="12" FontFamily="{StaticResource SymbolThemeFontFamily}" VerticalAlignment="Center" />
                                                     <TextBlock Text="{x:Bind ViewLabel, Mode=OneTime}" VerticalAlignment="Center" />
                                                 </StackPanel>
-                                            </Button>
-                                            <Button
-                                                Grid.Column="2"
-                                                VerticalAlignment="Center"
-                                                Click="ShowGroupToggle_Click"
-                                                Tag="{x:Bind}"
-                                                Style="{StaticResource SubtleIconActionButtonStyle}"
-                                                AutomationProperties.Name="{x:Bind ExpandLabel, Mode=OneWay}"
-                                                ToolTipService.ToolTip="{x:Bind ExpandLabel, Mode=OneWay}">
-                                                <FontIcon
-                                                    FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                                    FontSize="12"
-                                                    Glyph="{x:Bind ChevronGlyph, Mode=OneWay}" />
                                             </Button>
                                         </Grid>
                                         <Border
@@ -556,7 +557,7 @@
                             <Button
                                 x:Name="ScanCleanupButton"
                                 Click="ScanCleanupButton_Click"
-                                Style="{StaticResource SubtleControlButtonStyle}" />
+                                Style="{StaticResource AccentControlButtonStyle}" />
                         </controls:WrapPanel>
 
                         <ProgressBar
@@ -611,7 +612,8 @@
                                                             <TextBlock
                                                                 FlowDirection="LeftToRight"
                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
-                                                                Text="{x:Bind FilePath, Mode=OneTime}"
+                                                                Text="{x:Bind ParentDirectory, Mode=OneTime}"
+                                                                ToolTipService.ToolTip="{x:Bind FilePath, Mode=OneTime}"
                                                                 TextTrimming="CharacterEllipsis" />
                                                         </StackPanel>
                                                         <Button
@@ -724,7 +726,8 @@
                                                                             <TextBlock
                                                                                 FlowDirection="LeftToRight"
                                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
-                                                                                Text="{x:Bind FilePath, Mode=OneTime}"
+                                                                                Text="{x:Bind ParentDirectory, Mode=OneTime}"
+                                                                                ToolTipService.ToolTip="{x:Bind FilePath, Mode=OneTime}"
                                                                                 TextTrimming="CharacterEllipsis" />
                                                                         </StackPanel>
                                                                         <StackPanel

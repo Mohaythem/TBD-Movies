@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -29,6 +30,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private bool _editingTraktConfig;
     private (string ClientId, string RedirectUri)? _lastLoadedTraktConfig;
     private string? _lastExportedFilePath;
+    private CancellationTokenSource? _folderProbeCts;
+    private long _folderProbeGeneration;
 
     public void Deactivate()
     {
@@ -57,6 +60,15 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             try { refreshMetadataCts.Cancel(); }
             catch (ObjectDisposedException) { }
+        }
+        _folderProbeGeneration++;
+        var folderProbeCts = _folderProbeCts;
+        _folderProbeCts = null;
+        if (folderProbeCts is not null)
+        {
+            try { folderProbeCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            folderProbeCts.Dispose();
         }
     }
 
@@ -130,7 +142,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ShortcutRenameDescText.Text = LocalizationService.Text("ShortcutRenameDesc");
         LoadVersionInfo();
 
-        AppearanceHeadingText.Text = LocalizationService.Text("Appearance");
+        AppearanceHeadingText.Text = LocalizationService.Text("LanguageAndTitles");
         LanguageLabelText.Text = LocalizationService.Text("Language");
         LanguageHelpText.Text = LocalizationService.Text("LanguageHelp");
         KeepForeignTitlesLabelText.Text = LocalizationService.Text("KeepForeignTitlesLabel");
@@ -166,10 +178,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ExportMoviesHelpText.Text = LocalizationService.Text("ExportMoviesListHelp");
         ExportMoviesButtonText.Text = LocalizationService.Text("ExportMovies");
         OpenExportedFolderButton.Content = LocalizationService.Text("OpenFolder");
-        StorageAdvancedHeadingText.Text = LocalizationService.Text("StorageAdvanced");
+        StorageAdvancedHeadingText.Text = LocalizationService.Text("StorageAndHistory");
         DataFolderLabelText.Text = LocalizationService.Text("LibraryDataFolder");
         DataFolderHelpText.Text = LocalizationService.Text("LibraryDataFolderHelp");
         DataFolderPathText.Text = AppServices.DataFolder;
+        ToolTipService.SetToolTip(DataFolderPathText, AppServices.DataFolder);
         OpenDataFolderButton.Content = LocalizationService.Text("OpenFolder");
 
         TmdbHeadingText.Text = LocalizationService.Text("Tmdb");
@@ -198,7 +211,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         TraktDeviceAuthInstructionsText.Text = LocalizationService.Text("TraktDeviceAuthInstructions");
         TraktOpenVerificationUrlButton.Content = LocalizationService.Text("TraktOpenVerificationUrl");
 
-        HistoryHeadingText.Text = LocalizationService.Text("HistoryRecovery");
         ViewLogLabelText.Text = LocalizationService.Text("OperationsLog");
         HistoryHelpText.Text = LocalizationService.Text("OperationsLogHelp");
         ViewLogButton.Content = LocalizationService.Text("ViewOperationsLog");
@@ -743,7 +755,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void MediaFolderKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is not ComboBox { Tag: MediaFolderRow row, SelectedIndex: >= 0 and <= 3 } combo)
+        if (sender is not ComboBox { Tag: MediaFolderDisplayRow row, SelectedIndex: >= 0 and <= 3 } combo)
         {
             return;
         }
@@ -759,7 +771,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void MediaFolderEnabled_Toggled(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleSwitch { Tag: MediaFolderRow row } toggle)
+        if (sender is not ToggleSwitch { Tag: MediaFolderDisplayRow row } toggle)
         {
             return;
         }
@@ -877,16 +889,93 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private void RefreshFolders()
     {
         var entries = AppSettingsStore.ConfiguredMediaFolderEntries;
-        MediaFoldersRepeater.ItemsSource = entries
-            .Select(entry => new MediaFolderRow(entry.Path, entry.Kind, entry.Enabled))
+        var rows = entries
+            .Select(entry => new MediaFolderDisplayRow(entry.Path, entry.Kind, entry.Enabled))
             .ToArray();
+        MediaFoldersRepeater.ItemsSource = rows;
         MediaFoldersEmptyText.Text = LocalizationService.Text("MediaFoldersNone");
         MediaFoldersEmptyText.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        StartFolderReachabilityProbe(rows);
         RefreshInboundSettings();
         if (AppServices.IsAvailable)
         {
             AppServices.RefreshInboundWatcher();
         }
+    }
+
+    private void StartFolderReachabilityProbe(MediaFolderDisplayRow[] rows)
+    {
+        _folderProbeGeneration++;
+        var generation = _folderProbeGeneration;
+        var previous = _folderProbeCts;
+        _folderProbeCts = null;
+        if (previous is not null)
+        {
+            try { previous.Cancel(); }
+            catch (ObjectDisposedException) { }
+            previous.Dispose();
+        }
+
+        if (rows.Length == 0)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _folderProbeCts = cts;
+        var token = cts.Token;
+        var paths = rows.Select(row => row.Path).ToArray();
+
+        _ = Task.Run(() => ProbeFolderReachability(paths, token), token).ContinueWith(task =>
+        {
+            if (task.IsCanceled || task.IsFaulted || token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var results = task.Result;
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (generation != _folderProbeGeneration || token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                foreach (var row in rows)
+                {
+                    if (results.TryGetValue(row.Path, out var reachable))
+                    {
+                        row.IsReachable = reachable;
+                    }
+                }
+            });
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    private static Dictionary<string, bool> ProbeFolderReachability(string[] paths, CancellationToken token)
+    {
+        var results = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            if (token.IsCancellationRequested)
+            {
+                break;
+            }
+
+            bool reachable;
+            try
+            {
+                reachable = !string.IsNullOrWhiteSpace(path) && Directory.Exists(path);
+            }
+            catch (Exception)
+            {
+                reachable = false;
+            }
+
+            results[path] = reachable;
+        }
+
+        return results;
     }
 
     private void RefreshInboundSettings()
@@ -2110,4 +2199,58 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     }
 
     #endregion
+}
+
+/// <summary>One configured media root in Settings with async online/offline reachability state.</summary>
+public sealed class MediaFolderDisplayRow : INotifyPropertyChanged
+{
+    private bool? _isReachable;
+
+    public MediaFolderDisplayRow(string path, MediaFolderKind kind, bool enabled)
+    {
+        Path = path;
+        Kind = kind;
+        Enabled = enabled;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Path { get; }
+    public MediaFolderKind Kind { get; }
+    public bool Enabled { get; }
+    public int KindIndex => (int)Kind;
+    public string ReplaceLabel => LocalizationService.Text("ReplaceFolder");
+    public string RemoveLabel => LocalizationService.Text("RemoveFolder");
+    public string ScanNowLabel => LocalizationService.Text("ScanNow");
+    public string EnabledLabel => LocalizationService.Text("FolderEnabled");
+    public string KindAutoLabel => LocalizationService.Text("FolderKindAuto");
+    public string KindMoviesLabel => LocalizationService.Text("FolderKindMovies");
+    public string KindTvLabel => LocalizationService.Text("FolderKindTv");
+    public string KindMixedLabel => LocalizationService.Text("FolderKindMixed");
+
+    public bool? IsReachable
+    {
+        get => _isReachable;
+        set
+        {
+            if (_isReachable == value)
+            {
+                return;
+            }
+
+            _isReachable = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsReachable)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBadgeVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(OnlineDotVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(OfflineDotVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusText)));
+        }
+    }
+
+    public Visibility StatusBadgeVisibility => _isReachable.HasValue ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility OnlineDotVisibility => _isReachable == true ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility OfflineDotVisibility => _isReachable == false ? Visibility.Visible : Visibility.Collapsed;
+    public string StatusText => _isReachable == true
+        ? LocalizationService.Text("FolderStatusOnline")
+        : LocalizationService.Text("FolderStatusOffline");
 }

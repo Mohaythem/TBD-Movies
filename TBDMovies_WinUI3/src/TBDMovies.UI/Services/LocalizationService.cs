@@ -1233,6 +1233,15 @@ public static class LocalizationService
         ["EpisodeSubtitlesAction"] = "Download subtitles",
         ["DateAddedLabel"] = "Date added",
         ["MetadataStatusLabel"] = "Metadata status",
+        ["LanguageAndTitles"] = "Language & Titles",
+        ["StorageAndHistory"] = "Storage & History",
+        ["FolderStatusOnline"] = "Online",
+        ["FolderStatusOffline"] = "Offline",
+        ["OfflineDrivesBannerTitle"] = "Offline or disconnected storage detected",
+        ["OfflineDrivesBannerHelpFormat"] = "{0} file(s) are on storage that is currently unreachable. They are not deleted — reconnect the drive and run the check again.",
+        ["OfflineDrivesBannerSimpleHelp"] = "Some configured storage roots are currently unreachable. Files on offline drives are not deleted — reconnect the drive and run the check again.",
+        ["IssueDriveOfflineFormat"] = "Drive offline ({0}) — reconnect the drive instead of relinking",
+        ["DriveOfflineBadge"] = "Drive offline",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2463,6 +2472,15 @@ public static class LocalizationService
         ["EpisodeSubtitlesAction"] = "تحميل الترجمة",
         ["DateAddedLabel"] = "تاريخ الإضافة",
         ["MetadataStatusLabel"] = "حالة البيانات",
+        ["LanguageAndTitles"] = "اللغة والعناوين",
+        ["StorageAndHistory"] = "التخزين والسجل",
+        ["FolderStatusOnline"] = "متصل",
+        ["FolderStatusOffline"] = "غير متصل",
+        ["OfflineDrivesBannerTitle"] = "تم اكتشاف وحدة تخزين غير متصلة",
+        ["OfflineDrivesBannerHelpFormat"] = "يوجد {0} ملف(ات) على وحدة تخزين غير متاحة حالياً. لم يتم حذفها — أعد توصيل القرص ثم أعد الفحص.",
+        ["OfflineDrivesBannerSimpleHelp"] = "بعض وحدات التخزين غير متاحة حالياً. الملفات على الأقراص غير المتصلة لم تُحذف — أعد توصيل القرص ثم أعد الفحص.",
+        ["IssueDriveOfflineFormat"] = "القرص غير متصل ({0}) — أعد توصيل القرص بدل إعادة الربط",
+        ["DriveOfflineBadge"] = "القرص غير متصل",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

@@ -97,7 +97,7 @@ public sealed class TabPillStyleTests
 
         var importCsvButton = myListsDoc.Descendants(XamlNs + "Button")
             .Single(b => (string?)b.Attribute(XNs + "Name") == "ImportCsvButton");
-        Assert.Equal("32", (string?)importCsvButton.Attribute("Height"));
+        Assert.Null(importCsvButton.Attribute("Height"));
 
         var tabsSeparator = myListsDoc.Descendants(XamlNs + "Rectangle")
             .Single(r => (string?)r.Attribute(XNs + "Name") == "TabsSeparator");

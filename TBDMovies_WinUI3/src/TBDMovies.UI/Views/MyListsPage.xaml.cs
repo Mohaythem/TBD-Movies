@@ -1973,4 +1973,16 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             }
         }
     }
+
+    public static Visibility MissingPosterVisibility(ImageSource? source) =>
+        source is null ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility BoolToVisibility(bool value) =>
+        value ? Visibility.Visible : Visibility.Collapsed;
+
+    public static Visibility InverseBoolToVisibility(bool value) =>
+        value ? Visibility.Collapsed : Visibility.Visible;
+
+    public static string ContinueAvailabilityText(bool canPlay) =>
+        LocalizationService.Text(canPlay ? "Local" : "Unavailable");
 }

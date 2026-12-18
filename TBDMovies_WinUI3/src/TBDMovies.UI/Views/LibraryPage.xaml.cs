@@ -752,38 +752,42 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 : (LocalizationService.FlowDirection == FlowDirection.RightToLeft ? "ابحث في مكتبتك" : "Search your library"),
         };
         SearchBox.PlaceholderText = $"{searchPrompt} (Ctrl+F)";
-        var activeFilterParts = new List<string>();
+        var removeLabel = LocalizationService.Text("Remove");
+        var activeFilterPills = new List<ActiveFilterPill>();
+        void AddFilterPill(string key, string label) =>
+            activeFilterPills.Add(new ActiveFilterPill(key, label, $"{removeLabel}: {label}"));
+
         if (_filterLocal != LibraryTriFilter.All)
-            activeFilterParts.Add(LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "FilterCloudOnly"));
+            AddFilterPill("local", LocalizationService.Text(_filterLocal == LibraryTriFilter.Include ? "Local" : "FilterCloudOnly"));
         if (_filterWatched != LibraryTriFilter.All)
-            activeFilterParts.Add(LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
+            AddFilterPill("watched", LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
         if (_filterExcluded == LibraryTriFilter.All)
-            activeFilterParts.Add(LocalizationService.Text("ShowExcluded"));
+            AddFilterPill("excluded", LocalizationService.Text("ShowExcluded"));
         if (_filterPersonalRating is >= 1 and <= 10)
         {
             var formattedRating = LocalizationService.Digits(
                 LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(_filterPersonalRating.Value)));
-            activeFilterParts.Add(LocalizationService.Format("FilterPersonalRatingFormat", formattedRating));
+            AddFilterPill("personalRating", LocalizationService.Format("FilterPersonalRatingFormat", formattedRating));
         }
         else if (_filterRatedOnly)
-            activeFilterParts.Add(LocalizationService.Text("FilterRatedOnly"));
+            AddFilterPill("ratedOnly", LocalizationService.Text("FilterRatedOnly"));
         if (!string.IsNullOrWhiteSpace(_filterGenre))
-            activeFilterParts.Add(LocalizationService.Genre(_filterGenre));
+            AddFilterPill("genre", LocalizationService.Genre(_filterGenre));
         if (_filterYear != LibraryYearRange.All)
-            activeFilterParts.Add(YearRangeLabel(_filterYear));
+            AddFilterPill("year", YearRangeLabel(_filterYear));
         if (_filterMatch != LibraryMatchFilter.All)
-            activeFilterParts.Add(LocalizationService.Text(_filterMatch == LibraryMatchFilter.Matched ? "FilterMatched" : "FilterNeedsReview"));
+            AddFilterPill("match", LocalizationService.Text(_filterMatch == LibraryMatchFilter.Matched ? "FilterMatched" : "FilterNeedsReview"));
         if (!string.IsNullOrWhiteSpace(_filterCollection))
-            activeFilterParts.Add(_filterCollection);
+            AddFilterPill("collection", _filterCollection);
         if (!string.IsNullOrWhiteSpace(_filterRuntime))
-            activeFilterParts.Add(RuntimeFilterLabel(_filterRuntime));
+            AddFilterPill("runtime", RuntimeFilterLabel(_filterRuntime));
         FilterButtonText.Text = LocalizationService.Text("Filter");
-        var hasActiveFilters = activeFilterParts.Count > 0;
+        var hasActiveFilters = activeFilterPills.Count > 0;
         if (FilterCountBadge is not null && FilterCountBadgeText is not null)
         {
             if (hasActiveFilters)
             {
-                FilterCountBadgeText.Text = LocalizationService.Digits(activeFilterParts.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                FilterCountBadgeText.Text = LocalizationService.Digits(activeFilterPills.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 FilterCountBadge.Visibility = Visibility.Visible;
             }
             else
@@ -813,16 +817,16 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             ClearFiltersButton.Visibility = HasActiveFilters() ? Visibility.Visible : Visibility.Collapsed;
         }
-        if (ActiveFiltersBar is not null && ActiveFiltersSummaryText is not null)
+        if (ActiveFiltersBar is not null && ActiveFiltersPillsControl is not null)
         {
             if (hasActiveFilters)
             {
-                ActiveFiltersSummaryText.Text = string.Join(" · ", activeFilterParts);
+                ActiveFiltersPillsControl.ItemsSource = activeFilterPills.ToArray();
                 ActiveFiltersBar.Visibility = Visibility.Visible;
             }
             else
             {
-                ActiveFiltersSummaryText.Text = string.Empty;
+                ActiveFiltersPillsControl.ItemsSource = Array.Empty<ActiveFilterPill>();
                 ActiveFiltersBar.Visibility = Visibility.Collapsed;
             }
         }
@@ -1516,6 +1520,81 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
         ToolTipService.SetToolTip(SortButton, label);
         SortButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, label);
+    }
+
+    private void ActiveFilterPill_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string key || string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        switch (key)
+        {
+            case "local":
+                _filterLocal = LibraryTriFilter.All;
+                SyncFilterSegments();
+                SyncQuickChips();
+                break;
+            case "watched":
+                _filterWatched = LibraryTriFilter.All;
+                SyncFilterSegments();
+                SyncQuickChips();
+                break;
+            case "excluded":
+                _filterExcluded = LibraryTriFilter.Exclude;
+                _syncingFilterControls = true;
+                try
+                {
+                    if (FilterExcludedCheckBox is not null) FilterExcludedCheckBox.IsChecked = false;
+                }
+                finally
+                {
+                    _syncingFilterControls = false;
+                }
+                break;
+            case "personalRating":
+                _filterPersonalRating = null;
+                break;
+            case "ratedOnly":
+                _filterRatedOnly = false;
+                _syncingFilterControls = true;
+                try
+                {
+                    if (FilterRatedCheckBox is not null) FilterRatedCheckBox.IsChecked = false;
+                }
+                finally
+                {
+                    _syncingFilterControls = false;
+                }
+                break;
+            case "genre":
+                _filterGenre = null;
+                PopulateAdvancedFilterCombos();
+                break;
+            case "year":
+                _filterYear = LibraryYearRange.All;
+                PopulateAdvancedFilterCombos();
+                break;
+            case "match":
+                _filterMatch = LibraryMatchFilter.All;
+                PopulateAdvancedFilterCombos();
+                break;
+            case "collection":
+                _filterCollection = null;
+                PopulateAdvancedFilterCombos();
+                break;
+            case "runtime":
+                _filterRuntime = null;
+                PopulateAdvancedFilterCombos();
+                SyncQuickChips();
+                break;
+            default:
+                return;
+        }
+
+        PersistLibraryState();
+        Refresh();
     }
 
     private void EmptyStateAction_Click(object sender, RoutedEventArgs e)
@@ -2863,3 +2942,5 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     #endregion
 }
+
+public sealed record ActiveFilterPill(string Key, string Label, string RemoveAccessibleName);

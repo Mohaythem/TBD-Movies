@@ -239,7 +239,7 @@ public sealed class NavigationPaneStateTests
 
         var selectorBar = Assert.Single(settingsDoc.Descendants(), e => e.Name.LocalName == "SelectorBar" && (string?)e.Attribute(x + "Name") == "SettingsTabs");
         Assert.DoesNotContain(selectorBar.Ancestors(), e => e.Name.LocalName == "ScrollViewer");
-        Assert.Equal(new[] { "general", "shortcuts", "library", "integrations", "data" },
+        Assert.Equal(new[] { "general", "library", "integrations", "data", "shortcuts" },
             selectorBar.Elements().Select(e => (string?)e.Attribute("Tag")).ToArray());
         Assert.Single(settingsDoc.Descendants(), e => e.Name.LocalName == "StackPanel" && (string?)e.Attribute(x + "Name") == "ShortcutsSectionPanel");
 

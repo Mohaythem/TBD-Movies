@@ -134,6 +134,39 @@ public sealed class LocalizationDictionaryTests
         }
     }
 
+    [Fact]
+    public void Settings_and_offline_drive_keys_exist_and_preserve_format_placeholders()
+    {
+        var english = English;
+        var arabic = Arabic;
+        var requiredKeys = new[]
+        {
+            "LanguageAndTitles",
+            "StorageAndHistory",
+            "FolderStatusOnline",
+            "FolderStatusOffline",
+            "OfflineDrivesBannerTitle",
+            "OfflineDrivesBannerHelpFormat",
+            "OfflineDrivesBannerSimpleHelp",
+            "IssueDriveOfflineFormat",
+            "DriveOfflineBadge",
+        };
+
+        foreach (var key in requiredKeys)
+        {
+            Assert.True(english.TryGetValue(key, out var enVal) && !string.IsNullOrWhiteSpace(enVal),
+                $"English dictionary is missing or empty for key '{key}'.");
+            Assert.True(arabic.TryGetValue(key, out var arVal) && !string.IsNullOrWhiteSpace(arVal),
+                $"Arabic dictionary is missing or empty for key '{key}'.");
+        }
+
+        foreach (var formatKey in new[] { "OfflineDrivesBannerHelpFormat", "IssueDriveOfflineFormat" })
+        {
+            Assert.Contains("{0}", english[formatKey], StringComparison.Ordinal);
+            Assert.Contains("{0}", arabic[formatKey], StringComparison.Ordinal);
+        }
+    }
+
     private static string FindUiRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

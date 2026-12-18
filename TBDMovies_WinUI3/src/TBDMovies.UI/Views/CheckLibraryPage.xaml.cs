@@ -53,6 +53,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     /// </summary>
     private HashSet<int> _missingEpisodeFiles = [];
     private IReadOnlyDictionary<int, MissingEpisodeRelinkContext> _missingEpisodeContexts = new Dictionary<int, MissingEpisodeRelinkContext>();
+    private HashSet<string> _offlineRoots = new(StringComparer.OrdinalIgnoreCase);
     private int _episodeTotal;
     private readonly HashSet<int> _expandedShowIds = [];
     private readonly HashSet<int> _resolvedIssueMovieIds = [];
@@ -230,6 +231,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         if (!hasResult)
         {
+            OfflineDrivesInfo.IsOpen = false;
+            OfflineDriveRootsText.Text = string.Empty;
+            OfflineDriveRootsText.Visibility = Visibility.Collapsed;
             IssuesRepeater.ItemsSource = null;
             TvShowRelinkRepeater.ItemsSource = null;
             IssuesSurface.Visibility = Visibility.Collapsed;
@@ -254,6 +258,19 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         // Storage that could not be reached is reported explicitly. A scan that skipped an unavailable
         // root must never read as "everything is available".
         var storageUnavailable = result.FileProgress.StorageUnavailableFiles;
+        var offlineMissingCount = _missing.Count(file => IsPathOnOfflineRoot(file.CurrentPath));
+        var totalOfflineFiles = Math.Max(storageUnavailable, offlineMissingCount);
+        var hasOfflineStorage = _offlineRoots.Count > 0 || storageUnavailable > 0;
+        OfflineDrivesInfo.IsOpen = hasOfflineStorage;
+        OfflineDrivesInfo.Title = LocalizationService.Text("OfflineDrivesBannerTitle");
+        OfflineDrivesInfo.Message = totalOfflineFiles > 0
+            ? LocalizationService.Format("OfflineDrivesBannerHelpFormat", totalOfflineFiles)
+            : LocalizationService.Text("OfflineDrivesBannerSimpleHelp");
+        OfflineDriveRootsText.Text = _offlineRoots.Count > 0
+            ? string.Join(Environment.NewLine, _offlineRoots.OrderBy(r => r, StringComparer.OrdinalIgnoreCase))
+            : string.Empty;
+        OfflineDriveRootsText.Visibility = _offlineRoots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
         string help;
         if (attention == 0 && storageUnavailable == 0)
         {
@@ -285,7 +302,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         TvShowRelinkRepeater.Visibility = showGroups.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RelinkFolderButton.Visibility = _missing.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         IssuesSection.Visibility = (flatIssues.Length > 0 || showGroups.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
-        NoIssuesState.Visibility = (flatIssues.Length == 0 && showGroups.Length == 0 && _staleTemps.Count == 0)
+        NoIssuesState.Visibility = (flatIssues.Length == 0 && showGroups.Length == 0 && _staleTemps.Count == 0 && !hasOfflineStorage)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -377,10 +394,23 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 MovieId: item.MovieId));
         }
 
+        var offlineRows = new List<LibraryIssueDisplayRecord>();
         foreach (var missing in _missing)
         {
             if (_missingEpisodeContexts.ContainsKey(missing.Id))
             {
+                continue;
+            }
+
+            if (IsPathOnOfflineRoot(missing.CurrentPath))
+            {
+                var root = ExtractStorageRoot(missing.CurrentPath) ?? missing.CurrentPath;
+                offlineRows.Add(new LibraryIssueDisplayRecord(
+                    Path.GetFileName(missing.CurrentPath),
+                    LocalizationService.Format("IssueDriveOfflineFormat", root),
+                    LocalizationService.Text("ViewAction"),
+                    missing.Id,
+                    LocalizationService.Text("Relink")));
                 continue;
             }
 
@@ -393,18 +423,25 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 LocalizationService.Text("Relink")));
         }
 
+        rows.AddRange(offlineRows);
         return rows.ToArray();
     }
 
     private TvShowRelinkGroupRecord[] BuildShowGroups()
     {
         var inputs = new List<CheckLibraryEpisodeInput>();
+        var showOfflineCounts = new Dictionary<int, int>();
 
         foreach (var missing in _missing)
         {
             if (!_missingEpisodeContexts.TryGetValue(missing.Id, out var context))
             {
                 continue;
+            }
+
+            if (IsPathOnOfflineRoot(missing.CurrentPath))
+            {
+                showOfflineCounts[context.ShowId] = showOfflineCounts.TryGetValue(context.ShowId, out var prev) ? prev + 1 : 1;
             }
 
             inputs.Add(new CheckLibraryEpisodeInput(
@@ -423,6 +460,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         var relinkLabel = LocalizationService.Text("Relink");
         var viewLabel = LocalizationService.Text("ViewAction");
+        var offlineBadge = LocalizationService.Text("DriveOfflineBadge");
 
         return groups
             .Select(group =>
@@ -431,6 +469,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 var countText = count == 1
                     ? LocalizationService.Text("MissingEpisodeSingle")
                     : LocalizationService.Format("MissingEpisodesCountFormat", count);
+                if (showOfflineCounts.TryGetValue(group.ShowId, out var offlineCount) && offlineCount > 0)
+                {
+                    countText = $"{countText} · {offlineBadge}";
+                }
                 var episodeRows = group.Episodes
                     .Select(episode => new TvEpisodeRelinkRow(episode, relinkLabel))
                     .ToArray();
@@ -974,6 +1016,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         _missing = [];
         _missingEpisodeFiles = [];
         _missingEpisodeContexts = new Dictionary<int, MissingEpisodeRelinkContext>();
+        _offlineRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _episodeTotal = 0;
         _expandedShowIds.Clear();
         _resolvedIssueMovieIds.Clear();
@@ -999,7 +1042,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _staleTemps = await Task.Run(() => AppServices.DetectStaleTempFiles(token: token), token);
             token.ThrowIfCancellationRequested();
             _result = result;
-            var (missing, missingEpFiles, missingEpContexts, episodeTotal) = await Task.Run(() =>
+            var configuredFolderPaths = AppSettingsStore.ConfiguredMediaFolderEntries
+                .Select(entry => entry.Path)
+                .ToArray();
+            var (missing, missingEpFiles, missingEpContexts, episodeTotal, offlineRoots) = await Task.Run(() =>
             {
                 var m = MissingFiles();
                 var contexts = AppServices.Tv.GetMissingEpisodeRelinkContexts(m.Select(file => file.Id));
@@ -1007,13 +1053,15 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     .Where(file => contexts.ContainsKey(file.Id) || EpisodeForFile(file.Id) is not null)
                     .Select(file => file.Id)];
                 var epTotal = EpisodeTotalFromCatalog();
-                return (m, epFiles, contexts, epTotal);
+                var offline = ProbeOfflineRoots(m.Select(file => file.CurrentPath).Concat(configuredFolderPaths));
+                return (m, epFiles, contexts, epTotal, offline);
             }, token);
 
             token.ThrowIfCancellationRequested();
             _missing = missing;
             _missingEpisodeFiles = missingEpFiles;
             _missingEpisodeContexts = missingEpContexts;
+            _offlineRoots = offlineRoots;
             _episodeTotal = episodeTotal;
             _state = LibraryCheckState.Complete;
             _lastStorageSnapshot = null;
@@ -1594,7 +1642,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         {
             OrphanedSubtitlesSection.Visibility = Visibility.Visible;
             var orphanRows = _orphanedSubtitles
-                .Select(item => new OrphanedSubtitleRow(item.FileName, item.FilePath, openFolderLabel))
+                .Select(item => new OrphanedSubtitleRow(
+                    item.FileName,
+                    item.FilePath,
+                    FormatParentDirectory(item.FilePath),
+                    openFolderLabel))
                 .ToArray();
             OrphanedSubtitlesRepeater.ItemsSource = orphanRows;
             OrphanedSubtitlesSurface.Visibility = orphanRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1720,6 +1772,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                             file.MediaFileId,
                             fileName,
                             file.FilePath,
+                            FormatParentDirectory(file.FilePath),
                             file.FileSizeBytes,
                             string.Join(" · ", metaParts),
                             file.IsRecommendedToKeep,
@@ -2303,6 +2356,82 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
         ShowReviewRequested?.Invoke(this, showId);
     }
+
+    private bool IsPathOnOfflineRoot(string? path)
+    {
+        if (_offlineRoots.Count == 0)
+        {
+            return false;
+        }
+
+        var root = ExtractStorageRoot(path);
+        return !string.IsNullOrEmpty(root) && _offlineRoots.Contains(root);
+    }
+
+    private static HashSet<string> ProbeOfflineRoots(IEnumerable<string?> paths)
+    {
+        var candidateRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths)
+        {
+            var root = ExtractStorageRoot(path);
+            if (!string.IsNullOrEmpty(root))
+            {
+                candidateRoots.Add(root);
+            }
+        }
+
+        var offline = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in candidateRoots)
+        {
+            if (!IsStorageRootReachable(root))
+            {
+                offline.Add(root);
+            }
+        }
+
+        return offline;
+    }
+
+    private static string? ExtractStorageRoot(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            var root = Path.GetPathRoot(path.Trim());
+            return string.IsNullOrWhiteSpace(root) ? null : root;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsStorageRootReachable(string root)
+    {
+        try
+        {
+            return Directory.Exists(root);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string FormatParentDirectory(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return string.Empty;
+        }
+
+        var parent = Path.GetDirectoryName(filePath);
+        return string.IsNullOrWhiteSpace(parent) ? filePath : parent;
+    }
 }
 
 public sealed record MissingEpisodeGapRow(
@@ -2314,12 +2443,14 @@ public sealed record MissingEpisodeGapRow(
 public sealed record OrphanedSubtitleRow(
     string FileName,
     string FilePath,
+    string ParentDirectory,
     string OpenFolderLabel);
 
 public sealed record DuplicateFileRow(
     int? MediaFileId,
     string FileName,
     string FilePath,
+    string ParentDirectory,
     long FileSizeBytes,
     string MetadataSummary,
     bool IsRecommendedToKeep,

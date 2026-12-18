@@ -20,6 +20,8 @@
 
 
     <Page.Resources>
+        <!-- History cards render a second caption line (WatchedAt) below Context, needing 20 epx over MediaCardItemHeight (360). -->
+        <x:Double x:Key="HistoryCardItemHeight">380</x:Double>
         <DataTemplate x:Key="AdaptiveListCardTemplate" x:DataType="models:ListMediaItem">
             <StackPanel Spacing="8">
                 <Border
@@ -234,7 +236,6 @@
                     x:Name="ImportCsvButton"
                     Click="ImportCsvButton_Click"
                     Style="{StaticResource SubtleControlButtonStyle}"
-                    Height="32"
                     VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <FontIcon
@@ -466,8 +467,51 @@
                                 SizeChanged="PosterSurface_SizeChanged"
                                 Style="{StaticResource PosterSurfaceStyle}">
                                 <Grid>
-                                    <FontIcon FontSize="36" Glyph="&#xE8B2;" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
                                     <Image Source="{x:Bind PosterSource, Mode=OneWay}" Stretch="UniformToFill" />
+                                    <Border
+                                        Margin="12"
+                                        Background="{ThemeResource LayerFillColorAltBrush}"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Padding="12"
+                                        Visibility="{x:Bind local:MyListsPage.MissingPosterVisibility(PosterSource), Mode=OneWay}">
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            MaxLines="4"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            Text="{x:Bind Title}"
+                                            TextAlignment="Center"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="Wrap" />
+                                    </Border>
+                                    <Border
+                                        MinHeight="20"
+                                        Margin="8"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Background="{ThemeResource LayerFillColorAltBrush}"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Padding="8,0,8,0">
+                                        <Grid>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind local:MyListsPage.ContinueAvailabilityText(CanPlay)}"
+                                                Visibility="{x:Bind local:MyListsPage.BoolToVisibility(CanPlay)}" />
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind local:MyListsPage.ContinueAvailabilityText(CanPlay)}"
+                                                Visibility="{x:Bind local:MyListsPage.InverseBoolToVisibility(CanPlay)}" />
+                                        </Grid>
+                                    </Border>
                                 </Grid>
                             </Border>
                             <StackPanel Margin="4,0,4,4" Spacing="2">
@@ -501,7 +545,7 @@
                 ScrollViewer.VerticalScrollMode="Enabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="380" Orientation="Horizontal" />
+                        <ItemsWrapGrid x:Name="HistoryItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="{StaticResource HistoryCardItemHeight}" Orientation="Horizontal" />
                     </ItemsPanelTemplate>
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
@@ -513,8 +557,26 @@
                                 SizeChanged="PosterSurface_SizeChanged"
                                 Style="{StaticResource PosterSurfaceStyle}">
                                 <Grid>
-                                    <FontIcon FontSize="36" Glyph="&#xE8B2;" Foreground="{ThemeResource PosterGlyphForegroundBrush}" />
                                     <Image Source="{x:Bind ArtworkSource, Mode=OneWay}" Stretch="UniformToFill" FlowDirection="LeftToRight" />
+                                    <Border
+                                        Margin="12"
+                                        Background="{ThemeResource LayerFillColorAltBrush}"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="{ThemeResource ControlCornerRadius}"
+                                        Padding="12"
+                                        Visibility="{x:Bind local:MyListsPage.MissingPosterVisibility(ArtworkSource), Mode=OneWay}">
+                                        <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            MaxLines="4"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                                            Text="{x:Bind Title}"
+                                            TextAlignment="Center"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="Wrap" />
+                                    </Border>
                                     <Border
                                         Margin="8"
                                         HorizontalAlignment="Right"
