@@ -681,7 +681,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         YearButtonText.Text = _show.Year > 0 ? LocalizationService.Digits(_show.Year.ToString(CultureInfo.InvariantCulture)) : string.Empty;
         ShowMetaText.Text = string.Join(
             " · ",
-            new[] { _show.MetaLine, seasonLabel, episodeLabel }
+            new[] { seasonLabel, episodeLabel }
                 .Where(value => !string.IsNullOrWhiteSpace(value)));
 
         if (_show.Rating is { } rating && rating > 0)
@@ -711,6 +711,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             _nextMissingEpisode = default;
             PlayNextButton.IsEnabled = true;
+            PlayNextButton.Visibility = Visibility.Visible;
             PlayNextGlyph.Glyph = "\uE768";
             
             var resumeSeconds = AppServices.IsAvailable
@@ -751,6 +752,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 _nextMissingEpisode = matchedMissing;
                 PlayNextButton.IsEnabled = true;
+                PlayNextButton.Visibility = Visibility.Visible;
                 PlayNextGlyph.Glyph = "\uE71B";
                 PlayNextText.Text = LocalizationService.Text("Relink");
                 PlayNextEpisodeText.Text = LocalizationService.Digits(LocalizationService.Format(
@@ -767,6 +769,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 _nextMissingEpisode = default;
                 PlayNextButton.IsEnabled = false;
+                PlayNextButton.Visibility = Visibility.Collapsed;
                 PlayNextGlyph.Glyph = "\uE768";
                 PlayNextText.Text = LocalizationService.Text("PlayNextEpisode");
                 PlayNextEpisodeText.Text = string.Empty;
@@ -786,6 +789,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             ShowWatchedProgressPanel.Visibility == Visibility.Visible
             || PlayNextEpisodeText.Visibility == Visibility.Visible
             || NextAirDateText.Visibility == Visibility.Visible
+            || PlayNextButton.Visibility == Visibility.Visible
                 ? Visibility.Visible
                 : Visibility.Collapsed;
     }
