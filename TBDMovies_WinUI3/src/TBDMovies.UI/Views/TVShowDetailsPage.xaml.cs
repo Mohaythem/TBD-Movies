@@ -67,6 +67,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private readonly TitleInteractionController _titleController;
     private (int SeasonNumber, EpisodeRecord? Episode) _nextMissingEpisode;
     private EpisodeRecord? _upNextEpisode;
+    private bool _hasStartedWatchingShow;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Storyboard? _activeSeasonTransitionStoryboard;
     private string _currentVisualState = string.Empty;
@@ -706,6 +707,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             ShowWatchedProgressPanel.Visibility = Visibility.Collapsed;
         }
 
+        var hasResumeProgress = false;
         var next = _show.NextPlayableEpisode;
         if (next is not null)
         {
@@ -717,6 +719,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             var resumeSeconds = AppServices.IsAvailable
                 ? AppServices.GetEpisodeResumeSeconds(next.Episode.Id)
                 : null;
+            hasResumeProgress = resumeSeconds is > 0;
             var playLabel = resumeSeconds is double pos
                 ? LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", AppServices.FormatResumeTimestamp(pos)))
                 : LocalizationService.Text("PlayNextEpisode");
@@ -780,18 +783,21 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             }
         }
 
+        _hasStartedWatchingShow = _show.WatchedEpisodeCount > 0 || hasResumeProgress;
         UpdateContinueWatchingCardVisibility();
     }
 
     private void UpdateContinueWatchingCardVisibility()
     {
-        ContinueWatchingCard.Visibility =
+        var hasContent =
             ShowWatchedProgressPanel.Visibility == Visibility.Visible
             || PlayNextEpisodeText.Visibility == Visibility.Visible
             || NextAirDateText.Visibility == Visibility.Visible
-            || PlayNextButton.Visibility == Visibility.Visible
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+            || PlayNextButton.Visibility == Visibility.Visible;
+
+        ContinueWatchingCard.Visibility = _hasStartedWatchingShow && hasContent
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void UpdateMetadataFooter()
