@@ -32,6 +32,39 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify version consistency across canonical files
+        shell: pwsh
+        run: |
+          $csproj = Get-Content -Raw "TBDMovies_WinUI3/src/TBDMovies.UI/TBDMovies.UI.csproj"
+          $playback = Get-Content -Raw "TBDMovies_WinUI3/src/TBDMovies.Application/Playback/PlaybackTrackingService.cs"
+          $iss = Get-Content -Raw "TBDMovies_WinUI3/packaging/TBD-Movies.iss"
+
+          $versions = [ordered]@{
+            "csproj:Version"         = ([regex]::Match($csproj, '<Version>([^<]+)</Version>')).Groups[1].Value
+            "csproj:AssemblyVersion" = ([regex]::Match($csproj, '<AssemblyVersion>([^<]+)</AssemblyVersion>')).Groups[1].Value
+            "csproj:FileVersion"     = ([regex]::Match($csproj, '<FileVersion>([^<]+)</FileVersion>')).Groups[1].Value
+            "iss:MyAppVersion"       = ([regex]::Match($iss, '#define\s+MyAppVersion\s+"([^"]+)"')).Groups[1].Value
+            "iss:VersionInfoVersion" = ([regex]::Match($iss, '(?m)^VersionInfoVersion=([^\r\n]+)')).Groups[1].Value.Trim()
+          }
+
+          $playbackMatches = [regex]::Matches($playback, 'AppVersion:\s*"([^"]+)"')
+          if ($playbackMatches.Count -eq 0) {
+            Write-Error "No AppVersion found in PlaybackTrackingService.cs"
+            exit 1
+          }
+          for ($i = 0; $i -lt $playbackMatches.Count; $i++) {
+            $versions["playback:AppVersion[$i]"] = $playbackMatches[$i].Groups[1].Value
+          }
+
+          $versions.GetEnumerator() | ForEach-Object { Write-Host "$($_.Key) = $($_.Value)" }
+
+          $unique = $versions.Values | Where-Object { $_ } | Select-Object -Unique
+          if ($unique.Count -ne 1 -or ($versions.Values | Where-Object { -not $_ }).Count -gt 0) {
+            Write-Error "Version mismatch detected across canonical files!"
+            exit 1
+          }
+          Write-Host "All canonical version markers match: $unique"
+
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
