@@ -408,60 +408,16 @@
                                         Style="{StaticResource SubtleControlButtonStyle}" />
                                 </Grid>
                             </StackPanel>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock x:Name="ExportMoviesLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock
-                                        x:Name="ExportMoviesHelpText"
-                                        Style="{StaticResource SecondaryCaptionTextStyle}"
-                                        TextWrapping="Wrap" />
-                                </StackPanel>
-                                <Button
-                                    x:Name="ExportMoviesButton"
-                                    Grid.Column="1"
-                                    VerticalAlignment="Center"
-                                    Click="ExportMoviesButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <FontIcon Glyph="&#xEDE1;" FontSize="14" />
-                                        <TextBlock x:Name="ExportMoviesButtonText" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-
-                            <InfoBar
-                                x:Name="ExportFeedbackInfoBar"
-                                IsOpen="False"
-                                Severity="Success"
-                                IsClosable="True">
-                                <InfoBar.ActionButton>
-                                    <Button
-                                        x:Name="OpenExportedFolderButton"
-                                        Click="OpenExportedFolderButton_Click"
-                                        Style="{StaticResource SubtleControlButtonStyle}" />
-                                </InfoBar.ActionButton>
-                            </InfoBar>
                         </StackPanel>
                     </Border>
                 </StackPanel>
                 </StackPanel>
 
-                <StackPanel x:Name="IntegrationsSectionPanel" Spacing="12" Visibility="Collapsed">
+                <StackPanel x:Name="IntegrationsSectionPanel" Spacing="16" Visibility="Collapsed">
                 <!--  TMDB  -->
-                <Expander
-                    x:Name="TmdbExpander"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    IsExpanded="False">
-                    <Expander.Header>
-                        <Grid ColumnSpacing="12" Padding="0,6">
+                <Border x:Name="TmdbCard" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -492,65 +448,58 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                    </Expander.Header>
-                    <Expander.Content>
-                        <StackPanel Spacing="16">
+
+                        <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                        <TextBlock
+                            x:Name="TmdbStatusHelpText"
+                            Style="{StaticResource SecondaryBodyTextStyle}"
+                            TextWrapping="Wrap" />
+
+                        <StackPanel x:Name="TokenInputPanel" Visibility="Collapsed" Spacing="8">
+                            <TextBlock x:Name="TokenLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock
-                                x:Name="TmdbStatusHelpText"
-                                Style="{StaticResource SecondaryBodyTextStyle}"
+                                x:Name="TokenHelpText"
+                                Style="{StaticResource SecondaryCaptionTextStyle}"
                                 TextWrapping="Wrap" />
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
-                            <StackPanel x:Name="TokenInputPanel" Visibility="Collapsed" Spacing="8">
-                                <TextBlock x:Name="TokenLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock
-                                    x:Name="TokenHelpText"
-                                    Style="{StaticResource SecondaryCaptionTextStyle}"
-                                    TextWrapping="Wrap" />
-                                <PasswordBox x:Name="TokenBox" PasswordRevealMode="Hidden" Style="{StaticResource FormInputPasswordBoxStyle}" />
-                            </StackPanel>
-
-                            <InfoBar x:Name="TmdbFeedback" IsOpen="False" Severity="Warning" IsClosable="True" />
-
-                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8">
-                                <Button
-                                    x:Name="ChangeTokenButton"
-                                    Click="ChangeTokenButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="UseTokenButton"
-                                    Click="UseTokenButton_Click"
-                                    Style="{StaticResource AccentControlButtonStyle}" />
-                                <Button
-                                    x:Name="CancelTokenButton"
-                                    Click="CancelTokenButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="ClearTokenButton"
-                                    Click="ClearTokenButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="TestConnectionButton"
-                                    Click="TestConnectionButton_Click"
-                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button
-                                    x:Name="SetupGuideButton"
-                                    Click="SetupGuideButton_Click"
-                                    Style="{StaticResource TextActionButtonStyle}" />
-                            </controls:WrapPanel>
+                            <PasswordBox x:Name="TokenBox" PasswordRevealMode="Hidden" Style="{StaticResource FormInputPasswordBoxStyle}" />
                         </StackPanel>
-                    </Expander.Content>
-                </Expander>
+
+                        <InfoBar x:Name="TmdbFeedback" IsOpen="False" Severity="Warning" IsClosable="True" />
+
+                        <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8">
+                            <Button
+                                x:Name="ChangeTokenButton"
+                                Click="ChangeTokenButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="UseTokenButton"
+                                Click="UseTokenButton_Click"
+                                Style="{StaticResource AccentControlButtonStyle}" />
+                            <Button
+                                x:Name="CancelTokenButton"
+                                Click="CancelTokenButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="ClearTokenButton"
+                                Click="ClearTokenButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="TestConnectionButton"
+                                Click="TestConnectionButton_Click"
+                                Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button
+                                x:Name="SetupGuideButton"
+                                Click="SetupGuideButton_Click"
+                                Style="{StaticResource TextActionButtonStyle}" />
+                        </controls:WrapPanel>
+                    </StackPanel>
+                </Border>
 
                 <!--  Trakt  -->
-                <Expander
-                    x:Name="TraktExpander"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    IsExpanded="False">
-                    <Expander.Header>
-                        <Grid ColumnSpacing="12" Padding="0,6">
+                <Border x:Name="TraktCard" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -582,78 +531,73 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                    </Expander.Header>
-                    <Expander.Content>
-                        <StackPanel Spacing="16">
-                            <StackPanel Spacing="4">
-                                <TextBlock x:Name="TraktAccountInfoText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="TraktSyncInfoText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="TraktErrorText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
-                            </StackPanel>
 
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
+                        <Border Style="{StaticResource HairlineDividerStyle}" />
 
-                            <!-- Registration parameters stay hidden after saving. They are shown only for first-time setup or explicit edit. -->
-                            <StackPanel x:Name="TraktConfigSummaryPanel" Spacing="8" Visibility="Collapsed">
-                                <TextBlock x:Name="TraktConfigSummaryText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="TraktClientIdMaskedText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                                <Button x:Name="TraktEditConfigButton" Click="TraktEditConfigButton_Click" Style="{StaticResource SubtleControlButtonStyle}" HorizontalAlignment="Left" />
-                            </StackPanel>
-
-                            <StackPanel x:Name="TraktConfigInputPanel" Spacing="12">
-                                <StackPanel Spacing="4">
-                                    <TextBlock x:Name="TraktClientIdLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock x:Name="TraktClientIdHelpText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                                    <PasswordBox x:Name="TraktClientIdBox" PasswordRevealMode="Hidden" Style="{StaticResource FormInputPasswordBoxStyle}" />
-                                </StackPanel>
-
-                                <StackPanel Spacing="4">
-                                    <TextBlock x:Name="TraktRedirectUriLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock x:Name="TraktRedirectUriHelpText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
-                                    <TextBox x:Name="TraktRedirectUriBox" FlowDirection="LeftToRight" Style="{StaticResource FormInputTextBoxStyle}" />
-                                </StackPanel>
-
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="TraktSaveConfigButton" Click="TraktSaveConfigButton_Click" Style="{StaticResource AccentControlButtonStyle}" />
-                                    <Button x:Name="TraktCancelConfigButton" Click="TraktCancelConfigButton_Click" Style="{StaticResource SubtleControlButtonStyle}" Visibility="Collapsed" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <!-- Device Code Authorization Panel (Active during device flow) -->
-                            <StackPanel x:Name="TraktDeviceAuthPanel" Spacing="12" Visibility="Collapsed">
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
-                                <TextBlock x:Name="TraktDeviceAuthHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                <TextBlock x:Name="TraktDeviceAuthInstructionsText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
-                                <Border Background="{ThemeResource LayerFillColorAltBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="16,8" HorizontalAlignment="Left">
-                                    <TextBlock x:Name="TraktUserCodeText" FlowDirection="LeftToRight" Style="{StaticResource SubtitleTextBlockStyle}" FontFamily="Consolas, Cascadia Mono, monospace" IsTextSelectionEnabled="True" />
-                                </Border>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="TraktOpenVerificationUrlButton" Click="TraktOpenVerificationUrlButton_Click" Style="{StaticResource TextActionButtonStyle}" />
-                                    <Button x:Name="TraktCancelAuthButton" Click="TraktCancelAuthButton_Click" Style="{StaticResource SubtleControlButtonStyle}" />
-                                </StackPanel>
-                                <ProgressBar x:Name="TraktAuthPollingProgressBar" IsIndeterminate="True" Height="2" />
-                            </StackPanel>
-
-                            <InfoBar x:Name="TraktFeedback" IsOpen="False" Severity="Informational" IsClosable="True" />
-
-                            <!-- Action Buttons -->
-                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8">
-                                <Button x:Name="TraktConnectButton" Click="TraktConnectButton_Click" Style="{StaticResource AccentControlButtonStyle}" />
-                                <Button x:Name="TraktSyncNowButton" Click="TraktSyncNowButton_Click" Style="{StaticResource SubtleControlButtonStyle}" />
-                                <Button x:Name="TraktDisconnectButton" Click="TraktDisconnectButton_Click" Style="{StaticResource DangerControlButtonStyle}" />
-                            </controls:WrapPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="TraktAccountInfoText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TraktSyncInfoText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TraktErrorText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
-                    </Expander.Content>
-                </Expander>
+
+                        <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                        <!-- Registration parameters stay hidden after saving. They are shown only for first-time setup or explicit edit. -->
+                        <StackPanel x:Name="TraktConfigSummaryPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBlock x:Name="TraktConfigSummaryText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TraktClientIdMaskedText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                            <Button x:Name="TraktEditConfigButton" Click="TraktEditConfigButton_Click" Style="{StaticResource SubtleControlButtonStyle}" HorizontalAlignment="Left" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="TraktConfigInputPanel" Spacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="TraktClientIdLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="TraktClientIdHelpText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                                <PasswordBox x:Name="TraktClientIdBox" PasswordRevealMode="Hidden" Style="{StaticResource FormInputPasswordBoxStyle}" />
+                            </StackPanel>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="TraktRedirectUriLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="TraktRedirectUriHelpText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
+                                <TextBox x:Name="TraktRedirectUriBox" FlowDirection="LeftToRight" Style="{StaticResource FormInputTextBoxStyle}" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="TraktSaveConfigButton" Click="TraktSaveConfigButton_Click" Style="{StaticResource AccentControlButtonStyle}" />
+                                <Button x:Name="TraktCancelConfigButton" Click="TraktCancelConfigButton_Click" Style="{StaticResource SubtleControlButtonStyle}" Visibility="Collapsed" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Device Code Authorization Panel (Active during device flow) -->
+                        <StackPanel x:Name="TraktDeviceAuthPanel" Spacing="12" Visibility="Collapsed">
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+                            <TextBlock x:Name="TraktDeviceAuthHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock x:Name="TraktDeviceAuthInstructionsText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
+                            <Border Background="{ThemeResource LayerFillColorAltBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="16,8" HorizontalAlignment="Left">
+                                <TextBlock x:Name="TraktUserCodeText" FlowDirection="LeftToRight" Style="{StaticResource SubtitleTextBlockStyle}" FontFamily="Consolas, Cascadia Mono, monospace" IsTextSelectionEnabled="True" />
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="TraktOpenVerificationUrlButton" Click="TraktOpenVerificationUrlButton_Click" Style="{StaticResource TextActionButtonStyle}" />
+                                <Button x:Name="TraktCancelAuthButton" Click="TraktCancelAuthButton_Click" Style="{StaticResource SubtleControlButtonStyle}" />
+                            </StackPanel>
+                            <ProgressBar x:Name="TraktAuthPollingProgressBar" IsIndeterminate="True" Height="2" />
+                        </StackPanel>
+
+                        <InfoBar x:Name="TraktFeedback" IsOpen="False" Severity="Informational" IsClosable="True" />
+
+                        <!-- Action Buttons -->
+                        <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8">
+                            <Button x:Name="TraktConnectButton" Click="TraktConnectButton_Click" Style="{StaticResource AccentControlButtonStyle}" />
+                            <Button x:Name="TraktSyncNowButton" Click="TraktSyncNowButton_Click" Style="{StaticResource SubtleControlButtonStyle}" />
+                            <Button x:Name="TraktDisconnectButton" Click="TraktDisconnectButton_Click" Style="{StaticResource DangerControlButtonStyle}" />
+                        </controls:WrapPanel>
+                    </StackPanel>
+                </Border>
 
                 <!--  Subtitles (SubDL)  -->
-                <Expander
-                    x:Name="SubDlExpander"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch"
-                    IsExpanded="False">
-                    <Expander.Header>
-                        <Grid ColumnSpacing="12" Padding="0,6">
+                <Border x:Name="SubDlCard" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -684,74 +628,73 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-                    </Expander.Header>
-                    <Expander.Content>
-                        <StackPanel Spacing="16">
-                            <StackPanel Spacing="4">
-                                <TextBlock x:Name="SubDlApiKeyLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                        <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="SubDlApiKeyLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock
+                                x:Name="SubDlApiKeyHelpText"
+                                Style="{StaticResource SecondaryCaptionTextStyle}"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <PasswordBox x:Name="SubDlApiKeyBox" PasswordRevealMode="Hidden" Style="{StaticResource FormInputPasswordBoxStyle}" />
+
+                        <InfoBar x:Name="SubDlFeedback" IsOpen="False" Severity="Success" IsClosable="True" />
+
+                        <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8">
+                            <Button
+                                x:Name="SaveSubDlApiKeyButton"
+                                Click="SaveSubDlApiKeyButton_Click"
+                                Style="{StaticResource AccentControlButtonStyle}">
+                                <TextBlock x:Name="SaveSubDlApiKeyButtonText" />
+                            </Button>
+                            <Button
+                                x:Name="RemoveSubDlApiKeyButton"
+                                Click="RemoveSubDlApiKeyButton_Click"
+                                Visibility="Collapsed"
+                                Style="{StaticResource SubtleControlButtonStyle}">
+                                <TextBlock x:Name="RemoveSubDlApiKeyButtonText" />
+                            </Button>
+                            <Button
+                                x:Name="GetSubDlKeyButton"
+                                Click="GetSubDlKeyButton_Click"
+                                Style="{StaticResource TextActionButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE8A7;" FontSize="13" MirroredWhenRightToLeft="True" />
+                                    <TextBlock x:Name="GetSubDlKeyButtonText" />
+                                </StackPanel>
+                            </Button>
+                        </controls:WrapPanel>
+
+                        <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="PreferredSubtitleLanguageLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
-                                    x:Name="SubDlApiKeyHelpText"
+                                    x:Name="PreferredSubtitleLanguageHelpText"
                                     Style="{StaticResource SecondaryCaptionTextStyle}"
                                     TextWrapping="Wrap" />
                             </StackPanel>
-
-                            <PasswordBox x:Name="SubDlApiKeyBox" PasswordRevealMode="Hidden" Style="{StaticResource FormInputPasswordBoxStyle}" />
-
-                            <InfoBar x:Name="SubDlFeedback" IsOpen="False" Severity="Success" IsClosable="True" />
-
-                            <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="8">
-                                <Button
-                                    x:Name="SaveSubDlApiKeyButton"
-                                    Click="SaveSubDlApiKeyButton_Click"
-                                    Style="{StaticResource AccentControlButtonStyle}">
-                                    <TextBlock x:Name="SaveSubDlApiKeyButtonText" />
-                                </Button>
-                                <Button
-                                    x:Name="RemoveSubDlApiKeyButton"
-                                    Click="RemoveSubDlApiKeyButton_Click"
-                                    Visibility="Collapsed"
-                                    Style="{StaticResource SubtleControlButtonStyle}">
-                                    <TextBlock x:Name="RemoveSubDlApiKeyButtonText" />
-                                </Button>
-                                <Button
-                                    x:Name="GetSubDlKeyButton"
-                                    Click="GetSubDlKeyButton_Click"
-                                    Style="{StaticResource TextActionButtonStyle}">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <FontIcon Glyph="&#xE8A7;" FontSize="13" MirroredWhenRightToLeft="True" />
-                                        <TextBlock x:Name="GetSubDlKeyButtonText" />
-                                    </StackPanel>
-                                </Button>
-                            </controls:WrapPanel>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="2">
-                                    <TextBlock x:Name="PreferredSubtitleLanguageLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                                    <TextBlock
-                                        x:Name="PreferredSubtitleLanguageHelpText"
-                                        Style="{StaticResource SecondaryCaptionTextStyle}"
-                                        TextWrapping="Wrap" />
-                                </StackPanel>
-                                <ComboBox
-                                    x:Name="PreferredSubtitleLanguageSelector"
-                                    Grid.Column="1"
-                                    VerticalAlignment="Center"
-                                    SelectionChanged="PreferredSubtitleLanguageSelector_SelectionChanged"
-                                    Style="{StaticResource NarrowSelectStyle}">
-                                    <ComboBoxItem x:Name="SubtitleLangArabicEnglishItem" Tag="ar,en" />
-                                    <ComboBoxItem x:Name="SubtitleLangArabicItem" Tag="ar" />
-                                    <ComboBoxItem x:Name="SubtitleLangEnglishItem" Tag="en" />
-                                </ComboBox>
-                            </Grid>
-                        </StackPanel>
-                    </Expander.Content>
-                </Expander>
+                            <ComboBox
+                                x:Name="PreferredSubtitleLanguageSelector"
+                                Grid.Column="1"
+                                VerticalAlignment="Center"
+                                SelectionChanged="PreferredSubtitleLanguageSelector_SelectionChanged"
+                                Style="{StaticResource NarrowSelectStyle}">
+                                <ComboBoxItem x:Name="SubtitleLangArabicEnglishItem" Tag="ar,en" />
+                                <ComboBoxItem x:Name="SubtitleLangArabicItem" Tag="ar" />
+                                <ComboBoxItem x:Name="SubtitleLangEnglishItem" Tag="en" />
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
 
                 </StackPanel>
 
@@ -838,6 +781,19 @@
                                 </Button>
                             </Grid>
 
+                            <InfoBar
+                                x:Name="BackupFeedbackInfoBar"
+                                IsOpen="False"
+                                Severity="Success"
+                                IsClosable="True">
+                                <InfoBar.ActionButton>
+                                    <Button
+                                        x:Name="OpenBackupFolderButton"
+                                        Click="OpenBackupFolderButton_Click"
+                                        Style="{StaticResource SubtleControlButtonStyle}" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+
                             <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <!-- Restore backup row -->
@@ -870,6 +826,47 @@
                                     </Button.Flyout>
                                 </Button>
                             </Grid>
+
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <!-- Export library list row -->
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="ExportMoviesLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="ExportMoviesHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="ExportMoviesButton"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Click="ExportMoviesButton_Click"
+                                    Style="{StaticResource SubtleControlButtonStyle}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xEDE1;" FontSize="14" />
+                                        <TextBlock x:Name="ExportMoviesButtonText" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+
+                            <InfoBar
+                                x:Name="ExportFeedbackInfoBar"
+                                IsOpen="False"
+                                Severity="Success"
+                                IsClosable="True">
+                                <InfoBar.ActionButton>
+                                    <Button
+                                        x:Name="OpenExportedFolderButton"
+                                        Click="OpenExportedFolderButton_Click"
+                                        Style="{StaticResource SubtleControlButtonStyle}" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
                         </StackPanel>
                     </Border>
                 </StackPanel>

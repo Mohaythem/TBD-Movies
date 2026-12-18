@@ -79,6 +79,22 @@ public partial class App : Microsoft.UI.Xaml.Application
 
             // Await background initialization, hydrate home page, dismiss splash, and record telemetry
             await mainWindow.CompleteStartupAsync(initServicesTask);
+
+            // Best-effort weekly safety backup in the background after startup completes
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (AppServices.IsAvailable)
+                    {
+                        AppServices.EnsureWeeklyDatabaseBackupIfDue();
+                    }
+                }
+                catch (Exception backupEx)
+                {
+                    AppDiagnosticsLog.Record("App.WeeklyBackup", backupEx.Message);
+                }
+            });
         }
         catch (Exception ex)
         {

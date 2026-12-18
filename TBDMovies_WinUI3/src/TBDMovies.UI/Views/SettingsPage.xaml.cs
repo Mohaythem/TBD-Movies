@@ -30,6 +30,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private bool _editingTraktConfig;
     private (string ClientId, string RedirectUri)? _lastLoadedTraktConfig;
     private string? _lastExportedFilePath;
+    private string? _lastBackupFilePath;
     private CancellationTokenSource? _folderProbeCts;
     private long _folderProbeGeneration;
 
@@ -55,6 +56,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         SubDlApiKeyBox.Password = string.Empty;
         SubDlFeedback.IsOpen = false;
         ExportFeedbackInfoBar.IsOpen = false;
+        BackupFeedbackInfoBar.IsOpen = false;
         var refreshMetadataCts = _refreshMetadataCts;
         if (refreshMetadataCts is not null)
         {
@@ -178,6 +180,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         ExportMoviesHelpText.Text = LocalizationService.Text("ExportMoviesListHelp");
         ExportMoviesButtonText.Text = LocalizationService.Text("ExportMovies");
         OpenExportedFolderButton.Content = LocalizationService.Text("OpenFolder");
+        OpenBackupFolderButton.Content = LocalizationService.Text("OpenFolder");
         StorageAdvancedHeadingText.Text = LocalizationService.Text("StorageAndHistory");
         DataFolderLabelText.Text = LocalizationService.Text("LibraryDataFolder");
         DataFolderHelpText.Text = LocalizationService.Text("LibraryDataFolderHelp");
@@ -286,14 +289,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         SettingsTabs.SelectedItem = TabIntegrationsItem;
         UpdateTabVisibility("integrations");
-        if (string.Equals(integrationKey, "trakt", StringComparison.Ordinal))
-        {
-            TraktExpander.IsExpanded = true;
-        }
-        else if (string.Equals(integrationKey, "subdl", StringComparison.Ordinal))
-        {
-            SubDlExpander.IsExpanded = true;
-        }
     }
 
     private void LoadVersionInfo()
@@ -1417,13 +1412,16 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private async void CreateBackupButton_Click(object sender, RoutedEventArgs e)
     {
         CreateBackupButton.IsEnabled = false;
+        BackupFeedbackInfoBar.IsOpen = false;
         try
         {
             var backupPath = await Task.Run(() => AppServices.CreateDatabaseBackup());
+            _lastBackupFilePath = backupPath;
             var fileName = Path.GetFileName(backupPath);
-            ShowSettingsStatus(
-                InfoBarSeverity.Success,
-                LocalizationService.Format("BackupCreatedFormat", fileName));
+            BackupFeedbackInfoBar.Severity = InfoBarSeverity.Success;
+            BackupFeedbackInfoBar.Message = LocalizationService.Format("BackupCreatedFormat", fileName);
+            OpenBackupFolderButton.Visibility = Visibility.Visible;
+            BackupFeedbackInfoBar.IsOpen = true;
         }
         catch (Exception error)
         {
@@ -1432,6 +1430,25 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         finally
         {
             CreateBackupButton.IsEnabled = true;
+        }
+    }
+
+    private async void OpenBackupFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_lastBackupFilePath))
+            {
+                var dir = Path.GetDirectoryName(_lastBackupFilePath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    await Launcher.LaunchFolderPathAsync(dir);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 

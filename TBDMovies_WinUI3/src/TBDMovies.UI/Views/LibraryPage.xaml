@@ -669,39 +669,6 @@
                                 Tag="shows" />
                         </StackPanel>
                     </Border>
-                    <Rectangle
-                        Width="1"
-                        Height="20"
-                        VerticalAlignment="Center"
-                        Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
-                        Opacity="0.4" />
-                    <ToggleButton
-                        x:Name="QuickUnwatchedChip"
-                        AutomationProperties.AutomationId="LibraryQuickUnwatchedChip"
-                        Click="QuickChip_Click"
-                        CornerRadius="16"
-                        MinHeight="32"
-                        Padding="12,4"
-                        FontSize="12"
-                        VerticalAlignment="Center" />
-                    <ToggleButton
-                        x:Name="QuickLocalChip"
-                        AutomationProperties.AutomationId="LibraryQuickLocalChip"
-                        Click="QuickChip_Click"
-                        CornerRadius="16"
-                        MinHeight="32"
-                        Padding="12,4"
-                        FontSize="12"
-                        VerticalAlignment="Center" />
-                    <ToggleButton
-                        x:Name="QuickUnder2hChip"
-                        AutomationProperties.AutomationId="LibraryQuickUnder2hChip"
-                        Click="QuickChip_Click"
-                        CornerRadius="16"
-                        MinHeight="32"
-                        Padding="12,4"
-                        FontSize="12"
-                        VerticalAlignment="Center" />
                 </controls:WrapPanel>
 
                 <!-- Actions on trailing edge: Random Picker + View Mode Toggle -->

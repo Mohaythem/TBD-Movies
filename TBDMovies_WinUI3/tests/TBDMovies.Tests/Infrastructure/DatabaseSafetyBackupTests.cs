@@ -128,6 +128,69 @@ public sealed class DatabaseSafetyBackupTests : IDisposable
     }
 
     [Fact]
+    public void Retention_PreservesManualBackups_WhilePruningAutomaticBackupsBeyondLimit()
+    {
+        new DatabaseMigrator(_connectionString).Migrate();
+        using var source = TestDb.OpenForeignKeysOn(_connectionString);
+        var version = DatabaseMigrator.LatestVersion;
+
+        var manual1 = DatabaseSafetyBackup.CreateVerifiedBackup(source, _connectionString, version, "manual");
+        Thread.Sleep(4);
+        var manual2 = DatabaseSafetyBackup.CreateVerifiedBackup(source, _connectionString, version, "manual");
+        Thread.Sleep(4);
+
+        string lastAuto = string.Empty;
+        for (var i = 0; i < DatabaseSafetyBackup.RetentionCount + 3; i++)
+        {
+            lastAuto = DatabaseSafetyBackup.CreateVerifiedBackup(source, _connectionString, version, "weekly");
+            Thread.Sleep(4);
+        }
+
+        Assert.True(File.Exists(manual1));
+        Assert.True(File.Exists(manual2));
+        Assert.True(File.Exists(lastAuto));
+        var allFiles = Directory.GetFiles(BackupDir, "library.*.db");
+        var manualCount = allFiles.Count(p => DatabaseSafetyBackup.IsManualBackupFileName(Path.GetFileName(p)));
+        var autoCount = allFiles.Count(p => !DatabaseSafetyBackup.IsManualBackupFileName(Path.GetFileName(p)));
+        Assert.Equal(2, manualCount);
+        Assert.Equal(DatabaseSafetyBackup.RetentionCount, autoCount);
+
+        // Creating another manual backup afterward must preserve all 15 automatic backups and all 3 manual backups.
+        Thread.Sleep(4);
+        var manual3 = DatabaseSafetyBackup.CreateVerifiedBackup(source, _connectionString, version, "manual");
+        Assert.True(File.Exists(manual3));
+        var afterManual = Directory.GetFiles(BackupDir, "library.*.db");
+        Assert.Equal(3, afterManual.Count(p => DatabaseSafetyBackup.IsManualBackupFileName(Path.GetFileName(p))));
+        Assert.Equal(DatabaseSafetyBackup.RetentionCount, afterManual.Count(p => !DatabaseSafetyBackup.IsManualBackupFileName(Path.GetFileName(p))));
+    }
+
+    [Fact]
+    public void EnsureWeeklyBackupIfDue_CreatesOncePerWeek_AndSkipsWhenRecentWeeklyExists()
+    {
+        new DatabaseMigrator(_connectionString).Migrate();
+
+        var first = DatabaseSafetyBackup.EnsureWeeklyBackupIfDue(_connectionString);
+        Assert.NotNull(first);
+        Assert.True(File.Exists(first!));
+        Assert.True(DatabaseSafetyBackup.IsWeeklyBackupFileName(Path.GetFileName(first!)));
+
+        // Within 7 days -> skipped
+        var skipped = DatabaseSafetyBackup.EnsureWeeklyBackupIfDue(
+            _connectionString,
+            nowUtc: DateTimeOffset.UtcNow.AddDays(3));
+        Assert.Null(skipped);
+
+        // After 7 days -> creates a new weekly backup
+        Thread.Sleep(4);
+        var second = DatabaseSafetyBackup.EnsureWeeklyBackupIfDue(
+            _connectionString,
+            nowUtc: DateTimeOffset.UtcNow.AddDays(8));
+        Assert.NotNull(second);
+        Assert.NotEqual(first, second);
+        Assert.True(File.Exists(second!));
+    }
+
+    [Fact]
     public void Restore_RecoversState_AndRejectsCorruptBackup()
     {
         new DatabaseMigrator(_connectionString).Migrate();

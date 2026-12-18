@@ -222,6 +222,8 @@
                 <Button
                     x:Name="NewListButton"
                     Click="NewListButton_Click"
+                    MinHeight="32"
+                    Padding="12,4"
                     Style="{StaticResource SubtleControlButtonStyle}"
                     VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -235,6 +237,8 @@
                 <Button
                     x:Name="ImportCsvButton"
                     Click="ImportCsvButton_Click"
+                    MinHeight="32"
+                    Padding="12,4"
                     Style="{StaticResource SubtleControlButtonStyle}"
                     VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

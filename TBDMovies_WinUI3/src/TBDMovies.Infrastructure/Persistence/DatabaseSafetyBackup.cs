@@ -33,8 +33,11 @@ public sealed record DatabaseBackupSummary(
 /// </summary>
 public static class DatabaseSafetyBackup
 {
-    /// <summary>Known-good automatic backups kept per database. Older ones are pruned.</summary>
-    public const int RetentionCount = 5;
+    /// <summary>Known-good automatic backups kept per database. Older automatic backups are pruned while manual backups are preserved.</summary>
+    public const int RetentionCount = 15;
+
+    /// <summary>Default cadence for automatic weekly backups created in the background.</summary>
+    public static readonly TimeSpan WeeklyBackupInterval = TimeSpan.FromDays(7);
 
     private const string LegacySecretKeysSqlList =
         "'tmdb_read_access_token', 'tmdb_credential_dpapi', 'trakt_credential_dpapi', 'subdl_api_key', 'security_vacuum_pending'";
@@ -78,6 +81,101 @@ public static class DatabaseSafetyBackup
     }
 
     /// <summary>
+    /// Creates a verified automatic weekly backup if no weekly backup exists yet or the newest one
+    /// is at least <paramref name="interval" /> old (defaults to 7 days). Returns the created backup
+    /// path, or <c>null</c> if a fresh weekly backup already exists or the database file is absent.
+    /// </summary>
+    public static string? EnsureWeeklyBackupIfDue(
+        string connectionString,
+        DateTimeOffset? nowUtc = null,
+        TimeSpan? interval = null)
+    {
+        var target = new SqliteConnectionStringBuilder(connectionString).DataSource;
+        if (string.IsNullOrWhiteSpace(target) || !File.Exists(target))
+            return null;
+
+        var backupDirectory = BackupDirectoryFor(connectionString);
+        if (IsReparsePoint(backupDirectory))
+            return null;
+
+        var effectiveNow = nowUtc ?? DateTimeOffset.UtcNow;
+        var effectiveInterval = interval ?? WeeklyBackupInterval;
+        if (effectiveInterval <= TimeSpan.Zero)
+            effectiveInterval = WeeklyBackupInterval;
+
+        if (Directory.Exists(backupDirectory))
+        {
+            DateTimeOffset? newestWeekly = null;
+            try
+            {
+                foreach (var path in Directory.GetFiles(backupDirectory, "library.*.db"))
+                {
+                    var fileName = Path.GetFileName(path);
+                    if (fileName.Contains(".scrub.tmp", StringComparison.OrdinalIgnoreCase)
+                        || !IsWeeklyBackupFileName(fileName)
+                        || IsReparsePoint(path))
+                    {
+                        continue;
+                    }
+
+                    var ts = TryParseBackupTimestampUtc(fileName, out var parsed)
+                        ? parsed
+                        : new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
+
+                    if (!newestWeekly.HasValue || ts > newestWeekly.Value)
+                    {
+                        newestWeekly = ts;
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort enumeration; fall through to create a fresh backup if unreadable.
+            }
+
+            if (newestWeekly.HasValue && (effectiveNow - newestWeekly.Value) < effectiveInterval)
+            {
+                return null;
+            }
+        }
+
+        return CreateVerifiedBackup(connectionString, label: "weekly", pruneOldBackups: true);
+    }
+
+    internal static bool IsManualBackupFileName(string? fileName) =>
+        HasBackupLabel(fileName, "manual");
+
+    internal static bool IsWeeklyBackupFileName(string? fileName) =>
+        HasBackupLabel(fileName, "weekly");
+
+    private static bool HasBackupLabel(string? fileName, string expectedLabel)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return false;
+
+        // Format: library.{stamp}.v{version}.{label}.{token}.db
+        var parts = fileName.Split('.');
+        return parts.Length >= 6
+            && string.Equals(parts[0], "library", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(parts[3], expectedLabel, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryParseBackupTimestampUtc(string fileName, out DateTimeOffset timestampUtc)
+    {
+        timestampUtc = default;
+        var parts = fileName.Split('.');
+        if (parts.Length < 6)
+            return false;
+
+        return DateTimeOffset.TryParseExact(
+            parts[1],
+            "yyyyMMdd'T'HHmmssfff'Z'",
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+            out timestampUtc);
+    }
+
+    /// <summary>
     /// Creates and verifies a snapshot of the database that <paramref name="source" /> is connected to.
     /// Returns the backup path. Throws <see cref="DatabaseBackupException" /> on any failure and removes
     /// a partial file, so the source is left untouched.
@@ -97,7 +195,7 @@ public static class DatabaseSafetyBackup
             if (IsReparsePoint(backupDirectory))
                 throw new DatabaseBackupException("The backup directory is a reparse point.");
 
-            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmssfff'Z'");
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmssfff'Z'", System.Globalization.CultureInfo.InvariantCulture);
             // A random token keeps two same-millisecond, same-label backups from colliding, so a rapid
             // or concurrent protected operation is never turned into a fail-closed abort by a name clash.
             var token = Guid.NewGuid().ToString("N")[..8];
@@ -896,8 +994,13 @@ public static class DatabaseSafetyBackup
             return;
         }
 
-        // Keep the newest (RetentionCount - 1) alongside the just-created backup.
-        foreach (var stale in backups.Skip(RetentionCount - 1))
+        // Keep up to RetentionCount automatic backups; manual backups are always preserved.
+        var keepIsManual = IsManualBackupFileName(Path.GetFileName(keep));
+        var automaticBackups = backups
+            .Where(path => !IsManualBackupFileName(Path.GetFileName(path)))
+            .ToList();
+        var keepOtherAutomatic = keepIsManual ? RetentionCount : Math.Max(0, RetentionCount - 1);
+        foreach (var stale in automaticBackups.Skip(keepOtherAutomatic))
         {
             try
             {

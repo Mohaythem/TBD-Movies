@@ -466,10 +466,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         SortRatingItem.Text = LocalizationService.Text("Rating");
         SortMyRatingItem.Text = LocalizationService.Text("SortMyRating");
         SortRuntimeItem.Text = LocalizationService.Text("SortRuntime");
-        QuickUnwatchedChip.Content = LocalizationService.Text("Unwatched");
-        QuickLocalChip.Content = LocalizationService.Text("Local");
-        QuickUnder2hChip.Content = LocalizationService.Text("QuickChipUnder2h");
-        SyncQuickChips();
         SortAscendingItem.Text = LocalizationService.Text("SortAscending");
         SortDescendingItem.Text = LocalizationService.Text("SortDescending");
         UpdateSortSelectionUI();
@@ -1259,7 +1255,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _ => LibraryTriFilter.All
         };
         SyncFilterSegments();
-        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1274,7 +1269,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _ => LibraryTriFilter.All
         };
         SyncFilterSegments();
-        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1393,7 +1387,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (string.IsNullOrWhiteSpace(_filterCollection)) _filterCollection = null;
         _filterRuntime = (FilterRuntimeCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
         if (string.IsNullOrWhiteSpace(_filterRuntime)) _filterRuntime = null;
-        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1409,7 +1402,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _filterPersonalRating = null;
         }
         SyncFilterCheckBoxLabels();
-        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1534,12 +1526,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             case "local":
                 _filterLocal = LibraryTriFilter.All;
                 SyncFilterSegments();
-                SyncQuickChips();
                 break;
             case "watched":
                 _filterWatched = LibraryTriFilter.All;
                 SyncFilterSegments();
-                SyncQuickChips();
                 break;
             case "excluded":
                 _filterExcluded = LibraryTriFilter.Exclude;
@@ -1587,7 +1577,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             case "runtime":
                 _filterRuntime = null;
                 PopulateAdvancedFilterCombos();
-                SyncQuickChips();
                 break;
             default:
                 return;
@@ -1634,7 +1623,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
         if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
-        SyncQuickChips();
         PersistLibraryState();
         Refresh();
     }
@@ -1680,48 +1668,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _ => LocalizationService.Text("FilterRuntime")
     };
 
-    private void QuickChip_Click(object sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, QuickUnwatchedChip))
-        {
-            _filterWatched = QuickUnwatchedChip.IsChecked == true
-                ? LibraryTriFilter.Exclude
-                : LibraryTriFilter.All;
-            SyncFilterSegments();
-        }
-        else if (ReferenceEquals(sender, QuickLocalChip))
-        {
-            _filterLocal = QuickLocalChip.IsChecked == true
-                ? LibraryTriFilter.Include
-                : LibraryTriFilter.All;
-            SyncFilterSegments();
-        }
-        else if (ReferenceEquals(sender, QuickUnder2hChip))
-        {
-            _filterRuntime = QuickUnder2hChip.IsChecked == true ? "under120" : null;
-            PopulateAdvancedFilterCombos();
-        }
-
-        SyncQuickChips();
-        PersistLibraryState();
-        Refresh();
-    }
-
-    private void SyncQuickChips()
-    {
-        if (QuickUnwatchedChip is not null)
-        {
-            QuickUnwatchedChip.IsChecked = _filterWatched == LibraryTriFilter.Exclude;
-        }
-        if (QuickLocalChip is not null)
-        {
-            QuickLocalChip.IsChecked = _filterLocal == LibraryTriFilter.Include;
-        }
-        if (QuickUnder2hChip is not null)
-        {
-            QuickUnder2hChip.IsChecked = string.Equals(_filterRuntime, "under120", StringComparison.Ordinal);
-        }
-    }
 
     public void ApplyGenreFilter(string genre)
     {
@@ -1775,7 +1721,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
         if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
-        SyncQuickChips();
         PersistLibraryState();
         _needsRefreshOnActivate = !_isActivated;
         Refresh();
