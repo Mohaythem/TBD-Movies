@@ -2,7 +2,7 @@ using System.Text;
 using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.Dto;
 using TBDMovies.Domain.Core.Operations;
-using TBDMovies.Domain.Core.Safety;
+using TBDMovies.FileSystem.Safety;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
@@ -132,7 +132,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
     private string BuildLogText()
     {
         var builder = new StringBuilder();
-        foreach (var entry in _visible.Select(ToRecord))
+        foreach (var entry in _visible.Select(item => ToRecord(item, null, null)))
         {
             builder
                 .Append(entry.Timestamp).Append('\t')
@@ -208,8 +208,8 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
 
     private static OperationLogRecord ToRecord(
         OperationHistoryItem item,
-        HashSet<string> reversedOperationIds,
-        Dictionary<int, string> latestCommittedByMediaFile)
+        HashSet<string>? reversedOperationIds,
+        Dictionary<int, string>? latestCommittedByMediaFile)
     {
         var local = item.Timestamp.ToLocalTime();
         var status = item.State switch
@@ -226,9 +226,10 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
         bool canUndo = item.State == OperationState.Committed
             && item.MediaFileId is int mediaFileId
             && string.IsNullOrEmpty(item.ReversesOperationId)
-            && !reversedOperationIds.Contains(item.Id)
-            && latestCommittedByMediaFile.TryGetValue(mediaFileId, out var latestOpId)
-            && string.Equals(latestOpId, item.Id, StringComparison.Ordinal);
+            && (reversedOperationIds is null || !reversedOperationIds.Contains(item.Id))
+            && (latestCommittedByMediaFile is null
+                || (latestCommittedByMediaFile.TryGetValue(mediaFileId, out var latestOpId)
+                    && string.Equals(latestOpId, item.Id, StringComparison.Ordinal)));
 
         return new OperationLogRecord(
             item.Id,
