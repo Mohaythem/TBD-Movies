@@ -2,6 +2,7 @@ using System.Text;
 using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.Dto;
 using TBDMovies.Domain.Core.Operations;
+using TBDMovies.Domain.Core.Safety;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
@@ -174,6 +175,21 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             items = Array.Empty<OperationHistoryItem>();
         }
 
+        var reversedOperationIds = new HashSet<string>(
+            items.Where(item => !string.IsNullOrWhiteSpace(item.ReversesOperationId))
+                 .Select(item => item.ReversesOperationId!),
+            StringComparer.Ordinal);
+        var latestCommittedByMediaFile = new Dictionary<int, string>();
+        foreach (var item in items)
+        {
+            if (item.State == OperationState.Committed
+                && item.MediaFileId is int mediaFileId
+                && !latestCommittedByMediaFile.ContainsKey(mediaFileId))
+            {
+                latestCommittedByMediaFile[mediaFileId] = item.Id;
+            }
+        }
+
         _visible = items.Where(item => _statusFilter switch
         {
             "success" => IsSuccess(item),
@@ -181,14 +197,19 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             _ => true,
         }).ToArray();
 
-        return _visible.Select(ToRecord).ToArray();
+        return _visible
+            .Select(item => ToRecord(item, reversedOperationIds, latestCommittedByMediaFile))
+            .ToArray();
     }
 
     /// <summary>Only a fully committed operation is final success.</summary>
     private static bool IsSuccess(OperationHistoryItem item) =>
         item.State == OperationState.Committed;
 
-    private static OperationLogRecord ToRecord(OperationHistoryItem item)
+    private static OperationLogRecord ToRecord(
+        OperationHistoryItem item,
+        HashSet<string> reversedOperationIds,
+        Dictionary<int, string> latestCommittedByMediaFile)
     {
         var local = item.Timestamp.ToLocalTime();
         var status = item.State switch
@@ -203,8 +224,11 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             : item.SourcePath ?? string.Empty;
 
         bool canUndo = item.State == OperationState.Committed
-            && item.MediaFileId.HasValue
-            && string.IsNullOrEmpty(item.ReversesOperationId);
+            && item.MediaFileId is int mediaFileId
+            && string.IsNullOrEmpty(item.ReversesOperationId)
+            && !reversedOperationIds.Contains(item.Id)
+            && latestCommittedByMediaFile.TryGetValue(mediaFileId, out var latestOpId)
+            && string.Equals(latestOpId, item.Id, StringComparison.Ordinal);
 
         return new OperationLogRecord(
             item.Id,
@@ -229,7 +253,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
         var undoSucceeded = false;
         try
         {
-            preview = AppServices.History.PrepareUndo(operationId);
+            preview = await Task.Run(() => AppServices.History.PrepareUndo(operationId));
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
@@ -268,7 +292,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             {
                 try { AppServices.History.DiscardUndoPreview(preview.PreviewId); } catch { }
             }
-            ShowInfo(LocalizationService.Format("UndoFailedFormat", MetadataErrorText.For(error)), InfoBarSeverity.Error);
+            ShowInfo(LocalizationService.Format("UndoFailedFormat", FormatUndoError(error)), InfoBarSeverity.Error);
         }
         finally
         {
@@ -278,6 +302,19 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             }
         }
     }
+
+    private static string FormatUndoError(Exception error) => error switch
+    {
+        SourceMissingException => LocalizationService.Text("UndoErrorSourceMissing"),
+        DestinationExistsException or CaseInsensitiveCollisionException => LocalizationService.Text("UndoErrorDestinationExists"),
+        SourceChangedException => LocalizationService.Text("UndoErrorFileChanged"),
+        UnsafePathException => LocalizationService.Text("UndoErrorRootUnavailable"),
+        InvalidOperationException invalid when invalid.Message.Contains("already been reversed", StringComparison.OrdinalIgnoreCase)
+            => LocalizationService.Text("UndoErrorAlreadyReversed"),
+        InvalidOperationException invalid when invalid.Message.Contains("no longer matches", StringComparison.OrdinalIgnoreCase)
+            => LocalizationService.Text("UndoErrorPathChanged"),
+        _ => MetadataErrorText.For(error),
+    };
 
     private void StatusTab_Checked(object sender, RoutedEventArgs e)
     {

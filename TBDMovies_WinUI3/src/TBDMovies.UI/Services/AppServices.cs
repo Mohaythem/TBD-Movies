@@ -1311,7 +1311,7 @@ internal static class AppServices
                         settingsRepository,
                         Path.Combine(DataFolder, "staging"),
                         skipNetworkPaths: false,
-                        verifyDirectoryExists: false,
+                        verifyDirectoryExists: true,
                         onError: ex => TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("ApprovedRootsReader", ex, DataFolder)));
                 var organization = new OrganizationService(mediaFiles, coordinator);
                 var repair = new LibraryRepairService(catalogFactory, fileOperations: operations);
