@@ -35,6 +35,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private LibraryTriFilter _filterWatched = LibraryTriFilter.All;
     private LibraryTriFilter _filterExcluded = LibraryTriFilter.Exclude;
     private bool _filterRatedOnly;
+    private int? _filterPersonalRating;
+    private bool _needsRefreshOnActivate;
     private bool _reviewMatchBannerDismissed;
     private string? _filterGenre;
     private LibraryYearRange _filterYear = LibraryYearRange.All;
@@ -237,6 +239,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         // 1. Cold start: first visit
         if (_movies is null && _shows is null)
         {
+            _needsRefreshOnActivate = false;
             Refresh();
             _lastSnapshot = currentSnapshot;
             HandleRecentOpenedScroll();
@@ -246,6 +249,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         // 2. Exact match: nothing changed across all 3 domains
         if (_lastSnapshot.HasValue && _lastSnapshot.Value == currentSnapshot)
         {
+            if (_needsRefreshOnActivate)
+            {
+                _needsRefreshOnActivate = false;
+                Refresh();
+                HandleRecentOpenedScroll();
+                return;
+            }
+
             var opened = _recentShowOpened || _recentMovieOpened;
             if (LibraryNavigationSortPolicy.ShouldReorder(opened, _sort))
             {
@@ -258,6 +269,18 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         // 3. Catalog change (add/remove movie/show, or global clear handled in one pass)
         if (!_lastSnapshot.HasValue || currentSnapshot.Catalog != _lastSnapshot.Value.Catalog)
         {
+            if (_needsRefreshOnActivate)
+            {
+                ReconcileLocalSnapshotChanges();
+                _moviesRevision = AppServices.CatalogRevision;
+                _showsRevision = AppServices.CatalogRevision;
+                _lastSnapshot = currentSnapshot;
+                _needsRefreshOnActivate = false;
+                Refresh();
+                HandleRecentOpenedScroll();
+                return;
+            }
+
             ReconcileCatalogChanges();
             HandleRecentOpenedScroll();
             return;
@@ -273,6 +296,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             ReconcileLocalSnapshotChanges();
             _moviesRevision = AppServices.CatalogRevision;
             _showsRevision = AppServices.CatalogRevision;
+
+            if (_needsRefreshOnActivate)
+            {
+                _needsRefreshOnActivate = false;
+                Refresh();
+                HandleRecentOpenedScroll();
+                return;
+            }
 
             var opened = _recentShowOpened || _recentMovieOpened;
             if (LibraryNavigationSortPolicy.ShouldBubbleToTop(opened, _sort, _sortDescending))
@@ -290,6 +321,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
 
         _lastSnapshot = currentSnapshot;
+        if (_needsRefreshOnActivate)
+        {
+            _needsRefreshOnActivate = false;
+            Refresh();
+        }
         HandleRecentOpenedScroll();
     }
 
@@ -723,7 +759,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             activeFilterParts.Add(LocalizationService.Text(_filterWatched == LibraryTriFilter.Include ? "Watched" : "Unwatched"));
         if (_filterExcluded == LibraryTriFilter.All)
             activeFilterParts.Add(LocalizationService.Text("ShowExcluded"));
-        if (_filterRatedOnly)
+        if (_filterPersonalRating is >= 1 and <= 10)
+        {
+            var formattedRating = LocalizationService.Digits(
+                LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(_filterPersonalRating.Value)));
+            activeFilterParts.Add(LocalizationService.Format("FilterPersonalRatingFormat", formattedRating));
+        }
+        else if (_filterRatedOnly)
             activeFilterParts.Add(LocalizationService.Text("FilterRatedOnly"));
         if (!string.IsNullOrWhiteSpace(_filterGenre))
             activeFilterParts.Add(LocalizationService.Genre(_filterGenre));
@@ -801,6 +843,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             return;
         }
+
+        _needsRefreshOnActivate = false;
 
         if (_state == LibraryViewState.Ready && !AppServices.IsAvailable)
         {
@@ -964,7 +1008,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         var selectedGenre = string.IsNullOrWhiteSpace(_filterGenre) ? null : LocalizationService.Genre(_filterGenre);
 
         items = items.Where(item =>
-                (!_filterRatedOnly || item.UserRating.HasValue) &&
                 LibraryFilterPolicy.Matches(
                     hasLocalFile: item.HasLocalFile,
                     watched: item.Watched,
@@ -983,7 +1026,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     excludedFilter: _filterExcluded,
                     selectedGenre: selectedGenre,
                     yearRange: _filterYear,
-                    matchFilter: _filterMatch))
+                    matchFilter: _filterMatch,
+                    userRating: item.UserRating,
+                    ratedOnly: _filterRatedOnly,
+                    selectedPersonalRating: _filterPersonalRating))
                      .Where(MatchesItem)
                      .Where(MatchesStage3Filters);
 
@@ -1051,6 +1097,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             var rows = AppServices.LocalizeMovies(listItems.Select(LibraryProjection.ToCard).ToArray());
             _movies = rows;
             _moviesRevision = revision;
+            _filterGenresRevision = -1;
             return rows;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1082,6 +1129,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             var rows = AppServices.LocalizeShows(AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray());
             _shows = rows;
             _showsRevision = revision;
+            _filterGenresRevision = -1;
             return rows;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1155,7 +1203,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterMatch != LibraryMatchFilter.All ||
         !string.IsNullOrWhiteSpace(_filterCollection) ||
         !string.IsNullOrWhiteSpace(_filterRuntime) ||
-        _filterRatedOnly;
+        _filterRatedOnly ||
+        _filterPersonalRating.HasValue;
 
     private static string YearRangeLabel(LibraryYearRange range) => range switch
     {
@@ -1351,6 +1400,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             ? LibraryTriFilter.All
             : LibraryTriFilter.Exclude;
         _filterRatedOnly = FilterRatedCheckBox?.IsChecked == true;
+        if (ReferenceEquals(sender, FilterRatedCheckBox))
+        {
+            _filterPersonalRating = null;
+        }
         SyncFilterCheckBoxLabels();
         SyncQuickChips();
         PersistLibraryState();
@@ -1359,7 +1412,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void MediaTypeItem_Checked(object sender, RoutedEventArgs e)
     {
-        if (!_isReady) return;
+        if (!_isReady || _syncingFilterControls) return;
         if (sender is RadioButton { Tag: string tag })
         {
             _mediaTypeFilter = tag;
@@ -1485,10 +1538,19 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterCollection = null;
         _filterRuntime = null;
         _filterRatedOnly = false;
+        _filterPersonalRating = null;
         _mediaTypeFilter = "all";
-        if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
-        if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
-        if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
+        _syncingFilterControls = true;
+        try
+        {
+            if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
+            if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
+            if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
+        }
+        finally
+        {
+            _syncingFilterControls = false;
+        }
         SyncFilterCheckBoxLabels();
         if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
         if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
@@ -1584,39 +1646,59 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     public void ApplyGenreFilter(string genre)
     {
-        if (string.IsNullOrWhiteSpace(genre)) return;
-        ApplyExternalFilter(genre: genre.Trim(), yearRange: LibraryYearRange.All);
+        if (LibraryNavigationFilter.ForGenre(genre) is { } filter)
+        {
+            ApplyNavigationFilter(filter);
+        }
     }
 
     public void ApplyYearFilter(int year)
     {
-        if (year <= 0) return;
-        ApplyExternalFilter(genre: null, yearRange: LibraryFilterPolicy.FromYear(year));
+        if (LibraryNavigationFilter.ForYear(year) is { } filter)
+        {
+            ApplyNavigationFilter(filter);
+        }
     }
 
-    private void ApplyExternalFilter(string? genre, LibraryYearRange yearRange)
+    public void ApplyNavigationFilter(LibraryNavigationFilter filter)
     {
+        if (filter is null) return;
+
         SearchBox.Text = string.Empty;
         _query = string.Empty;
-        _filterLocal = LibraryTriFilter.All;
-        _filterWatched = LibraryTriFilter.All;
+        _filterLocal = filter.LocalFilter;
+        _filterWatched = filter.WatchedFilter;
         _filterExcluded = LibraryTriFilter.Exclude;
-        _filterGenre = genre;
-        _filterYear = yearRange;
+        _filterGenre = string.IsNullOrWhiteSpace(filter.Genre) ? null : filter.Genre.Trim();
+        _filterYear = filter.YearRange;
         _filterMatch = LibraryMatchFilter.All;
         _filterCollection = null;
         _filterRuntime = null;
-        _filterRatedOnly = false;
-        _mediaTypeFilter = "all";
-        if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = true;
-        if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
-        if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = false;
+        _filterPersonalRating = LibraryFilterPolicy.NormalizePersonalRating(filter.PersonalRating);
+        _filterRatedOnly = filter.RatedOnly && !_filterPersonalRating.HasValue;
+        _mediaTypeFilter = LibraryFilterPolicy.NormalizeMediaTypeFilter(filter.MediaTypeFilter);
+
+        _syncingFilterControls = true;
+        try
+        {
+            if (MediaTypeAllItem != null) MediaTypeAllItem.IsChecked = _mediaTypeFilter == "all";
+            if (MediaTypeMoviesItem != null) MediaTypeMoviesItem.IsChecked = _mediaTypeFilter == "movies";
+            if (MediaTypeShowsItem != null) MediaTypeShowsItem.IsChecked = _mediaTypeFilter == "shows";
+            if (FilterExcludedCheckBox != null) FilterExcludedCheckBox.IsChecked = false;
+            if (FilterRatedCheckBox != null) FilterRatedCheckBox.IsChecked = _filterRatedOnly;
+        }
+        finally
+        {
+            _syncingFilterControls = false;
+        }
+
         SyncFilterCheckBoxLabels();
         if (FilterStatusHeader is not null) FilterStatusHeader.Text = LocalizationService.Text("Status");
         if (FilterDetailsHeader is not null) FilterDetailsHeader.Text = LocalizationService.Text("Details");
         PopulateAdvancedFilterCombos();
         SyncQuickChips();
         PersistLibraryState();
+        _needsRefreshOnActivate = !_isActivated;
         Refresh();
     }
 

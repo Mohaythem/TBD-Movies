@@ -547,6 +547,7 @@ public sealed partial class MainWindow : Window
             _statsPage.CheckLibraryRequested += (_, _) => Navigate("check");
             _statsPage.MovieReviewRequested += OpenMovieForReview;
             _statsPage.ShowReviewRequested += OpenShowForReview;
+            _statsPage.LibraryFilterRequested += OpenLibraryWithFilter;
             HostLazyPage(_statsPage);
         }
         return _statsPage;
@@ -684,6 +685,13 @@ public sealed partial class MainWindow : Window
     {
         if (year <= 0) return;
         GetLibraryPage().ApplyYearFilter(year);
+        Navigate("library");
+    }
+
+    private void OpenLibraryWithFilter(object? sender, TBDMovies.Application.Services.LibraryNavigationFilter filter)
+    {
+        if (filter is null) return;
+        GetLibraryPage().ApplyNavigationFilter(filter);
         Navigate("library");
     }
 

@@ -6,6 +6,122 @@
     Background="Transparent">
 
     <Page.Resources>
+        <Style x:Key="StatsInteractiveCardButtonStyle" TargetType="Button" BasedOn="{StaticResource CardActionButtonStyle}">
+            <Setter Property="Padding" Value="16" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="CardOverlay.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                            <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="CardOverlay.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.88" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Grid x:Name="CardOverlay" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                                <ContentPresenter
+                                    x:Name="ContentPresenter"
+                                    Padding="{TemplateBinding Padding}"
+                                    HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                    AutomationProperties.AccessibilityView="Raw"
+                                    Content="{TemplateBinding Content}"
+                                    ContentTemplate="{TemplateBinding ContentTemplate}"
+                                    ContentTransitions="{TemplateBinding ContentTransitions}" />
+                            </Grid>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StatsBarRowButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Margin" Value="-8,-4" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal" />
+                                    <VisualState x:Name="PointerOver">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Pressed">
+                                        <VisualState.Setters>
+                                            <Setter Target="RootBorder.Background" Value="{ThemeResource SubtleFillColorTertiaryBrush}" />
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.88" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled">
+                                        <VisualState.Setters>
+                                            <Setter Target="ContentPresenter.Opacity" Value="0.5" />
+                                        </VisualState.Setters>
+                                    </VisualState>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <ContentPresenter
+                                x:Name="ContentPresenter"
+                                Padding="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                AutomationProperties.AccessibilityView="Raw"
+                                Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}"
+                                ContentTransitions="{TemplateBinding ContentTransitions}" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="StatsOverviewTileButtonStyle" TargetType="Button" BasedOn="{StaticResource StatsBarRowButtonStyle}">
+            <Setter Property="Padding" Value="6,6" />
+            <Setter Property="Margin" Value="-6,-6" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+        </Style>
+
         <ItemsPanelTemplate x:Key="StatBarItemsPanel">
             <StackPanel Spacing="12" />
         </ItemsPanelTemplate>
@@ -35,6 +151,48 @@
                     Height="4"
                     CornerRadius="2" />
             </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="InteractiveStatBarRowTemplate" x:DataType="views:StatBarDisplayItem">
+            <Button
+                Style="{StaticResource StatsBarRowButtonStyle}"
+                Click="StatBarRow_Click"
+                Tag="{x:Bind}"
+                ToolTipService.ToolTip="{x:Bind ToolTip}"
+                AutomationProperties.Name="{x:Bind ToolTip}">
+                <StackPanel Spacing="8">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Style="{StaticResource BodyTextBlockStyle}"
+                            Text="{x:Bind Label}"
+                            TextTrimming="CharacterEllipsis"
+                            TextWrapping="NoWrap" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="{x:Bind CountText}" />
+                        <FontIcon
+                            Grid.Column="2"
+                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                            FontSize="10"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            Glyph="{x:Bind ChevronGlyph}"
+                            VerticalAlignment="Center" />
+                    </Grid>
+                    <ProgressBar
+                        Minimum="0"
+                        Maximum="100"
+                        Value="{x:Bind Percent}"
+                        Height="4"
+                        CornerRadius="2" />
+                </StackPanel>
+            </Button>
         </DataTemplate>
 
         <DataTemplate x:Key="StorageBucketRowTemplate" x:DataType="views:StorageBucketRow">
@@ -165,68 +323,76 @@
                 </Grid.RowDefinitions>
 
                 <!-- Total Watch Time -->
-                <Border x:Name="KpiWatchTimeCard" Style="{StaticResource CardBorderStyle}">
+                <Button x:Name="KpiWatchTimeCard" Style="{StaticResource StatsInteractiveCardButtonStyle}" Click="KpiWatchTimeCard_Click">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE823;" />
                             <TextBlock x:Name="WatchTimeLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <FontIcon x:Name="WatchTimeChevronIcon" Grid.Column="2" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBlock x:Name="WatchTimeValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         <TextBlock x:Name="WatchTimeSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
-                </Border>
+                </Button>
 
                 <!-- Movies Watched -->
-                <Border x:Name="KpiMoviesCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Button x:Name="KpiMoviesCard" Grid.Column="1" Style="{StaticResource StatsInteractiveCardButtonStyle}" Click="KpiMoviesCard_Click">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE8B2;" />
                             <TextBlock x:Name="MoviesWatchedLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <FontIcon x:Name="MoviesWatchedChevronIcon" Grid.Column="2" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBlock x:Name="MoviesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         <TextBlock x:Name="MoviesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
-                </Border>
+                </Button>
 
                 <!-- Episodes Watched -->
-                <Border x:Name="KpiEpisodesCard" Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                <Button x:Name="KpiEpisodesCard" Grid.Column="2" Style="{StaticResource StatsInteractiveCardButtonStyle}" Click="KpiEpisodesCard_Click">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE7F4;" />
                             <TextBlock x:Name="EpisodesWatchedLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <FontIcon x:Name="EpisodesWatchedChevronIcon" Grid.Column="2" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBlock x:Name="EpisodesWatchedValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         <TextBlock x:Name="EpisodesTotalSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
-                </Border>
+                </Button>
 
                 <!-- Average Personal Rating -->
-                <Border x:Name="KpiRatingCard" Grid.Column="3" Style="{StaticResource CardBorderStyle}">
+                <Button x:Name="KpiRatingCard" Grid.Column="3" Style="{StaticResource StatsInteractiveCardButtonStyle}" Click="KpiRatingCard_Click">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" Glyph="&#xE734;" />
                             <TextBlock x:Name="AvgRatingLabelText" Grid.Column="1" Style="{StaticResource SecondaryCaptionTextStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            <FontIcon x:Name="AvgRatingChevronIcon" Grid.Column="2" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="11" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                         </Grid>
                         <TextBlock x:Name="AvgRatingValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                         <TextBlock x:Name="AvgRatingSubText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                     </StackPanel>
-                </Border>
+                </Button>
             </Grid>
 
             <!-- Watch Streaks -->
@@ -306,7 +472,7 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="TopGenresList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="TopGenresList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource InteractiveStatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
 
@@ -409,7 +575,7 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="RatingDistributionList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="RatingDistributionList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource InteractiveStatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -430,14 +596,32 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <StackPanel x:Name="OverviewMoviesPanel" Spacing="4">
-                            <TextBlock x:Name="LocalMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                            <TextBlock x:Name="LocalMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                        </StackPanel>
-                        <StackPanel x:Name="OverviewShowsPanel" Grid.Column="1" Spacing="4">
-                            <TextBlock x:Name="LocalShowsValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                            <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                        </StackPanel>
+                        <Button x:Name="OverviewMoviesPanel" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewLocalMoviesCard_Click">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="LocalMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <FontIcon x:Name="OverviewMoviesChevronIcon" Grid.Column="1" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock x:Name="LocalMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="OverviewShowsPanel" Grid.Column="1" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewLocalShowsCard_Click">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="LocalShowsValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <FontIcon x:Name="OverviewShowsChevronIcon" Grid.Column="1" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
                         <StackPanel x:Name="OverviewFavoritesPanel" Grid.Column="2" Spacing="4">
                             <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />

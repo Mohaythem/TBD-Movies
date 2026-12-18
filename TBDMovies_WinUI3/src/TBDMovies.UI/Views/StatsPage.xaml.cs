@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using TBDMovies.Application.Dto;
 using TBDMovies.Application.Repositories;
@@ -8,7 +9,13 @@ using TBDMovies.UI.Services;
 
 namespace TBDMovies.UI.Views;
 
-public sealed record StatBarDisplayItem(string Label, string CountText, double Percent);
+public sealed record StatBarDisplayItem(
+    string Label,
+    string CountText,
+    double Percent,
+    LibraryNavigationFilter? NavigationFilter = null,
+    string ToolTip = "",
+    string ChevronGlyph = "\uE76C");
 
 public sealed record StorageBucketRow(
     string Label,
@@ -34,6 +41,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     public event EventHandler? CheckLibraryRequested;
     public event EventHandler<int>? MovieReviewRequested;
     public event EventHandler<int>? ShowReviewRequested;
+    public event EventHandler<LibraryNavigationFilter>? LibraryFilterRequested;
 
     public StatsPage()
     {
@@ -93,7 +101,32 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         StorageResolutionHeadingText.Text = LocalizationService.Text("StorageByResolution");
         StorageDriveHeadingText.Text = LocalizationService.Text("StorageByDrive");
         StorageLargestHeadingText.Text = LocalizationService.Text("StorageLargestTitles");
+
+        var chevronGlyph = GetChevronGlyph();
+        WatchTimeChevronIcon.Glyph = chevronGlyph;
+        MoviesWatchedChevronIcon.Glyph = chevronGlyph;
+        EpisodesWatchedChevronIcon.Glyph = chevronGlyph;
+        AvgRatingChevronIcon.Glyph = chevronGlyph;
+        OverviewMoviesChevronIcon.Glyph = chevronGlyph;
+        OverviewShowsChevronIcon.Glyph = chevronGlyph;
+
+        ApplyInteractiveCue(KpiWatchTimeCard, LocalizationService.Text("StatsFilterWatchedTooltip"));
+        ApplyInteractiveCue(KpiMoviesCard, LocalizationService.Text("StatsFilterWatchedMoviesTooltip"));
+        ApplyInteractiveCue(KpiEpisodesCard, LocalizationService.Text("StatsFilterTvShowsTooltip"));
+        ApplyInteractiveCue(KpiRatingCard, LocalizationService.Text("StatsFilterRatedTooltip"));
+        ApplyInteractiveCue(OverviewMoviesPanel, LocalizationService.Text("StatsFilterLocalMoviesTooltip"));
+        ApplyInteractiveCue(OverviewShowsPanel, LocalizationService.Text("StatsFilterLocalShowsTooltip"));
+
         RenderStats();
+    }
+
+    private static string GetChevronGlyph() =>
+        LocalizationService.FlowDirection == FlowDirection.RightToLeft ? "\uE76B" : "\uE76C";
+
+    private static void ApplyInteractiveCue(DependencyObject target, string label)
+    {
+        ToolTipService.SetToolTip(target, label);
+        AutomationProperties.SetName(target, label);
     }
 
     private void RenderStats()
@@ -134,15 +167,24 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             LocalizationService.Format("StatsStreakDaysFormat", _stats.LongestWatchStreakDays));
         LongestStreakSubText.Visibility = _stats.LongestWatchStreakDays == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        var chevronGlyph = GetChevronGlyph();
+
         if (_stats.TopGenres.Count > 0)
         {
             NoGenresEmptyState.Visibility = Visibility.Collapsed;
             TopGenresList.Visibility = Visibility.Visible;
             TopGenresList.ItemsSource = _stats.TopGenres
-                .Select(g => new StatBarDisplayItem(
-                    LocalizationService.Genre(g.Genre),
-                    LocalizationService.Number(g.Count),
-                    g.PercentOfMax))
+                .Select(g =>
+                {
+                    var label = LocalizationService.Genre(g.Genre);
+                    return new StatBarDisplayItem(
+                        label,
+                        LocalizationService.Number(g.Count),
+                        g.PercentOfMax,
+                        NavigationFilter: LibraryNavigationFilter.ForGenre(g.Genre),
+                        ToolTip: LocalizationService.Format("StatsFilterGenreTooltipFormat", label),
+                        ChevronGlyph: chevronGlyph);
+                })
                 .ToArray();
         }
         else
@@ -196,10 +238,18 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             RatingDistributionList.Visibility = Visibility.Visible;
             RatingDistributionList.ItemsSource = _stats.RatingDistribution
                 .OrderByDescending(r => r.Rating)
-                .Select(r => new StatBarDisplayItem(
-                    LocalizationService.Digits(LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(r.Rating))),
-                    LocalizationService.Number(r.Count),
-                    r.PercentOfMax))
+                .Select(r =>
+                {
+                    var label = LocalizationService.Digits(
+                        LocalizationService.Format("PersonalRatingFormat", RatingFlyoutHelper.FormatFiveScaleValue(r.Rating)));
+                    return new StatBarDisplayItem(
+                        label,
+                        LocalizationService.Number(r.Count),
+                        r.PercentOfMax,
+                        NavigationFilter: LibraryNavigationFilter.ForPersonalRating(r.Rating),
+                        ToolTip: LocalizationService.Format("StatsFilterRatingTooltipFormat", label),
+                        ChevronGlyph: chevronGlyph);
+                })
                 .ToArray();
         }
         else
@@ -346,6 +396,32 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     private void AnalyzeStorageButton_Click(object sender, RoutedEventArgs e)
     {
         CheckLibraryRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void KpiWatchTimeCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForWatchedAll());
+
+    private void KpiMoviesCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForWatchedMovies());
+
+    private void KpiEpisodesCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForTvShows());
+
+    private void KpiRatingCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForRatedAll());
+
+    private void OverviewLocalMoviesCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForLocalMovies());
+
+    private void OverviewLocalShowsCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForLocalTvShows());
+
+    private void StatBarRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: StatBarDisplayItem { NavigationFilter: { } filter } })
+        {
+            LibraryFilterRequested?.Invoke(this, filter);
+        }
     }
 
     private void StorageLargestOpenDetails_Click(object sender, RoutedEventArgs e)

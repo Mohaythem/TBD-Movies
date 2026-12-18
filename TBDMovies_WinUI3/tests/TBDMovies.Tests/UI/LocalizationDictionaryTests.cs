@@ -107,6 +107,33 @@ public sealed class LocalizationDictionaryTests
         Assert.Equal("Drama", TBDMovies.UI.Services.GenreLocalization.Translate("Drama", TBDMovies.Domain.Configuration.UiLanguage.English));
     }
 
+    [Fact]
+    public void Stats_interactive_navigation_keys_exist_and_are_non_empty_in_English_and_Arabic()
+    {
+        var english = English;
+        var arabic = Arabic;
+        var requiredKeys = new[]
+        {
+            "StatsFilterWatchedTooltip",
+            "StatsFilterWatchedMoviesTooltip",
+            "StatsFilterTvShowsTooltip",
+            "StatsFilterRatedTooltip",
+            "StatsFilterLocalMoviesTooltip",
+            "StatsFilterLocalShowsTooltip",
+            "StatsFilterGenreTooltipFormat",
+            "StatsFilterRatingTooltipFormat",
+            "FilterPersonalRatingFormat",
+        };
+
+        foreach (var key in requiredKeys)
+        {
+            Assert.True(english.TryGetValue(key, out var enVal) && !string.IsNullOrWhiteSpace(enVal),
+                $"English dictionary is missing or empty for key '{key}'.");
+            Assert.True(arabic.TryGetValue(key, out var arVal) && !string.IsNullOrWhiteSpace(arVal),
+                $"Arabic dictionary is missing or empty for key '{key}'.");
+        }
+    }
+
     private static string FindUiRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

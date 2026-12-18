@@ -29,10 +29,68 @@ public enum LibraryMatchFilter
 }
 
 /// <summary>
+/// Declarative navigation filter slice used when deep-linking into LibraryPage
+/// (for example, from StatsPage KPI cards, Top Genres, Rating Distribution, or details chips).
+/// </summary>
+public sealed record LibraryNavigationFilter(
+    string MediaTypeFilter = "all",
+    LibraryTriFilter LocalFilter = LibraryTriFilter.All,
+    LibraryTriFilter WatchedFilter = LibraryTriFilter.All,
+    string? Genre = null,
+    LibraryYearRange YearRange = LibraryYearRange.All,
+    bool RatedOnly = false,
+    int? PersonalRating = null)
+{
+    public static LibraryNavigationFilter ForWatchedAll() =>
+        new(MediaTypeFilter: "all", WatchedFilter: LibraryTriFilter.Include);
+
+    public static LibraryNavigationFilter ForWatchedMovies() =>
+        new(MediaTypeFilter: "movies", WatchedFilter: LibraryTriFilter.Include);
+
+    public static LibraryNavigationFilter ForTvShows() =>
+        new(MediaTypeFilter: "shows");
+
+    public static LibraryNavigationFilter ForRatedAll() =>
+        new(MediaTypeFilter: "all", RatedOnly: true);
+
+    public static LibraryNavigationFilter ForLocalMovies() =>
+        new(MediaTypeFilter: "movies", LocalFilter: LibraryTriFilter.Include);
+
+    public static LibraryNavigationFilter ForLocalTvShows() =>
+        new(MediaTypeFilter: "shows", LocalFilter: LibraryTriFilter.Include);
+
+    public static LibraryNavigationFilter? ForGenre(string? genre) =>
+        string.IsNullOrWhiteSpace(genre)
+            ? null
+            : new LibraryNavigationFilter(Genre: genre.Trim());
+
+    public static LibraryNavigationFilter? ForPersonalRating(int rating) =>
+        rating is >= 1 and <= 10
+            ? new LibraryNavigationFilter(PersonalRating: rating)
+            : null;
+
+    public static LibraryNavigationFilter? ForYear(int year) =>
+        year > 0
+            ? new LibraryNavigationFilter(YearRange: LibraryFilterPolicy.FromYear(year))
+            : null;
+}
+
+/// <summary>
 /// Pure, headless filter predicate helpers for LibraryPage so advanced filter rules can be unit-tested.
 /// </summary>
 public static class LibraryFilterPolicy
 {
+    public static int? NormalizePersonalRating(int? rating) =>
+        rating is >= 1 and <= 10 ? rating : null;
+
+    public static string NormalizeMediaTypeFilter(string? mediaType) =>
+        mediaType?.Trim().ToLowerInvariant() switch
+        {
+            "movies" => "movies",
+            "shows" => "shows",
+            _ => "all",
+        };
+
     public static bool Matches(
         bool hasLocalFile,
         bool watched,
@@ -45,8 +103,24 @@ public static class LibraryFilterPolicy
         LibraryTriFilter excludedFilter,
         string? selectedGenre,
         LibraryYearRange yearRange,
-        LibraryMatchFilter matchFilter)
+        LibraryMatchFilter matchFilter,
+        int? userRating = null,
+        bool ratedOnly = false,
+        int? selectedPersonalRating = null)
     {
+        var normalizedPersonalRating = NormalizePersonalRating(selectedPersonalRating);
+        if (normalizedPersonalRating.HasValue)
+        {
+            if (userRating != normalizedPersonalRating.Value)
+            {
+                return false;
+            }
+        }
+        else if (ratedOnly && userRating is not (>= 1 and <= 10))
+        {
+            return false;
+        }
+
         if (localFilter != LibraryTriFilter.All &&
             (localFilter == LibraryTriFilter.Include ? !hasLocalFile : hasLocalFile))
         {
