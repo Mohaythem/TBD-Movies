@@ -28,6 +28,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     private readonly string _defaultPosterSize;
     private readonly long _maxPosterSizeBytes;
     private int _downloadsSincePrune;
+    private long _indexGeneration;
 
     public DiskPosterCache(
         string cacheDirectory,
@@ -76,6 +77,93 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         }
 
         Directory.CreateDirectory(_cacheDirectory);
+    }
+
+    /// <summary>
+    /// Pure in-memory lookup against the already-populated poster path index.
+    /// Never performs synchronous disk I/O (safe to call from UI data-binding getters).
+    /// </summary>
+    public string? TryGetCachedPosterPathInMemory(string provider, string reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            return null;
+        }
+
+        var path = GetTargetPath(reference);
+        if (path == null)
+        {
+            return null;
+        }
+
+        return _pathIndex.TryGetValue(path, out var indexedPath) ? indexedPath : null;
+    }
+
+    /// <summary>
+    /// Scans the poster cache directory on a background thread and populates the in-memory path index
+    /// so UI card bindings can resolve previously cached posters without synchronous disk I/O.
+    /// </summary>
+    public int WarmPathIndex(CancellationToken cancellationToken = default)
+    {
+        var generation = Interlocked.Read(ref _indexGeneration);
+        try
+        {
+            if (!Directory.Exists(_cacheDirectory))
+            {
+                return 0;
+            }
+
+            var dir = new DirectoryInfo(_cacheDirectory);
+            if (IsReparsePoint(dir))
+            {
+                return 0;
+            }
+
+            var added = 0;
+            foreach (var file in dir.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (Interlocked.Read(ref _indexGeneration) != generation)
+                {
+                    break;
+                }
+
+                if (file.Name.StartsWith('.') || IsReparsePoint(file))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (file.Length <= 0)
+                    {
+                        continue;
+                    }
+
+                    var fullPath = Path.GetFullPath(file.FullName);
+                    if (Interlocked.Read(ref _indexGeneration) == generation
+                        && fullPath.StartsWith(_fullCacheRootWithSep, StringComparison.OrdinalIgnoreCase)
+                        && _pathIndex.TryAdd(fullPath, fullPath))
+                    {
+                        added++;
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable or concurrently deleted cache entries
+                }
+            }
+
+            return added;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     public string? GetCachedPosterPath(string provider, string reference)
@@ -404,6 +492,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     {
         // Drop the in-memory in-flight and path index maps so a poster requested again after a library reset
         // re-downloads fresh, instead of resolving to a stale path or completed task pointing at a deleted file.
+        Interlocked.Increment(ref _indexGeneration);
         _inFlight.Clear();
         _pathIndex.Clear();
 

@@ -135,7 +135,7 @@ internal static class AppServices
         return targetFolder;
     }
 
-    public static ILibraryUiActions Library => Require(_library);
+    public static ILibraryUiActions Library => Require(ref _library);
 
     private static ILibraryRevisionTracker? _revisionTracker;
     public static ILibraryRevisionTracker RevisionTracker => _revisionTracker ??= new LibraryRevisionTracker();
@@ -148,43 +148,46 @@ internal static class AppServices
 
     private static CatalogUnitOfWorkFactory? _catalogFactory;
 
-    public static IPersonalLibraryUiActions Personal => Require(_personal);
+    public static IPersonalLibraryUiActions Personal => Require(ref _personal);
 
-    public static IWatchHistoryUiActions WatchHistory => Require(_watchHistory);
+    public static IWatchHistoryUiActions WatchHistory => Require(ref _watchHistory);
 
-    public static IImportUiActions Import => Require(_import);
+    public static IImportUiActions Import => Require(ref _import);
 
-    public static IReconciliationUiActions Reconciliation => Require(_reconciliation);
+    public static IReconciliationUiActions Reconciliation => Require(ref _reconciliation);
 
     /// <summary>The TV catalog: the shows grid, one show's hierarchy, and an episode's files.</summary>
-    public static ITvLibraryUiActions Tv => Require(_tv);
+    public static ITvLibraryUiActions Tv => Require(ref _tv);
 
     /// <summary>Manual catalog repair: move a movie into a series, or remove an item (file kept on disk).</summary>
-    public static ILibraryRepairUiActions Repair => Require(_repair);
+    public static ILibraryRepairUiActions Repair => Require(ref _repair);
 
-    public static MediaFileActions MediaFileActions => new(Require(_availabilityInspector));
+    public static MediaFileActions MediaFileActions => new(Require(ref _availabilityInspector));
 
-    public static ViewingActivityService ViewingActivity => Require(_viewingActivity);
-    public static ShowPersonalLibraryService ShowPersonal => Require(_showPersonal);
-    public static ExternalCsvListImportService CsvImport => Require(_csvImport);
-    public static PlaybackTrackingService PlaybackTracking => Require(_playbackTrackingService);
+    public static ViewingActivityService ViewingActivity => Require(ref _viewingActivity);
+    public static ShowPersonalLibraryService ShowPersonal => Require(ref _showPersonal);
+    public static ExternalCsvListImportService CsvImport => Require(ref _csvImport);
+    public static PlaybackTrackingService PlaybackTracking => Require(ref _playbackTrackingService);
 
     public static Task<FileActionResult> PlayMediaFileAsync(string path, CancellationToken token = default) =>
         new TrackedPlaybackActions(MediaFileActions, playedPath => ViewingActivity.RecordSuccessfulPlay(playedPath)).OpenFileAsync(path, token);
 
-    public static IOperationHistoryUiActions History => Require(_history);
+    public static IOperationHistoryUiActions History => Require(ref _history);
 
-    public static ISettingsUiActions Settings => Require(_settings);
+    public static ISettingsUiActions Settings => Require(ref _settings);
 
-    public static IOrganizationUiActions Organization => Require(_organization);
+    public static IOrganizationUiActions Organization => Require(ref _organization);
 
-    public static ISubtitleDiscoveryService Subtitles => Require(_subtitles);
-    public static ISubtitleDownloadClient SubtitleClient => Require(_subDlClient);
-    public static ISubtitleDownloadService SubtitleDownloader => Require(_subtitleDownloader);
+    public static ISubtitleDiscoveryService Subtitles => Require(ref _subtitles);
+    public static ISubtitleDownloadClient SubtitleClient => Require(ref _subDlClient);
+    public static ISubtitleDownloadService SubtitleDownloader => Require(ref _subtitleDownloader);
 
-    public static IMetadataProvider Metadata => Require(_metadataProvider);
+    public static IMetadataProvider Metadata => Require(ref _metadataProvider);
 
-    public static IPosterService Poster => Require(_posterCache);
+    public static IPosterService Poster => Require(ref _posterCache);
+
+    public static string? TryGetCachedPosterPathInMemory(string provider, string reference) =>
+        Require(ref _posterCache).TryGetCachedPosterPathInMemory(provider, reference);
 
     public static InboundMonitorService? InboundWatcher
     {
@@ -336,13 +339,13 @@ internal static class AppServices
         return _inboundWatcher.TriggerScanAsync(cancellationToken, raiseEvent: false);
     }
 
-    public static IPosterCacheMaintenance PosterMaintenance => Require(_posterCache);
+    public static IPosterCacheMaintenance PosterMaintenance => Require(ref _posterCache);
 
-    public static MetadataMatchingService Matching => Require(_matching);
+    public static MetadataMatchingService Matching => Require(ref _matching);
 
-    public static MediaFolderScanService MediaFolderScanner => Require(_mediaFolderScanner);
+    public static MediaFolderScanService MediaFolderScanner => Require(ref _mediaFolderScanner);
 
-    public static TmdbClient TmdbClient => Require(_tmdbClient);
+    public static TmdbClient TmdbClient => Require(ref _tmdbClient);
 
     /// <summary>
     /// Raised whenever Trakt synchronization completes or the Trakt coordinator configuration changes.
@@ -961,17 +964,17 @@ internal static class AppServices
     /// The raw settings table, for the UI's own configuration - the scan folders and the user's
     /// custom lists - which the application contracts do not model. Same database, same lifetime.
     /// </summary>
-    public static ISettingsRepository SettingsStore => Require(_settingsRepository);
+    public static ISettingsRepository SettingsStore => Require(ref _settingsRepository);
 
     /// <summary>
     /// The registered files that were not found on disk. Check Library reports these, and a missing
     /// file deliberately stays registered - it is a reported issue, never a deletion.
     /// </summary>
-    public static IReadOnlyList<MediaFile> MissingMediaFiles() => Require(_mediaFiles).ListMissing();
-    public static IReadOnlyList<MediaFile> MediaFilesForMovie(int movieId) => Require(_mediaFiles).GetByMovieId(movieId);
+    public static IReadOnlyList<MediaFile> MissingMediaFiles() => Require(ref _mediaFiles).ListMissing();
+    public static IReadOnlyList<MediaFile> MediaFilesForMovie(int movieId) => Require(ref _mediaFiles).GetByMovieId(movieId);
 
     public static void MarkMediaFileMissing(int mediaFileId) =>
-        Require(_mediaFiles).MarkMissing(mediaFileId, DateTimeOffset.UtcNow);
+        Require(ref _mediaFiles).MarkMissing(mediaFileId, DateTimeOffset.UtcNow);
 
     /// <summary>
     /// Whether the storage root that holds <paramref name="path" /> is currently reachable. A registered
@@ -1198,6 +1201,8 @@ internal static class AppServices
 
     public static void Initialize()
     {
+        var shouldNotifyTrakt = false;
+        DiskPosterCache? posterCacheToWarm = null;
         lock (Gate)
         {
             if (_closed || _initialized || DateTimeOffset.UtcNow - _lastFailure < RetryDelay)
@@ -1407,7 +1412,7 @@ internal static class AppServices
                     },
                     onBatchCompleted: () => TraktSyncCompleted?.Invoke(null, EventArgs.Empty));
 
-                TryRestoreTraktOnStartup(settingsRepository, connectionString, movies, mediaFiles, tvShows, tvSeasons, tvEpisodes, availabilityInspector, personal, personal);
+                var traktRestored = TryRestoreTraktOnStartup(settingsRepository, connectionString, movies, mediaFiles, tvShows, tvSeasons, tvEpisodes, availabilityInspector, personal, personal);
 
                 _inboundWatcher?.Dispose();
                 _inboundWatcher = new InboundMonitorService(
@@ -1422,6 +1427,9 @@ internal static class AppServices
                     AppSettingsStore.InboundFolder,
                     AppSettingsStore.IsInboundAutoScanEnabled,
                     additionalFolders: AppSettingsStore.ConfiguredMediaFolders);
+
+                shouldNotifyTrakt = traktRestored;
+                posterCacheToWarm = posterCache;
             }
             catch (Exception error)
             {
@@ -1432,6 +1440,16 @@ internal static class AppServices
                 operations?.Dispose();
                 Clear();
             }
+        }
+
+        if (posterCacheToWarm is not null)
+        {
+            _ = Task.Run(() => posterCacheToWarm.WarmPathIndex());
+        }
+
+        if (shouldNotifyTrakt)
+        {
+            TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
         }
     }
 
@@ -1630,13 +1648,13 @@ internal static class AppServices
 
             var connectionString = _connectionString ?? throw new InvalidOperationException("The local library is unavailable.");
             var cache = new TraktCacheRepository(connectionString);
-            var credentials = new WindowsTraktCredentialStore(GetTestDataRoot(), Require(_settingsRepository));
+            var credentials = new WindowsTraktCredentialStore(GetTestDataRoot(), Require(ref _settingsRepository));
             candidateAuth = new TraktAuthClient();
             var auth = new TraktAuthService(candidateAuth, credentials, candidateConfig);
             candidateData = new TraktDataClient();
-            var snapshot = new TraktLocalSnapshotBuilder(Require(_movies), Require(_mediaFiles),
-                Require(_tvShows), Require(_tvSeasons), Require(_tvEpisodes), Require(_availabilityInspector));
-            candidateSync = new TraktSyncService(auth, candidateData, cache, candidateConfig, Require(_settingsRepository), timeProvider: null, snapshot, _personalRepo, _watchHistoryRepo, _showPersonalRepo, EnsureCloudMediaFromTrakt, GetShowTmdbId, ResolvePlaybackFileForTrakt);
+            var snapshot = new TraktLocalSnapshotBuilder(Require(ref _movies), Require(ref _mediaFiles),
+                Require(ref _tvShows), Require(ref _tvSeasons), Require(ref _tvEpisodes), Require(ref _availabilityInspector));
+            candidateSync = new TraktSyncService(auth, candidateData, cache, candidateConfig, Require(ref _settingsRepository), timeProvider: null, snapshot, _personalRepo, _watchHistoryRepo, _showPersonalRepo, EnsureCloudMediaFromTrakt, GetShowTmdbId, ResolvePlaybackFileForTrakt);
             candidateSync.SyncCompleted += (_, _) =>
             {
                 TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
@@ -1652,7 +1670,7 @@ internal static class AppServices
             {
                 ObjectDisposedException.ThrowIf(_closed, typeof(AppServices));
                 cancellationToken.ThrowIfCancellationRequested();
-                Require(_settingsRepository).Set(SettingsKeys.TraktApiConfig, json, DateTimeOffset.UtcNow);
+                Require(ref _settingsRepository).Set(SettingsKeys.TraktApiConfig, json, DateTimeOffset.UtcNow);
                 oldSync = _traktSyncService;
                 oldAuth = _traktAuthClient;
                 oldData = _traktDataClient;
@@ -1681,7 +1699,7 @@ internal static class AppServices
             TraktReconfigGate.Release();
         }
     }
-    private static void TryRestoreTraktOnStartup(
+    private static bool TryRestoreTraktOnStartup(
         ISettingsRepository settingsRepository,
         string connectionString,
         IMovieRepository movies,
@@ -1742,7 +1760,7 @@ internal static class AppServices
             }
 
             if (!Uri.TryCreate(trimmedRedirectUri, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
-                return;
+                return false;
 
             var authConfig = new TraktAuthConfig(trimmedClientId, trimmedRedirectUri);
             var cacheRepo = new TraktCacheRepository(connectionString);
@@ -1784,7 +1802,7 @@ internal static class AppServices
 
             _traktLocalSnapshot = snapshotBuilder;
             _traktProjection = new TraktProjectionService();
-            TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
+            return true;
         }
         catch (Exception ex)
         {
@@ -1804,6 +1822,7 @@ internal static class AppServices
             _traktDataClient = null;
             _traktLocalSnapshot = null;
             _traktProjection = null;
+            return false;
         }
     }
 
@@ -1906,7 +1925,7 @@ internal static class AppServices
             purgedLegacySecretRows,
             DataFolder);
 
-    private static T Require<T>(T? service)
+    private static T Require<T>(ref T? service)
         where T : class
     {
         Initialize();

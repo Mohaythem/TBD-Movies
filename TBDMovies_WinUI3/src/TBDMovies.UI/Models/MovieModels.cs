@@ -206,7 +206,7 @@ public sealed record MovieRecord(
                 return null;
             }
 
-            var cachedPath = AppServices.Poster.GetCachedPosterPath("TMDB", PosterReference);
+            var cachedPath = AppServices.TryGetCachedPosterPathInMemory("TMDB", PosterReference);
             if (cachedPath != null)
             {
                 _posterSource = new BitmapImage(new Uri(cachedPath)) { DecodePixelWidth = 360 };
@@ -247,7 +247,7 @@ public sealed record MovieRecord(
         }
     }
 
-    public bool IsPosterMissing => _posterSource is null && (string.IsNullOrWhiteSpace(PosterReference) || !AppServices.IsAvailable || AppServices.Poster.GetCachedPosterPath("TMDB", PosterReference) is null);
+    public bool IsPosterMissing => _posterSource is null && (string.IsNullOrWhiteSpace(PosterReference) || !AppServices.IsAvailable || AppServices.TryGetCachedPosterPathInMemory("TMDB", PosterReference) is null);
 
     /// <summary>Landscape artwork for horizontal Library cards, with the existing poster as view fallback.</summary>
     public ImageSource? HorizontalArtworkSource => HorizontalArtwork.Source;

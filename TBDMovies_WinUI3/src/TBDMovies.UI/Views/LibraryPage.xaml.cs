@@ -2554,7 +2554,17 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                         Tag = list.Id,
                         Icon = new FontIcon { Glyph = "\uE8B7" }
                     };
-                    item.Click += async (_, _) => await AddSelectedToCustomListAsync(list.Id, list.Name);
+                    item.Click += async (_, _) =>
+                    {
+                        try
+                        {
+                            await AddSelectedToCustomListAsync(list.Id, list.Name);
+                        }
+                        catch (Exception ex)
+                        {
+                            ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+                        }
+                    };
                     AddToListFlyout.Items.Add(item);
                 }
 
@@ -2571,7 +2581,17 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             Text = LocalizationService.Text("NewList") ?? "New list…",
             Icon = new FontIcon { Glyph = "\uE710" }
         };
-        createNewItem.Click += async (_, _) => await CreateNewListAndAddSelectedAsync();
+        createNewItem.Click += async (_, _) =>
+        {
+            try
+            {
+                await CreateNewListAndAddSelectedAsync();
+            }
+            catch (Exception ex)
+            {
+                ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+            }
+        };
         AddToListFlyout.Items.Add(createNewItem);
     }
 

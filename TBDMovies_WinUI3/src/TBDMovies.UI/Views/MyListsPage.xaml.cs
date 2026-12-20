@@ -1111,26 +1111,31 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     bool stillInList = true;
                     if (ParseCustomKey(destinationKey) is int listId)
                     {
-                        IReadOnlySet<int> ids;
-                        if (resolved.Show is { } s)
-                            ids = AppServices.Personal.GetCustomListIdsForShow(s.Id);
-                        else if (resolved.Movie is { } m)
-                            ids = AppServices.Personal.GetCustomListIdsForMovie(m.Id);
-                        else
-                            ids = new HashSet<int>();
-
-                        stillInList = ids.Contains(listId);
+                        if (resolved.Show is { Id: > 0 } s)
+                        {
+                            stillInList = AppServices.Personal.GetCustomListIdsForShow(s.Id).Contains(listId);
+                        }
+                        else if (resolved.Movie is { Id: > 0 } m)
+                        {
+                            stillInList = AppServices.Personal.GetCustomListIdsForMovie(m.Id).Contains(listId);
+                        }
+                        else if (resolved.TmdbId is int tmdbId && tmdbId > 0)
+                        {
+                            var kind = resolved.Show is not null ? CustomListMediaKind.Show : CustomListMediaKind.Movie;
+                            stillInList = AppServices.Personal.ListCustomListItems(listId)
+                                .Any(item => item.Kind == kind && item.TmdbId == tmdbId);
+                        }
                     }
                     else if (destinationKey == "watch-later")
                     {
-                        stillInList = resolved.Show is { } s ? AppServices.ShowPersonal.GetState(s.Id).WatchLater
-                                    : resolved.Movie is { } m ? AppServices.Personal.GetPersonalSnapshot(m.Id).Watchlisted
+                        stillInList = resolved.Show is { Id: > 0 } s ? AppServices.ShowPersonal.GetState(s.Id).WatchLater
+                                    : resolved.Movie is { Id: > 0 } m ? AppServices.Personal.GetPersonalSnapshot(m.Id).Watchlisted
                                     : true;
                     }
                     else if (destinationKey == "favorites")
                     {
-                        stillInList = resolved.Show is { } s ? AppServices.ShowPersonal.GetState(s.Id).IsFavorite
-                                    : resolved.Movie is { } m ? AppServices.Personal.GetPersonalSnapshot(m.Id).Preference == PersonalPreference.Liked
+                        stillInList = resolved.Show is { Id: > 0 } s ? AppServices.ShowPersonal.GetState(s.Id).IsFavorite
+                                    : resolved.Movie is { Id: > 0 } m ? AppServices.Personal.GetPersonalSnapshot(m.Id).Preference == PersonalPreference.Liked
                                     : true;
                     }
 
@@ -1347,9 +1352,22 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         {
             bool Matches(ListMediaItem x)
             {
-                if (item.Show is { } s && x.Show is { } xs) return s.Id == xs.Id;
-                if (item.Movie is { } m && x.Movie is { } xm) return m.Id == xm.Id;
-                return x == item;
+                if (ReferenceEquals(x, item)) return true;
+                if (item.Show is { } s && x.Show is { } xs)
+                {
+                    if (s.Id > 0 && xs.Id > 0) return s.Id == xs.Id;
+                    if (s.Id <= 0 && xs.Id <= 0 && item.TmdbId is > 0 && x.TmdbId is > 0)
+                        return item.TmdbId == x.TmdbId;
+                    return false;
+                }
+                if (item.Movie is { } m && x.Movie is { } xm)
+                {
+                    if (m.Id > 0 && xm.Id > 0) return m.Id == xm.Id;
+                    if (m.Id <= 0 && xm.Id <= 0 && item.TmdbId is > 0 && x.TmdbId is > 0)
+                        return item.TmdbId == x.TmdbId;
+                    return false;
+                }
+                return false;
             }
 
             _sectionItems = _sectionItems.Where(x => !Matches(x)).ToList();
@@ -1715,8 +1733,44 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             {
                 if (destinationListId is int listId)
                 {
-                    if (pick.Kind == CustomListMediaKind.Show) AppServices.Personal.AddShowToCustomList(listId, pick.Id);
-                    else AppServices.Personal.AddMovieToCustomList(listId, pick.Id);
+                    if (pick.Kind == CustomListMediaKind.Show)
+                    {
+                        AppServices.Personal.AddShowToCustomList(listId, pick.Id);
+                        var showTmdbId = AppServices.GetShowTmdbId(pick.Id);
+                        if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+                        {
+                            _ = Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, showTmdbId.Value, true).ConfigureAwait(false);
+                                }
+                                catch (Exception ex)
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync(true) failed: {ex.Message}");
+                                }
+                            });
+                        }
+                    }
+                    else
+                    {
+                        AppServices.Personal.AddMovieToCustomList(listId, pick.Id);
+                        var movieTmdbId = AppServices.GetMovieTmdbId(pick.Id);
+                        if (movieTmdbId is > 0 && AppServices.Trakt is { } trakt)
+                        {
+                            _ = Task.Run(async () =>
+                            {
+                                try
+                                {
+                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, movieTmdbId.Value, true).ConfigureAwait(false);
+                                }
+                                catch (Exception ex)
+                                {
+                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync(true) failed: {ex.Message}");
+                                }
+                            });
+                        }
+                    }
                 }
                 else if (destinationKey == "watch-later")
                 {

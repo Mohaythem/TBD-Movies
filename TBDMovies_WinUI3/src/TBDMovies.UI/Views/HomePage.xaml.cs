@@ -787,16 +787,28 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
 
     private async Task ShowPlayMessageAsync(string title, string message)
     {
-        var dialog = new ContentDialog
+        if (!IsLoaded || XamlRoot is null)
         {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ThemeService.ElementTheme,
-            FlowDirection = LocalizationService.FlowDirection,
-            Title = title,
-            Content = message,
-            CloseButtonText = LocalizationService.Text("Close"),
-        };
-        await ContentDialogCoordinator.ShowAsync(dialog);
+            return;
+        }
+
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = title,
+                Content = message,
+                CloseButtonText = LocalizationService.Text("Close"),
+            };
+            await ContentDialogCoordinator.ShowAsync(dialog);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HomePage.ShowPlayMessageAsync] {ex.Message}");
+        }
     }
 
     private void HistoryCard_Click(object sender, RoutedEventArgs e)
@@ -918,13 +930,21 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         }
 
         _isQuickScanningInbound = true;
-        RefreshQuickScanButton();
-        InboundQuickScanInfoBar.IsOpen = false;
-        InboundQuickScanInfoBar.Visibility = Visibility.Collapsed;
-
         try
         {
+            RefreshQuickScanButton();
+            if (InboundQuickScanInfoBar is not null)
+            {
+                InboundQuickScanInfoBar.IsOpen = false;
+                InboundQuickScanInfoBar.Visibility = Visibility.Collapsed;
+            }
+
             var result = await AppServices.RunQuickInboundScanAsync();
+            if (!IsLoaded)
+            {
+                return;
+            }
+
             if (result.ImportedCount > 0)
             {
                 _lastLoadedSnapshot = null;
@@ -935,15 +955,21 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         }
         catch (Exception error)
         {
-            InboundQuickScanInfoBar.Severity = InfoBarSeverity.Error;
-            InboundQuickScanInfoBar.Message = MetadataErrorText.For(error);
-            InboundQuickScanInfoBar.Visibility = Visibility.Visible;
-            InboundQuickScanInfoBar.IsOpen = true;
+            if (IsLoaded && InboundQuickScanInfoBar is not null)
+            {
+                InboundQuickScanInfoBar.Severity = InfoBarSeverity.Error;
+                InboundQuickScanInfoBar.Message = MetadataErrorText.For(error);
+                InboundQuickScanInfoBar.Visibility = Visibility.Visible;
+                InboundQuickScanInfoBar.IsOpen = true;
+            }
         }
         finally
         {
             _isQuickScanningInbound = false;
-            RefreshQuickScanButton();
+            if (IsLoaded)
+            {
+                RefreshQuickScanButton();
+            }
         }
     }
 

@@ -33,6 +33,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private string? _lastBackupFilePath;
     private CancellationTokenSource? _folderProbeCts;
     private long _folderProbeGeneration;
+    private long _backupsFlyoutGeneration;
 
     public void Deactivate()
     {
@@ -64,6 +65,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             catch (ObjectDisposedException) { }
         }
         _folderProbeGeneration++;
+        _backupsFlyoutGeneration++;
         var folderProbeCts = _folderProbeCts;
         _folderProbeCts = null;
         if (folderProbeCts is not null)
@@ -750,33 +752,47 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void MediaFolderKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (sender is not ComboBox { Tag: MediaFolderDisplayRow row, SelectedIndex: >= 0 and <= 3 } combo)
+        try
         {
-            return;
-        }
+            if (sender is not ComboBox { Tag: MediaFolderDisplayRow row, SelectedIndex: >= 0 and <= 3 } combo)
+            {
+                return;
+            }
 
-        var newKind = (MediaFolderKind)combo.SelectedIndex;
-        if (newKind == row.Kind)
+            var newKind = (MediaFolderKind)combo.SelectedIndex;
+            if (newKind == row.Kind)
+            {
+                return;
+            }
+
+            await UpdateMediaFolderRowAsync(row.Path, newKind, row.Enabled);
+        }
+        catch (Exception error)
         {
-            return;
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
-
-        await UpdateMediaFolderRowAsync(row.Path, newKind, row.Enabled);
     }
 
     private async void MediaFolderEnabled_Toggled(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleSwitch { Tag: MediaFolderDisplayRow row } toggle)
+        try
         {
-            return;
-        }
+            if (sender is not ToggleSwitch { Tag: MediaFolderDisplayRow row } toggle)
+            {
+                return;
+            }
 
-        if (toggle.IsOn == row.Enabled)
+            if (toggle.IsOn == row.Enabled)
+            {
+                return;
+            }
+
+            await UpdateMediaFolderRowAsync(row.Path, row.Kind, toggle.IsOn);
+        }
+        catch (Exception error)
         {
-            return;
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
-
-        await UpdateMediaFolderRowAsync(row.Path, row.Kind, toggle.IsOn);
     }
 
     private async Task UpdateMediaFolderRowAsync(string path, MediaFolderKind kind, bool enabled)
@@ -1187,7 +1203,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             if (!string.IsNullOrWhiteSpace(_lastExportedFilePath))
             {
                 var dir = Path.GetDirectoryName(_lastExportedFilePath);
-                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                if (!string.IsNullOrEmpty(dir) && await Task.Run(() => Directory.Exists(dir)))
                 {
                     await Launcher.LaunchFolderPathAsync(dir);
                 }
@@ -1200,11 +1216,19 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     }
 
     /// <summary>Opening the data folder is fully implemented through the shell launcher.</summary>
-    private void OpenDataFolderButton_Click(object sender, RoutedEventArgs e)
+    private async void OpenDataFolderButton_Click(object sender, RoutedEventArgs e)
     {
-        if (Directory.Exists(AppServices.DataFolder))
+        try
         {
-            _ = Launcher.LaunchFolderPathAsync(AppServices.DataFolder);
+            var dataFolder = AppServices.DataFolder;
+            if (!string.IsNullOrWhiteSpace(dataFolder) && await Task.Run(() => Directory.Exists(dataFolder)))
+            {
+                await Launcher.LaunchFolderPathAsync(dataFolder);
+            }
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 
@@ -1276,25 +1300,32 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void ClearTokenButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_credentialBusy || !await ConfirmAsync("TmdbRemoveCredential", "TmdbRemoveConfirm")) return;
-        if (_credentialBusy) return;
-        _credentialBusy = true;
-        RefreshTmdbStatus();
         try
         {
-            if (await AppServices.Settings.RemoveTmdbCredentialAsync())
+            if (_credentialBusy || !await ConfirmAsync("TmdbRemoveCredential", "TmdbRemoveConfirm")) return;
+            if (_credentialBusy || !IsLoaded) return;
+            _credentialBusy = true;
+            RefreshTmdbStatus();
+            try
             {
-                TokenBox.Password = string.Empty;
-                _editingCredential = false;
-                TmdbFeedback.IsOpen = false;
+                if (await AppServices.Settings.RemoveTmdbCredentialAsync())
+                {
+                    TokenBox.Password = string.Empty;
+                    _editingCredential = false;
+                    TmdbFeedback.IsOpen = false;
+                }
+                else ShowCredentialFeedback("TmdbCredentialStorageError");
             }
-            else ShowCredentialFeedback("TmdbCredentialStorageError");
+            catch (Exception)
+            {
+                ShowCredentialFeedback("TmdbCredentialStorageError");
+            }
+            finally { _credentialBusy = false; RefreshTmdbStatus(); }
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            ShowCredentialFeedback("TmdbCredentialStorageError");
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
-        finally { _credentialBusy = false; RefreshTmdbStatus(); }
     }
 
     private async void TestConnectionButton_Click(object sender, RoutedEventArgs e)
@@ -1356,27 +1387,24 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void ClearHistoryButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!await ConfirmAsync("ClearHistory", "ClearHistoryHelp"))
-        {
-            return;
-        }
-
-        int removed;
-
         try
         {
-            removed = await Task.Run(() => AppServices.WatchHistory.ClearWatchHistory());
+            if (!await ConfirmAsync("ClearHistory", "ClearHistoryHelp"))
+            {
+                return;
+            }
+
+            var removed = await Task.Run(() => AppServices.WatchHistory.ClearWatchHistory());
+
+            LibraryDataChanged?.Invoke(this, EventArgs.Empty);
+            ShowSettingsStatus(
+                InfoBarSeverity.Success,
+                LocalizationService.Format("WatchEventsRemovedFormat", removed));
         }
         catch (Exception error)
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
-            return;
         }
-
-        LibraryDataChanged?.Invoke(this, EventArgs.Empty);
-        ShowSettingsStatus(
-            InfoBarSeverity.Success,
-            LocalizationService.Format("WatchEventsRemovedFormat", removed));
     }
 
     /// <summary>
@@ -1385,14 +1413,14 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void ClearLibraryButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!await ConfirmAsync("ClearLibraryData", "ClearLibraryDataHelp"))
-        {
-            return;
-        }
-
         try
         {
-            var result = AppServices.Settings.ClearLibraryData();
+            if (!await ConfirmAsync("ClearLibraryData", "ClearLibraryDataHelp"))
+            {
+                return;
+            }
+
+            var result = await Task.Run(() => AppServices.Settings.ClearLibraryData());
             LibraryDataChanged?.Invoke(this, EventArgs.Empty);
             var message = LocalizationService.Format("LibraryClearedFormat", result.MoviesRemoved, result.MediaFilesRemoved);
             var severity = InfoBarSeverity.Success;
@@ -1452,57 +1480,101 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
     }
 
-    private void AvailableBackupsFlyout_Opening(object sender, object e)
+    private async void AvailableBackupsFlyout_Opening(object sender, object e)
     {
-        AvailableBackupsFlyout.Items.Clear();
-
-        IReadOnlyList<TBDMovies.Infrastructure.Persistence.DatabaseBackupSummary> backups;
+        var generation = ++_backupsFlyoutGeneration;
         try
         {
-            backups = AppServices.ListDatabaseBackups();
-        }
-        catch
-        {
-            backups = Array.Empty<TBDMovies.Infrastructure.Persistence.DatabaseBackupSummary>();
-        }
+            AvailableBackupsFlyout.Items.Clear();
+            AvailableBackupsFlyout.Items.Add(CreateBrowseBackupMenuItem());
 
-        if (backups.Count > 0)
-        {
-            foreach (var backup in backups)
+            IReadOnlyList<TBDMovies.Infrastructure.Persistence.DatabaseBackupSummary> backups;
+            try
             {
-                var localTime = backup.CreatedAt.ToLocalTime();
-                var sizeMb = (backup.SizeBytes / 1024.0 / 1024.0).ToString("F1", CultureInfo.InvariantCulture);
-                var label = $"{backup.FileName} ({LocalizationService.Digits(localTime.ToString("yyyy-MM-dd HH:mm", LocalizationService.Culture))}, {sizeMb} MB)";
-                var item = new MenuFlyoutItem
-                {
-                    Text = label,
-                    Icon = new FontIcon { Glyph = "\uE74E" }
-                };
-                var path = backup.FilePath;
-                item.Click += async (_, _) => await ExecuteRestoreAsync(path);
-                AvailableBackupsFlyout.Items.Add(item);
+                backups = await Task.Run(() => AppServices.ListDatabaseBackups());
+            }
+            catch (Exception ex)
+            {
+                SecurityDiagnostics.Record("SettingsBackups", ex, AppServices.DataFolder);
+                backups = Array.Empty<TBDMovies.Infrastructure.Persistence.DatabaseBackupSummary>();
             }
 
-            AvailableBackupsFlyout.Items.Add(new MenuFlyoutSeparator());
-        }
-        else
-        {
-            var emptyItem = new MenuFlyoutItem
+            if (generation != _backupsFlyoutGeneration || !IsLoaded)
             {
-                Text = LocalizationService.Text("NoBackupsFound"),
-                IsEnabled = false
-            };
-            AvailableBackupsFlyout.Items.Add(emptyItem);
-            AvailableBackupsFlyout.Items.Add(new MenuFlyoutSeparator());
-        }
+                return;
+            }
 
+            AvailableBackupsFlyout.Items.Clear();
+
+            if (backups.Count > 0)
+            {
+                foreach (var backup in backups)
+                {
+                    var localTime = backup.CreatedAt.ToLocalTime();
+                    var sizeMb = (backup.SizeBytes / 1024.0 / 1024.0).ToString("F1", CultureInfo.InvariantCulture);
+                    var label = $"{backup.FileName} ({LocalizationService.Digits(localTime.ToString("yyyy-MM-dd HH:mm", LocalizationService.Culture))}, {sizeMb} MB)";
+                    var item = new MenuFlyoutItem
+                    {
+                        Text = label,
+                        Icon = new FontIcon { Glyph = "\uE74E" }
+                    };
+                    var path = backup.FilePath;
+                    item.Click += async (_, _) =>
+                    {
+                        try
+                        {
+                            await ExecuteRestoreAsync(path);
+                        }
+                        catch (Exception error)
+                        {
+                            SecurityDiagnostics.Record("SettingsRestore", error, AppServices.DataFolder);
+                            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+                        }
+                    };
+                    AvailableBackupsFlyout.Items.Add(item);
+                }
+
+                AvailableBackupsFlyout.Items.Add(new MenuFlyoutSeparator());
+            }
+            else
+            {
+                var emptyItem = new MenuFlyoutItem
+                {
+                    Text = LocalizationService.Text("NoBackupsFound"),
+                    IsEnabled = false
+                };
+                AvailableBackupsFlyout.Items.Add(emptyItem);
+                AvailableBackupsFlyout.Items.Add(new MenuFlyoutSeparator());
+            }
+
+            AvailableBackupsFlyout.Items.Add(CreateBrowseBackupMenuItem());
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record("SettingsBackups", ex, AppServices.DataFolder);
+        }
+    }
+
+    private MenuFlyoutItem CreateBrowseBackupMenuItem()
+    {
         var browseItem = new MenuFlyoutItem
         {
             Text = LocalizationService.Text("BrowseBackupFile"),
             Icon = new FontIcon { Glyph = "\uE838" }
         };
-        browseItem.Click += async (_, _) => await BrowseAndRestoreAsync();
-        AvailableBackupsFlyout.Items.Add(browseItem);
+        browseItem.Click += async (_, _) =>
+        {
+            try
+            {
+                await BrowseAndRestoreAsync();
+            }
+            catch (Exception error)
+            {
+                SecurityDiagnostics.Record("SettingsRestore", error, AppServices.DataFolder);
+                await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            }
+        };
+        return browseItem;
     }
 
     private async Task BrowseAndRestoreAsync()
@@ -1511,7 +1583,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         picker.FileTypeFilter.Add(".db");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
         var file = await picker.PickSingleFileAsync();
-        if (file is not null)
+        if (file is not null && IsLoaded)
         {
             await ExecuteRestoreAsync(file.Path);
         }
@@ -1519,7 +1591,24 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task ExecuteRestoreAsync(string backupPath)
     {
-        if (!AppServices.IsBackupWithinSafeDirectory(backupPath))
+        var (withinSafeDirectory, isRestorable) = await Task.Run(() =>
+        {
+            var safe = AppServices.IsBackupWithinSafeDirectory(backupPath);
+            if (!safe)
+            {
+                return (false, false);
+            }
+
+            var restorable = TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.IsRestorableDatabase(backupPath, out _);
+            return (true, restorable);
+        });
+
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        if (!withinSafeDirectory)
         {
             TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record(
                 "SettingsRestore",
@@ -1531,7 +1620,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
-        if (!TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.IsRestorableDatabase(backupPath, out _))
+        if (!isRestorable)
         {
             await ShowMessageAsync(
                 LocalizationService.Text("Failed"),
@@ -1584,6 +1673,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task<bool> ConfirmTextAsync(string title, string message)
     {
+        if (XamlRoot is null)
+        {
+            return false;
+        }
+
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
@@ -1601,17 +1695,29 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task ShowMessageAsync(string title, string message)
     {
-        var dialog = new ContentDialog
+        if (XamlRoot is null)
         {
-            XamlRoot = XamlRoot,
-            FlowDirection = LocalizationService.FlowDirection,
-            RequestedTheme = ThemeService.ElementTheme,
-            Title = title,
-            Content = message,
-            CloseButtonText = LocalizationService.Text("Close"),
-        };
+            return;
+        }
 
-        await ContentDialogCoordinator.ShowAsync(dialog);
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                FlowDirection = LocalizationService.FlowDirection,
+                RequestedTheme = ThemeService.ElementTheme,
+                Title = title,
+                Content = message,
+                CloseButtonText = LocalizationService.Text("Close"),
+            };
+
+            await ContentDialogCoordinator.ShowAsync(dialog);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[SettingsPage.ShowMessageAsync] {ex.Message}");
+        }
     }
 
     #region Trakt Integration Controls
@@ -1839,31 +1945,42 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void TraktEditConfigButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_traktBusy) return;
-
-        var generation = _traktGeneration;
-        var config = _lastLoadedTraktConfig ?? await Task.Run(() => AppServices.TraktConfig);
-        if (generation != _traktGeneration)
+        try
         {
-            return;
-        }
+            if (_traktBusy) return;
 
-        _lastLoadedTraktConfig = config;
-        if (string.IsNullOrWhiteSpace(config.ClientId) || string.IsNullOrWhiteSpace(config.RedirectUri))
+            var generation = _traktGeneration;
+            var config = _lastLoadedTraktConfig ?? await Task.Run(() => AppServices.TraktConfig);
+            if (generation != _traktGeneration || !IsLoaded)
+            {
+                return;
+            }
+
+            _lastLoadedTraktConfig = config;
+            if (string.IsNullOrWhiteSpace(config.ClientId) || string.IsNullOrWhiteSpace(config.RedirectUri))
+            {
+                return;
+            }
+
+            _editingTraktConfig = true;
+            TraktClientIdBox.Password = string.Empty;
+            TraktClientIdBox.PlaceholderText = MaskTraktClientId(config.ClientId);
+            TraktRedirectUriBox.Text = config.RedirectUri;
+            TraktConfigSummaryPanel.Visibility = Visibility.Collapsed;
+            TraktEditConfigButton.Visibility = Visibility.Collapsed;
+            TraktConfigInputPanel.Visibility = Visibility.Visible;
+            TraktCancelConfigButton.Visibility = Visibility.Visible;
+            TraktClientIdBox.Focus(FocusState.Programmatic);
+            RefreshTraktStatus();
+        }
+        catch (Exception ex)
         {
-            return;
+            SecurityDiagnostics.Record("TraktConfig", ex, AppServices.DataFolder);
+            if (IsLoaded)
+            {
+                ShowTraktFeedback(LocalizationService.Text("TraktStatusReadError"), InfoBarSeverity.Error);
+            }
         }
-
-        _editingTraktConfig = true;
-        TraktClientIdBox.Password = string.Empty;
-        TraktClientIdBox.PlaceholderText = MaskTraktClientId(config.ClientId);
-        TraktRedirectUriBox.Text = config.RedirectUri;
-        TraktConfigSummaryPanel.Visibility = Visibility.Collapsed;
-        TraktEditConfigButton.Visibility = Visibility.Collapsed;
-        TraktConfigInputPanel.Visibility = Visibility.Visible;
-        TraktCancelConfigButton.Visibility = Visibility.Visible;
-        TraktClientIdBox.Focus(FocusState.Programmatic);
-        RefreshTraktStatus();
     }
 
     private void TraktCancelConfigButton_Click(object sender, RoutedEventArgs e)
@@ -2067,60 +2184,71 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void TraktDisconnectButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_traktBusy) return;
-
-        var trakt = AppServices.Trakt;
-        if (trakt is null) return;
-
-        if (!await ConfirmAsync("ConfirmDisconnectTraktTitle", "ConfirmDisconnectTraktBody"))
-        {
-            return;
-        }
-
-        if (_traktBusy) return;
-
-        _traktBusy = true;
-        var generation = Interlocked.Increment(ref _traktGeneration);
-        var cts = new CancellationTokenSource();
-        _traktActionCts = cts;
-
-        TraktDisconnectButton.IsEnabled = false;
-
         try
         {
-            await Task.Run(async () =>
-            {
-                await trakt.DisconnectAsync(cts.Token).ConfigureAwait(false);
-            }, cts.Token);
+            if (_traktBusy) return;
 
-            if (generation == _traktGeneration)
+            var trakt = AppServices.Trakt;
+            if (trakt is null) return;
+
+            if (!await ConfirmAsync("ConfirmDisconnectTraktTitle", "ConfirmDisconnectTraktBody"))
             {
-                ShowTraktFeedback(LocalizationService.Text("TraktDisconnectedFeedback") ?? "Disconnected from Trakt. Offline cache is retained.", InfoBarSeverity.Informational);
+                return;
             }
-        }
-        catch (OperationCanceledException)
-        {
+
+            if (_traktBusy || !IsLoaded) return;
+
+            _traktBusy = true;
+            var generation = Interlocked.Increment(ref _traktGeneration);
+            var cts = new CancellationTokenSource();
+            _traktActionCts = cts;
+
+            TraktDisconnectButton.IsEnabled = false;
+
+            try
+            {
+                await Task.Run(async () =>
+                {
+                    await trakt.DisconnectAsync(cts.Token).ConfigureAwait(false);
+                }, cts.Token);
+
+                if (generation == _traktGeneration)
+                {
+                    ShowTraktFeedback(LocalizationService.Text("TraktDisconnectedFeedback") ?? "Disconnected from Trakt. Offline cache is retained.", InfoBarSeverity.Informational);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                SecurityDiagnostics.Record("TraktDisconnect", ex, AppServices.DataFolder);
+                if (generation == _traktGeneration)
+                {
+                    ShowTraktFeedback(LocalizationService.Text("TraktDisconnectFailed"), InfoBarSeverity.Error);
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_traktActionCts, cts))
+                {
+                    _traktActionCts = null;
+                }
+                cts.Dispose();
+                if (generation == _traktGeneration)
+                {
+                    _traktBusy = false;
+                    TraktDisconnectButton.IsEnabled = true;
+                    RefreshTraktStatus();
+                }
+            }
         }
         catch (Exception ex)
         {
             SecurityDiagnostics.Record("TraktDisconnect", ex, AppServices.DataFolder);
-            if (generation == _traktGeneration)
+            if (IsLoaded)
             {
                 ShowTraktFeedback(LocalizationService.Text("TraktDisconnectFailed"), InfoBarSeverity.Error);
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(_traktActionCts, cts))
-            {
-                _traktActionCts = null;
-            }
-            cts.Dispose();
-            if (generation == _traktGeneration)
-            {
-                _traktBusy = false;
-                TraktDisconnectButton.IsEnabled = true;
-                RefreshTraktStatus();
             }
         }
     }
@@ -2192,22 +2320,34 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async void RemoveSubDlApiKeyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!await ConfirmAsync("ConfirmRemoveSubDlTitle", "ConfirmRemoveSubDlBody"))
+        try
         {
-            return;
-        }
+            if (!await ConfirmAsync("ConfirmRemoveSubDlTitle", "ConfirmRemoveSubDlBody"))
+            {
+                return;
+            }
 
-        SubDlApiKeyBox.Password = string.Empty;
-        if (AppSettingsStore.RemoveSubDlApiKey())
-        {
-            SubDlFeedback.IsOpen = false;
-        }
-        else
-        {
-            ShowSubDlFeedback(LocalizationService.Text("TmdbCredentialStorageError"), InfoBarSeverity.Error);
-        }
+            if (!IsLoaded)
+            {
+                return;
+            }
 
-        RefreshSubDlStatus();
+            SubDlApiKeyBox.Password = string.Empty;
+            if (AppSettingsStore.RemoveSubDlApiKey())
+            {
+                SubDlFeedback.IsOpen = false;
+            }
+            else
+            {
+                ShowSubDlFeedback(LocalizationService.Text("TmdbCredentialStorageError"), InfoBarSeverity.Error);
+            }
+
+            RefreshSubDlStatus();
+        }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
     }
 
     private void GetSubDlKeyButton_Click(object sender, RoutedEventArgs e)

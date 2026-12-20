@@ -275,12 +275,20 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private async void UpNextPlayButton_Click(object sender, RoutedEventArgs e)
     {
-        var episode = _upNextEpisode ?? _show.NextPlayableEpisode?.Episode;
-        _upNextEpisode = null;
-        UpNextInfoBar.IsOpen = false;
-        if (episode is not null)
+        try
         {
-            await PlayEpisodeAsync(episode);
+            var episode = _upNextEpisode ?? _show.NextPlayableEpisode?.Episode;
+            _upNextEpisode = null;
+            UpNextInfoBar.IsOpen = false;
+            if (episode is not null)
+            {
+                await PlayEpisodeAsync(episode);
+            }
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("UpNextPlay", error, AppServices.DataFolder);
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 
@@ -1498,15 +1506,23 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     /// <summary>Plays the first episode of the show that has a file on disk, or relinks if missing.</summary>
     private async void PlayNextButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_nextMissingEpisode.Episode is not null)
+        try
         {
-            await RelinkEpisodeAsync(_nextMissingEpisode.Episode.Id);
-            return;
-        }
+            if (_nextMissingEpisode.Episode is not null)
+            {
+                await RelinkEpisodeAsync(_nextMissingEpisode.Episode.Id);
+                return;
+            }
 
-        if (_show.NextPlayableEpisode is { } selection)
+            if (_show.NextPlayableEpisode is { } selection)
+            {
+                await PlayEpisodeAsync(selection.Episode);
+            }
+        }
+        catch (Exception error)
         {
-            await PlayEpisodeAsync(selection.Episode);
+            SecurityDiagnostics.Record("PlayNextEpisode", error, AppServices.DataFolder);
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 
@@ -1548,15 +1564,23 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private async void EpisodePlay_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: EpisodeDisplayRecord row })
+        try
         {
-            if (row.IsMissing)
+            if (sender is Button { Tag: EpisodeDisplayRecord row })
             {
-                await RelinkEpisodeAsync(row);
-                return;
+                if (row.IsMissing)
+                {
+                    await RelinkEpisodeAsync(row);
+                    return;
+                }
+                if (!row.CanOpenFile) return;
+                await PlayEpisodeAsync(FindEpisode(row), row);
             }
-            if (!row.CanOpenFile) return;
-            await PlayEpisodeAsync(FindEpisode(row), row);
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("EpisodePlay", error, AppServices.DataFolder);
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 
@@ -2657,7 +2681,18 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 Text = LocalizationService.Text("DownloadSubtitles"),
                 Icon = new FontIcon { Glyph = "\uE190" }
             };
-            subtitleItem.Click += async (_, _) => await DownloadEpisodeSubtitlesAsync(row);
+            subtitleItem.Click += async (_, _) =>
+            {
+                try
+                {
+                    await DownloadEpisodeSubtitlesAsync(row);
+                }
+                catch (Exception error)
+                {
+                    SecurityDiagnostics.Record("DownloadEpisodeSubtitles", error, AppServices.DataFolder);
+                    _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+                }
+            };
             flyout.Items.Add(subtitleItem);
         }
 
@@ -2988,11 +3023,13 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
             if (!request.IsCurrent || dispatcher is null) return;
 
+            var posterExists = downloadedPath != null && File.Exists(downloadedPath);
+
             dispatcher.TryEnqueue(() =>
             {
                 if (!request.IsCurrent) return;
 
-                if (downloadedPath != null && File.Exists(downloadedPath))
+                if (posterExists)
                 {
                     if (string.Equals(_activePosterReference, posterRef, StringComparison.Ordinal))
                     {
@@ -3000,7 +3037,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                         {
                             DecodePixelType = DecodePixelType.Logical,
                             DecodePixelWidth = 340,
-                            UriSource = new Uri(downloadedPath),
+                            UriSource = new Uri(downloadedPath!),
                         };
                         PosterGlyph.Visibility = Visibility.Collapsed;
                     }
@@ -3123,35 +3160,51 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private async void RefreshMetadataMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (!AppServices.Settings.IsTmdbConfigured())
+        try
         {
-            await ShowMessageAsync(
-                LocalizationService.Text("MatchWithTmdb"),
-                LocalizationService.Text("TmdbNotConfiguredPrompt"));
-            return;
-        }
+            if (!AppServices.Settings.IsTmdbConfigured())
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("MatchWithTmdb"),
+                    LocalizationService.Text("TmdbNotConfiguredPrompt"));
+                return;
+            }
 
-        if (HasExternalId())
-        {
-            await RefreshTvShowMetadataAsync();
+            if (HasExternalId())
+            {
+                await RefreshTvShowMetadataAsync();
+            }
+            else
+            {
+                await FixTvShowMatchAsync();
+            }
         }
-        else
+        catch (Exception error)
         {
-            await FixTvShowMatchAsync();
+            SecurityDiagnostics.Record("RefreshTvShowMetadata", error, AppServices.DataFolder);
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
     }
 
     private async void ChangeMatchMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (!AppServices.Settings.IsTmdbConfigured())
+        try
         {
-            await ShowMessageAsync(
-                LocalizationService.Text("MatchWithTmdb"),
-                LocalizationService.Text("TmdbNotConfiguredPrompt"));
-            return;
-        }
+            if (!AppServices.Settings.IsTmdbConfigured())
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("MatchWithTmdb"),
+                    LocalizationService.Text("TmdbNotConfiguredPrompt"));
+                return;
+            }
 
-        await FixTvShowMatchAsync();
+            await FixTvShowMatchAsync();
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("ChangeTvShowMatch", error, AppServices.DataFolder);
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
     }
 
     private async Task RefreshTvShowMetadataAsync()
