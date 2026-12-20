@@ -15,7 +15,7 @@ public static class MovieOrganizationNaming
     };
 
     public static bool HasTrustworthyMetadata(Movie movie) => movie.MetadataStatus == MetadataStatus.Ready
-        && !movie.ReviewMatch && !string.IsNullOrWhiteSpace(movie.Provider) && !string.IsNullOrWhiteSpace(movie.ExternalId)
+        && !string.IsNullOrWhiteSpace(movie.Provider) && !string.IsNullOrWhiteSpace(movie.ExternalId)
         && !string.IsNullOrWhiteSpace(movie.Title) && movie.Year is >= 1888 and <= 2100;
 
     public static string SuggestBaseName(string? title, int? year, bool hasTrustworthyMetadata, string currentFilename)

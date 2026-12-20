@@ -35,11 +35,11 @@ public sealed class MovieOrganizationNamingTests
 
     [Theory]
     [InlineData(MetadataStatus.Ready, false, true)]
-    [InlineData(MetadataStatus.Ready, true, false)]
+    [InlineData(MetadataStatus.Ready, true, true)]
     [InlineData(MetadataStatus.NeedsMatch, false, false)]
     [InlineData(MetadataStatus.Pending, false, false)]
     [InlineData(MetadataStatus.Failed, false, false)]
-    public void Metadata_gate_rejects_uncertain_or_review_matches(MetadataStatus status, bool review, bool expected)
+    public void Metadata_gate_accepts_matched_ready_movies_and_rejects_unmatched(MetadataStatus status, bool review, bool expected)
     {
         var now = DateTimeOffset.UtcNow;
         var data = new MovieCatalogData("tmdb", "550", "Fight Club", null, 1999, null, [], null, null, null, status);
