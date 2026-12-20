@@ -345,7 +345,7 @@ internal sealed class WindowsCredentialVault
         }
         finally
         {
-            ZeroUnmanagedBuffer(blobPtr, blobSize);
+            ZeroUnmanagedBuffer(blobPtr, Math.Min(blobSize, (uint)MaxBlobBytes));
         }
     }
 

@@ -171,7 +171,14 @@ public static class SmartCleanupService
 
         try
         {
-            foreach (var file in Directory.EnumerateFiles(directory))
+            var dirEnumOptions = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = false,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+
+            foreach (var file in Directory.EnumerateFiles(directory, "*", dirEnumOptions))
             {
                 ct.ThrowIfCancellationRequested();
                 var ext = Path.GetExtension(file);

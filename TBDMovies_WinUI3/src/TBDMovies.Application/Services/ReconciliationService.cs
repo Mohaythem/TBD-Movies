@@ -263,7 +263,7 @@ public sealed class ReconciliationService : IReconciliationUiActions
         if (owner is not null && owner.Id != mediaFileId)
             throw new InvalidOperationException("Another media record already owns the candidate path.");
         var previewId = Guid.NewGuid().ToString("D");
-        _relinks[previewId] = new PreparedRelink(media.Id, media.CurrentPath, canonical, media.FileSize);
+        _relinks[previewId] = new PreparedRelink(media.Id, Path.GetFullPath(media.CurrentPath), canonical, media.FileSize);
         return new RelinkPreview(previewId, media.Id, canonical, true);
     }
 
@@ -276,7 +276,7 @@ public sealed class ReconciliationService : IReconciliationUiActions
             throw new KeyNotFoundException("Relink preview is no longer available.");
         var current = _mediaFiles.GetById(prepared.MediaFileId) ?? throw new KeyNotFoundException("Media file was removed.");
         if (current.Status != MediaFileStatus.Missing ||
-            !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(current.CurrentPath), prepared.ExpectedPath))
+            !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(current.CurrentPath), Path.GetFullPath(prepared.ExpectedPath)))
             throw new InvalidOperationException("Media record changed after relink preview.");
         if (!MediaFormatPolicy.IsSupportedVideoPath(prepared.CandidatePath))
             throw new InvalidOperationException($"Candidate file changed after relink preview: unsupported extension '{Path.GetExtension(prepared.CandidatePath)}'.");

@@ -493,10 +493,15 @@ public sealed class TraktAuthServiceTests
 
         await Assert.ThrowsAsync<TraktAuthException>(() => service.GetAccessTokenAsync());
 
-        Assert.Null(_credentialStore.Read());
+        var stored = _credentialStore.Read();
+        Assert.NotNull(stored);
+        Assert.True(stored.RequiresReconnect);
+        Assert.Equal(string.Empty, stored.AccessToken);
+        Assert.Equal(string.Empty, stored.RefreshToken);
         var state = service.GetAuthState();
         Assert.False(state.IsConnected);
         Assert.True(state.RequiresReconnect);
+        Assert.Null(state.AccountId);
     }
 
     [Fact]

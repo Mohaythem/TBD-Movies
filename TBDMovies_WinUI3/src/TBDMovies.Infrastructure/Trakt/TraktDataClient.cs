@@ -63,54 +63,57 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         const string relativePath = "users/settings";
         var uri = new Uri($"{TraktDataConfig.ApiBaseUrl}/{relativePath}");
 
-        using var response = await SendWithRetryAsync(
+        var (response, timeoutCts) = await SendWithRetryAsync(
             uri,
             relativePath,
             clientId,
             accessToken,
             cancellationToken);
-
-        var payloadBytes = await ReadBoundedStreamAsync(
-            response.Content,
-            _options.MaxResponseBytesPerPage,
-            relativePath,
-            cancellationToken);
-
-        try
+        using (timeoutCts)
+        using (response)
         {
-            using var doc = JsonDocument.Parse(payloadBytes);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                throw new TraktClientException(
-                    TraktFailureKind.InvalidResponse,
-                    "Expected JSON object payload for user settings.",
-                    relativePath,
-                    response.StatusCode);
-            }
-
-            // Verify immutable user.ids.uuid presence
-            if (!doc.RootElement.TryGetProperty("user", out var userEl) ||
-                !userEl.TryGetProperty("ids", out var idsEl) ||
-                !idsEl.TryGetProperty("uuid", out var uuidEl) ||
-                string.IsNullOrWhiteSpace(uuidEl.GetString()))
-            {
-                throw new TraktClientException(
-                    TraktFailureKind.InvalidResponse,
-                    "Response payload missing immutable 'user.ids.uuid' identifier.",
-                    relativePath,
-                    response.StatusCode);
-            }
-
-            return doc.RootElement.Clone();
-        }
-        catch (JsonException ex)
-        {
-            throw new TraktClientException(
-                TraktFailureKind.InvalidResponse,
-                "Malformed JSON received for user settings.",
+            var payloadBytes = await ReadBoundedStreamAsync(
+                response.Content,
+                _options.MaxResponseBytesPerPage,
                 relativePath,
-                response.StatusCode,
-                ex);
+                timeoutCts.Token,
+                cancellationToken);
+
+            try
+            {
+                using var doc = JsonDocument.Parse(payloadBytes);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    throw new TraktClientException(
+                        TraktFailureKind.InvalidResponse,
+                        "Expected JSON object payload for user settings.",
+                        relativePath,
+                        response.StatusCode);
+                }
+
+                // Verify immutable user.ids.uuid presence
+                if (!TryGetObjectProperty(doc.RootElement, "user", out var userEl) ||
+                    !TryGetObjectProperty(userEl, "ids", out var idsEl) ||
+                    string.IsNullOrWhiteSpace(TryGetStringProperty(idsEl, "uuid")))
+                {
+                    throw new TraktClientException(
+                        TraktFailureKind.InvalidResponse,
+                        "Response payload missing immutable 'user.ids.uuid' identifier.",
+                        relativePath,
+                        response.StatusCode);
+                }
+
+                return doc.RootElement.Clone();
+            }
+            catch (JsonException ex)
+            {
+                throw new TraktClientException(
+                    TraktFailureKind.InvalidResponse,
+                    "Malformed JSON received for user settings.",
+                    relativePath,
+                    response.StatusCode,
+                    ex);
+            }
         }
     }
 
@@ -147,17 +150,20 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
 
             var uri = new Uri($"{TraktDataConfig.ApiBaseUrl}/{relativePath}{query}");
 
-            using var response = await SendWithRetryAsync(
+            var (response, timeoutCts) = await SendWithRetryAsync(
                 uri,
                 relativePath,
                 clientId,
                 accessToken,
                 cancellationToken);
+            using var ownedTimeout = timeoutCts;
+            using var ownedResponse = response;
 
             var pageBytes = await ReadBoundedStreamAsync(
-                response.Content,
+                ownedResponse.Content,
                 _options.MaxResponseBytesPerPage,
                 relativePath,
+                ownedTimeout.Token,
                 cancellationToken);
 
             cumulativeBytes += pageBytes.Length;
@@ -319,7 +325,20 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         }
     }
 
-    private async Task<HttpResponseMessage> SendWithRetryAsync(
+    private CancellationTokenSource CreateRequestTimeoutCts(CancellationToken callerToken)
+    {
+        var timeout = _httpClient.Timeout;
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            timeout = TimeSpan.FromSeconds(30);
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
+        cts.CancelAfter(timeout);
+        return cts;
+    }
+
+    private async Task<(HttpResponseMessage Response, CancellationTokenSource TimeoutCts)> SendWithRetryAsync(
         Uri uri,
         string endpoint,
         string clientId,
@@ -337,20 +356,23 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             request.Headers.Add("trakt-api-key", clientId);
             request.Headers.Add("trakt-api-version", TraktDataConfig.ApiVersion);
 
+            var timeoutCts = CreateRequestTimeoutCts(cancellationToken);
             HttpResponseMessage response;
             try
             {
                 response = await _httpClient.SendAsync(
                     request,
                     HttpCompletionOption.ResponseHeadersRead,
-                    cancellationToken);
+                    timeoutCts.Token);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                timeoutCts.Dispose();
                 throw;
             }
             catch (Exception ex)
             {
+                timeoutCts.Dispose();
                 if (attempt >= _options.MaxRateLimitRetries)
                 {
                     throw new TraktClientException(
@@ -380,6 +402,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             {
                 var code = response.StatusCode;
                 response.Dispose();
+                timeoutCts.Dispose();
                 throw new TraktClientException(
                     TraktFailureKind.HttpError,
                     $"HTTP redirect not permitted (status {(int)code}).",
@@ -391,6 +414,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 response.Dispose();
+                timeoutCts.Dispose();
                 throw new TraktClientException(
                     TraktFailureKind.Unauthorized,
                     "Trakt rejected authentication credentials (HTTP 401).",
@@ -404,6 +428,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
                 if (attempt >= _options.MaxRateLimitRetries)
                 {
                     response.Dispose();
+                    timeoutCts.Dispose();
                     throw new TraktClientException(
                         TraktFailureKind.RateLimited,
                         $"Rate limit retry attempts exhausted ({attempt} retries).",
@@ -413,6 +438,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
 
                 var delay = CalculateRetryDelay(response.Headers.RetryAfter, attempt);
                 response.Dispose();
+                timeoutCts.Dispose();
 
                 if (delay > _options.MaxRateLimitDelayOrDefault)
                 {
@@ -435,6 +461,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
                 if (attempt >= _options.MaxRateLimitRetries)
                 {
                     response.Dispose();
+                    timeoutCts.Dispose();
                     throw new TraktClientException(
                         TraktFailureKind.HttpError,
                         $"Trakt server error (HTTP {(int)code}) retry attempts exhausted ({attempt} retries).",
@@ -444,6 +471,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
 
                 var delay = CalculateRetryDelay(response.Headers.RetryAfter, attempt);
                 response.Dispose();
+                timeoutCts.Dispose();
 
                 if (delay > _options.MaxRateLimitDelayOrDefault)
                 {
@@ -464,6 +492,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             {
                 var code = response.StatusCode;
                 response.Dispose();
+                timeoutCts.Dispose();
                 throw new TraktClientException(
                     TraktFailureKind.HttpError,
                     $"Trakt server returned HTTP status {(int)code}.",
@@ -471,7 +500,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
                     code);
             }
 
-            return response;
+            return (response, timeoutCts);
         }
     }
 
@@ -510,6 +539,47 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         HttpContent content,
         int maxBytes,
         string endpoint,
+        CancellationToken requestToken,
+        CancellationToken callerToken)
+    {
+        try
+        {
+            return await ReadBoundedStreamAsync(content, maxBytes, endpoint, requestToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (callerToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw new TraktClientException(
+                TraktFailureKind.Network,
+                "Timed out while reading Trakt response body.",
+                endpoint,
+                innerException: ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new TraktClientException(
+                TraktFailureKind.Network,
+                "Network error occurred while reading Trakt response body.",
+                endpoint,
+                innerException: ex);
+        }
+        catch (IOException ex)
+        {
+            throw new TraktClientException(
+                TraktFailureKind.Network,
+                "Transport stream interrupted while reading Trakt response body.",
+                endpoint,
+                innerException: ex);
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedStreamAsync(
+        HttpContent content,
+        int maxBytes,
+        string endpoint,
         CancellationToken cancellationToken)
     {
         using var stream = await content.ReadAsStreamAsync(cancellationToken);
@@ -533,6 +603,58 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         }
 
         return memoryStream.ToArray();
+    }
+
+    private static bool TryGetObjectProperty(JsonElement element, string propertyName, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(propertyName, out value) &&
+            value.ValueKind == JsonValueKind.Object)
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static bool TryGetArrayProperty(JsonElement element, string propertyName, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(propertyName, out value) &&
+            value.ValueKind == JsonValueKind.Array)
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? TryGetStringProperty(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(propertyName, out var value) &&
+            value.ValueKind == JsonValueKind.String)
+        {
+            return value.GetString();
+        }
+
+        return null;
+    }
+
+    private static bool TryGetInt32Property(JsonElement element, string propertyName, out int value)
+    {
+        if (element.ValueKind == JsonValueKind.Object &&
+            element.TryGetProperty(propertyName, out var prop) &&
+            prop.ValueKind == JsonValueKind.Number &&
+            prop.TryGetInt32(out value))
+        {
+            return true;
+        }
+
+        value = 0;
+        return false;
     }
 
     private static JsonElement CreateClonedArraySnapshot(IReadOnlyList<JsonElement> items)

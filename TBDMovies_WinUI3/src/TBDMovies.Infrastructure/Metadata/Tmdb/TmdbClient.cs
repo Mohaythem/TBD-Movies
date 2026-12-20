@@ -88,7 +88,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            using var response = await SendWithRetryAsync(HttpMethod.Get, "3/authentication", cts.Token);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, "3/authentication", cts.Token).ConfigureAwait(false);
 
             int statusCode = (int)response.StatusCode;
             if (response.IsSuccessStatusCode)
@@ -122,7 +122,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); cts.CancelAfter(TimeSpan.FromSeconds(10));
-            using var response = await SendWithRetryAsync(HttpMethod.Get, "3/authentication", cts.Token, candidate.Trim(), false);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, "3/authentication", cts.Token, candidate.Trim(), false).ConfigureAwait(false);
             return response.IsSuccessStatusCode ? new(true, "Successfully connected to TMDB.", 200) : new(false, "TMDB connection failed.", (int)response.StatusCode, FailureKindForStatus(response.StatusCode));
         }
         catch (HttpRequestException) { return new(false, "Cannot reach TMDB.", null, MetadataFailureKind.Network); }
@@ -145,16 +145,16 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 path += $"&year={query.Year.Value}";
             }
 
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return [];
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("results", out var resultsElem) || resultsElem.ValueKind != JsonValueKind.Array)
+            if (!TryGetProperty(doc.RootElement, "results", out var resultsElem) || resultsElem.ValueKind != JsonValueKind.Array)
             {
                 throw new MetadataServiceException(MetadataFailureKind.InvalidResponse);
             }
@@ -195,14 +195,14 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
         var lang = ResolveLanguageTag();
-        var primary = await GetMovieDetailsCoreAsync(externalId, lang, cancellationToken);
+        var primary = await GetMovieDetailsCoreAsync(externalId, lang, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
             (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
         {
             MovieMetadata? fallback = null;
             try
             {
-                fallback = await GetMovieDetailsCoreAsync(externalId, "en-US", cancellationToken);
+                fallback = await GetMovieDetailsCoreAsync(externalId, "en-US", cancellationToken).ConfigureAwait(false);
             }
             catch (MetadataServiceException) when (primary is not null)
             {
@@ -242,78 +242,62 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         try
         {
             var path = $"3/movie/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}&append_to_response=translations";
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
 
-            var id = root.TryGetProperty("id", out var idProp) ? idProp.ToString() : externalId;
-            var title = root.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
+            var id = TryGetIdString(root, "id") ?? externalId;
+            var title = TryGetString(root, "title");
             if (string.IsNullOrWhiteSpace(title))
             {
                 return null;
             }
 
-            var origTitle = root.TryGetProperty("original_title", out var origProp) ? origProp.GetString() : null;
-            int? year = null;
-            if (root.TryGetProperty("release_date", out var relProp) && relProp.ValueKind == JsonValueKind.String)
-            {
-                var relDate = relProp.GetString();
-                if (!string.IsNullOrWhiteSpace(relDate) && relDate.Length >= 4 && int.TryParse(relDate[..4], out var y))
-                {
-                    year = y;
-                }
-            }
-
-            var overview = root.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
+            var origTitle = TryGetString(root, "original_title");
+            int? year = ParseReleaseYear(root, "release_date");
+            var overview = TryGetString(root, "overview");
 
             var genresBuilder = ImmutableArray.CreateBuilder<string>();
-            if (root.TryGetProperty("genres", out var genresElem) && genresElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(root, "genres", out var genresElem) && genresElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var g in genresElem.EnumerateArray())
                 {
-                    if (g.TryGetProperty("name", out var gName) && !string.IsNullOrWhiteSpace(gName.GetString()))
+                    var genreName = TryGetString(g, "name");
+                    if (!string.IsNullOrWhiteSpace(genreName))
                     {
-                        genresBuilder.Add(gName.GetString()!.Trim());
+                        genresBuilder.Add(genreName.Trim());
                     }
                 }
             }
 
-            int? runtime = null;
-            if (root.TryGetProperty("runtime", out var rtProp) && rtProp.ValueKind == JsonValueKind.Number && rtProp.TryGetInt32(out var rt) && rt > 0)
-            {
-                runtime = rt;
-            }
+            int? runtime = TryGetInt32(root, "runtime") is { } rt && rt > 0 ? rt : null;
+            double? rating = TryGetDouble(root, "vote_average") is { } d ? Math.Round(d, 1) : null;
 
-            double? rating = null;
-            if (root.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d))
-            {
-                rating = Math.Round(d, 1);
-            }
-
-            var poster = root.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
-            var backdrop = root.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
-            var tagline = root.TryGetProperty("tagline", out var tagProp) ? tagProp.GetString() : null;
+            var poster = TryGetString(root, "poster_path");
+            var backdrop = TryGetString(root, "backdrop_path");
+            var tagline = TryGetString(root, "tagline");
 
             int? collectionId = null;
             string? collectionName = null;
-            if (root.TryGetProperty("belongs_to_collection", out var colElem) && colElem.ValueKind == JsonValueKind.Object)
+            if (TryGetProperty(root, "belongs_to_collection", out var colElem) && colElem.ValueKind == JsonValueKind.Object)
             {
-                if (colElem.TryGetProperty("id", out var colIdProp) && colIdProp.TryGetInt32(out var cid) && cid > 0)
+                if (TryGetInt32(colElem, "id") is { } cid && cid > 0)
                 {
                     collectionId = cid;
                 }
-                if (colElem.TryGetProperty("name", out var colNameProp))
-                {
-                    var cname = colNameProp.GetString();
-                    if (!string.IsNullOrWhiteSpace(cname)) collectionName = cname.Trim();
-                }
+                var cname = TryGetString(colElem, "name");
+                if (!string.IsNullOrWhiteSpace(cname)) collectionName = cname.Trim();
             }
 
             var (origLang, enText, arText) = ExtractBilingualTranslations(
@@ -360,14 +344,14 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
         var lang = ResolveLanguageTag();
-        var primary = await GetMovieCollectionCoreAsync(collectionId, lang, cancellationToken);
+        var primary = await GetMovieCollectionCoreAsync(collectionId, lang, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
             (primary is null || primary.Parts.IsEmpty || string.IsNullOrWhiteSpace(primary.PosterReference)))
         {
             MovieCollectionMetadata? fallback = null;
             try
             {
-                fallback = await GetMovieCollectionCoreAsync(collectionId, "en-US", cancellationToken);
+                fallback = await GetMovieCollectionCoreAsync(collectionId, "en-US", cancellationToken).ConfigureAwait(false);
             }
             catch (MetadataServiceException) when (primary is not null)
             {
@@ -392,43 +376,35 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         try
         {
             var path = $"3/collection/{collectionId}?language={Uri.EscapeDataString(languageTag)}";
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
 
-            var name = root.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
+            var name = TryGetString(root, "name");
             if (string.IsNullOrWhiteSpace(name)) return null;
 
-            var poster = root.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
+            var poster = TryGetString(root, "poster_path");
             var parts = new List<MovieCollectionPart>();
-            if (root.TryGetProperty("parts", out var partsElem) && partsElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(root, "parts", out var partsElem) && partsElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var part in partsElem.EnumerateArray())
                 {
-                    if (!part.TryGetProperty("id", out var pidProp) || !pidProp.TryGetInt32(out var pid) || pid <= 0)
+                    if (TryGetInt32(part, "id") is not { } pid || pid <= 0)
                         continue;
-                    var pTitle = part.TryGetProperty("title", out var ptProp) ? ptProp.GetString() : null;
+                    var pTitle = TryGetString(part, "title");
                     if (string.IsNullOrWhiteSpace(pTitle)) continue;
 
-                    int? pYear = null;
-                    if (part.TryGetProperty("release_date", out var relProp) && relProp.ValueKind == JsonValueKind.String)
-                    {
-                        var relDate = relProp.GetString();
-                        if (!string.IsNullOrWhiteSpace(relDate) && relDate.Length >= 4 && int.TryParse(relDate[..4], out var y))
-                            pYear = y;
-                    }
-
-                    var pPoster = part.TryGetProperty("poster_path", out var ppProp) ? ppProp.GetString() : null;
-                    double? pRating = null;
-                    if (part.TryGetProperty("vote_average", out var pvProp) && pvProp.TryGetDouble(out var d))
-                        pRating = Math.Round(d, 1);
+                    int? pYear = ParseReleaseYear(part, "release_date");
+                    var pPoster = TryGetString(part, "poster_path");
+                    double? pRating = TryGetDouble(part, "vote_average") is { } d ? Math.Round(d, 1) : null;
 
                     parts.Add(new MovieCollectionPart(pid, pTitle.Trim(), pYear, string.IsNullOrWhiteSpace(pPoster) ? null : pPoster, pRating));
                 }
@@ -467,16 +443,16 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 path += $"&first_air_date_year={query.FirstAirYear.Value}";
             }
 
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return [];
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("results", out var resultsElem) || resultsElem.ValueKind != JsonValueKind.Array)
+            if (!TryGetProperty(doc.RootElement, "results", out var resultsElem) || resultsElem.ValueKind != JsonValueKind.Array)
             {
                 throw new MetadataServiceException(MetadataFailureKind.InvalidResponse);
             }
@@ -513,18 +489,18 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         try
         {
             var path = $"3/find/{Uri.EscapeDataString(imdbId.Trim())}?external_source=imdb_id&language={Uri.EscapeDataString(ResolveLanguageTag())}";
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return new ExternalIdLookupResult([], []);
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
 
             var movies = new List<MovieCandidate>();
-            if (doc.RootElement.TryGetProperty("movie_results", out var movieElem) && movieElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(doc.RootElement, "movie_results", out var movieElem) && movieElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in movieElem.EnumerateArray())
                 {
@@ -536,7 +512,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             }
 
             var shows = new List<TvCandidate>();
-            if (doc.RootElement.TryGetProperty("tv_results", out var tvElem) && tvElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(doc.RootElement, "tv_results", out var tvElem) && tvElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in tvElem.EnumerateArray())
                 {
@@ -561,22 +537,25 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
     private MovieCandidate? TryParseMovieCandidate(JsonElement item)
     {
-        var id = item.TryGetProperty("id", out var idProp) ? idProp.ToString() : null;
-        var title = item.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var id = TryGetIdString(item, "id");
+        var title = TryGetString(item, "title");
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(title))
         {
             return null;
         }
 
-        var origTitle = item.TryGetProperty("original_title", out var origProp) ? origProp.GetString() : null;
+        var origTitle = TryGetString(item, "original_title");
         int? year = ParseReleaseYear(item, "release_date");
-        var overview = item.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
-        double? popularity = item.TryGetProperty("popularity", out var popularityProp) && popularityProp.TryGetDouble(out var popularityValue)
-            ? popularityValue : null;
-        double? rating = item.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d)
-            ? Math.Round(d, 1) : null;
-        var poster = item.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
-        var backdrop = item.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
+        var overview = TryGetString(item, "overview");
+        double? popularity = TryGetDouble(item, "popularity");
+        double? rating = TryGetDouble(item, "vote_average") is { } d ? Math.Round(d, 1) : null;
+        var poster = TryGetString(item, "poster_path");
+        var backdrop = TryGetString(item, "backdrop_path");
 
         return new MovieCandidate(
             provider: ProviderName,
@@ -593,22 +572,25 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
     private TvCandidate? TryParseTvCandidate(JsonElement item)
     {
-        var id = item.TryGetProperty("id", out var idProp) ? idProp.ToString() : null;
-        var name = item.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
+        if (item.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var id = TryGetIdString(item, "id");
+        var name = TryGetString(item, "name");
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
         {
             return null;
         }
 
-        var origName = item.TryGetProperty("original_name", out var origProp) ? origProp.GetString() : null;
+        var origName = TryGetString(item, "original_name");
         int? firstAirYear = ParseReleaseYear(item, "first_air_date");
-        var overview = item.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
-        double? rating = item.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d)
-            ? Math.Round(d, 1) : null;
-        var poster = item.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
-        var backdrop = item.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
-        double? popularity = item.TryGetProperty("popularity", out var popularityProp) && popularityProp.TryGetDouble(out var popularityValue)
-            ? popularityValue : null;
+        var overview = TryGetString(item, "overview");
+        double? rating = TryGetDouble(item, "vote_average") is { } d ? Math.Round(d, 1) : null;
+        var poster = TryGetString(item, "poster_path");
+        var backdrop = TryGetString(item, "backdrop_path");
+        double? popularity = TryGetDouble(item, "popularity");
 
         return new TvCandidate(
             Provider: ProviderName,
@@ -625,15 +607,64 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
     private static int? ParseReleaseYear(JsonElement item, string propertyName)
     {
-        if (item.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String)
+        var raw = TryGetString(item, propertyName);
+        if (!string.IsNullOrWhiteSpace(raw) && raw.Length >= 4 && int.TryParse(raw[..4], out var y))
         {
-            var raw = prop.GetString();
-            if (!string.IsNullOrWhiteSpace(raw) && raw.Length >= 4 && int.TryParse(raw[..4], out var y))
-            {
-                return y;
-            }
+            return y;
         }
+
         return null;
+    }
+
+    private static bool TryGetProperty(JsonElement element, string propertyName, out JsonElement value)
+    {
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out value))
+        {
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+
+    private static string? TryGetString(JsonElement element, string propertyName)
+    {
+        return TryGetProperty(element, propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+    }
+
+    private static int? TryGetInt32(JsonElement element, string propertyName)
+    {
+        return TryGetProperty(element, propertyName, out var prop) &&
+               prop.ValueKind == JsonValueKind.Number &&
+               prop.TryGetInt32(out var value)
+            ? value
+            : null;
+    }
+
+    private static double? TryGetDouble(JsonElement element, string propertyName)
+    {
+        return TryGetProperty(element, propertyName, out var prop) &&
+               prop.ValueKind == JsonValueKind.Number &&
+               prop.TryGetDouble(out var value)
+            ? value
+            : null;
+    }
+
+    private static string? TryGetIdString(JsonElement element, string propertyName)
+    {
+        if (!TryGetProperty(element, propertyName, out var prop))
+        {
+            return null;
+        }
+
+        return prop.ValueKind switch
+        {
+            JsonValueKind.Number => prop.GetRawText(),
+            JsonValueKind.String => prop.GetString(),
+            _ => null
+        };
     }
 
     public async Task<TvShowMetadata?> GetTvShowAsync(string externalId, CancellationToken cancellationToken = default)
@@ -645,14 +676,14 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
         var lang = ResolveLanguageTag();
-        var primary = await GetTvShowDetailsCoreAsync(externalId, lang, cancellationToken);
+        var primary = await GetTvShowDetailsCoreAsync(externalId, lang, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
             (primary is null || string.IsNullOrWhiteSpace(primary.Overview)))
         {
             TvShowMetadata? fallback = null;
             try
             {
-                fallback = await GetTvShowDetailsCoreAsync(externalId, "en-US", cancellationToken);
+                fallback = await GetTvShowDetailsCoreAsync(externalId, "en-US", cancellationToken).ConfigureAwait(false);
             }
             catch (MetadataServiceException) when (primary is not null)
             {
@@ -690,74 +721,64 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         try
         {
             var path = $"3/tv/{Uri.EscapeDataString(externalId.Trim())}?language={Uri.EscapeDataString(languageTag)}&append_to_response=translations";
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
 
-            var id = root.TryGetProperty("id", out var idProp) ? idProp.ToString() : externalId;
-            var name = root.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
+            var id = TryGetIdString(root, "id") ?? externalId;
+            var name = TryGetString(root, "name");
             if (string.IsNullOrWhiteSpace(name))
             {
                 return null;
             }
 
-            var origName = root.TryGetProperty("original_name", out var origProp) ? origProp.GetString() : null;
-            int? firstAirYear = null;
-            if (root.TryGetProperty("first_air_date", out var airProp) && airProp.ValueKind == JsonValueKind.String)
-            {
-                var airDate = airProp.GetString();
-                if (!string.IsNullOrWhiteSpace(airDate) && airDate.Length >= 4 && int.TryParse(airDate[..4], out var y))
-                {
-                    firstAirYear = y;
-                }
-            }
-
-            var overview = root.TryGetProperty("overview", out var ovProp) ? ovProp.GetString() : null;
+            var origName = TryGetString(root, "original_name");
+            int? firstAirYear = ParseReleaseYear(root, "first_air_date");
+            var overview = TryGetString(root, "overview");
 
             var genresBuilder = ImmutableArray.CreateBuilder<string>();
-            if (root.TryGetProperty("genres", out var genresElem) && genresElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(root, "genres", out var genresElem) && genresElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var g in genresElem.EnumerateArray())
                 {
-                    if (g.TryGetProperty("name", out var gName) && !string.IsNullOrWhiteSpace(gName.GetString()))
+                    var genreName = TryGetString(g, "name");
+                    if (!string.IsNullOrWhiteSpace(genreName))
                     {
-                        genresBuilder.Add(gName.GetString()!.Trim());
+                        genresBuilder.Add(genreName.Trim());
                     }
                 }
             }
 
-            double? rating = null;
-            if (root.TryGetProperty("vote_average", out var voteProp) && voteProp.TryGetDouble(out var d))
-            {
-                rating = Math.Round(d, 1);
-            }
+            double? rating = TryGetDouble(root, "vote_average") is { } d ? Math.Round(d, 1) : null;
 
-            var poster = root.TryGetProperty("poster_path", out var pProp) ? pProp.GetString() : null;
-            var backdrop = root.TryGetProperty("backdrop_path", out var bProp) ? bProp.GetString() : null;
-            var tagline = root.TryGetProperty("tagline", out var tagProp) ? tagProp.GetString() : null;
+            var poster = TryGetString(root, "poster_path");
+            var backdrop = TryGetString(root, "backdrop_path");
+            var tagline = TryGetString(root, "tagline");
 
             var seasonsBuilder = ImmutableArray.CreateBuilder<TvSeasonMetadata>();
-            if (root.TryGetProperty("seasons", out var seasonsElem) && seasonsElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(root, "seasons", out var seasonsElem) && seasonsElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var s in seasonsElem.EnumerateArray())
                 {
-                    int seasonNum = s.TryGetProperty("season_number", out var snProp) &&
-                        snProp.ValueKind == JsonValueKind.Number &&
-                        snProp.TryGetInt32(out var snVal)
-                        ? snVal
-                        : 0;
-                    var sName = s.TryGetProperty("name", out var snmProp) ? snmProp.GetString() : null;
-                    var sOverview = s.TryGetProperty("overview", out var soProp) ? soProp.GetString() : null;
-                    var sPoster = s.TryGetProperty("poster_path", out var spProp) ? spProp.GetString() : null;
-                    var sAirDate = s.TryGetProperty("air_date", out var saProp) ? saProp.GetString() : null;
-                    var sId = s.TryGetProperty("id", out var sidProp) ? sidProp.ToString() : null;
+                    if (s.ValueKind != JsonValueKind.Object) continue;
+
+                    int seasonNum = TryGetInt32(s, "season_number") ?? 0;
+                    var sName = TryGetString(s, "name");
+                    var sOverview = TryGetString(s, "overview");
+                    var sPoster = TryGetString(s, "poster_path");
+                    var sAirDate = TryGetString(s, "air_date");
+                    var sId = TryGetIdString(s, "id");
 
                     seasonsBuilder.Add(new TvSeasonMetadata(
                         SeasonNumber: seasonNum,
@@ -815,7 +836,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
         var lang = ResolveLanguageTag();
-        var primary = await GetTvSeasonCoreAsync(showExternalId, seasonNumber, lang, cancellationToken);
+        var primary = await GetTvSeasonCoreAsync(showExternalId, seasonNumber, lang, cancellationToken).ConfigureAwait(false);
         if (!string.Equals(lang, "en-US", StringComparison.OrdinalIgnoreCase) &&
             (primary is null || string.IsNullOrWhiteSpace(primary.Overview) ||
              primary.Episodes.Any(e => string.IsNullOrWhiteSpace(e.Overview) || string.IsNullOrWhiteSpace(e.Title))))
@@ -823,7 +844,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             TvSeasonMetadata? fallback = null;
             try
             {
-                fallback = await GetTvSeasonCoreAsync(showExternalId, seasonNumber, "en-US", cancellationToken);
+                fallback = await GetTvSeasonCoreAsync(showExternalId, seasonNumber, "en-US", cancellationToken).ConfigureAwait(false);
             }
             catch (MetadataServiceException) when (primary is not null)
             {
@@ -871,53 +892,43 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         try
         {
             var path = $"3/tv/{Uri.EscapeDataString(showExternalId.Trim())}/season/{seasonNumber}?language={Uri.EscapeDataString(languageTag)}";
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 if (response.StatusCode == HttpStatusCode.NotFound) return null;
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
 
-            var seasonNum = root.TryGetProperty("season_number", out var snProp) &&
-                snProp.ValueKind == JsonValueKind.Number &&
-                snProp.TryGetInt32(out var snVal)
-                ? snVal
-                : seasonNumber;
-            var sName = root.TryGetProperty("name", out var snmProp) ? snmProp.GetString() : null;
-            var sOverview = root.TryGetProperty("overview", out var soProp) ? soProp.GetString() : null;
-            var sPoster = root.TryGetProperty("poster_path", out var spProp) ? spProp.GetString() : null;
-            var sAirDate = root.TryGetProperty("air_date", out var saProp) ? saProp.GetString() : null;
-            var sId = root.TryGetProperty("id", out var sidProp) ? sidProp.ToString() : null;
+            var seasonNum = TryGetInt32(root, "season_number") ?? seasonNumber;
+            var sName = TryGetString(root, "name");
+            var sOverview = TryGetString(root, "overview");
+            var sPoster = TryGetString(root, "poster_path");
+            var sAirDate = TryGetString(root, "air_date");
+            var sId = TryGetIdString(root, "id");
 
             var episodesBuilder = ImmutableArray.CreateBuilder<TvEpisodeMetadata>();
-            if (root.TryGetProperty("episodes", out var episodesElem) && episodesElem.ValueKind == JsonValueKind.Array)
+            if (TryGetProperty(root, "episodes", out var episodesElem) && episodesElem.ValueKind == JsonValueKind.Array)
             {
                 foreach (var ep in episodesElem.EnumerateArray())
                 {
-                    int epNum = ep.TryGetProperty("episode_number", out var epnProp) &&
-                        epnProp.ValueKind == JsonValueKind.Number &&
-                        epnProp.TryGetInt32(out var epnVal)
-                        ? epnVal
-                        : 0;
-                    var epTitle = ep.TryGetProperty("name", out var eptProp) ? eptProp.GetString() : null;
-                    var epOverview = ep.TryGetProperty("overview", out var epoProp) ? epoProp.GetString() : null;
-                    int? runtime = null;
-                    if (ep.TryGetProperty("runtime", out var eprProp) && eprProp.ValueKind == JsonValueKind.Number && eprProp.TryGetInt32(out var rtVal) && rtVal > 0)
-                    {
-                        runtime = rtVal;
-                    }
-                    var epAirDate = ep.TryGetProperty("air_date", out var epaProp) ? epaProp.GetString() : null;
-                    double? epRating = null;
-                    if (ep.TryGetProperty("vote_average", out var epvProp) && epvProp.TryGetDouble(out var dVal))
-                    {
-                        epRating = Math.Round(dVal, 1);
-                    }
-                    var stillPath = ep.TryGetProperty("still_path", out var epsProp) ? epsProp.GetString() : null;
-                    var epId = ep.TryGetProperty("id", out var epidProp) ? epidProp.ToString() : null;
+                    if (ep.ValueKind != JsonValueKind.Object) continue;
+
+                    int epNum = TryGetInt32(ep, "episode_number") ?? 0;
+                    var epTitle = TryGetString(ep, "name");
+                    var epOverview = TryGetString(ep, "overview");
+                    int? runtime = TryGetInt32(ep, "runtime") is { } rtVal && rtVal > 0 ? rtVal : null;
+                    var epAirDate = TryGetString(ep, "air_date");
+                    double? epRating = TryGetDouble(ep, "vote_average") is { } dVal ? Math.Round(dVal, 1) : null;
+                    var stillPath = TryGetString(ep, "still_path");
+                    var epId = TryGetIdString(ep, "id");
 
                     var epEntry = new LocalizedMetadataEntry(epTitle, epOverview);
                     var isEpArabic = languageTag.StartsWith("ar", StringComparison.OrdinalIgnoreCase);
@@ -961,10 +972,10 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     }
 
     public IReadOnlyList<MovieCandidate> Search(MovieSearchQuery query) =>
-        SearchMoviesAsync(query).ConfigureAwait(false).GetAwaiter().GetResult();
+        Task.Run(() => SearchMoviesAsync(query)).GetAwaiter().GetResult();
 
     public MovieMetadata? GetMovie(string externalId) =>
-        GetMovieAsync(externalId).ConfigureAwait(false).GetAwaiter().GetResult();
+        Task.Run(() => GetMovieAsync(externalId)).GetAwaiter().GetResult();
 
     private static void ThrowForStatus(HttpStatusCode statusCode)
     {
@@ -984,7 +995,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     {
         var token = tokenOverride ?? _tokenProvider()?.Trim();
         using var request = CreateRequest(method, relativePath, token);
-        var response = await _httpClient.SendAsync(request, cancellationToken);
+        var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (reportAuthentication && token is not null)
         {
             if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
@@ -1016,11 +1027,11 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             response.Dispose();
             if (delay > TimeSpan.Zero)
             {
-                await Task.Delay(delay, cancellationToken);
+                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
 
             using var retryRequest = CreateRequest(method, relativePath, token);
-            response = await _httpClient.SendAsync(retryRequest, cancellationToken);
+            response = await _httpClient.SendAsync(retryRequest, cancellationToken).ConfigureAwait(false);
             if (reportAuthentication && token is not null)
             {
                 if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
@@ -1082,16 +1093,13 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 if (season.HasValue && episode.HasValue)
                 {
                     path = $"3/tv/{Uri.EscapeDataString(trimmed)}/season/{season.Value}/episode/{episode.Value}/external_ids";
-                    using var epResp = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+                    using var epResp = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
                     if (epResp.IsSuccessStatusCode)
                     {
-                        var epJson = await epResp.Content.ReadAsStringAsync(cancellationToken);
+                        var epJson = await epResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                         using var epDoc = JsonDocument.Parse(epJson);
-                        if (epDoc.RootElement.TryGetProperty("imdb_id", out var epImdb) && epImdb.ValueKind == JsonValueKind.String)
-                        {
-                            var val = epImdb.GetString();
-                            if (!string.IsNullOrWhiteSpace(val)) return val.Trim();
-                        }
+                        var val = TryGetString(epDoc.RootElement, "imdb_id");
+                        if (!string.IsNullOrWhiteSpace(val)) return val.Trim();
                     }
                 }
                 path = $"3/tv/{Uri.EscapeDataString(trimmed)}/external_ids";
@@ -1101,17 +1109,13 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 path = $"3/movie/{Uri.EscapeDataString(trimmed)}/external_ids";
             }
 
-            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken);
+            using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("imdb_id", out var imdbProp) && imdbProp.ValueKind == JsonValueKind.String)
-            {
-                var val = imdbProp.GetString();
-                return string.IsNullOrWhiteSpace(val) ? null : val.Trim();
-            }
-            return null;
+            var imdbVal = TryGetString(doc.RootElement, "imdb_id");
+            return string.IsNullOrWhiteSpace(imdbVal) ? null : imdbVal.Trim();
         }
         catch
         {
@@ -1129,41 +1133,34 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             string? primaryTagline,
             string? collectionName)
     {
-        var originalLanguage = root.TryGetProperty("original_language", out var origLangProp) && origLangProp.ValueKind == JsonValueKind.String
-            ? origLangProp.GetString()?.Trim()
-            : null;
+        var originalLanguage = TryGetString(root, "original_language")?.Trim();
 
         LocalizedMetadataEntry? english = null;
         LocalizedMetadataEntry? arabic = null;
         var titleField = isMovie ? "title" : "name";
 
-        if (root.TryGetProperty("translations", out var translationsObj)
+        if (TryGetProperty(root, "translations", out var translationsObj)
             && translationsObj.ValueKind == JsonValueKind.Object
-            && translationsObj.TryGetProperty("translations", out var items)
+            && TryGetProperty(translationsObj, "translations", out var items)
             && items.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in items.EnumerateArray())
             {
-                if (!item.TryGetProperty("iso_639_1", out var isoProp) || isoProp.ValueKind != JsonValueKind.String)
-                {
-                    continue;
-                }
-
-                var iso = isoProp.GetString();
+                var iso = TryGetString(item, "iso_639_1");
                 if (!string.Equals(iso, "en", StringComparison.OrdinalIgnoreCase)
                     && !string.Equals(iso, "ar", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
 
-                if (!item.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                if (!TryGetProperty(item, "data", out var data) || data.ValueKind != JsonValueKind.Object)
                 {
                     continue;
                 }
 
-                var tTitle = data.TryGetProperty(titleField, out var tp) && tp.ValueKind == JsonValueKind.String ? tp.GetString()?.Trim() : null;
-                var tOverview = data.TryGetProperty("overview", out var op) && op.ValueKind == JsonValueKind.String ? op.GetString()?.Trim() : null;
-                var tTagline = data.TryGetProperty("tagline", out var tgp) && tgp.ValueKind == JsonValueKind.String ? tgp.GetString()?.Trim() : null;
+                var tTitle = TryGetString(data, titleField)?.Trim();
+                var tOverview = TryGetString(data, "overview")?.Trim();
+                var tTagline = TryGetString(data, "tagline")?.Trim();
 
                 if (string.IsNullOrWhiteSpace(tTitle) && string.IsNullOrWhiteSpace(tOverview) && string.IsNullOrWhiteSpace(tTagline))
                 {

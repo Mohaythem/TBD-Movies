@@ -377,36 +377,45 @@ public sealed partial class TraktDataClient
                 {
                     return new TraktSyncWriteResult(false, 0, "Trakt response timed out.");
                 }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or TraktClientException)
+                {
+                    return new TraktSyncWriteResult(false, 0, ex.Message);
+                }
 
                 try
                 {
                     using var doc = JsonDocument.Parse(bytes);
                     var root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                    {
+                        return new TraktSyncWriteResult(false, 0, "Expected JSON object in Trakt sync response.");
+                    }
+
                     int count = 0;
-                    if (root.TryGetProperty("added", out var addedEl))
+                    if (TryGetObjectProperty(root, "added", out var addedEl))
                     {
-                        if (addedEl.TryGetProperty("movies", out var m) && m.TryGetInt32(out var mv)) count += mv;
-                        if (addedEl.TryGetProperty("shows", out var s) && s.TryGetInt32(out var sv)) count += sv;
-                        if (addedEl.TryGetProperty("episodes", out var ep) && ep.TryGetInt32(out var epv)) count += epv;
+                        if (TryGetInt32Property(addedEl, "movies", out var mv)) count += mv;
+                        if (TryGetInt32Property(addedEl, "shows", out var sv)) count += sv;
+                        if (TryGetInt32Property(addedEl, "episodes", out var epv)) count += epv;
                     }
-                    if (count == 0 && root.TryGetProperty("deleted", out var deletedEl))
+                    if (count == 0 && TryGetObjectProperty(root, "deleted", out var deletedEl))
                     {
-                        if (deletedEl.TryGetProperty("movies", out var dm) && dm.TryGetInt32(out var dmv)) count += dmv;
-                        if (deletedEl.TryGetProperty("shows", out var ds) && ds.TryGetInt32(out var dsv)) count += dsv;
-                        if (deletedEl.TryGetProperty("episodes", out var dep) && dep.TryGetInt32(out var depv)) count += depv;
+                        if (TryGetInt32Property(deletedEl, "movies", out var dmv)) count += dmv;
+                        if (TryGetInt32Property(deletedEl, "shows", out var dsv)) count += dsv;
+                        if (TryGetInt32Property(deletedEl, "episodes", out var depv)) count += depv;
                     }
-                    if (count == 0 && root.TryGetProperty("existing", out var existingEl))
+                    if (count == 0 && TryGetObjectProperty(root, "existing", out var existingEl))
                     {
-                        if (existingEl.TryGetProperty("movies", out var em) && em.TryGetInt32(out var emv)) count += emv;
-                        if (existingEl.TryGetProperty("shows", out var es) && es.TryGetInt32(out var esv)) count += esv;
-                        if (existingEl.TryGetProperty("episodes", out var eep) && eep.TryGetInt32(out var eepv)) count += eepv;
+                        if (TryGetInt32Property(existingEl, "movies", out var emv)) count += emv;
+                        if (TryGetInt32Property(existingEl, "shows", out var esv)) count += esv;
+                        if (TryGetInt32Property(existingEl, "episodes", out var eepv)) count += eepv;
                     }
-                    if (count == 0 && root.TryGetProperty("not_found", out var notFoundEl))
+                    if (count == 0 && TryGetObjectProperty(root, "not_found", out var notFoundEl))
                     {
                         int notFoundCount = 0;
-                        if (notFoundEl.TryGetProperty("movies", out var nfm) && nfm.ValueKind == JsonValueKind.Array) notFoundCount += nfm.GetArrayLength();
-                        if (notFoundEl.TryGetProperty("shows", out var nfs) && nfs.ValueKind == JsonValueKind.Array) notFoundCount += nfs.GetArrayLength();
-                        if (notFoundEl.TryGetProperty("episodes", out var nfep) && nfep.ValueKind == JsonValueKind.Array) notFoundCount += nfep.GetArrayLength();
+                        if (TryGetArrayProperty(notFoundEl, "movies", out var nfm)) notFoundCount += nfm.GetArrayLength();
+                        if (TryGetArrayProperty(notFoundEl, "shows", out var nfs)) notFoundCount += nfs.GetArrayLength();
+                        if (TryGetArrayProperty(notFoundEl, "episodes", out var nfep)) notFoundCount += nfep.GetArrayLength();
                         if (notFoundCount > 0 && !relativePath.EndsWith("/remove", StringComparison.Ordinal))
                         {
                             return new TraktSyncWriteResult(false, 0, $"Trakt could not match {notFoundCount} item(s) (not_found)");

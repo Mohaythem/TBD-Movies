@@ -22,6 +22,8 @@ public sealed class TraktAuthService : ITraktAuthService
 
     private string? _activeDeviceCode;
     private long _activeSessionId;
+    private Task<string>? _inFlightRefreshTask;
+    private long _inFlightRefreshGen;
 
     private TraktTokenPair? _tokens;
     private string? _accountId;
@@ -89,13 +91,32 @@ public sealed class TraktAuthService : ITraktAuthService
 
     public async Task<TraktDeviceCode> BeginDeviceAuthAsync(CancellationToken cancellationToken = default)
     {
-        await _authGate.WaitAsync(cancellationToken);
+        long boundGen;
+        long sessionId;
+
+        await _authGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            Interlocked.Increment(ref _generation);
-            var sessionId = Interlocked.Increment(ref _sessionSequence);
+            boundGen = Interlocked.Increment(ref _generation);
+            sessionId = Interlocked.Increment(ref _sessionSequence);
+            _activeDeviceCode = null;
+            Interlocked.Exchange(ref _activeSessionId, 0);
+        }
+        finally
+        {
+            _authGate.Release();
+        }
 
-            var rawCode = await _authClient.GenerateDeviceCodeAsync(_config.ClientId, cancellationToken);
+        var rawCode = await _authClient.GenerateDeviceCodeAsync(_config.ClientId, cancellationToken).ConfigureAwait(false);
+
+        await _authGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Interlocked.Read(ref _generation) != boundGen)
+            {
+                throw new TraktAuthException("Authentication flow superseded or disconnected.");
+            }
 
             var boundCode = new TraktDeviceCode(
                 rawCode.DeviceCode,
@@ -107,7 +128,7 @@ public sealed class TraktAuthService : ITraktAuthService
                 sessionId);
 
             _activeDeviceCode = boundCode.DeviceCode;
-            _activeSessionId = sessionId;
+            Interlocked.Exchange(ref _activeSessionId, sessionId);
 
             return boundCode;
         }
@@ -149,7 +170,7 @@ public sealed class TraktAuthService : ITraktAuthService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (Interlocked.Read(ref _generation) != boundGen || _activeSessionId != boundSessionId)
+            if (Interlocked.Read(ref _generation) != boundGen || Interlocked.Read(ref _activeSessionId) != boundSessionId)
             {
                 throw new TraktAuthException("Authentication flow superseded or disconnected.");
             }
@@ -167,7 +188,7 @@ public sealed class TraktAuthService : ITraktAuthService
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (Interlocked.Read(ref _generation) != boundGen || _activeSessionId != boundSessionId)
+            if (Interlocked.Read(ref _generation) != boundGen || Interlocked.Read(ref _activeSessionId) != boundSessionId)
             {
                 throw new TraktAuthException("Authentication flow superseded or disconnected.");
             }
@@ -181,7 +202,7 @@ public sealed class TraktAuthService : ITraktAuthService
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (Interlocked.Read(ref _generation) != boundGen || _activeSessionId != boundSessionId)
+            if (Interlocked.Read(ref _generation) != boundGen || Interlocked.Read(ref _activeSessionId) != boundSessionId)
             {
                 throw new TraktAuthException("Authentication flow superseded or disconnected.");
             }
@@ -241,7 +262,7 @@ public sealed class TraktAuthService : ITraktAuthService
                             _accountId = null;
                             _requiresReconnect = false;
                             _activeDeviceCode = null;
-                            _activeSessionId = 0;
+                            Interlocked.Exchange(ref _activeSessionId, 0);
                             Interlocked.Increment(ref _generation);
                             _state = TraktAuthState.ConnectedState(_accountId, _tokens.ExpiresAt);
                             return _state;
@@ -320,7 +341,12 @@ public sealed class TraktAuthService : ITraktAuthService
 
         var tokenBeforeGate = currentTokens.AccessToken;
 
-        await _authGate.WaitAsync(cancellationToken);
+        string oldRefreshToken;
+        long currentGen;
+        Task<string>? existingRefreshTask = null;
+        TaskCompletionSource<string>? refreshTcs = null;
+
+        await _authGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_requiresReconnect)
@@ -353,42 +379,130 @@ public sealed class TraktAuthService : ITraktAuthService
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            var oldRefreshToken = _tokens.RefreshToken;
-            var currentGen = Interlocked.Read(ref _generation);
-            TraktTokenPair newTokens;
+            currentGen = Interlocked.Read(ref _generation);
+
+            // Coalesce onto an already in-flight refresh for the same generation without holding _authGate over HTTP I/O.
+            if (_inFlightRefreshTask is { IsCompleted: false } inFlight && _inFlightRefreshGen == currentGen)
+            {
+                existingRefreshTask = inFlight;
+                oldRefreshToken = string.Empty;
+            }
+            else
+            {
+                oldRefreshToken = _tokens.RefreshToken;
+                refreshTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _ = refreshTcs.Task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                _inFlightRefreshTask = refreshTcs.Task;
+                _inFlightRefreshGen = currentGen;
+            }
+        }
+        finally
+        {
+            _authGate.Release();
+        }
+
+        if (existingRefreshTask is not null)
+        {
+            return await existingRefreshTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        TraktTokenPair newTokens;
+        try
+        {
+            newTokens = await _authClient.RefreshTokenAsync(
+                _config.ClientId,
+                _config.RedirectUri,
+                oldRefreshToken,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException oce)
+        {
+            await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                newTokens = await _authClient.RefreshTokenAsync(
-                    _config.ClientId,
-                    _config.RedirectUri,
-                    oldRefreshToken,
-                    cancellationToken);
+                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+                {
+                    _inFlightRefreshTask = null;
+                }
             }
-            catch (OperationCanceledException)
+            finally
             {
-                throw;
+                _authGate.Release();
             }
-            catch (TraktInvalidGrantException ex)
+
+            refreshTcs.TrySetCanceled(oce.CancellationToken);
+            throw;
+        }
+        catch (TraktInvalidGrantException ex)
+        {
+            TraktAuthException authEx;
+            await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
             {
-                try { _credentialStore.Delete(); } catch (Exception deleteEx) { System.Diagnostics.Debug.WriteLine($"Failed to delete credentials on invalid grant: {deleteEx.Message}"); }
-                _requiresReconnect = true;
-                _tokens = null;
-                _state = TraktAuthState.RequiresReconnection;
-                throw new TraktAuthException("Trakt authorization grant is invalid or expired. Reconnect required.", ex);
+                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+                {
+                    _inFlightRefreshTask = null;
+                }
+
+                if (Interlocked.Read(ref _generation) != currentGen)
+                {
+                    authEx = new TraktAuthException("Authentication flow superseded or disconnected.", ex);
+                }
+                else
+                {
+                    ApplyRequiresReconnectLocked(throwOnStoreFailure: false);
+                    authEx = new TraktAuthException("Trakt authorization grant is invalid or expired. Reconnect required.", ex);
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                // Transient network / server failure: do not destroy session or wipe credentials.
-                // Keep existing _tokens and _state, and rethrow as TraktAuthException so caller can retry.
-                throw new TraktAuthException("Token refresh encountered a transient network failure. Existing session preserved.", ex);
+                _authGate.Release();
+            }
+
+            refreshTcs.TrySetException(authEx);
+            throw authEx;
+        }
+        catch (Exception ex)
+        {
+            await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+                {
+                    _inFlightRefreshTask = null;
+                }
+            }
+            finally
+            {
+                _authGate.Release();
+            }
+
+            // Transient network / server failure: do not destroy session or wipe credentials.
+            // Keep existing _tokens and _state, and rethrow as TraktAuthException so caller can retry.
+            var transientEx = new TraktAuthException("Token refresh encountered a transient network failure. Existing session preserved.", ex);
+            refreshTcs.TrySetException(transientEx);
+            throw transientEx;
+        }
+
+        await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+            {
+                _inFlightRefreshTask = null;
             }
 
             if (Interlocked.Read(ref _generation) != currentGen)
             {
-                _requiresReconnect = true;
-                _tokens = null;
-                _state = TraktAuthState.RequiresReconnection;
-                throw new TraktAuthException("Authentication flow superseded or disconnected.");
+                var supersededEx = new TraktAuthException("Authentication flow superseded or disconnected.");
+                refreshTcs.TrySetException(supersededEx);
+                throw supersededEx;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                refreshTcs.TrySetCanceled(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             var newPayload = new TraktCredentialPayload(
@@ -415,15 +529,20 @@ public sealed class TraktAuthService : ITraktAuthService
                 _tokens = newTokens;
                 _requiresReconnect = false;
                 _state = TraktAuthState.ConnectedState(_accountId, _tokens.ExpiresAt);
+                refreshTcs.TrySetResult(newTokens.AccessToken);
                 return newTokens.AccessToken;
             }
             catch (Exception storeEx)
             {
                 try { _credentialStore.Delete(); } catch (Exception deleteEx) { System.Diagnostics.Debug.WriteLine($"Failed to delete credentials on store failure: {deleteEx.Message}"); }
+                Interlocked.Increment(ref _generation);
                 _requiresReconnect = true;
                 _tokens = null;
+                _accountId = null;
                 _state = TraktAuthState.RequiresReconnection;
-                throw new TraktAuthException("Failed to persist and verify refreshed Trakt credentials. Reconnect required.", storeEx);
+                var persistEx = new TraktAuthException("Failed to persist and verify refreshed Trakt credentials. Reconnect required.", storeEx);
+                refreshTcs.TrySetException(persistEx);
+                throw persistEx;
             }
         }
         finally
@@ -432,37 +551,46 @@ public sealed class TraktAuthService : ITraktAuthService
         }
     }
 
+    private void ApplyRequiresReconnectLocked(bool throwOnStoreFailure)
+    {
+        try
+        {
+            _credentialStore.Write(new TraktCredentialPayload(_config.ClientId, "", "", "bearer", 0,
+                "public", _timeProvider.GetUtcNow().ToUnixTimeSeconds(), RequiresReconnect: true));
+            if (_credentialStore.Read()?.RequiresReconnect != true)
+                throw new TraktAuthException("Failed to verify rejected credential state.");
+        }
+        catch (Exception ex)
+        {
+            // If the marker cannot be saved, try to remove the rejected pair.
+            try { _credentialStore.Delete(); } catch (Exception deleteEx) { System.Diagnostics.Debug.WriteLine($"Failed to delete credentials on reject error: {deleteEx.Message}"); }
+            if (throwOnStoreFailure)
+            {
+                throw new TraktAuthException("Failed to persist rejected credential state. Reconnect required.", ex);
+            }
+        }
+        finally
+        {
+            Interlocked.Increment(ref _generation);
+            _activeDeviceCode = null;
+            Interlocked.Exchange(ref _activeSessionId, 0);
+            _inFlightRefreshTask = null;
+            _tokens = null;
+            _accountId = null;
+            _requiresReconnect = true;
+            _state = TraktAuthState.RequiresReconnection;
+        }
+    }
+
     public async Task RejectAccessTokenAsync(string rejectedAccessToken, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rejectedAccessToken);
-        await _authGate.WaitAsync(cancellationToken);
+        await _authGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             // A late rejection must not invalidate a replacement authorization.
             if (_tokens is null || !string.Equals(_tokens.AccessToken, rejectedAccessToken, StringComparison.Ordinal)) return;
-            try
-            {
-                _credentialStore.Write(new TraktCredentialPayload(_config.ClientId, "", "", "bearer", 0,
-                    "public", _timeProvider.GetUtcNow().ToUnixTimeSeconds(), RequiresReconnect: true));
-                if (_credentialStore.Read()?.RequiresReconnect != true)
-                    throw new TraktAuthException("Failed to verify rejected credential state.");
-            }
-            catch (Exception ex)
-            {
-                // If the marker cannot be saved, try to remove the rejected pair.
-                try { _credentialStore.Delete(); } catch (Exception deleteEx) { System.Diagnostics.Debug.WriteLine($"Failed to delete credentials on reject error: {deleteEx.Message}"); }
-                throw new TraktAuthException("Failed to persist rejected credential state. Reconnect required.", ex);
-            }
-            finally
-            {
-                Interlocked.Increment(ref _generation);
-                _activeDeviceCode = null;
-                _activeSessionId = 0;
-                _tokens = null;
-                _accountId = null;
-                _requiresReconnect = true;
-                _state = TraktAuthState.RequiresReconnection;
-            }
+            ApplyRequiresReconnectLocked(throwOnStoreFailure: true);
         }
         finally
         {
@@ -472,25 +600,18 @@ public sealed class TraktAuthService : ITraktAuthService
 
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
-        await _authGate.WaitAsync(cancellationToken);
+        string? activeToken;
+        Exception? storeFailure = null;
+
+        await _authGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var activeToken = _tokens?.AccessToken;
-            if (!string.IsNullOrWhiteSpace(activeToken))
-            {
-                try
-                {
-                    await _authClient.RevokeTokenAsync(_config.ClientId, activeToken, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Trakt token revocation failed during disconnect: {ex.Message}");
-                }
-            }
+            activeToken = _tokens?.AccessToken;
 
             Interlocked.Increment(ref _generation);
             _activeDeviceCode = null;
-            _activeSessionId = 0;
+            Interlocked.Exchange(ref _activeSessionId, 0);
+            _inFlightRefreshTask = null;
             try
             {
                 // A durable marker prevents a failed deletion from restoring a disconnected session.
@@ -512,6 +633,7 @@ public sealed class TraktAuthService : ITraktAuthService
                 _tokens = null;
                 _accountId = null;
                 // Removal can still succeed when writing the protective marker was unavailable.
+                var deleted = false;
                 try
                 {
                     _credentialStore.Delete();
@@ -519,21 +641,42 @@ public sealed class TraktAuthService : ITraktAuthService
                     {
                         _requiresReconnect = false;
                         _state = TraktAuthState.NotConfigured;
-                        return;
+                        deleted = true;
                     }
                 }
                 catch (Exception deleteEx)
                 {
                     System.Diagnostics.Debug.WriteLine($"Credential deletion retry failed: {deleteEx.Message}");
                 }
-                _requiresReconnect = true;
-                _state = TraktAuthState.RequiresReconnection;
-                throw new TraktAuthException("Credential removal failed. Reconnect required.", ex);
+
+                if (!deleted)
+                {
+                    _requiresReconnect = true;
+                    _state = TraktAuthState.RequiresReconnection;
+                    storeFailure = new TraktAuthException("Credential removal failed. Reconnect required.", ex);
+                }
             }
         }
         finally
         {
             _authGate.Release();
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeToken))
+        {
+            try
+            {
+                await _authClient.RevokeTokenAsync(_config.ClientId, activeToken, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Trakt token revocation failed during disconnect: {ex.Message}");
+            }
+        }
+
+        if (storeFailure is not null)
+        {
+            throw storeFailure;
         }
     }
 

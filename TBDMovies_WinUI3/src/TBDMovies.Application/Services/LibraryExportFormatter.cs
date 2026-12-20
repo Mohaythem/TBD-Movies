@@ -140,10 +140,13 @@ public static class LibraryExportFormatter
     private static string CsvCell(string? value)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
-        if (value.Contains('"') || value.Contains(',') || value.Contains('\n') || value.Contains('\r'))
+        var safeValue = value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+            ? "'" + value
+            : value;
+        if (safeValue.Contains('"') || safeValue.Contains(',') || safeValue.Contains('\n') || safeValue.Contains('\r'))
         {
-            return "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+            return "\"" + safeValue.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
         }
-        return value;
+        return safeValue;
     }
 }

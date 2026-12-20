@@ -15,9 +15,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     public const long DefaultMaxPosterSizeBytes = 10 * 1024 * 1024; // 10 MB limit to prevent disk flooding
     public const long MaxPosterSizeBytes = DefaultMaxPosterSizeBytes;
     public const long DefaultMaxCacheSizeBytes = 256 * 1024 * 1024; // 256 MB LRU cache boundary
+    private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(15);
 
     private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
-    private readonly ConcurrentDictionary<string, Task<string?>> _inFlight = new();
+    private readonly ConcurrentDictionary<string, InFlightDownload> _inFlight = new();
     private readonly ConcurrentDictionary<string, string> _pathIndex = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _cacheDirectory;
     private readonly string _fullCacheRoot;
@@ -207,31 +208,87 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         }
 
         var cacheKey = string.Concat(provider, ":", reference).ToLowerInvariant();
+        InFlightDownload entry;
         lock (_inFlight)
         {
             if (_inFlight.TryGetValue(cacheKey, out var existing))
             {
-                return existing;
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return Task.FromResult<string?>(null);
+                }
+
+                existing.ActiveWaiters++;
+                entry = existing;
+            }
+            else
+            {
+                // Publish the operation before starting it. An already-cancelled token can
+                // otherwise make the async method complete synchronously and remove the key
+                // before it has been inserted, poisoning all subsequent retries.
+                entry = new InFlightDownload();
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    entry.Cts.Cancel();
+                }
+                else
+                {
+                    entry.ActiveWaiters = 1;
+                }
+
+                _inFlight[cacheKey] = entry;
+                _ = CompleteDownloadAsync(provider, reference, cacheKey, entry);
+            }
+        }
+
+        return WaitForInFlightAsync(entry, cancellationToken);
+    }
+
+    private async Task<string?> WaitForInFlightAsync(InFlightDownload entry, CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.CanBeCanceled)
+        {
+            return await entry.Completion.Task.ConfigureAwait(false);
+        }
+
+        try
+        {
+            return await entry.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            CancellationTokenSource? ctsToCancel = null;
+            lock (_inFlight)
+            {
+                if (!entry.IsCompleted && entry.ActiveWaiters > 0 && --entry.ActiveWaiters == 0)
+                {
+                    ctsToCancel = entry.Cts;
+                }
             }
 
-            // Publish the operation before starting it.  An already-cancelled token can
-            // otherwise make the async method complete synchronously and remove the key
-            // before it has been inserted, poisoning all subsequent retries.
-            var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _inFlight[cacheKey] = completion.Task;
-            _ = CompleteDownloadAsync(provider, reference, cacheKey, completion, cancellationToken);
-            return completion.Task;
+            if (ctsToCancel is not null)
+            {
+                try
+                {
+                    ctsToCancel.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Download completed and disposed its internal CTS concurrently.
+                }
+            }
+
+            return null;
         }
     }
 
-    private async Task CompleteDownloadAsync(string provider, string reference, string cacheKey,
-        TaskCompletionSource<string?> completion, CancellationToken cancellationToken)
+    private async Task CompleteDownloadAsync(string provider, string reference, string cacheKey, InFlightDownload entry)
     {
         string? result = null;
         Exception? failure = null;
         try
         {
-            result = await DownloadPosterInternalAsync(provider, reference, cancellationToken);
+            result = await DownloadPosterInternalAsync(provider, reference, entry.Cts.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -242,15 +299,40 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
             // Never remove a newer request that reused this key.
             lock (_inFlight)
             {
-                if (_inFlight.TryGetValue(cacheKey, out var current) && ReferenceEquals(current, completion.Task))
+                entry.IsCompleted = true;
+                if (_inFlight.TryGetValue(cacheKey, out var current) && ReferenceEquals(current, entry))
                 {
                     _inFlight.TryRemove(cacheKey, out _);
                 }
+
+                entry.Cts.Dispose();
             }
         }
         // A caller may immediately retry after observing completion. Remove first.
-        if (failure is null) completion.TrySetResult(result);
-        else completion.TrySetException(failure);
+        if (failure is null) entry.Completion.TrySetResult(result);
+        else entry.Completion.TrySetException(failure);
+    }
+
+    private CancellationTokenSource CreateRequestTimeoutCts(CancellationToken cancellationToken)
+    {
+        var timeout = _httpClient.Timeout;
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            timeout = DefaultRequestTimeout;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(timeout);
+        return cts;
+    }
+
+    private sealed class InFlightDownload
+    {
+        public TaskCompletionSource<string?> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public CancellationTokenSource Cts { get; } = new();
+        public int ActiveWaiters;
+        public bool IsCompleted;
     }
 
     private async Task<string?> DownloadPosterInternalAsync(string provider, string reference, CancellationToken cancellationToken)
@@ -273,7 +355,9 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
             try
             {
-                using (var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+                using var timeoutCts = CreateRequestTimeoutCts(cancellationToken);
+                var requestToken = timeoutCts.Token;
+                using (var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false))
                 {
                     if (!response.IsSuccessStatusCode)
                     {
@@ -287,14 +371,14 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
                     tempPath = Path.Combine(_cacheDirectory, $".tmp_{Guid.NewGuid():N}.tmp");
                     var sizeExceeded = false;
-                    using (var stream = await response.Content.ReadAsStreamAsync(cancellationToken))
+                    using (var stream = await response.Content.ReadAsStreamAsync(requestToken).ConfigureAwait(false))
                     {
                         using (var fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
                         {
                             var buffer = new byte[8192];
                             var totalBytes = 0L;
                             int read;
-                            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
+                            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), requestToken).ConfigureAwait(false)) > 0)
                             {
                                 totalBytes += read;
                                 if (totalBytes > _maxPosterSizeBytes)
@@ -303,7 +387,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                                     break;
                                 }
 
-                                await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                                await fileStream.WriteAsync(buffer.AsMemory(0, read), requestToken).ConfigureAwait(false);
                             }
                         }
                     }
@@ -493,7 +577,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         // Drop the in-memory in-flight and path index maps so a poster requested again after a library reset
         // re-downloads fresh, instead of resolving to a stale path or completed task pointing at a deleted file.
         Interlocked.Increment(ref _indexGeneration);
-        _inFlight.Clear();
+        lock (_inFlight)
+        {
+            _inFlight.Clear();
+        }
         _pathIndex.Clear();
 
         var dataFolder = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_cacheDirectory)));

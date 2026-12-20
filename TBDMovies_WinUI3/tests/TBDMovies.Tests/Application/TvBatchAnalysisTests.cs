@@ -123,7 +123,7 @@ public sealed class TvBatchAnalysisTests : IDisposable
         Assert.Equal(2, result.AllFiles.Count);
         Assert.All(result.AllFiles, item =>
         {
-            Assert.True(item.CanImport);
+            Assert.False(item.CanImport);
             Assert.True(item.RequiresReview);
             Assert.Contains(item.Warnings, w => w.Code == TvBatchWarningCode.DuplicateEpisodePosition);
         });

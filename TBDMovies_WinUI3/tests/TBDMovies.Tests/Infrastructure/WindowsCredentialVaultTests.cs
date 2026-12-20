@@ -248,7 +248,7 @@ public sealed class WindowsCredentialVaultTests
             System.Runtime.InteropServices.Marshal.FreeHGlobal(badPtr);
         }
 
-        // 3. Oversize (> 2560 bytes) throws StorageError AND zeroes all allocated unmanaged bytes
+        // 3. Oversize (> 2560 bytes) throws StorageError AND zeroes only up to MaxBlobBytes (bounded zeroing safety)
         const int oversizeLen = 4096;
         var oversizeBytes = new byte[oversizeLen];
         Array.Fill(oversizeBytes, (byte)0x5A);
@@ -261,7 +261,8 @@ public sealed class WindowsCredentialVaultTests
 
             var afterOversize = new byte[oversizeLen];
             System.Runtime.InteropServices.Marshal.Copy(oversizePtr, afterOversize, 0, oversizeLen);
-            Assert.All(afterOversize, b => Assert.Equal((byte)0, b));
+            Assert.All(afterOversize[..WindowsCredentialVault.MaxBlobBytes], b => Assert.Equal((byte)0, b));
+            Assert.All(afterOversize[WindowsCredentialVault.MaxBlobBytes..], b => Assert.Equal((byte)0x5A, b));
         }
         finally
         {

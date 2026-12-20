@@ -21,6 +21,7 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
 {
         public const int MaxSearchJsonBytes = 5 * 1024 * 1024;
     private const int MaxDownloadRedirects = 3;
+    private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(20);
 
     private static readonly HashSet<string> ReservedDosNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -138,7 +139,8 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
         using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-        using var response = await SendAsync(request, ct).ConfigureAwait(false);
+        using var timeoutCts = CreateRequestTimeoutCts(ct);
+        using var response = await SendAsync(request, timeoutCts.Token, ct).ConfigureAwait(false);
 
         if ((int)response.StatusCode is >= 300 and < 400)
         {
@@ -177,7 +179,7 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
                 (int)response.StatusCode);
         }
 
-        var jsonBytes = await ReadBoundedResponseAsync(response, MaxSearchJsonBytes, ct).ConfigureAwait(false);
+        var jsonBytes = await ReadBoundedResponseAsync(response, MaxSearchJsonBytes, timeoutCts.Token, ct).ConfigureAwait(false);
         var json = Encoding.UTF8.GetString(jsonBytes);
         return ParseSubtitlesJson(json);
     }
@@ -193,10 +195,11 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
                 "Untrusted or insecure subtitle download URL.");
         }
 
+        using var timeoutCts = CreateRequestTimeoutCts(ct);
         for (var redirectCount = 0; redirectCount <= MaxDownloadRedirects; redirectCount++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            using var response = await SendAsync(request, ct).ConfigureAwait(false);
+            using var response = await SendAsync(request, timeoutCts.Token, ct).ConfigureAwait(false);
 
             if (IsRedirectStatusCode(response.StatusCode))
             {
@@ -248,7 +251,7 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
                     (int)response.StatusCode);
             }
 
-            return await ReadBoundedResponseAsync(response, SubtitleTransferLimits.MaxArchiveBytes, ct).ConfigureAwait(false);
+            return await ReadBoundedResponseAsync(response, SubtitleTransferLimits.MaxArchiveBytes, timeoutCts.Token, ct).ConfigureAwait(false);
         }
 
         throw new SubtitleServiceException(SubtitleFailureKind.InvalidResponse, "Subtitle download redirect loop.");
@@ -364,13 +367,26 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
                trimmed.EndsWith(".subdl.com", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    private CancellationTokenSource CreateRequestTimeoutCts(CancellationToken callerCt)
+    {
+        var timeout = _httpClient.Timeout;
+        if (timeout <= TimeSpan.Zero || timeout == Timeout.InfiniteTimeSpan)
+        {
+            timeout = DefaultRequestTimeout;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(callerCt);
+        cts.CancelAfter(timeout);
+        return cts;
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken requestCt, CancellationToken callerCt)
     {
         try
         {
-            return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestCt).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerCt.IsCancellationRequested)
         {
             throw;
         }
@@ -393,7 +409,8 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
     private static async Task<byte[]> ReadBoundedResponseAsync(
         HttpResponseMessage response,
         int maxBytes,
-        CancellationToken ct)
+        CancellationToken requestCt,
+        CancellationToken callerCt)
     {
         var declaredLength = response.Content.Headers.ContentLength;
         if (declaredLength.HasValue && declaredLength.Value > maxBytes)
@@ -405,12 +422,12 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
 
         try
         {
-            using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var stream = await response.Content.ReadAsStreamAsync(requestCt).ConfigureAwait(false);
             using var ms = new MemoryStream();
             var buffer = new byte[16 * 1024];
             var totalRead = 0;
             int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false)) > 0)
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), requestCt).ConfigureAwait(false)) > 0)
             {
                 totalRead += read;
                 if (totalRead > maxBytes)
@@ -424,7 +441,7 @@ public sealed partial class SubDlClient : ISubtitleDownloadClient, IDisposable
 
             return ms.ToArray();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (callerCt.IsCancellationRequested)
         {
             throw;
         }

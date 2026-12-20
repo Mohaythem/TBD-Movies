@@ -440,7 +440,7 @@ public sealed class TvBatchAnalysisService
                             {
                                 Warnings = updatedWarnings,
                                 RequiresReview = true,
-                                CanImport = f.CanImport
+                                CanImport = false
                             };
                             episodeFiles[i] = updatedFile;
 

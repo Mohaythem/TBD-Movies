@@ -20,12 +20,17 @@ public sealed class OrganizationService : IOrganizationUiActions
 
     private readonly IMediaFileRepository _mediaFiles;
     private readonly IFileOperationCoordinator _coordinator;
+    private readonly Func<IReadOnlyList<string>>? _approvedRootsProvider;
     private readonly ConcurrentDictionary<string, PreparedOrganization> _previews = new(StringComparer.Ordinal);
 
-    public OrganizationService(IMediaFileRepository mediaFiles, IFileOperationCoordinator coordinator)
+    public OrganizationService(
+        IMediaFileRepository mediaFiles,
+        IFileOperationCoordinator coordinator,
+        Func<IReadOnlyList<string>>? approvedRootsProvider = null)
     {
         _mediaFiles = mediaFiles;
         _coordinator = coordinator;
+        _approvedRootsProvider = approvedRootsProvider;
     }
 
     public OrganizationPreview PrepareOrganization(int mediaFileId, string destinationRoot, string destinationFilename)
@@ -39,8 +44,19 @@ public sealed class OrganizationService : IOrganizationUiActions
             Path.GetDirectoryName(media.CurrentPath), Path.GetDirectoryName(destination))
             ? OperationType.Rename
             : OperationType.Move;
-        var roots = new[] { Path.GetDirectoryName(media.CurrentPath)!, Path.GetFullPath(destinationRoot) }
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var configuredRoots = _approvedRootsProvider?.Invoke();
+        var roots = configuredRoots is { Count: > 0 }
+            ? configuredRoots
+                .Where(static r => !string.IsNullOrWhiteSpace(r))
+                .Select(Path.GetFullPath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+            : Array.Empty<string>();
+        if (roots.Length == 0)
+        {
+            roots = new[] { Path.GetDirectoryName(media.CurrentPath)!, Path.GetFullPath(destinationRoot) }
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
         var existing = _mediaFiles.GetByPath(destination);
         if (existing is not null && existing.Id != media.Id)
             throw new OrganizationDestinationConflictException();

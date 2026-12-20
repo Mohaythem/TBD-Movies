@@ -73,10 +73,51 @@ public static class StorageAnalysisService
         }
 
         var groups = new List<DuplicateGroup>();
+        var sameExternalIdMovieIds = new HashSet<int>();
 
-        // (a) MultiFileMovie: same MovieId with >1 distinct files.
+        // (a) SameExternalIdMovie: 2+ distinct MovieIds sharing the same non-empty (MovieProvider, MovieExternalId).
+        // Computed before MultiFileMovie so movies already covered here are not double-counted with conflicting
+        // keep recommendations in MultiFileMovie.
+        foreach (var extGroup in distinctRows
+                     .Where(r => r.MovieId.HasValue
+                                 && !string.IsNullOrWhiteSpace(r.MovieProvider)
+                                 && !string.IsNullOrWhiteSpace(r.MovieExternalId))
+                     .GroupBy(r => (
+                         Provider: r.MovieProvider!.Trim().ToUpperInvariant(),
+                         ExternalId: r.MovieExternalId!.Trim().ToUpperInvariant())))
+        {
+            var files = extGroup.ToList();
+            if (files.Count <= 1)
+            {
+                continue;
+            }
+
+            var distinctMovieIds = files.Select(f => f.MovieId!.Value).Distinct().ToList();
+            if (distinctMovieIds.Count < 2)
+            {
+                continue;
+            }
+
+            foreach (var movieId in distinctMovieIds)
+            {
+                sameExternalIdMovieIds.Add(movieId);
+            }
+
+            var orderedRows = OrderLibraryCandidates(files);
+            var primary = orderedRows[0];
+            var title = orderedRows.Select(f => f.MovieTitle).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t))
+                        ?? $"Movie #{primary.MovieId!.Value}";
+
+            groups.Add(CreateLibraryDuplicateGroup(
+                DuplicateGroupKind.SameExternalIdMovie,
+                primary.MovieId,
+                title,
+                orderedRows));
+        }
+
+        // (b) MultiFileMovie: same MovieId with >1 distinct files (excluding MovieIds already in SameExternalIdMovie).
         foreach (var movieGroup in distinctRows
-                     .Where(r => r.MovieId.HasValue)
+                     .Where(r => r.MovieId.HasValue && !sameExternalIdMovieIds.Contains(r.MovieId.Value))
                      .GroupBy(r => r.MovieId!.Value))
         {
             var files = movieGroup.ToList();
@@ -95,7 +136,7 @@ public static class StorageAnalysisService
                 files));
         }
 
-        // (b) MultiFileEpisode: same (ShowId, SeasonNumber, EpisodeNumber) with >1 distinct files.
+        // (c) MultiFileEpisode: same (ShowId, SeasonNumber, EpisodeNumber) with >1 distinct files.
         foreach (var episodeGroup in distinctRows
                      .Where(r => r.ShowId.HasValue && r.SeasonNumber.HasValue && r.EpisodeNumber.HasValue)
                      .GroupBy(r => (ShowId: r.ShowId!.Value, Season: r.SeasonNumber!.Value, Episode: r.EpisodeNumber!.Value)))
@@ -117,39 +158,6 @@ public static class StorageAnalysisService
                 episodeGroup.Key.ShowId,
                 title,
                 files));
-        }
-
-        // (c) SameExternalIdMovie: 2+ distinct MovieIds sharing the same non-empty (MovieProvider, MovieExternalId).
-        foreach (var extGroup in distinctRows
-                     .Where(r => r.MovieId.HasValue
-                                 && !string.IsNullOrWhiteSpace(r.MovieProvider)
-                                 && !string.IsNullOrWhiteSpace(r.MovieExternalId))
-                     .GroupBy(r => (
-                         Provider: r.MovieProvider!.Trim().ToUpperInvariant(),
-                         ExternalId: r.MovieExternalId!.Trim().ToUpperInvariant())))
-        {
-            var files = extGroup.ToList();
-            if (files.Count <= 1)
-            {
-                continue;
-            }
-
-            var distinctMovieIds = files.Select(f => f.MovieId!.Value).Distinct().Count();
-            if (distinctMovieIds < 2)
-            {
-                continue;
-            }
-
-            var orderedRows = OrderLibraryCandidates(files);
-            var primary = orderedRows[0];
-            var title = orderedRows.Select(f => f.MovieTitle).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t))
-                        ?? $"Movie #{primary.MovieId!.Value}";
-
-            groups.Add(CreateLibraryDuplicateGroup(
-                DuplicateGroupKind.SameExternalIdMovie,
-                primary.MovieId,
-                title,
-                orderedRows));
         }
 
         return groups

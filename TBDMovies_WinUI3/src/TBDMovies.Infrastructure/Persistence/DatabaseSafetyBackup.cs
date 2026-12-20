@@ -39,6 +39,9 @@ public static class DatabaseSafetyBackup
     /// <summary>Default cadence for automatic weekly backups created in the background.</summary>
     public static readonly TimeSpan WeeklyBackupInterval = TimeSpan.FromDays(7);
 
+    /// <summary>Minimum age before a leftover <c>*.scrub.tmp*</c> file may be swept by retention pruning.</summary>
+    internal static readonly TimeSpan StaleScrubTempMaxAge = TimeSpan.FromMinutes(10);
+
     private const string LegacySecretKeysSqlList =
         "'tmdb_read_access_token', 'tmdb_credential_dpapi', 'trakt_credential_dpapi', 'subdl_api_key', 'security_vacuum_pending'";
 
@@ -963,11 +966,17 @@ public static class DatabaseSafetyBackup
         }
 
         // Best-effort sweep of any leftover crash temp files during retention pruning.
+        // Only delete *.scrub.tmp* files older than StaleScrubTempMaxAge so we never race
+        // with an active ScrubSingleBackupFile writing a fresh temp file.
         try
         {
+            var staleThresholdUtc = DateTime.UtcNow - StaleScrubTempMaxAge;
             foreach (var staleScrub in Directory.GetFiles(backupDirectory, "*.scrub.tmp*"))
             {
-                TryDelete(staleScrub);
+                if (IsStaleScrubTempFile(staleScrub, staleThresholdUtc))
+                {
+                    TryDelete(staleScrub);
+                }
             }
         }
         catch
@@ -1027,6 +1036,23 @@ public static class DatabaseSafetyBackup
                     $"Failed to prune stale backup '{Path.GetFileName(stale)}': {ex.GetType().Name}: {ex.Message}",
                     dataFolder);
             }
+        }
+    }
+
+    private static bool IsStaleScrubTempFile(string path, DateTime staleThresholdUtc)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(path) || IsReparsePoint(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            return File.GetLastWriteTimeUtc(path) <= staleThresholdUtc;
+        }
+        catch
+        {
+            return false;
         }
     }
 

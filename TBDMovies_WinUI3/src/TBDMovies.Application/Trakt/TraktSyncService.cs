@@ -689,49 +689,59 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     ? await _snapshotBuilder.BuildSnapshotAsync(opToken).ConfigureAwait(false)
                     : null;
 
-                // Step 5: Downstream Watched Reconciliation (Trakt -> Local) strictly for available local media
-                EnsureOperationValid(currentGen, uuid, opToken);
-                ReportProgress(3, 8, "Reconciling watch history...");
-                await ReconcileDownstreamWatchedAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                // Steps 5-12: Uniform Unauthorized handling across all reconciliation and best-effort steps (H4)
+                try
+                {
+                    // Step 5: Downstream Watched Reconciliation (Trakt -> Local) strictly for available local media
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    ReportProgress(3, 8, "Reconciling watch history...");
+                    await ReconcileDownstreamWatchedAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
 
-                // Step 6: Downstream Custom Lists Reconciliation (Trakt -> Local; upstream mutations already drained before Resource A)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                ReportProgress(4, 8, "Synchronizing custom lists...");
-                var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, newlyCreatedTraktListIds, opToken, syncSnapshot).ConfigureAwait(false);
-                if (!step6Success) failedCount++;
+                    // Step 6: Downstream Custom Lists Reconciliation (Trakt -> Local; upstream mutations already drained before Resource A)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    ReportProgress(4, 8, "Synchronizing custom lists...");
+                    var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, newlyCreatedTraktListIds, opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!step6Success) failedCount++;
 
-                // Step 7: Favorites Reconciliation (Trakt <-> Local)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                ReportProgress(5, 8, "Reconciling favorites...");
-                var step7Success = await ReconcileFavoritesAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
-                if (!step7Success) failedCount++;
+                    // Step 7: Favorites Reconciliation (Trakt <-> Local)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    ReportProgress(5, 8, "Reconciling favorites...");
+                    var step7Success = await ReconcileFavoritesAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!step7Success) failedCount++;
 
-                // Step 8: Watchlist Reconciliation (Trakt <-> Local; pending drained and Watchlist cached in Resource B)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                ReportProgress(6, 8, "Reconciling watchlist...");
-                var step8Success = await ReconcileWatchlistAsync(uuid, watchlistSuccess, opToken, syncSnapshot).ConfigureAwait(false);
-                if (!step8Success) failedCount++;
+                    // Step 8: Watchlist Reconciliation (Trakt <-> Local; pending drained and Watchlist cached in Resource B)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    ReportProgress(6, 8, "Reconciling watchlist...");
+                    var step8Success = await ReconcileWatchlistAsync(uuid, watchlistSuccess, opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!step8Success) failedCount++;
 
-                // Step 9: Local Library Collection Upstream Reconciliation (Local -> Trakt Collection)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                ReportProgress(7, 8, "Reconciling collection...");
-                var step9Success = await ReconcileCollectionAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
-                if (!step9Success) failedCount++;
+                    // Step 9: Local Library Collection Upstream Reconciliation (Local -> Trakt Collection)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    ReportProgress(7, 8, "Reconciling collection...");
+                    var step9Success = await ReconcileCollectionAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!step9Success) failedCount++;
 
-                // Step 10: Personal Ratings Reconciliation (Trakt <-> Local)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                var step10Success = await ReconcileRatingsAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
-                if (!step10Success) failedCount++;
+                    // Step 10: Personal Ratings Reconciliation (Trakt <-> Local)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    var step10Success = await ReconcileRatingsAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!step10Success) failedCount++;
 
-                // Step 11: Upcoming Shows Calendar (best-effort cache refresh)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                var calendarDate = _timeProvider.GetUtcNow().UtcDateTime.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-                var calendarSpec = TraktResourceSpec.CalendarMyShows(calendarDate, 30);
-                await SyncResourceAsync(uuid, calendarSpec.ToCacheResourceKey(), calendarSpec, currentGen, opToken, new List<TraktResourceSyncOutcome>()).ConfigureAwait(false);
+                    // Step 11: Upcoming Shows Calendar (best-effort cache refresh)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    var calendarDate = _timeProvider.GetUtcNow().UtcDateTime.Date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                    var calendarSpec = TraktResourceSpec.CalendarMyShows(calendarDate, 30);
+                    await SyncResourceAsync(uuid, calendarSpec.ToCacheResourceKey(), calendarSpec, currentGen, opToken, new List<TraktResourceSyncOutcome>()).ConfigureAwait(false);
 
-                // Step 12: Cross-Device Playback Resume Progress (best-effort downstream sync)
-                EnsureOperationValid(currentGen, uuid, opToken);
-                await ReconcilePlaybackProgressAsync(opToken, syncSnapshot).ConfigureAwait(false);
+                    // Step 12: Cross-Device Playback Resume Progress (best-effort downstream sync)
+                    EnsureOperationValid(currentGen, uuid, opToken);
+                    await ReconcilePlaybackProgressAsync(opToken, syncSnapshot).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (IsUnauthorizedException(ex))
+                {
+                    var sanitized = "Trakt authorization expired or rejected. Reconnection required.";
+                    UpdateState(isSyncing: false, error: sanitized, failureKind: TraktSyncFailureKind.Unauthorized);
+                    return TraktSyncResult.Aborted(uuid, sanitized, TraktSyncFailureKind.Unauthorized);
+                }
 
                 // Blocker 8: Recheck cancel and generation before publishing success state
                 EnsureOperationValid(currentGen, uuid, opToken);
@@ -1062,6 +1072,19 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         return result;
     }
 
+    private async Task MutateWithAuthRetryAsync(
+        Func<string, Task> mutateFunc,
+        CancellationToken cancellationToken)
+    {
+        await FetchWithAuthRetryAsync(
+            async token =>
+            {
+                await mutateFunc(token).ConfigureAwait(false);
+                return true;
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<(T Result, string AccessToken)> FetchWithAuthRetryAsync<T>(
         Func<string, Task<T>> fetchFunc,
         CancellationToken cancellationToken)
@@ -1275,6 +1298,119 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     private bool HasLinkedTraktAccount(TraktAuthState auth) =>
         auth.IsConnected || auth.RequiresReconnect || !string.IsNullOrWhiteSpace(_currentAccountId) || !string.IsNullOrWhiteSpace(auth.AccountId);
 
+    private static bool IsValidTmdbId(long tmdbId) => tmdbId > 0 && tmdbId <= int.MaxValue;
+
+    private static bool IsUnauthorizedException(Exception ex) =>
+        ex is TraktAuthException ||
+        ex is TraktInvalidGrantException ||
+        (ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized) ||
+        (ex is HttpRequestException hex && hex.StatusCode == System.Net.HttpStatusCode.Unauthorized);
+
+    private async Task<bool> ExecuteGatedPushAsync(
+        long boundGen,
+        string? boundAccountId,
+        Func<CancellationToken, Task<bool>> pushAction,
+        Action? onSuccess,
+        Action<Exception>? onError,
+        CancellationToken ct)
+    {
+        if (_disposed) return false;
+
+        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
+        var succeeded = false;
+        try
+        {
+            if (_disposed) return false;
+
+            CancellationTokenSource linkedCts;
+            lock (_ctsLock)
+            {
+                if (_disposed || Interlocked.Read(ref _generation) != boundGen)
+                {
+                    return false;
+                }
+
+                var currentAuth = _authService.GetAuthState();
+                if (!currentAuth.IsConnected || currentAuth.RequiresReconnect)
+                {
+                    return false;
+                }
+
+                var currentAccount = _currentAccountId ?? currentAuth.AccountId;
+                if (!string.IsNullOrWhiteSpace(boundAccountId) &&
+                    !string.IsNullOrWhiteSpace(currentAccount) &&
+                    !string.Equals(boundAccountId, currentAccount, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                _activeNetworkCts = linkedCts;
+            }
+
+            try
+            {
+                var opToken = linkedCts.Token;
+                if (opToken.IsCancellationRequested || Interlocked.Read(ref _generation) != boundGen)
+                {
+                    return false;
+                }
+
+                var result = await pushAction(opToken).ConfigureAwait(false);
+
+                if (opToken.IsCancellationRequested || Interlocked.Read(ref _generation) != boundGen)
+                {
+                    return false;
+                }
+
+                if (result)
+                {
+                    onSuccess?.Invoke();
+                    succeeded = true;
+                }
+
+                return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancelled internally by DisconnectAsync / CancelActiveNetwork; do not enqueue offline.
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (Interlocked.Read(ref _generation) == boundGen &&
+                    HasLinkedTraktAccount(_authService.GetAuthState()))
+                {
+                    onError?.Invoke(ex);
+                }
+                return false;
+            }
+            finally
+            {
+                lock (_ctsLock)
+                {
+                    if (ReferenceEquals(_activeNetworkCts, linkedCts))
+                    {
+                        _activeNetworkCts = null;
+                    }
+                }
+                linkedCts.Dispose();
+            }
+        }
+        finally
+        {
+            _operationGate.Release();
+            if (succeeded)
+            {
+                try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
+            }
+        }
+    }
+
     /// <inheritdoc />
     public async Task<bool> PushMovieWatchedAsync(int tmdbId, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default)
     {
@@ -1292,54 +1428,68 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var payload = new TraktSyncHistoryPayload(
-                Movies: new[]
-                {
-                    new TraktSyncMovieItem(
-                        Ids: new TraktSyncIds(Tmdb: tmdbId),
-                        WatchedAt: isWatched ? watchedAt : null)
-                });
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (isWatched)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-                try
+                var payload = new TraktSyncHistoryPayload(
+                    Movies: new[]
+                    {
+                        new TraktSyncMovieItem(
+                            Ids: new TraktSyncIds(Tmdb: tmdbId),
+                            WatchedAt: isWatched ? watchedAt : null)
+                    });
+
+                if (isWatched)
                 {
-                    await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, ct), ct).ConfigureAwait(false);
+                    await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    try
+                    {
+                        var removeRes = await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
+                        if (!removeRes.Success && Interlocked.Read(ref _generation) == boundGen && HasLinkedTraktAccount(_authService.GetAuthState()))
+                        {
+                            _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", _timeProvider.GetUtcNow());
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return false;
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Best-effort watchlist removal after watch failed: {ex.Message}");
+                        if (Interlocked.Read(ref _generation) == boundGen && HasLinkedTraktAccount(_authService.GetAuthState()))
+                        {
+                            _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", _timeProvider.GetUtcNow());
+                        }
+                    }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                else
                 {
-                    throw;
+                    await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
                 }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Best-effort watchlist removal after watch failed: {ex.Message}");
-                }
-            }
-            else
+                return true;
+            },
+            onSuccess: null,
+            onError: ex =>
             {
-                await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushMovieWatchedAsync failed, enqueued offline: {ex.Message}");
-            _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushMovieWatchedAsync failed, enqueued offline: {ex.Message}");
+                var now = _timeProvider.GetUtcNow();
+                _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, now);
+                if (isWatched)
+                {
+                    _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", now);
+                }
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -1354,50 +1504,47 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var episodeItem = new TraktSyncEpisodeItem(
-                Number: episodeNumber,
-                WatchedAt: isWatched ? watchedAt : null);
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            var seasonItem = new TraktSyncSeasonItem(
-                Number: seasonNumber,
-                Episodes: new[] { episodeItem });
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
+            {
+                var episodeItem = new TraktSyncEpisodeItem(
+                    Number: episodeNumber,
+                    WatchedAt: isWatched ? watchedAt : null);
 
-            var payload = new TraktSyncHistoryPayload(
-                Shows: new[]
+                var seasonItem = new TraktSyncSeasonItem(
+                    Number: seasonNumber,
+                    Episodes: new[] { episodeItem });
+
+                var payload = new TraktSyncHistoryPayload(
+                    Shows: new[]
+                    {
+                        new TraktSyncShowItem(
+                            Ids: new TraktSyncIds(Tmdb: showTmdbId),
+                            Seasons: new[] { seasonItem })
+                    });
+
+                if (isWatched)
                 {
-                    new TraktSyncShowItem(
-                        Ids: new TraktSyncIds(Tmdb: showTmdbId),
-                        Seasons: new[] { seasonItem })
-                });
-
-            if (isWatched)
+                    await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                }
+                return true;
+            },
+            onSuccess: null,
+            onError: ex =>
             {
-                await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushEpisodeWatchedAsync failed, enqueued offline: {ex.Message}");
-            _personalLibraryRepository?.EnqueueTraktPendingWatched("EPISODE", showTmdbId, seasonNumber, episodeNumber, watchedAt, isWatched, _timeProvider.GetUtcNow());
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushEpisodeWatchedAsync failed, enqueued offline: {ex.Message}");
+                _personalLibraryRepository?.EnqueueTraktPendingWatched("EPISODE", showTmdbId, seasonNumber, episodeNumber, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -1412,140 +1559,125 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var payload = new TraktSyncHistoryPayload(
-                Shows: new[]
-                {
-                    new TraktSyncShowItem(
-                        Ids: new TraktSyncIds(Tmdb: showTmdbId),
-                        WatchedAt: isWatched ? watchedAt : null)
-                });
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (isWatched)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
-            else
+                var payload = new TraktSyncHistoryPayload(
+                    Shows: new[]
+                    {
+                        new TraktSyncShowItem(
+                            Ids: new TraktSyncIds(Tmdb: showTmdbId),
+                            WatchedAt: isWatched ? watchedAt : null)
+                    });
+
+                if (isWatched)
+                {
+                    await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                }
+                return true;
+            },
+            onSuccess: null,
+            onError: ex =>
             {
-                await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushShowWatchedAsync failed, enqueued offline: {ex.Message}");
-            _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushShowWatchedAsync failed, enqueued offline: {ex.Message}");
+                _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushMovieWatchlistAsync(long tmdbId, bool inWatchlist, CancellationToken ct = default)
     {
-        if (tmdbId <= 0) return false;
+        if (!IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = inWatchlist ? "ADD" : "REMOVE";
         var now = _timeProvider.GetUtcNow();
 
         // Upfront queueing protects from pruning race while waiting on gate
-        _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", (int)tmdbId, action, now);
+        _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbInt, action, now);
 
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var result = inWatchlist
-                ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, ct), ct).ConfigureAwait(false)
-                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, ct), ct).ConfigureAwait(false);
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                AppDiagnosticsLog.Record("TraktWatchlist", $"PushMovieWatchlistAsync failed: {result.Error}");
-                return false;
-            }
+                var result = inWatchlist
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
 
-            _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(new[] { ("MOVIE", (int)tmdbId) });
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktWatchlist", $"PushMovieWatchlistAsync error: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                if (!result.Success)
+                {
+                    AppDiagnosticsLog.Record("TraktWatchlist", $"PushMovieWatchlistAsync failed: {result.Error}");
+                    return false;
+                }
+
+                return true;
+            },
+            onSuccess: () => _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(new[] { ("MOVIE", tmdbInt) }),
+            onError: ex => AppDiagnosticsLog.Record("TraktWatchlist", $"PushMovieWatchlistAsync error: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushShowWatchlistAsync(long tmdbId, bool inWatchlist, CancellationToken ct = default)
     {
-        if (tmdbId <= 0) return false;
+        if (!IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = inWatchlist ? "ADD" : "REMOVE";
         var now = _timeProvider.GetUtcNow();
 
         // Upfront queueing protects from pruning race while waiting on gate
-        _personalLibraryRepository?.EnqueueTraktPendingWatchlist("SHOW", (int)tmdbId, action, now);
+        _personalLibraryRepository?.EnqueueTraktPendingWatchlist("SHOW", tmdbInt, action, now);
 
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var result = inWatchlist
-                ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, ct), ct).ConfigureAwait(false)
-                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, ct), ct).ConfigureAwait(false);
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                AppDiagnosticsLog.Record("TraktWatchlist", $"PushShowWatchlistAsync failed: {result.Error}");
-                return false;
-            }
+                var result = inWatchlist
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
 
-            _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(new[] { ("SHOW", (int)tmdbId) });
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktWatchlist", $"PushShowWatchlistAsync error: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                if (!result.Success)
+                {
+                    AppDiagnosticsLog.Record("TraktWatchlist", $"PushShowWatchlistAsync failed: {result.Error}");
+                    return false;
+                }
+
+                return true;
+            },
+            onSuccess: () => _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(new[] { ("SHOW", tmdbInt) }),
+            onError: ex => AppDiagnosticsLog.Record("TraktWatchlist", $"PushShowWatchlistAsync error: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     internal void StartPeriodicSync()
@@ -1767,7 +1899,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Downstream watched reconciliation failed: {ex.Message}");
         }
@@ -1787,14 +1919,15 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         var unlinkedLists = _personalLibraryRepository.ListUnlinkedCustomLists();
         if (unlinkedLists.Count > 0)
         {
-            var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
             foreach (var unlinked in unlinkedLists)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    var createdElement = await listWriter.CreateCustomListAsync(
-                        unlinked.Name, null, "private", _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                    var createdElement = await MutateWithAuthRetryAsync(
+                        token => listWriter.CreateCustomListAsync(
+                            unlinked.Name, null, "private", _config.ClientId, token, cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
 
                     if (createdElement.ValueKind == JsonValueKind.Object &&
                         createdElement.TryGetProperty("ids", out var idsObj) &&
@@ -1826,23 +1959,25 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                             {
                                 if (member.Kind == CustomListMediaKind.Movie)
                                 {
-                                    await listWriter.AddMovieToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                                    await MutateWithAuthRetryAsync(
+                                        token => listWriter.AddMovieToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken),
+                                        cancellationToken).ConfigureAwait(false);
                                 }
                                 else if (member.Kind == CustomListMediaKind.Show)
                                 {
-                                    await listWriter.AddShowToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                                    await MutateWithAuthRetryAsync(
+                                        token => listWriter.AddShowToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken),
+                                        cancellationToken).ConfigureAwait(false);
                                 }
                             }
-                            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
-                                                       !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
                                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push existing member {member.TmdbId} to Trakt list {traktListId}: {ex.Message}");
                             }
                         }
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
-                                           !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                 {
                     System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to create Trakt list for local list {unlinked.Id} '{unlinked.Name}': {ex.Message}");
                 }
@@ -1884,7 +2019,6 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 });
 
                 var localLists = _personalLibraryRepository.ListCustomLists().ToDictionary(l => l.Id);
-                var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 foreach (var action in compactedToReplay)
                 {
@@ -1899,26 +2033,36 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                     try
                     {
+                        var traktListId = localList.TraktListId.Value;
+                        var tmdbId = action.TmdbId.Value;
                         if (action.MediaKind.Value == CustomListMediaKind.Movie)
                         {
                             if (string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase))
                             {
-                                await listWriter.AddMovieToListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                                await MutateWithAuthRetryAsync(
+                                    token => listWriter.AddMovieToListAsync(traktListId, tmdbId, _config.ClientId, token, cancellationToken),
+                                    cancellationToken).ConfigureAwait(false);
                             }
                             else if (string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
                             {
-                                await listWriter.RemoveMovieFromListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                                await MutateWithAuthRetryAsync(
+                                    token => listWriter.RemoveMovieFromListAsync(traktListId, tmdbId, _config.ClientId, token, cancellationToken),
+                                    cancellationToken).ConfigureAwait(false);
                             }
                         }
                         else if (action.MediaKind.Value == CustomListMediaKind.Show)
                         {
                             if (string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase))
                             {
-                                await listWriter.AddShowToListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                                await MutateWithAuthRetryAsync(
+                                    token => listWriter.AddShowToListAsync(traktListId, tmdbId, _config.ClientId, token, cancellationToken),
+                                    cancellationToken).ConfigureAwait(false);
                             }
                             else if (string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
                             {
-                                await listWriter.RemoveShowFromListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                                await MutateWithAuthRetryAsync(
+                                    token => listWriter.RemoveShowFromListAsync(traktListId, tmdbId, _config.ClientId, token, cancellationToken),
+                                    cancellationToken).ConfigureAwait(false);
                             }
                         }
 
@@ -1928,8 +2072,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     {
                         throw;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
-                                               !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                    catch (Exception ex) when (!IsUnauthorizedException(ex))
                     {
                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Pending action replay failed for action {action.Id}: {ex.Message}");
                     }
@@ -1942,14 +2085,16 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         var locallyDeleted = deletedLocalLists.Where(l => string.Equals(l.SyncStatus, "PENDING_DELETE", StringComparison.OrdinalIgnoreCase) && l.TraktListId.HasValue).ToList();
         if (locallyDeleted.Count > 0)
         {
-            var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
             foreach (var del in locallyDeleted)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var remoteDeletedSuccessfully = false;
                 try
                 {
-                    await listWriter.DeleteCustomListAsync(del.TraktListId!.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                    var traktListId = del.TraktListId!.Value;
+                    await MutateWithAuthRetryAsync(
+                        token => listWriter.DeleteCustomListAsync(traktListId, _config.ClientId, token, cancellationToken),
+                        cancellationToken).ConfigureAwait(false);
                     remoteDeletedSuccessfully = true;
                 }
                 catch (OperationCanceledException)
@@ -1961,8 +2106,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     // 404 Not Found means the list is already deleted on Trakt
                     remoteDeletedSuccessfully = true;
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
-                                           !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                catch (Exception ex) when (!IsUnauthorizedException(ex))
                 {
                     System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to delete remote list {del.TraktListId}: {ex.Message}");
                 }
@@ -2135,7 +2279,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Custom lists reconciliation failed: {ex.Message}");
             return false;
@@ -2312,16 +2456,17 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     /// <inheritdoc />
     public async Task<bool> PushMovieFavoriteAsync(long tmdbId, bool isFavorite, CancellationToken ct = default)
     {
-        if (tmdbId <= 0) return false;
+        if (!IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = isFavorite ? "ADD" : "REMOVE";
 
         // Upfront queueing protects from pruning race while waiting on gate
-        EnqueuePendingFavoriteAction("MOVIE", (int)tmdbId, action);
+        EnqueuePendingFavoriteAction("MOVIE", tmdbInt, action);
         if (!isFavorite)
         {
-            RemoveLimitBlockedFavorites(new[] { ("MOVIE", (int)tmdbId) });
+            RemoveLimitBlockedFavorites(new[] { ("MOVIE", tmdbInt) });
         }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
@@ -2329,73 +2474,70 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (!isFavorite && LoadLimitBlockedFavorites().Count == 0 && _syncState.FavoritesLimitReached)
-            {
-                UpdateState(favoritesLimitReached: false);
-            }
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            var result = isFavorite
-                ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoriteAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, ct), ct).ConfigureAwait(false)
-                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoriteAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, ct), ct).ConfigureAwait(false);
-
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                if (result.IsAccountLimitExceeded && isFavorite)
+                if (!isFavorite && LoadLimitBlockedFavorites().Count == 0 && _syncState.FavoritesLimitReached)
                 {
-                    AddLimitBlockedFavorites(new[] { ("MOVIE", (int)tmdbId) });
-                    RemovePendingFavoriteActionsBatch(new[] { ("MOVIE", (int)tmdbId) });
-                    UpdateState(favoritesLimitReached: true);
-                    AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync hit Trakt account limit (HTTP 420) for tmdb={tmdbId}; saved locally only.");
+                    UpdateState(favoritesLimitReached: false);
+                }
+
+                var result = isFavorite
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoriteAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoriteAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
+
+                if (!result.Success)
+                {
+                    if (result.IsAccountLimitExceeded && isFavorite && Interlocked.Read(ref _generation) == boundGen)
+                    {
+                        AddLimitBlockedFavorites(new[] { ("MOVIE", tmdbInt) });
+                        RemovePendingFavoriteActionsBatch(new[] { ("MOVIE", tmdbInt) });
+                        UpdateState(favoritesLimitReached: true);
+                        AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync hit Trakt account limit (HTTP 420) for tmdb={tmdbId}; saved locally only.");
+                        return false;
+                    }
+
+                    AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync write failed: {result.Error}");
                     return false;
                 }
 
-                AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync write failed: {result.Error}");
-                return false;
-            }
-
-            RemovePendingFavoriteActionsBatch(new[] { ("MOVIE", (int)tmdbId) });
-            if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
+                return true;
+            },
+            onSuccess: () =>
             {
-                Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
-            }
-            if (isFavorite && RemoveLimitBlockedFavorites(new[] { ("MOVIE", (int)tmdbId) }))
-            {
-                UpdateState(favoritesLimitReached: false);
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync error, enqueued offline: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                RemovePendingFavoriteActionsBatch(new[] { ("MOVIE", tmdbInt) });
+                if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
+                {
+                    Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
+                }
+                if (isFavorite && RemoveLimitBlockedFavorites(new[] { ("MOVIE", tmdbInt) }))
+                {
+                    UpdateState(favoritesLimitReached: false);
+                }
+            },
+            onError: ex => AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync error, enqueued offline: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushShowFavoriteAsync(long tmdbId, bool isFavorite, CancellationToken ct = default)
     {
-        if (tmdbId <= 0) return false;
+        if (!IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = isFavorite ? "ADD" : "REMOVE";
 
         // Upfront queueing protects from pruning race while waiting on gate
-        EnqueuePendingFavoriteAction("SHOW", (int)tmdbId, action);
+        EnqueuePendingFavoriteAction("SHOW", tmdbInt, action);
         if (!isFavorite)
         {
-            RemoveLimitBlockedFavorites(new[] { ("SHOW", (int)tmdbId) });
+            RemoveLimitBlockedFavorites(new[] { ("SHOW", tmdbInt) });
         }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
@@ -2403,64 +2545,61 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (!isFavorite && LoadLimitBlockedFavorites().Count == 0 && _syncState.FavoritesLimitReached)
-            {
-                UpdateState(favoritesLimitReached: false);
-            }
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            var result = isFavorite
-                ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoriteAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, ct), ct).ConfigureAwait(false)
-                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoriteAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, ct), ct).ConfigureAwait(false);
-
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                if (result.IsAccountLimitExceeded && isFavorite)
+                if (!isFavorite && LoadLimitBlockedFavorites().Count == 0 && _syncState.FavoritesLimitReached)
                 {
-                    AddLimitBlockedFavorites(new[] { ("SHOW", (int)tmdbId) });
-                    RemovePendingFavoriteActionsBatch(new[] { ("SHOW", (int)tmdbId) });
-                    UpdateState(favoritesLimitReached: true);
-                    AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync hit Trakt account limit (HTTP 420) for tmdb={tmdbId}; saved locally only.");
+                    UpdateState(favoritesLimitReached: false);
+                }
+
+                var result = isFavorite
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoriteAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoriteAsync(tmdbId, TraktMediaKind.Show, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
+
+                if (!result.Success)
+                {
+                    if (result.IsAccountLimitExceeded && isFavorite && Interlocked.Read(ref _generation) == boundGen)
+                    {
+                        AddLimitBlockedFavorites(new[] { ("SHOW", tmdbInt) });
+                        RemovePendingFavoriteActionsBatch(new[] { ("SHOW", tmdbInt) });
+                        UpdateState(favoritesLimitReached: true);
+                        AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync hit Trakt account limit (HTTP 420) for tmdb={tmdbId}; saved locally only.");
+                        return false;
+                    }
+
+                    AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync write failed: {result.Error}");
                     return false;
                 }
 
-                AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync write failed: {result.Error}");
-                return false;
-            }
-
-            RemovePendingFavoriteActionsBatch(new[] { ("SHOW", (int)tmdbId) });
-            if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
+                return true;
+            },
+            onSuccess: () =>
             {
-                Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
-            }
-            if (isFavorite && RemoveLimitBlockedFavorites(new[] { ("SHOW", (int)tmdbId) }))
-            {
-                UpdateState(favoritesLimitReached: false);
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync error, enqueued offline: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                RemovePendingFavoriteActionsBatch(new[] { ("SHOW", tmdbInt) });
+                if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
+                {
+                    Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
+                }
+                if (isFavorite && RemoveLimitBlockedFavorites(new[] { ("SHOW", tmdbInt) }))
+                {
+                    UpdateState(favoritesLimitReached: false);
+                }
+            },
+            onError: ex => AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync error, enqueued offline: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushCustomListItemAsync(int localListId, TraktMediaKind kind, long tmdbId, bool isAdd, CancellationToken ct = default)
     {
-        if (localListId <= 0 || tmdbId <= 0) return false;
+        if (localListId <= 0 || !IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
 
@@ -2479,64 +2618,59 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (kind == TraktMediaKind.Movie)
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
+
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                if (isAdd)
+                if (kind == TraktMediaKind.Movie)
                 {
-                    await MutateWithAuthRetryAsync(token => listWriter.AddMovieToListAsync(traktListId, tmdbId, _config.ClientId, token, ct), ct).ConfigureAwait(false);
+                    if (isAdd)
+                    {
+                        await MutateWithAuthRetryAsync(token => listWriter.AddMovieToListAsync(traktListId, tmdbId, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await MutateWithAuthRetryAsync(token => listWriter.RemoveMovieFromListAsync(traktListId, tmdbId, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    }
                 }
                 else
                 {
-                    await MutateWithAuthRetryAsync(token => listWriter.RemoveMovieFromListAsync(traktListId, tmdbId, _config.ClientId, token, ct), ct).ConfigureAwait(false);
+                    if (isAdd)
+                    {
+                        await MutateWithAuthRetryAsync(token => listWriter.AddShowToListAsync(traktListId, tmdbId, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await MutateWithAuthRetryAsync(token => listWriter.RemoveShowFromListAsync(traktListId, tmdbId, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    }
                 }
-            }
-            else
-            {
-                if (isAdd)
-                {
-                    await MutateWithAuthRetryAsync(token => listWriter.AddShowToListAsync(traktListId, tmdbId, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    await MutateWithAuthRetryAsync(token => listWriter.RemoveShowFromListAsync(traktListId, tmdbId, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-                }
-            }
 
-            var pending = _personalLibraryRepository.ListPendingActions(localListId);
-            foreach (var p in pending)
+                return true;
+            },
+            onSuccess: () =>
             {
-                if (p.MediaKind == mediaKind && p.TmdbId == (int)tmdbId && string.Equals(p.ActionType, actionType, StringComparison.OrdinalIgnoreCase))
+                var pending = _personalLibraryRepository.ListPendingActions(localListId);
+                foreach (var p in pending)
                 {
-                    _personalLibraryRepository.DeletePendingAction(p.Id);
+                    if (p.MediaKind == mediaKind && p.TmdbId == tmdbInt && string.Equals(p.ActionType, actionType, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _personalLibraryRepository.DeletePendingAction(p.Id);
+                    }
                 }
-            }
-
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktCustomLists", $"PushCustomListItemAsync failed, queued for next sync: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+            },
+            onError: ex => AppDiagnosticsLog.Record("TraktCustomLists", $"PushCustomListItemAsync failed, queued for next sync: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushBatchFavoritesAsync(IReadOnlyList<long> movieTmdbIds, IReadOnlyList<long> showTmdbIds, bool isFavorite, CancellationToken ct = default)
     {
-        var movies = movieTmdbIds?.Where(id => id > 0).Distinct().ToList() ?? [];
-        var shows = showTmdbIds?.Where(id => id > 0).Distinct().ToList() ?? [];
+        var movies = movieTmdbIds?.Where(IsValidTmdbId).Distinct().ToList() ?? [];
+        var shows = showTmdbIds?.Where(IsValidTmdbId).Distinct().ToList() ?? [];
         if (movies.Count == 0 && shows.Count == 0) return false;
 
         var auth = _authService.GetAuthState();
@@ -2559,69 +2693,65 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (!isFavorite && LoadLimitBlockedFavorites().Count == 0 && _syncState.FavoritesLimitReached)
-            {
-                UpdateState(favoritesLimitReached: false);
-            }
-            var result = isFavorite
-                ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoritesBatchAsync(movies, shows, token, _config.ClientId, ct), ct).ConfigureAwait(false)
-                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoritesBatchAsync(movies, shows, token, _config.ClientId, ct), ct).ConfigureAwait(false);
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                if (result.IsAccountLimitExceeded && isFavorite)
+                if (!isFavorite && LoadLimitBlockedFavorites().Count == 0 && _syncState.FavoritesLimitReached)
                 {
-                    var blockedMovies = result.UnprocessedMovieTmdbIds ?? movies;
-                    var blockedShows = result.UnprocessedShowTmdbIds ?? shows;
-                    var blockedItems = blockedMovies.Select(id => ("MOVIE", (int)id))
-                        .Concat(blockedShows.Select(id => ("SHOW", (int)id)))
-                        .ToList();
-                    AddLimitBlockedFavorites(blockedItems);
-                    RemovePendingFavoriteActionsBatch(keys);
-                    UpdateState(favoritesLimitReached: true);
-                    AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync hit Trakt account limit (HTTP 420); {blockedItems.Count} item(s) saved locally only.");
+                    UpdateState(favoritesLimitReached: false);
+                }
+                var result = isFavorite
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoritesBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoritesBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
+
+                if (!result.Success)
+                {
+                    if (result.IsAccountLimitExceeded && isFavorite && Interlocked.Read(ref _generation) == boundGen)
+                    {
+                        var blockedMovies = (result.UnprocessedMovieTmdbIds ?? movies).Where(IsValidTmdbId);
+                        var blockedShows = (result.UnprocessedShowTmdbIds ?? shows).Where(IsValidTmdbId);
+                        var blockedItems = blockedMovies.Select(id => ("MOVIE", (int)id))
+                            .Concat(blockedShows.Select(id => ("SHOW", (int)id)))
+                            .ToList();
+                        AddLimitBlockedFavorites(blockedItems);
+                        RemovePendingFavoriteActionsBatch(keys);
+                        UpdateState(favoritesLimitReached: true);
+                        AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync hit Trakt account limit (HTTP 420); {blockedItems.Count} item(s) saved locally only.");
+                        return false;
+                    }
+
+                    AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync failed: {result.Error}");
                     return false;
                 }
 
-                AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync failed: {result.Error}");
-                return false;
-            }
-
-            RemovePendingFavoriteActionsBatch(keys);
-            if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
+                return true;
+            },
+            onSuccess: () =>
             {
-                Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
-            }
-            if (isFavorite && RemoveLimitBlockedFavorites(keys))
-            {
-                UpdateState(favoritesLimitReached: false);
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync error: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                RemovePendingFavoriteActionsBatch(keys);
+                if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
+                {
+                    Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
+                }
+                if (isFavorite && RemoveLimitBlockedFavorites(keys))
+                {
+                    UpdateState(favoritesLimitReached: false);
+                }
+            },
+            onError: ex => AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync error: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushBatchWatchlistAsync(IReadOnlyList<long> movieTmdbIds, IReadOnlyList<long> showTmdbIds, bool isWatchlisted, CancellationToken ct = default)
     {
-        var movies = movieTmdbIds?.Where(id => id > 0).Distinct().ToList() ?? [];
-        var shows = showTmdbIds?.Where(id => id > 0).Distinct().ToList() ?? [];
+        var movies = movieTmdbIds?.Where(IsValidTmdbId).Distinct().ToList() ?? [];
+        var shows = showTmdbIds?.Where(IsValidTmdbId).Distinct().ToList() ?? [];
         if (movies.Count == 0 && shows.Count == 0) return false;
 
         var auth = _authService.GetAuthState();
@@ -2642,44 +2772,37 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var result = isWatchlisted
-                ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistBatchAsync(movies, shows, token, _config.ClientId, ct), ct).ConfigureAwait(false)
-                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistBatchAsync(movies, shows, token, _config.ClientId, ct), ct).ConfigureAwait(false);
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                AppDiagnosticsLog.Record("TraktWatchlist", $"PushBatchWatchlistAsync failed: {result.Error}");
-                return false;
-            }
+                var result = isWatchlisted
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
 
-            _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(keys);
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktWatchlist", $"PushBatchWatchlistAsync error: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                if (!result.Success)
+                {
+                    AppDiagnosticsLog.Record("TraktWatchlist", $"PushBatchWatchlistAsync failed: {result.Error}");
+                    return false;
+                }
+
+                return true;
+            },
+            onSuccess: () => _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(keys),
+            onError: ex => AppDiagnosticsLog.Record("TraktWatchlist", $"PushBatchWatchlistAsync error: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public async Task<bool> PushBatchCustomListItemsAsync(int localListId, IReadOnlyList<long> movieTmdbIds, IReadOnlyList<long> showTmdbIds, bool isAdd, CancellationToken ct = default)
     {
         if (localListId <= 0) return false;
-        var movies = movieTmdbIds?.Where(id => id > 0).Distinct().ToList() ?? [];
-        var shows = showTmdbIds?.Where(id => id > 0).Distinct().ToList() ?? [];
+        var movies = movieTmdbIds?.Where(IsValidTmdbId).Distinct().ToList() ?? [];
+        var shows = showTmdbIds?.Where(IsValidTmdbId).Distinct().ToList() ?? [];
         if (movies.Count == 0 && shows.Count == 0) return false;
 
         var auth = _authService.GetAuthState();
@@ -2699,51 +2822,46 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (isAdd)
-            {
-                await MutateWithAuthRetryAsync(token => listWriter.AddItemsToListAsync(traktListId, movies, shows, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await MutateWithAuthRetryAsync(token => listWriter.RemoveItemsFromListAsync(traktListId, movies, shows, _config.ClientId, token, ct), ct).ConfigureAwait(false);
-            }
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            var pending = _personalLibraryRepository.ListPendingActions(localListId);
-            var movieSet = movies.Select(id => (int)id).ToHashSet();
-            var showSet = shows.Select(id => (int)id).ToHashSet();
-
-            foreach (var p in pending)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
-                if (!string.Equals(p.ActionType, actionType, StringComparison.OrdinalIgnoreCase)) continue;
-                if (p.MediaKind == CustomListMediaKind.Movie && p.TmdbId.HasValue && movieSet.Contains(p.TmdbId.Value))
+                if (isAdd)
                 {
-                    _personalLibraryRepository.DeletePendingAction(p.Id);
+                    await MutateWithAuthRetryAsync(token => listWriter.AddItemsToListAsync(traktListId, movies, shows, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
                 }
-                else if (p.MediaKind == CustomListMediaKind.Show && p.TmdbId.HasValue && showSet.Contains(p.TmdbId.Value))
+                else
                 {
-                    _personalLibraryRepository.DeletePendingAction(p.Id);
+                    await MutateWithAuthRetryAsync(token => listWriter.RemoveItemsFromListAsync(traktListId, movies, shows, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
                 }
-            }
 
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktCustomLists", $"PushBatchCustomListItemsAsync failed: {ex.Message}");
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+                return true;
+            },
+            onSuccess: () =>
+            {
+                var pending = _personalLibraryRepository.ListPendingActions(localListId);
+                var movieSet = movies.Select(id => (int)id).ToHashSet();
+                var showSet = shows.Select(id => (int)id).ToHashSet();
+
+                foreach (var p in pending)
+                {
+                    if (!string.Equals(p.ActionType, actionType, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (p.MediaKind == CustomListMediaKind.Movie && p.TmdbId.HasValue && movieSet.Contains(p.TmdbId.Value))
+                    {
+                        _personalLibraryRepository.DeletePendingAction(p.Id);
+                    }
+                    else if (p.MediaKind == CustomListMediaKind.Show && p.TmdbId.HasValue && showSet.Contains(p.TmdbId.Value))
+                    {
+                        _personalLibraryRepository.DeletePendingAction(p.Id);
+                    }
+                }
+            },
+            onError: ex => AppDiagnosticsLog.Record("TraktCustomLists", $"PushBatchCustomListItemsAsync failed: {ex.Message}"),
+            ct).ConfigureAwait(false);
     }
 
     private static int FindLocalMediaId(TraktLocalSnapshot? snapshot, CustomListMediaKind kind, int tmdbId)
@@ -2817,8 +2935,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 _personalLibraryRepository.DeleteTraktPendingWatched(action.Id);
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
-                                       !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+            catch (Exception ex) when (!IsUnauthorizedException(ex))
             {
                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to drain pending watched action {action.Id}: {ex.Message}");
             }
@@ -2838,44 +2955,50 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             var slotFreed = false;
             if (pendingFavorites.Count > 0)
             {
-                foreach (var action in pendingFavorites)
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    try
+                    foreach (var action in pendingFavorites)
                     {
-                        var isShow = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase);
-                        var kindKey = isShow ? "SHOW" : "MOVIE";
-                        var kind = isShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
-                        var isAdd = string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase);
-                        var res = isAdd
-                            ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoriteAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false)
-                            : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoriteAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
-                        if (res.Success)
+                        cancellationToken.ThrowIfCancellationRequested();
+                        try
                         {
-                            drainedTerminal.Add(action);
-                            RemoveLimitBlockedFavorites(new[] { (kindKey, action.TmdbId) });
-                            if (!isAdd) slotFreed = true;
+                            var isShow = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase);
+                            var kindKey = isShow ? "SHOW" : "MOVIE";
+                            var kind = isShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
+                            var isAdd = string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase);
+                            var res = isAdd
+                                ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoriteAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false)
+                                : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoriteAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
+                            if (res.Success)
+                            {
+                                drainedTerminal.Add(action);
+                                RemoveLimitBlockedFavorites(new[] { (kindKey, action.TmdbId) });
+                                if (!isAdd) slotFreed = true;
+                            }
+                            else if (res.IsAccountLimitExceeded && isAdd)
+                            {
+                                drainedTerminal.Add(action);
+                                AddLimitBlockedFavorites(new[] { (kindKey, action.TmdbId) });
+                                UpdateState(favoritesLimitReached: true);
+                                AppDiagnosticsLog.Record("TraktFavorites", $"Drain favorite action hit Trakt account limit (HTTP 420) for {kindKey}:{action.TmdbId}; kept locally.");
+                            }
+                            else
+                            {
+                                surviving.Add(action);
+                            }
                         }
-                        else if (res.IsAccountLimitExceeded && isAdd)
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex) when (!IsUnauthorizedException(ex))
                         {
-                            drainedTerminal.Add(action);
-                            AddLimitBlockedFavorites(new[] { (kindKey, action.TmdbId) });
-                            UpdateState(favoritesLimitReached: true);
-                            AppDiagnosticsLog.Record("TraktFavorites", $"Drain favorite action hit Trakt account limit (HTTP 420) for {kindKey}:{action.TmdbId}; kept locally.");
-                        }
-                        else
-                        {
+                            AppDiagnosticsLog.Record("TraktFavorites", $"Drain favorite action failed: {ex.Message}");
                             surviving.Add(action);
                         }
                     }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        AppDiagnosticsLog.Record("TraktFavorites", $"Drain favorite action failed: {ex.Message}");
-                        surviving.Add(action);
-                    }
                 }
-                RemoveDrainedFavoriteActions(drainedTerminal);
+                finally
+                {
+                    RemoveDrainedFavoriteActions(drainedTerminal);
+                }
             }
 
             var survivingAddSet = surviving
@@ -2899,7 +3022,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 remoteMoviesJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(movieSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 remoteShowsJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(showSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
             {
                 AppDiagnosticsLog.Record("TraktFavorites", $"Failed to fetch remote favorites: {ex.Message}");
                 return false;
@@ -2970,7 +3093,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         }
                     }
                     catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!IsUnauthorizedException(ex))
                     {
                         AppDiagnosticsLog.Record("TraktFavorites", $"Retry limit-blocked favorites failed: {ex.Message}");
                     }
@@ -3119,7 +3242,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                     }
                                 }
                             }
-                            catch (Exception ex)
+                            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
                                 initialUploadSucceeded = false;
                                 AppDiagnosticsLog.Record("TraktFavorites", $"Failed to push local movie favorites batch: {ex.Message}");
@@ -3246,7 +3369,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                     }
                                 }
                             }
-                            catch (Exception ex)
+                            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
                                 initialUploadSucceeded = false;
                                 AppDiagnosticsLog.Record("TraktFavorites", $"Failed to push local show favorites batch: {ex.Message}");
@@ -3267,7 +3390,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             AppDiagnosticsLog.Record("TraktFavorites", $"ReconcileFavoritesAsync error: {ex.Message}");
             return false;
@@ -3296,8 +3419,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
-                                       !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+            catch (Exception ex) when (!IsUnauthorizedException(ex))
             {
                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Drain watchlist action failed: {ex.Message}");
             }
@@ -3481,7 +3603,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                 var uploadRes = await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistBatchAsync(moviesToUpload, null, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
                                 if (!uploadRes.Success) initialUploadSucceeded = false;
                             }
-                            catch (Exception ex)
+                            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
                                 initialUploadSucceeded = false;
                                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push local movie watchlist batch: {ex.Message}");
@@ -3601,7 +3723,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                 var uploadRes = await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistBatchAsync(null, showsToUpload, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
                                 if (!uploadRes.Success) initialUploadSucceeded = false;
                             }
-                            catch (Exception ex)
+                            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
                                 initialUploadSucceeded = false;
                                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push local show watchlist batch: {ex.Message}");
@@ -3622,7 +3744,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             AppDiagnosticsLog.Record("TraktWatchlist", $"ReconcileWatchlistAsync error: {ex.Message}");
             return false;
@@ -3645,7 +3767,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 remoteMoviesJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(movieSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 remoteShowsJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(showSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
             {
                 AppDiagnosticsLog.Record("TraktCollection", $"Failed to fetch remote collection: {ex.Message}");
                 return false;
@@ -3682,7 +3804,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             throw;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             AppDiagnosticsLog.Record("TraktCollection", $"ReconcileCollectionAsync error: {ex.Message}");
             return false;
@@ -3723,37 +3845,37 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return false;
         }
 
-        await _operationGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            var result = await MutateWithAuthRetryAsync(token =>
-                rating.HasValue
-                    ? _dataClient.SetRatingAsync(normKind, tmdbId, seasonNumber, episodeNumber, rating.Value, ratedAt, token, _config.ClientId, ct)
-                    : _dataClient.RemoveRatingAsync(normKind, tmdbId, seasonNumber, episodeNumber, token, _config.ClientId, ct),
-                ct).ConfigureAwait(false);
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
 
-            if (!result.Success)
+        return await ExecuteGatedPushAsync(
+            boundGen,
+            boundAccountId,
+            async opToken =>
             {
+                var result = await MutateWithAuthRetryAsync(token =>
+                    rating.HasValue
+                        ? _dataClient.SetRatingAsync(normKind, tmdbId, seasonNumber, episodeNumber, rating.Value, ratedAt, token, _config.ClientId, opToken)
+                        : _dataClient.RemoveRatingAsync(normKind, tmdbId, seasonNumber, episodeNumber, token, _config.ClientId, opToken),
+                    opToken).ConfigureAwait(false);
+
+                if (!result.Success)
+                {
+                    if (Interlocked.Read(ref _generation) == boundGen && HasLinkedTraktAccount(_authService.GetAuthState()))
+                    {
+                        _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+                    }
+                    return false;
+                }
+                return true;
+            },
+            onSuccess: null,
+            onError: ex =>
+            {
+                AppDiagnosticsLog.Record("TraktRatings", $"PushRatingCoreAsync error, enqueued offline: {ex.Message}");
                 _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
-                return false;
-            }
-            return true;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            AppDiagnosticsLog.Record("TraktRatings", $"PushRatingCoreAsync error, enqueued offline: {ex.Message}");
-            _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
-            return false;
-        }
-        finally
-        {
-            _operationGate.Release();
-            try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
-        }
+            },
+            ct).ConfigureAwait(false);
     }
 
     private async Task<bool> ReconcileRatingsAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
@@ -3778,7 +3900,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
+                catch (Exception ex) when (!IsUnauthorizedException(ex))
                 {
                     AppDiagnosticsLog.Record("TraktRatings", $"Drain rating action {action.Id} failed: {ex.Message}");
                 }
@@ -3801,7 +3923,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 {
                     json = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(spec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+                catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                 {
                     AppDiagnosticsLog.Record("TraktRatings", $"Failed to fetch remote {kind} ratings: {ex.Message}");
                     allSucceeded = false;
@@ -3846,7 +3968,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                     _dataClient.SetRatingAsync(kind, tmdbInt, item.SeasonNumber, item.EpisodeNumber, localEntry.Rating, localEntry.RatedAt, token, _config.ClientId, cancellationToken),
                                     cancellationToken).ConfigureAwait(false);
                             }
-                            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+                            catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
                                 AppDiagnosticsLog.Record("TraktRatings", $"Upstream rating conflict push failed: {ex.Message}");
                             }
@@ -3867,7 +3989,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             return allSucceeded;
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             AppDiagnosticsLog.Record("TraktRatings", $"ReconcileRatingsAsync error: {ex.Message}");
             return false;
@@ -3920,7 +4042,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             }
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+        catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             AppDiagnosticsLog.Record("TraktPlayback", $"ReconcilePlaybackProgressAsync error: {ex.Message}");
         }
