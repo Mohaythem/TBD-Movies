@@ -21,6 +21,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\..\src\TBDMovies.UI\Services\TvReviewGroupState.cs" Link="UI\TvReviewGroupState.cs" />
+    <Compile Include="..\..\src\TBDMovies.UI\Services\AddMediaReviewState.cs" Link="UI\AddMediaReviewState.cs" />
     <Compile Include="..\..\src\TBDMovies.UI\Services\PostHandoffRequestLifetime.cs" Link="UI\PostHandoffRequestLifetime.cs" />
     <Compile Include="..\..\src\TBDMovies.UI\Services\MetadataErrorKey.cs" Link="UI\MetadataErrorKey.cs" />
     <Compile Include="..\..\src\TBDMovies.UI\Services\LibraryViewMode.cs" Link="UI\LibraryViewMode.cs" />
