@@ -51,6 +51,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     /// </summary>
     private bool _storageUnavailable;
     private readonly Dictionary<string, string> _fileAvailability = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<SubtitleBadgeModel>> _fileSubtitles = new(StringComparer.OrdinalIgnoreCase);
     private readonly PostHandoffRequestLifetime _metadataRequests = new();
     private readonly PostHandoffRequestLifetime _posterRequests = new();
     private readonly PostHandoffRequestLifetime _availabilityRequests = new();
@@ -470,6 +471,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         var hasFile = movie.HasLocalFile;
         _storageUnavailable = false;
         _fileAvailability.Clear();
+        _fileSubtitles.Clear();
         foreach (var file in movie.Files) _fileAvailability[file.FilePath] = "UnknownMedia";
         FileNameText.Text = movie.FileName ?? string.Empty;
         FilePathText.Text = movie.FilePath ?? string.Empty;
@@ -683,7 +685,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             try
             {
                 var primarySubs = AppServices.Subtitles.DetectSubtitles(primaryPath);
-                var primaryBadges = primarySubs.Select(SubtitleBadgeModel.FromDetectedSubtitle).ToList();
+                var primaryBadges = primarySubs.Select(SubtitleBadgeModel.FromDetectedSubtitle).ToArray();
 
                 var fileSubMap = new Dictionary<string, IReadOnlyList<SubtitleBadgeModel>>(StringComparer.OrdinalIgnoreCase);
                 fileSubMap[primaryPath] = primaryBadges;
@@ -694,7 +696,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                     if (!string.IsNullOrWhiteSpace(f.FilePath) && !fileSubMap.ContainsKey(f.FilePath))
                     {
                         var subs = AppServices.Subtitles.DetectSubtitles(f.FilePath);
-                        fileSubMap[f.FilePath] = subs.Select(SubtitleBadgeModel.FromDetectedSubtitle).ToList();
+                        fileSubMap[f.FilePath] = subs.Select(SubtitleBadgeModel.FromDetectedSubtitle).ToArray();
                     }
                 }
 
@@ -702,13 +704,26 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 {
                     if (!request.IsCurrent || _movie.Id != movie.Id) return;
 
-                    MovieSubtitlesRepeater.ItemsSource = primaryBadges.ToArray();
-
-                    if (files.Count > 1 && MediaFilesRepeater.ItemsSource is IEnumerable<MovieFileRecord> currentFiles)
+                    _fileSubtitles.Clear();
+                    foreach (var pair in fileSubMap)
                     {
-                        MediaFilesRepeater.ItemsSource = currentFiles.Select(f =>
-                            f with { Subtitles = fileSubMap.GetValueOrDefault(f.FilePath) ?? [] }
-                        ).ToArray();
+                        _fileSubtitles[pair.Key] = pair.Value;
+                    }
+
+                    var activePrimaryBadges = _movie.FilePath is not null
+                        && _fileSubtitles.TryGetValue(_movie.FilePath, out var currentPrimary)
+                        ? currentPrimary.ToArray()
+                        : primaryBadges;
+                    MovieSubtitlesRepeater.ItemsSource = activePrimaryBadges;
+
+                    var updatedFiles = _movie.Files.Select(f =>
+                        f with { Subtitles = _fileSubtitles.GetValueOrDefault(f.FilePath) ?? Array.Empty<SubtitleBadgeModel>() }
+                    ).ToList();
+                    _movie = _movie with { MediaFiles = updatedFiles };
+
+                    if (updatedFiles.Count > 1)
+                    {
+                        MediaFilesRepeater.ItemsSource = updatedFiles.ToArray();
                     }
                 });
             }
@@ -874,7 +889,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (movie.Files.Count == 0) return;
         var path = movie.FilePath;
         var request = _availabilityRequests.Begin();
-        MediaFilesRepeater.ItemsSource = movie.Files.Select(file => file with { Availability = LocalizationService.Text("UnknownMedia"), AvailabilityKey = "UnknownMedia", IsPresent = false }).ToArray();
+        MediaFilesRepeater.ItemsSource = movie.Files.Select(file => file with
+        {
+            Availability = LocalizationService.Text("UnknownMedia"),
+            AvailabilityKey = "UnknownMedia",
+            IsPresent = false,
+            Subtitles = _fileSubtitles.GetValueOrDefault(file.FilePath) ?? file.Subtitles
+        }).ToArray();
         PresentText.Text = LocalizationService.Text("UnknownMedia");
         _ = Task.Run(() =>
         {
@@ -1059,36 +1080,52 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private async Task RelinkMovieFileAsync()
     {
+        var movieId = _movie.Id;
+        var expectedPath = _movie.FilePath ?? string.Empty;
         var mediaFileId = _movie.MediaFileId ?? _movie.Files.FirstOrDefault()?.MediaFileId;
-        if (mediaFileId is null)
+        if (movieId <= 0 || mediaFileId is null)
         {
             return;
         }
 
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        foreach (var extension in MediaFormatPolicy.SupportedVideoExtensions)
-        {
-            picker.FileTypeFilter.Add(extension);
-        }
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
-
-        var picked = await picker.PickSingleFileAsync();
-        if (picked is null)
-        {
-            return;
-        }
-
-        var candidatePath = picked.Path;
+        var request = _actionRequests.Begin();
+        string? pendingPreviewId = null;
 
         try
         {
-            var (prepared, fileLength) = await Task.Run(() => (
-                AppServices.Reconciliation.PrepareMediaRelink(mediaFileId.Value, candidatePath),
-                new FileInfo(candidatePath).Length));
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            foreach (var extension in MediaFormatPolicy.SupportedVideoExtensions)
+            {
+                picker.FileTypeFilter.Add(extension);
+            }
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+
+            var picked = await picker.PickSingleFileAsync();
+            if (picked is null || !request.IsCurrent || _movie.Id != movieId)
+            {
+                return;
+            }
+
+            var candidatePath = picked.Path;
+            var (fileLength, prepared) = await Task.Run(() =>
+            {
+                var size = new FileInfo(candidatePath).Length;
+                var preview = AppServices.Reconciliation.PrepareMediaRelink(
+                    mediaFileId.Value,
+                    candidatePath,
+                    () => request.Token.IsCancellationRequested);
+                return (size, preview);
+            });
+            pendingPreviewId = prepared.PreviewId;
+
+            if (!request.IsCurrent || _movie.Id != movieId)
+            {
+                return;
+            }
 
             var message = LocalizationService.Format(
                 "RelinkConfirmMessage",
-                _movie.FilePath ?? string.Empty,
+                expectedPath,
                 candidatePath,
                 fileLength);
 
@@ -1105,24 +1142,41 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             };
 
             var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
-            if (dialogResult != ContentDialogResult.Primary)
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent || _movie.Id != movieId)
             {
-                AppServices.Reconciliation.DiscardMediaRelinkPreview(prepared.PreviewId);
                 return;
             }
 
-            await Task.Run(() => AppServices.Reconciliation.ConfirmMediaRelink(prepared.PreviewId));
+            await Task.Run(() => AppServices.Reconciliation.ConfirmMediaRelink(
+                prepared.PreviewId,
+                () => request.Token.IsCancellationRequested));
+            pendingPreviewId = null;
 
-            LoadMovie(_movie.Id);
+            if (!request.IsCurrent || _movie.Id != movieId)
+            {
+                return;
+            }
+
+            LoadMovie(movieId);
 
             ShowStatusToast(LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
         catch (Exception)
         {
-            await ShowMessageAsync(
-                LocalizationService.Text("Failed"),
-                LocalizationService.Text("RelinkFailedHelp"));
+            if (request.IsCurrent && _movie.Id == movieId)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    LocalizationService.Text("RelinkFailedHelp"));
+            }
+        }
+        finally
+        {
+            if (pendingPreviewId is not null)
+            {
+                AppServices.Reconciliation.DiscardMediaRelinkPreview(pendingPreviewId);
+            }
         }
     }
 
@@ -2029,7 +2083,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         var updatedFiles = _movie.Files.Select(f => f with
         {
-            IsPrimary = f.MediaFileId == fileRecord.MediaFileId
+            IsPrimary = f.MediaFileId == fileRecord.MediaFileId,
+            Subtitles = _fileSubtitles.GetValueOrDefault(f.FilePath) ?? f.Subtitles
         }).ToList();
 
         _movie = _movie with
@@ -2053,6 +2108,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         OpenFolderButton.IsEnabled = canOpen;
         OrganizeButton.IsEnabled = MoveMovieButton.IsEnabled = canOpen;
         DownloadMovieSubtitlesButton.IsEnabled = canOpen;
+
+        if (_fileSubtitles.TryGetValue(fileRecord.FilePath, out var primarySubs))
+        {
+            MovieSubtitlesRepeater.ItemsSource = primarySubs.ToArray();
+        }
 
         MediaFilesRepeater.ItemsSource = updatedFiles.ToArray();
     }
@@ -2124,7 +2184,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             Availability = LocalizationService.Text(_fileAvailability.GetValueOrDefault(file.FilePath, "UnknownMedia")),
             AvailabilityKey = _fileAvailability.GetValueOrDefault(file.FilePath, "UnknownMedia"),
-            IsPresent = _fileAvailability.GetValueOrDefault(file.FilePath, "UnknownMedia") == "Present"
+            IsPresent = _fileAvailability.GetValueOrDefault(file.FilePath, "UnknownMedia") == "Present",
+            Subtitles = _fileSubtitles.GetValueOrDefault(file.FilePath) ?? file.Subtitles
         }).ToList();
         _movie = _movie with { MediaFiles = localizedFiles };
         MediaFilesRepeater.ItemsSource = localizedFiles.ToArray();
@@ -2334,11 +2395,13 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private async void MoveToSeriesButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isOrganizing) return;
-        if (_movie.Id <= 0)
+        var movieId = _movie.Id;
+        if (movieId <= 0)
         {
             return;
         }
 
+        var request = _actionRequests.Begin();
         try
         {
             var shows = AppServices.Tv.ListShows();
@@ -2364,20 +2427,28 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             }
 
             var choice = await MoveToSeriesDialog.ShowAsync(this, shows, inferredSeason, inferredEpisode);
-            if (choice is not { } target)
+            if (choice is not { } target || !request.IsCurrent || _movie.Id != movieId)
             {
                 return;
             }
 
-            var movieId = _movie.Id;
             var result = await Task.Run(() =>
                 AppServices.Repair.MoveMovieToSeries(movieId, target.ShowId, target.Season, target.Episode));
 
+            if (!request.IsCurrent || _movie.Id != movieId)
+            {
+                return;
+            }
+
             ShowRequested?.Invoke(this, result.ShowId);
         }
+        catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            ReportFailure(error);
+            if (request.IsCurrent && _movie.Id == movieId)
+            {
+                ReportFailure(error);
+            }
         }
     }
 
@@ -2434,32 +2505,35 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private async void RemoveFromLibraryButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_movie.Id <= 0)
+        var movieId = _movie.Id;
+        var movieTitle = _movie.Title;
+        if (movieId <= 0)
         {
             return;
         }
 
-        var confirm = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            RequestedTheme = ThemeService.ElementTheme,
-            FlowDirection = LocalizationService.FlowDirection,
-            Title = LocalizationService.Text("RemoveFromLibrary"),
-            Content = LocalizationService.Text("RemoveFromLibraryConfirm"),
-            PrimaryButtonText = LocalizationService.Text("RemoveFromLibrary"),
-            CloseButtonText = LocalizationService.Text("Cancel"),
-            DefaultButton = ContentDialogButton.Close,
-        };
-
-        if (await ContentDialogCoordinator.ShowAsync(confirm) != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
+        var request = _actionRequests.Begin();
         try
         {
-            var movieId = _movie.Id;
-            var movieTitle = _movie.Title;
+            var confirm = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("RemoveFromLibrary"),
+                Content = LocalizationService.Text("RemoveFromLibraryConfirm"),
+                PrimaryButtonText = LocalizationService.Text("RemoveFromLibrary"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Close,
+            };
+
+            if (await ContentDialogCoordinator.ShowAsync(confirm) != ContentDialogResult.Primary
+                || !request.IsCurrent
+                || _movie.Id != movieId)
+            {
+                return;
+            }
+
             var pathsToIgnore = AppServices.MediaFilesForMovie(movieId)
                 .Select(file => file.CurrentPath)
                 .ToArray();
@@ -2468,11 +2542,18 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             AppToastService.Show(
                 LocalizationService.Format("RemovedFromLibraryToastFormat", movieTitle),
                 InfoBarSeverity.Informational);
-            BackRequested?.Invoke(this, EventArgs.Empty);
+            if (request.IsCurrent && _movie.Id == movieId)
+            {
+                BackRequested?.Invoke(this, EventArgs.Empty);
+            }
         }
+        catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            ReportFailure(error);
+            if (request.IsCurrent && _movie.Id == movieId)
+            {
+                ReportFailure(error);
+            }
         }
     }
 

@@ -10,37 +10,61 @@ namespace TBDMovies.FileSystem.Playback.Trackers;
 
 public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
 {
-    private readonly string _pipeName;
-    private NamedPipeClientStream? _pipe;
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private const int MaxSkippedLinesPerQuery = 64;
+
+    private readonly Func<CancellationToken, Task<Stream>> _connectAsync;
+    private Stream? _pipe;
     private StreamReader? _reader;
     private StreamWriter? _writer;
+    private int _nextRequestId;
     private bool _disposed;
 
     public MpvPipeTimelineTracker(string pipeName)
+        : this(ct => ConnectNamedPipeAsync(pipeName, ct))
     {
-        _pipeName = pipeName;
+    }
+
+    internal MpvPipeTimelineTracker(Func<CancellationToken, Task<Stream>> connectAsync)
+    {
+        _connectAsync = connectAsync ?? throw new ArgumentNullException(nameof(connectAsync));
+    }
+
+    private static async Task<Stream> ConnectNamedPipeAsync(string pipeName, CancellationToken cancellationToken)
+    {
+        var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        try
+        {
+            await pipe.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            return pipe;
+        }
+        catch
+        {
+            pipe.Dispose();
+            throw;
+        }
     }
 
     private async Task<bool> EnsureConnectedAsync(CancellationToken cancellationToken)
     {
         if (_disposed) return false;
-        if (_pipe is { IsConnected: true }) return true;
+        if (_pipe is not null && (_pipe is not NamedPipeClientStream named || named.IsConnected) && _reader is not null && _writer is not null)
+            return true;
 
+        ResetConnection();
         try
         {
-            _pipe?.Dispose();
-            _pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(TimeSpan.FromMilliseconds(1500));
 
-            await _pipe.ConnectAsync(cts.Token).ConfigureAwait(false);
-            _reader = new StreamReader(_pipe, Encoding.UTF8);
-            _writer = new StreamWriter(_pipe, Encoding.UTF8) { AutoFlush = true };
+            _pipe = await _connectAsync(cts.Token).ConfigureAwait(false);
+            _reader = new StreamReader(_pipe, Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
+            _writer = new StreamWriter(_pipe, Utf8NoBom, bufferSize: 1024, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
             return true;
         }
         catch
         {
+            ResetConnection();
             return false;
         }
     }
@@ -82,37 +106,64 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
         }
         catch
         {
+            ResetConnection();
             return null;
         }
     }
 
     private async Task<string?> QueryPropertyLineAsync(string propertyName, CancellationToken cancellationToken)
     {
-        await _writer!.WriteLineAsync($"{{\"command\":[\"get_property\",\"{propertyName}\"]}}".AsMemory(), cancellationToken).ConfigureAwait(false);
+        var requestId = Interlocked.Increment(ref _nextRequestId);
+        await _writer!.WriteLineAsync($"{{\"command\":[\"get_property\",\"{propertyName}\"],\"request_id\":{requestId}}}".AsMemory(), cancellationToken).ConfigureAwait(false);
 
-        for (var i = 0; i < 32; i++)
+        for (var i = 0; i < MaxSkippedLinesPerQuery; i++)
         {
             var line = await _reader!.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(line)) return null;
+            if (line is null)
+            {
+                ResetConnection();
+                return null;
+            }
 
-            if (IsEventLine(line)) continue;
-            return line;
+            if (string.IsNullOrWhiteSpace(line)) continue;
+
+            if (TryMatchResponseRequestId(line, requestId))
+            {
+                return line;
+            }
         }
 
+        ResetConnection();
         return null;
     }
 
-    private static bool IsEventLine(string json)
+    public static bool TryMatchResponseRequestId(string? json, int expectedRequestId)
     {
+        if (string.IsNullOrWhiteSpace(json)) return false;
         try
         {
             using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("event", out _);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            if (doc.RootElement.TryGetProperty("event", out _)) return false;
+            return doc.RootElement.TryGetProperty("request_id", out var reqId)
+                && reqId.ValueKind == JsonValueKind.Number
+                && reqId.TryGetInt32(out var actualId)
+                && actualId == expectedRequestId;
         }
         catch
         {
             return false;
         }
+    }
+
+    private void ResetConnection()
+    {
+        try { _reader?.Dispose(); } catch { }
+        try { _writer?.Dispose(); } catch { }
+        try { _pipe?.Dispose(); } catch { }
+        _reader = null;
+        _writer = null;
+        _pipe = null;
     }
 
     public static double? ExtractDoubleProperty(string? json)
@@ -148,13 +199,7 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
     public ValueTask DisposeAsync()
     {
         _disposed = true;
-        try
-        {
-            _reader?.Dispose();
-            _writer?.Dispose();
-            _pipe?.Dispose();
-        }
-        catch { }
+        ResetConnection();
         return ValueTask.CompletedTask;
     }
 }

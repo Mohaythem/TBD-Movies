@@ -1373,7 +1373,7 @@ public class ImportService : IImportUiActions
         if (command.SelectedCandidate is { } candidate)
         {
             var providerOwner = uow.TvShows.GetByExternalId(candidate.Provider, candidate.ExternalId);
-            if (providerOwner is not null && show is null && !(uow.TvShows.GetById(providerOwner.Id) is not null))
+            if (providerOwner is not null && show is null && !uow.TvShows.ListAll().Any(existing => existing.Id == providerOwner.Id))
             {
                 show = providerOwner;
             }

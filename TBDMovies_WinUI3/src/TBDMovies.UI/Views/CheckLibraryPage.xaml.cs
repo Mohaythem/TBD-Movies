@@ -69,8 +69,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private readonly PostHandoffRequestLifetime _cleanupRequests = new();
     private bool _hasCleanupScan;
     private bool _isScanningCleanup;
+    private long _cleanupScanGeneration;
     private bool _hasDeepDuplicateScan;
     private bool _isScanningDeepDuplicates;
+    private long _deepDuplicateScanGeneration;
     private IReadOnlyList<OrphanedSubtitleInfo> _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
     private IReadOnlyList<MediaFileStorageRow> _storageRows = Array.Empty<MediaFileStorageRow>();
     private IReadOnlyList<DuplicateGroup> _libraryDuplicates = Array.Empty<DuplicateGroup>();
@@ -116,12 +118,22 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     public void Deactivate()
     {
         _checkGeneration++;
+        _cleanupScanGeneration++;
+        _deepDuplicateScanGeneration++;
         _cancellation?.Cancel();
         _relinkRequests.Cancel();
         _actionRequests.Cancel();
         _cleanupRequests.Cancel();
+        var wasScanningCleanup = _isScanningCleanup || _isScanningDeepDuplicates;
+        _isScanningCleanup = false;
+        _isScanningDeepDuplicates = false;
         if (_state == LibraryCheckState.Checking) _state = LibraryCheckState.Cancelled;
         CheckProgressBar.IsIndeterminate = false;
+        SmartCleanupProgressBar.Visibility = Visibility.Collapsed;
+        if (wasScanningCleanup)
+        {
+            RefreshSmartCleanupSection();
+        }
     }
 
     public void ApplyLocalization()
@@ -1440,6 +1452,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             return;
         }
 
+        var scanGeneration = ++_cleanupScanGeneration;
         var request = _cleanupRequests.Begin();
         _isScanningCleanup = true;
         RefreshSmartCleanupSection();
@@ -1481,7 +1494,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
         finally
         {
-            if (request.IsCurrent)
+            if (scanGeneration == _cleanupScanGeneration)
             {
                 _isScanningCleanup = false;
                 RefreshSmartCleanupSection();
@@ -1496,6 +1509,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             return;
         }
 
+        var scanGeneration = ++_deepDuplicateScanGeneration;
         var request = _cleanupRequests.Begin();
         _isScanningDeepDuplicates = true;
         RefreshSmartCleanupSection();
@@ -1560,7 +1574,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
         finally
         {
-            if (request.IsCurrent)
+            if (scanGeneration == _deepDuplicateScanGeneration)
             {
                 _isScanningDeepDuplicates = false;
                 RefreshSmartCleanupSection();

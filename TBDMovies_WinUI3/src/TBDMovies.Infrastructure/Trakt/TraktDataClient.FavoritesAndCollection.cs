@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -95,46 +96,80 @@ public sealed partial class TraktDataClient
     {
         if (tmdbId <= 0) return Task.FromResult(new TraktSyncWriteResult(false, 0, "Invalid tmdbId"));
         if (string.IsNullOrWhiteSpace(token)) return Task.FromResult(new TraktSyncWriteResult(false, 0, "Missing token"));
+        if (string.IsNullOrWhiteSpace(mediaKind)) return Task.FromResult(new TraktSyncWriteResult(false, 0, "Invalid mediaKind"));
 
         var normKind = mediaKind.Trim().ToUpperInvariant();
+        var ratedAtIso = ratedAt?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
         object payloadObject;
-        if (normKind == "EPISODE" && seasonNumber.HasValue && episodeNumber.HasValue)
+        switch (normKind)
         {
-            object epObj = rating.HasValue
-                ? new { number = episodeNumber.Value, rating = rating.Value, rated_at = ratedAt?.ToUniversalTime().ToString("O") }
-                : new { number = episodeNumber.Value };
-            payloadObject = new
+            case "EPISODE":
             {
-                shows = new[]
+                if (!seasonNumber.HasValue || seasonNumber.Value < 0 || !episodeNumber.HasValue || episodeNumber.Value <= 0)
+                    return Task.FromResult(new TraktSyncWriteResult(false, 0, "Episode rating requires valid seasonNumber and episodeNumber"));
+
+                object epObj = rating.HasValue
+                    ? new { number = episodeNumber.Value, rating = rating.Value, rated_at = ratedAtIso }
+                    : new { number = episodeNumber.Value };
+                payloadObject = new
                 {
-                    new
+                    shows = new[]
                     {
-                        ids = new { tmdb = tmdbId },
-                        seasons = new[]
+                        new
                         {
-                            new
+                            ids = new { tmdb = tmdbId },
+                            seasons = new[]
                             {
-                                number = seasonNumber.Value,
-                                episodes = new[] { epObj }
+                                new
+                                {
+                                    number = seasonNumber.Value,
+                                    episodes = new[] { epObj }
+                                }
                             }
                         }
                     }
-                }
-            };
-        }
-        else if (normKind == "SHOW")
-        {
-            object showObj = rating.HasValue
-                ? new { ids = new { tmdb = tmdbId }, rating = rating.Value, rated_at = ratedAt?.ToUniversalTime().ToString("O") }
-                : new { ids = new { tmdb = tmdbId } };
-            payloadObject = new { shows = new[] { showObj } };
-        }
-        else
-        {
-            object movieObj = rating.HasValue
-                ? new { ids = new { tmdb = tmdbId }, rating = rating.Value, rated_at = ratedAt?.ToUniversalTime().ToString("O") }
-                : new { ids = new { tmdb = tmdbId } };
-            payloadObject = new { movies = new[] { movieObj } };
+                };
+                break;
+            }
+            case "SEASON":
+            {
+                if (!seasonNumber.HasValue || seasonNumber.Value < 0)
+                    return Task.FromResult(new TraktSyncWriteResult(false, 0, "Season rating requires a valid seasonNumber"));
+
+                object seasonObj = rating.HasValue
+                    ? new { number = seasonNumber.Value, rating = rating.Value, rated_at = ratedAtIso }
+                    : new { number = seasonNumber.Value };
+                payloadObject = new
+                {
+                    shows = new[]
+                    {
+                        new
+                        {
+                            ids = new { tmdb = tmdbId },
+                            seasons = new[] { seasonObj }
+                        }
+                    }
+                };
+                break;
+            }
+            case "SHOW":
+            {
+                object showObj = rating.HasValue
+                    ? new { ids = new { tmdb = tmdbId }, rating = rating.Value, rated_at = ratedAtIso }
+                    : new { ids = new { tmdb = tmdbId } };
+                payloadObject = new { shows = new[] { showObj } };
+                break;
+            }
+            case "MOVIE":
+            {
+                object movieObj = rating.HasValue
+                    ? new { ids = new { tmdb = tmdbId }, rating = rating.Value, rated_at = ratedAtIso }
+                    : new { ids = new { tmdb = tmdbId } };
+                payloadObject = new { movies = new[] { movieObj } };
+                break;
+            }
+            default:
+                return Task.FromResult(new TraktSyncWriteResult(false, 0, $"Unsupported mediaKind: {mediaKind}"));
         }
 
         return SendBatchSyncPayloadAsync(relativePath, payloadObject, token, clientId, ct);

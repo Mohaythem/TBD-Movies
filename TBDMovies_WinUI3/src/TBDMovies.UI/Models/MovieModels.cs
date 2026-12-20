@@ -125,8 +125,8 @@ public sealed record MovieRecord(
     public Visibility MultiFileListVisibility => (MediaFiles?.Count ?? 0) > 1 ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
-    /// "Review match" indicator: the movie carries metadata that was auto-picked from a close match, so a
-    /// glance is recommended. It is NOT "missing metadata" — the poster/details are present and usable.
+    /// "Review match" card badge: intentionally hidden on already-matched cards (see commit 7cd5e9c),
+    /// shown only when both <see cref="ReviewMatch"/> and <see cref="HasPendingMetadata"/> are true.
     /// </summary>
     public Visibility ReviewMatchBadgeVisibility => ReviewMatch && HasPendingMetadata ? Visibility.Visible : Visibility.Collapsed;
 

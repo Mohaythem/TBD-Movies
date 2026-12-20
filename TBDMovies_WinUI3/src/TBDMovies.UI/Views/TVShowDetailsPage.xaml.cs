@@ -215,13 +215,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
-    private void RefreshEpisodeProgress()
+    private void RefreshEpisodeProgress(TBDMovies.Application.Dto.TvShowDetails? prefetchedDetails = null)
     {
         if (_show.Id <= 0 || !AppServices.IsAvailable) return;
 
         try
         {
-            _show = AppServices.LocalizeShow(TvProjection.ToDetails(AppServices.Tv.GetShowDetails(_show.Id)));
+            var details = prefetchedDetails ?? AppServices.Tv.GetShowDetails(_show.Id);
+            _show = AppServices.LocalizeShow(TvProjection.ToDetails(details));
         }
         catch (Exception error)
         {
@@ -258,11 +259,34 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private void OnPlaybackEnded(object? sender, int mediaFileId)
     {
+        if (mediaFileId <= 0) return;
+
         DispatcherQueue?.TryEnqueue(() =>
         {
-            var hadShow = _show.Id > 0;
-            RefreshEpisodeProgress();
-            if (hadShow && _show.NextPlayableEpisode is { } next)
+            if (_show.Id <= 0 || !AppServices.IsAvailable) return;
+
+            TBDMovies.Application.Dto.TvShowDetails showDetails;
+            try
+            {
+                showDetails = AppServices.Tv.GetShowDetails(_show.Id);
+            }
+            catch (Exception error)
+            {
+                System.Diagnostics.Debug.WriteLine($"[TVShowDetails] OnPlaybackEnded failed: {error.Message}");
+                return;
+            }
+
+            var isOurFile = showDetails.Seasons
+                .SelectMany(s => s.Episodes)
+                .SelectMany(ep => ep.MediaFiles)
+                .Any(f => f.Id == mediaFileId);
+            if (!isOurFile)
+            {
+                return;
+            }
+
+            RefreshEpisodeProgress(showDetails);
+            if (_show.NextPlayableEpisode is { } next)
             {
                 _upNextEpisode = next.Episode;
                 UpNextInfoBar.Title = LocalizationService.Text("UpNext");
@@ -486,16 +510,16 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                         metadata.EnglishText,
                         metadata.ArabicText);
                 }
-                DispatcherQueue.TryEnqueue(() =>
+                DispatcherQueue?.TryEnqueue(() =>
                 {
-                    if (!request.IsCurrent)
+                    if (!request.IsCurrent || _show.Id > 0)
                     {
                         return;
                     }
 
                     if (materializedId is > 0)
                     {
-                        SetShow(updated with { Id = materializedId.Value });
+                        LoadShow(materializedId.Value);
                     }
                     else
                     {
@@ -1593,27 +1617,41 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private async Task RelinkEpisodeAsync(int episodeId)
     {
+        var showId = _show.Id;
+        if (showId <= 0) return;
+
         var files = SafeEpisodeFiles(episodeId);
         var missingFile = files.FirstOrDefault(f => f.Status == MediaFileStatus.Missing);
         if (missingFile is null) return;
 
-        var picker = new Windows.Storage.Pickers.FileOpenPicker();
-        foreach (var extension in MediaFormatPolicy.SupportedVideoExtensions)
-        {
-            picker.FileTypeFilter.Add(extension);
-        }
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
-
-        var picked = await picker.PickSingleFileAsync();
-        if (picked is null) return;
-
-        var candidatePath = picked.Path;
+        var request = _actionRequests.Begin();
+        string? pendingPreviewId = null;
 
         try
         {
-            var (prepared, candidateSizeBytes) = await Task.Run(() => (
-                AppServices.Reconciliation.PrepareMediaRelink(missingFile.Id, candidatePath),
-                new FileInfo(candidatePath).Length));
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            foreach (var extension in MediaFormatPolicy.SupportedVideoExtensions)
+            {
+                picker.FileTypeFilter.Add(extension);
+            }
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+
+            var picked = await picker.PickSingleFileAsync();
+            if (picked is null || !request.IsCurrent || _show.Id != showId) return;
+
+            var candidatePath = picked.Path;
+            var (candidateSizeBytes, prepared) = await Task.Run(() =>
+            {
+                var size = new FileInfo(candidatePath).Length;
+                var preview = AppServices.Reconciliation.PrepareMediaRelink(
+                    missingFile.Id,
+                    candidatePath,
+                    () => request.Token.IsCancellationRequested);
+                return (size, preview);
+            });
+            pendingPreviewId = prepared.PreviewId;
+
+            if (!request.IsCurrent || _show.Id != showId) return;
 
             var message = LocalizationService.Format(
                 "RelinkConfirmMessage",
@@ -1634,24 +1672,38 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             };
 
             var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
-            if (dialogResult != ContentDialogResult.Primary)
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent || _show.Id != showId)
             {
-                AppServices.Reconciliation.DiscardMediaRelinkPreview(prepared.PreviewId);
                 return;
             }
 
-            await Task.Run(() => AppServices.Reconciliation.ConfirmMediaRelink(prepared.PreviewId));
+            await Task.Run(() => AppServices.Reconciliation.ConfirmMediaRelink(
+                prepared.PreviewId,
+                () => request.Token.IsCancellationRequested));
+            pendingPreviewId = null;
 
-            LoadShow(_show.Id);
+            if (!request.IsCurrent || _show.Id != showId) return;
+
+            LoadShow(showId);
 
             ShowStatusInfoBar(LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
         catch (Exception)
         {
-            await ShowMessageAsync(
-                LocalizationService.Text("Failed"),
-                LocalizationService.Text("RelinkFailedHelp"));
+            if (request.IsCurrent && _show.Id == showId)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    LocalizationService.Text("RelinkFailedHelp"));
+            }
+        }
+        finally
+        {
+            if (pendingPreviewId is not null)
+            {
+                AppServices.Reconciliation.DiscardMediaRelinkPreview(pendingPreviewId);
+            }
         }
     }
 

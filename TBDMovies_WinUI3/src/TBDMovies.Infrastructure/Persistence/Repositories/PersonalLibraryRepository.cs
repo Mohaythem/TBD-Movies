@@ -463,18 +463,18 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 if (tmdbObj != null && tmdbObj != DBNull.Value)
                 {
                     var tmdbVal = Convert.ToInt32(tmdbObj);
+                    using var purgeCloud = Command(connection, transaction,
+                        $"DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = {scope.KindSql} AND tmdb_id = $tmdb AND {scope.MemberColumn} IS NULL;");
+                    purgeCloud.Parameters.AddWithValue("$list", listId);
+                    purgeCloud.Parameters.AddWithValue("$tmdb", tmdbVal);
+                    purgeCloud.ExecuteNonQuery();
+
                     using var fixLocal = Command(connection, transaction,
                         $"UPDATE custom_list_members SET tmdb_id = $tmdb WHERE list_id = $list AND {scope.MemberColumn} = $member AND tmdb_id IS NULL;");
                     fixLocal.Parameters.AddWithValue("$list", listId);
                     fixLocal.Parameters.AddWithValue("$member", memberId);
                     fixLocal.Parameters.AddWithValue("$tmdb", tmdbVal);
                     fixLocal.ExecuteNonQuery();
-
-                    using var purgeCloud = Command(connection, transaction,
-                        $"DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = {scope.KindSql} AND tmdb_id = $tmdb AND {scope.MemberColumn} IS NULL;");
-                    purgeCloud.Parameters.AddWithValue("$list", listId);
-                    purgeCloud.Parameters.AddWithValue("$tmdb", tmdbVal);
-                    purgeCloud.ExecuteNonQuery();
                 }
 
                 transaction.Commit();
@@ -754,6 +754,44 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             if (obj != null && obj != DBNull.Value) localShowId = Convert.ToInt32(obj);
         }
 
+        var kindStr = kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE";
+        var localMemberId = kind == CustomListMediaKind.Movie ? localMovieId : localShowId;
+        if (localMemberId.HasValue)
+        {
+            var memberCol = kind == CustomListMediaKind.Movie ? "movie_id" : "show_id";
+            using var findLocalRow = Command(connection, transaction,
+                $"SELECT id FROM custom_list_members WHERE list_id = $list AND {memberCol} = $localId;");
+            findLocalRow.Parameters.AddWithValue("$list", listId);
+            findLocalRow.Parameters.AddWithValue("$localId", localMemberId.Value);
+            var existingLocalRowId = findLocalRow.ExecuteScalar();
+            if (existingLocalRowId != null && existingLocalRowId != DBNull.Value)
+            {
+                using var purgeCloud = Command(connection, transaction,
+                    $"DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = $kind AND tmdb_id = $tmdb AND {memberCol} IS NULL;");
+                purgeCloud.Parameters.AddWithValue("$list", listId);
+                purgeCloud.Parameters.AddWithValue("$kind", kindStr);
+                purgeCloud.Parameters.AddWithValue("$tmdb", tmdbId);
+                purgeCloud.ExecuteNonQuery();
+
+                using var updateLocal = Command(connection, transaction, """
+                    UPDATE custom_list_members
+                       SET tmdb_id = $tmdb,
+                           cloud_title = COALESCE($title, cloud_title),
+                           cloud_year = COALESCE($year, cloud_year)
+                     WHERE id = $id;
+                    """);
+                updateLocal.Parameters.AddWithValue("$tmdb", tmdbId);
+                updateLocal.Parameters.AddWithValue("$title", (object?)title ?? DBNull.Value);
+                updateLocal.Parameters.AddWithValue("$year", (object?)year ?? DBNull.Value);
+                updateLocal.Parameters.AddWithValue("$id", existingLocalRowId);
+                updateLocal.ExecuteNonQuery();
+
+                transaction.Commit();
+                _tracker?.IncrementPersonal();
+                return;
+            }
+        }
+
         using var insertCmd = Command(connection, transaction, """
             INSERT INTO custom_list_members (list_id, media_kind, tmdb_id, movie_id, show_id, cloud_title, cloud_year, added_at)
             VALUES ($list, $kind, $tmdb, $movie, $show, $title, $year, $now)
@@ -764,7 +802,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 cloud_year = COALESCE(excluded.cloud_year, custom_list_members.cloud_year);
             """);
         insertCmd.Parameters.AddWithValue("$list", listId);
-        insertCmd.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
+        insertCmd.Parameters.AddWithValue("$kind", kindStr);
         insertCmd.Parameters.AddWithValue("$tmdb", tmdbId);
         insertCmd.Parameters.AddWithValue("$movie", (object?)localMovieId ?? DBNull.Value);
         insertCmd.Parameters.AddWithValue("$show", (object?)localShowId ?? DBNull.Value);
