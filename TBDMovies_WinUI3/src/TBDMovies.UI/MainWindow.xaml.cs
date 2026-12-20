@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     private HomePage _homePage = new();
     private LibraryPage? _libraryPage;
     private MyListsPage? _myListsPage;
+    private AddMediaPage? _addMediaPage;
     private CheckLibraryPage? _checkLibraryPage;
     private SettingsPage? _settingsPage;
     private OperationsLogPage? _operationsLogPage;
@@ -167,8 +168,9 @@ public sealed partial class MainWindow : Window
             (Windows.System.VirtualKey.Number2, "library"),
             (Windows.System.VirtualKey.Number3, "lists"),
             (Windows.System.VirtualKey.Number4, "stats"),
-            (Windows.System.VirtualKey.Number5, "check"),
-            (Windows.System.VirtualKey.Number6, "settings"),
+            (Windows.System.VirtualKey.Number5, "add"),
+            (Windows.System.VirtualKey.Number6, "check"),
+            (Windows.System.VirtualKey.Number7, "settings"),
         };
         foreach (var (key, destination) in tabDestinations)
         {
@@ -553,6 +555,22 @@ public sealed partial class MainWindow : Window
         return _statsPage;
     }
 
+    private AddMediaPage GetAddMediaPage()
+    {
+        if (_addMediaPage is null)
+        {
+            _addMediaPage = new AddMediaPage();
+            _addMediaPage.MediaRegistered += (_, _) =>
+            {
+                InvalidateQuickSearchCache();
+                _libraryPage?.ReconcileCatalogChanges();
+                _homePage.Activate();
+            };
+            HostLazyPage(_addMediaPage);
+        }
+        return _addMediaPage;
+    }
+
     private CheckLibraryPage GetCheckLibraryPage()
     {
         if (_checkLibraryPage is null)
@@ -601,8 +619,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            Navigate("check");
-            await GetCheckLibraryPage().ScanFolderPathAsync(path);
+            var addMediaPage = GetAddMediaPage();
+            addMediaPage.SuppressNextAutoScan();
+            Navigate("add");
+            await addMediaPage.ScanFolderPathAsync(path);
         }
         catch (Exception ex)
         {
@@ -1085,6 +1105,7 @@ public sealed partial class MainWindow : Window
             "library" => GetLibraryPage(),
             "lists" => GetMyListsPage(),
             "stats" => GetStatsPage(),
+            "add" => GetAddMediaPage(),
             "check" => GetCheckLibraryPage(),
             "settings" => GetSettingsPage(),
             "operations" => GetOperationsLogPage(),
@@ -1117,6 +1138,7 @@ public sealed partial class MainWindow : Window
             "library" or "details" or "show" => LibraryNavItem,
             "lists" => MyListsNavItem,
             "stats" => StatsNavItem,
+            "add" => AddMediaNavItem,
             "check" => CheckLibraryNavItem,
             "settings" => SettingsNavItem,
             "operations" => _operationsReturnDestination == "check" ? CheckLibraryNavItem : SettingsNavItem,
@@ -1326,6 +1348,7 @@ public sealed partial class MainWindow : Window
         SetNavigationItemText(LibraryNavItem, LibraryNavLabel, "Library");
         SetNavigationItemText(MyListsNavItem, MyListsNavLabel, "MyLists");
         SetNavigationItemText(StatsNavItem, StatsNavLabel, "StatsNav");
+        SetNavigationItemText(AddMediaNavItem, AddMediaNavLabel, "AddMedia");
         SetNavigationItemText(CheckLibraryNavItem, CheckLibraryNavLabel, "CheckLibrary");
         SetNavigationItemText(SettingsNavItem, SettingsNavLabel, "Settings");
     }
@@ -1351,6 +1374,7 @@ public sealed partial class MainWindow : Window
         LibraryShortcutBadge.Visibility = target;
         MyListsShortcutBadge.Visibility = target;
         StatsShortcutBadge.Visibility = target;
+        AddMediaShortcutBadge.Visibility = target;
         CheckLibraryShortcutBadge.Visibility = target;
         SettingsShortcutBadge.Visibility = target;
     }
@@ -1535,6 +1559,7 @@ public sealed partial class MainWindow : Window
         _libraryPage?.ApplyLocalization();
         _myListsPage?.ApplyLocalization();
         _statsPage?.ApplyLocalization();
+        _addMediaPage?.ApplyLocalization();
         _checkLibraryPage?.ApplyLocalization();
         _settingsPage?.ApplyLocalization();
         _operationsLogPage?.ApplyLocalization();
@@ -1722,7 +1747,8 @@ public sealed partial class MainWindow : Window
         return new QuickSearchRow[]
         {
             new(null, LocalizationService.Text("CommandSyncTrakt"), category, CommandId: "sync-trakt"),
-            new(null, LocalizationService.Text("CheckLibrary"), category, CommandId: "check-library", ShortcutHint: "Ctrl+5"),
+            new(null, LocalizationService.Text("AddMedia"), category, CommandId: "add-media", ShortcutHint: "Ctrl+5"),
+            new(null, LocalizationService.Text("CheckLibrary"), category, CommandId: "check-library", ShortcutHint: "Ctrl+6"),
             new(null, LocalizationService.Text("CommandOpenOperationsLog"), category, CommandId: "operations-log"),
             new(null, LocalizationService.Text("CommandPickRandom"), category, CommandId: "random-movie"),
             new(null, LocalizationService.Text("CommandShowShortcuts"), category, CommandId: "shortcuts", ShortcutHint: "Ctrl+/"),
@@ -1733,6 +1759,7 @@ public sealed partial class MainWindow : Window
     private static string GetCommandSearchAliases(string? commandId) => commandId switch
     {
         "sync-trakt" => "sync trakt refresh cloud مزامنة تراكت",
+        "add-media" => "add media import scan folder files إضافة وسائط أفلام مسلسلات استيراد",
         "check-library" => "check library scan duplicates missing gaps فحص المكتبة",
         "operations-log" => "operations log undo history journal سجل العمليات التراجع",
         "random-movie" => "random movie pick surprise عشوائي فيلم",
@@ -1870,6 +1897,9 @@ public sealed partial class MainWindow : Window
             case "sync-trakt":
                 _ = TriggerTraktSyncFromPaletteAsync();
                 break;
+            case "add-media":
+                Navigate("add");
+                break;
             case "check-library":
                 Navigate("check");
                 break;
@@ -1997,7 +2027,7 @@ public sealed partial class MainWindow : Window
 
         AddSection("ShortcutsNavigationHeading", new[]
         {
-            ("Ctrl+1..6", "ShortcutSwitchPagesDesc"),
+            ("Ctrl+1..7", "ShortcutSwitchPagesDesc"),
             ("Ctrl+,", "ShortcutOpenSettingsDesc"),
             ("Esc / Backspace", "ShortcutGoBackDesc"),
             ("← / →", "ShortcutSwitchSeasonsDesc"),
@@ -2180,8 +2210,10 @@ public sealed partial class MainWindow : Window
 
             if (paths.Length == 0) return;
             CloseQuickSearch(restoreFocus: false);
-            Navigate("check");
-            await GetCheckLibraryPage().ImportDroppedPathsAsync(paths);
+            var addMediaPage = GetAddMediaPage();
+            addMediaPage.SuppressNextAutoScan();
+            Navigate("add");
+            await addMediaPage.ImportDroppedPathsAsync(paths);
         }
         catch (Exception ex)
         {
@@ -2294,6 +2326,7 @@ public sealed record QuickSearchRow(
     public string IconGlyph => CommandId switch
     {
         "sync-trakt" => "\uE895",
+        "add-media" => "\uE710",
         "check-library" => "\uE73E",
         "operations-log" => "\uE81C",
         "random-movie" => "\uE8B1",

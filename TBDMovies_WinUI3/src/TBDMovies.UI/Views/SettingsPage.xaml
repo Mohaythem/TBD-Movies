@@ -966,7 +966,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutSwitchPagesDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                     <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
-                                        <TextBlock Text="Ctrl + 1 – 6" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                        <TextBlock Text="Ctrl + 1 – 7" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
                                 <Border Style="{StaticResource HairlineDividerStyle}" />

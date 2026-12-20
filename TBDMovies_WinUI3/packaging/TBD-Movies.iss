@@ -12,7 +12,7 @@
 ; Output: artifacts\release\0.3.1.20\TBDMoviesSetup.exe
 
 #define MyAppName "TBD Movies"
-#define MyAppVersion "0.3.1.20"
+#define MyAppVersion "0.3.1.21"
 #define MyAppPublisher "TBD Movies"
 #define MyAppExeName "TBD-Movies.exe"
 ; Payload = the self-contained Release BUILD output for win-x64. We package the build output, not the

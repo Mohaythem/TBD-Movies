@@ -16,7 +16,7 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
     private static readonly FeatureCard[] Cards =
     {
         new("health", "\uE721", "FeatureCommandPaletteTitle", "FeatureCommandPaletteDesc", "FeatureActionOpenPalette", "quick-search", "Ctrl+K"),
-        new("library", "\uE896", "FeatureDragDropTitle", "FeatureDragDropDesc", "FeatureActionOpenCheck", "check", null),
+        new("library", "\uE896", "FeatureDragDropTitle", "FeatureDragDropDesc", "FeatureActionOpenAddMedia", "add", null),
         new("library", "\uE773", "FeatureSmartMatchTitle", "FeatureSmartMatchDesc", "FeatureActionOpenLibrary", "library", null),
         new("library", "\uE8AC", "FeatureSafeRenameTitle", "FeatureSafeRenameDesc", "FeatureActionOpenLog", "operations-log", "F2"),
         new("playback", "\uE768", "FeatureAutoTrackingTitle", "FeatureAutoTrackingDesc", "FeatureActionOpenPlayerSettings", "settings", "Ctrl+P"),

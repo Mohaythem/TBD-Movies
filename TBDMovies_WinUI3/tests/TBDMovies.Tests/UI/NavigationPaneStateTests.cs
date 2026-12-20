@@ -131,7 +131,7 @@ public sealed class NavigationPaneStateTests
         Assert.Equal("240", (string?)navigation.Attribute("OpenPaneLength"));
         Assert.Equal("64", (string?)navigation.Attribute("CompactPaneLength"));
         Assert.Equal("Left", (string?)navigation.Attribute("PaneDisplayMode"));
-        Assert.Equal(new[] { "home", "library", "lists", "stats", "check", "discover-features", "quick-search", "settings" },
+        Assert.Equal(new[] { "home", "library", "lists", "stats", "add", "check", "discover-features", "quick-search", "settings" },
             navigation.Descendants().Where(e => e.Name.LocalName == "NavigationViewItem")
                 .Select(e => (string?)e.Attribute("Tag")).ToArray());
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
@@ -166,13 +166,19 @@ public sealed class NavigationPaneStateTests
         var services = File.ReadAllText(Path.Combine(uiRoot, "Services", "AppServices.cs"));
         Assert.DoesNotContain("FolderWatcher", shell + services, StringComparison.Ordinal);
         Assert.DoesNotContain("SmartRelink", shell + services, StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml")));
-        Assert.False(File.Exists(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml.cs")));
+        Assert.True(File.Exists(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml")));
+        Assert.True(File.Exists(Path.Combine(uiRoot, "Views", "AddMediaPage.xaml.cs")));
 
         var mainCs = File.ReadAllText(Path.Combine(uiRoot, "MainWindow.xaml.cs"));
         Assert.Contains("(Windows.System.VirtualKey.Number4, \"stats\")", mainCs, StringComparison.Ordinal);
-        Assert.Contains("Navigate(\"check\")", mainCs, StringComparison.Ordinal);
-        Assert.Contains("GetCheckLibraryPage().ImportDroppedPathsAsync", mainCs, StringComparison.Ordinal);
+        Assert.Contains("(Windows.System.VirtualKey.Number5, \"add\")", mainCs, StringComparison.Ordinal);
+        Assert.Contains("Navigate(\"add\")", mainCs, StringComparison.Ordinal);
+        Assert.Contains("addMediaPage.ImportDroppedPathsAsync", mainCs, StringComparison.Ordinal);
+
+        var checkXaml = File.ReadAllText(Path.Combine(uiRoot, "Views", "CheckLibraryPage.xaml"));
+        Assert.DoesNotContain("AddFileButton", checkXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("ScanUnregisteredButton", checkXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("UnregisteredSection", checkXaml, StringComparison.Ordinal);
 
         var settings = File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml"))
             + File.ReadAllText(Path.Combine(uiRoot, "Views", "SettingsPage.xaml.cs"));
@@ -258,8 +264,9 @@ public sealed class NavigationPaneStateTests
             ("LibraryShortcutBadge", "Ctrl+2"),
             ("MyListsShortcutBadge", "Ctrl+3"),
             ("StatsShortcutBadge", "Ctrl+4"),
-            ("CheckLibraryShortcutBadge", "Ctrl+5"),
-            ("SettingsShortcutBadge", "Ctrl+6"),
+            ("AddMediaShortcutBadge", "Ctrl+5"),
+            ("CheckLibraryShortcutBadge", "Ctrl+6"),
+            ("SettingsShortcutBadge", "Ctrl+7"),
         })
         {
             var badge = Assert.Single(shellDoc.Descendants(), e => (string?)e.Attribute(x + "Name") == badgeName);

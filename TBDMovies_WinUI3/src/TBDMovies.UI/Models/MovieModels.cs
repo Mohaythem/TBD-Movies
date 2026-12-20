@@ -419,15 +419,6 @@ public sealed record LibraryIssueDisplayRecord(
     public string FixMatchLabel => LocalizationService.Text("FixMatch");
 }
 
-/// <summary>One unregistered or needs-review media item shown in Check Library's review queue.</summary>
-public sealed record UnregisteredReviewRow(
-    DiscoveredMedia Item,
-    string DisplayTitle,
-    string FilePath,
-    string StatusText,
-    string FixMatchLabel,
-    string SkipLabel);
-
 public sealed record OperationLogRecord(
     string Id,
     string Timestamp,

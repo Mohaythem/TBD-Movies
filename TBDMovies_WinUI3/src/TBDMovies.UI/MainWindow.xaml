@@ -222,6 +222,21 @@
                         </Border>
                     </Grid>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="AddMediaNavItem" Tag="add">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE710;" />
+                    </NavigationViewItem.Icon>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="AddMediaNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="AddMediaShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+5" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Border>
+                    </Grid>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="CheckLibraryNavItem" Tag="check">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE73E;" />
@@ -233,7 +248,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="CheckLibraryNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <Border x:Name="CheckLibraryShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
-                            <TextBlock Text="Ctrl+5" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="Ctrl+6" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </Border>
                     </Grid>
                 </NavigationViewItem>
@@ -272,7 +287,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="SettingsNavLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <Border x:Name="SettingsShortcutBadge" Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
-                            <TextBlock Text="Ctrl+6" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Text="Ctrl+7" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </Border>
                     </Grid>
                 </NavigationViewItem>
