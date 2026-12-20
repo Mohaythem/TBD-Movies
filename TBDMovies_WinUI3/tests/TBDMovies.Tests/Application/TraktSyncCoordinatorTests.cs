@@ -1371,7 +1371,7 @@ public sealed class TraktSyncCoordinatorTests : IDisposable
         }
     }
 
-    private sealed class FakeTraktDataClient : ITraktDataClient
+    private sealed class FakeTraktDataClient : TraktDataClientStubBase
     {
         public JsonElement? AccountToReturn { get; set; }
         public Func<string, JsonElement>? CustomAccountHandler { get; set; }
@@ -1379,7 +1379,7 @@ public sealed class TraktSyncCoordinatorTests : IDisposable
         public Func<TraktResourceSpec, CancellationToken, Task<JsonElement>>? AsyncResourceHandler { get; set; }
         public int AccountCallsCount { get; private set; }
 
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             AccountCallsCount++;
             if (CustomAccountHandler != null)
@@ -1394,7 +1394,7 @@ public sealed class TraktSyncCoordinatorTests : IDisposable
             return Task.FromResult(AccountToReturn.Value);
         }
 
-        public async Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override async Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (AsyncResourceHandler != null)
             {
@@ -1409,12 +1409,12 @@ public sealed class TraktSyncCoordinatorTests : IDisposable
             return JsonDocument.Parse("[]").RootElement;
         }
 
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             return Task.FromResult(JsonDocument.Parse("{}").RootElement);
         }
 
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             return Task.FromResult(JsonDocument.Parse("{}").RootElement);
         }

@@ -19,7 +19,6 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly string _baseUrl;
-    private readonly string _imageBaseUrl;
     private readonly Action<string, bool>? _authenticationResult;
     private readonly Func<string> _languageProvider;
 
@@ -31,13 +30,11 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         Func<string?> tokenProvider,
         HttpClient? httpClient = null,
         string baseUrl = "https://api.themoviedb.org/",
-        string imageBaseUrl = "https://image.tmdb.org/t/p/",
         Action<string, bool>? authenticationResult = null,
         Func<string>? languageProvider = null)
     {
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
         _baseUrl = baseUrl ?? "https://api.themoviedb.org/";
-        _imageBaseUrl = imageBaseUrl ?? "https://image.tmdb.org/t/p/";
         _authenticationResult = authenticationResult;
         _languageProvider = languageProvider ?? (() => "en-US");
 

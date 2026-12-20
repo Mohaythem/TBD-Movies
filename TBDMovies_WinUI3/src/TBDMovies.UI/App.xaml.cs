@@ -336,7 +336,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         BringWindowToTop(hWnd);
     }
 
-    private const int SW_SHOWNORMAL = 1;
     private const int SW_SHOW = 5;
     private const int SW_RESTORE = 9;
 

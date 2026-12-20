@@ -413,51 +413,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private bool _isRefreshingAllMetadata;
     private CancellationTokenSource? _refreshMetadataCts;
 
-    private async Task RefreshMissingMetadataForActiveLanguageAsync()
-    {
-        try
-        {
-            if (_isRefreshingAllMetadata || !AppServices.IsAvailable || ReadTmdbState() != TmdbCredentialState.Configured)
-            {
-                return;
-            }
-
-            var store = AppServices.LocalizedMetadata;
-            if (store is null)
-            {
-                return;
-            }
-
-            var targetLang = LocalizationService.CurrentLanguage == UiLanguage.Arabic ? "ar" : "en";
-            var (missingMovies, missingShows) = await Task.Run(() =>
-            {
-                var cachedMovies = store.GetEntityIdsWithLanguage("movie", targetLang);
-                var cachedShows = store.GetEntityIdsWithLanguage("show", targetLang);
-
-                var mIds = AppServices.Library.ListMoviesIncludingCloud()
-                    .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId) && !cachedMovies.Contains(m.Id))
-                    .Select(m => m.Id)
-                    .ToArray();
-                var sIds = AppServices.Tv.ListShowsIncludingCloud()
-                    .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId) && !cachedShows.Contains(s.Id))
-                    .Select(s => s.Id)
-                    .ToArray();
-                return (mIds, sIds);
-            });
-
-            if (missingMovies.Length == 0 && missingShows.Length == 0)
-            {
-                return;
-            }
-
-            await RunMetadataRefreshBatchAsync(missingMovies, missingShows, "RefreshingMissingMetadataFormat");
-        }
-        catch (Exception error)
-        {
-            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("MetadataRefresh", error, AppServices.DataFolder);
-        }
-    }
-
     private void RefreshAllMetadataInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
         sender.Visibility = Visibility.Collapsed;

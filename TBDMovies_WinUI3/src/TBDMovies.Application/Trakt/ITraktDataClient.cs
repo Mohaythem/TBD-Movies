@@ -72,7 +72,7 @@ public interface ITraktDataClient
         TraktMediaKind kind,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Removes a movie or show from the user's watchlist via POST sync/watchlist/remove.
@@ -82,7 +82,7 @@ public interface ITraktDataClient
         TraktMediaKind kind,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Adds a movie or show to the user's favorites via POST sync/favorites.
@@ -92,7 +92,7 @@ public interface ITraktDataClient
         TraktMediaKind kind,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Removes a movie or show from the user's favorites via POST sync/favorites/remove.
@@ -102,7 +102,7 @@ public interface ITraktDataClient
         TraktMediaKind kind,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Adds a batch of movies and shows to the user's favorites via POST sync/favorites.
@@ -112,7 +112,7 @@ public interface ITraktDataClient
         IReadOnlyList<long>? showTmdbIds,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 0));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Removes a batch of movies and shows from the user's favorites via POST sync/favorites/remove.
@@ -122,7 +122,7 @@ public interface ITraktDataClient
         IReadOnlyList<long>? showTmdbIds,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 0));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Adds a batch of movies and shows to the user's watchlist via POST sync/watchlist.
@@ -132,7 +132,7 @@ public interface ITraktDataClient
         IReadOnlyList<long>? showTmdbIds,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 0));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Removes a batch of movies and shows from the user's watchlist via POST sync/watchlist/remove.
@@ -142,7 +142,7 @@ public interface ITraktDataClient
         IReadOnlyList<long>? showTmdbIds,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 0));
+        CancellationToken ct = default);
 
     Task<TraktSyncWriteResult> SetRatingAsync(
         string mediaKind,
@@ -153,7 +153,7 @@ public interface ITraktDataClient
         DateTimeOffset ratedAt,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+        CancellationToken ct = default);
 
     Task<TraktSyncWriteResult> RemoveRatingAsync(
         string mediaKind,
@@ -162,7 +162,7 @@ public interface ITraktDataClient
         int? episodeNumber,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, 1));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Adds batch movies or shows to the user's collection via POST sync/collection.
@@ -172,7 +172,7 @@ public interface ITraktDataClient
         IReadOnlyList<long>? showTmdbIds,
         string token,
         string? clientId = null,
-        CancellationToken ct = default) => Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));
+        CancellationToken ct = default);
 
     /// <summary>
     /// Starts scrobbling a movie or episode via POST scrobble/start.
@@ -181,7 +181,7 @@ public interface ITraktDataClient
         TraktScrobblePayload payload,
         string clientId,
         string accessToken,
-        CancellationToken cancellationToken = default) => Task.FromResult(new TraktScrobbleResult(true, "start", payload.Progress));
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Pauses scrobbling a movie or episode via POST scrobble/pause.
@@ -190,7 +190,7 @@ public interface ITraktDataClient
         TraktScrobblePayload payload,
         string clientId,
         string accessToken,
-        CancellationToken cancellationToken = default) => Task.FromResult(new TraktScrobbleResult(true, "pause", payload.Progress));
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Stops scrobbling a movie or episode via POST scrobble/stop.
@@ -200,6 +200,6 @@ public interface ITraktDataClient
         TraktScrobblePayload payload,
         string clientId,
         string accessToken,
-        CancellationToken cancellationToken = default) => Task.FromResult(new TraktScrobbleResult(true, payload.Progress >= 80.0 ? "scrobble" : "pause", payload.Progress));
+        CancellationToken cancellationToken = default);
 }
 

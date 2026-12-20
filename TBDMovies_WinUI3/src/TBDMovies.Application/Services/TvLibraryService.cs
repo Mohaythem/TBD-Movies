@@ -432,8 +432,6 @@ public sealed class TvLibraryService(
         return result;
     }
 
-    private static bool IsPresent(IReadOnlyList<MediaFile> files) => files.Any(file => file.Status == MediaFileStatus.Present);
-
     /// <summary>
     /// An episode is Present when any registered file is on disk, Missing when it has files and none of
     /// them are, and NoFile when nothing has been registered for it yet.

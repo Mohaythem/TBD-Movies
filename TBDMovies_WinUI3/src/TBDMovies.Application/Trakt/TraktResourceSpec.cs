@@ -182,11 +182,11 @@ public readonly record struct TraktResourceSpec
     /// </summary>
     public string ToCacheResourceKey() => ResourceType switch
     {
-        TraktResourceType.UserLists => "lists",
+        TraktResourceType.UserLists => TraktCacheResourceKeys.Lists,
         TraktResourceType.ListItems => $"list:{CustomListId!.Value}:items",
         TraktResourceType.Watchlist => "watchlist",
-        TraktResourceType.WatchedMovies => "watched:movies",
-        TraktResourceType.WatchedShows => "watched:shows",
+        TraktResourceType.WatchedMovies => TraktCacheResourceKeys.WatchedMovies,
+        TraktResourceType.WatchedShows => TraktCacheResourceKeys.WatchedShows,
         TraktResourceType.History => "history",
         TraktResourceType.FavoriteMovies => "favorites:movies",
         TraktResourceType.FavoriteShows => "favorites:shows",

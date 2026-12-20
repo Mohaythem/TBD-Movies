@@ -61,10 +61,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private readonly PostHandoffRequestLifetime _collectionRequests = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, TBDMovies.Domain.Metadata.Contracts.MovieCollectionMetadata> _collectionCache = new();
     private readonly TitleInteractionController _titleController;
-
-    private readonly Windows.UI.ViewManagement.AccessibilitySettings _accessibilitySettings = new();
-    private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
-    private bool _watchingContrast;
     private string _currentVisualState = string.Empty;
 
     public MovieDetailsPage()
@@ -89,17 +85,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         };
         _titleController.ErrorMessageProvider = key => LocalizationService.Text(key);
         Root.SizeChanged += (_, _) => UpdateDetailsLayout();
-        ActualThemeChanged += (_, _) => UpdateDetailsIcons();
         Loaded += (_, _) =>
         {
-            if (!_watchingContrast)
-            {
-                _uiSettings.ColorValuesChanged += DetailsHighContrastChanged;
-                _watchingContrast = true;
-            }
-            UpdateDetailsIcons();
             UpdateDetailsLayout();
-            UpdateDetailsIcons();
             if (_scrollToTopOnLoad) { Root.ChangeView(null, 0, null, true); _scrollToTopOnLoad = false; }
             EnsurePlaybackTrackingSubscribed();
         };
@@ -118,8 +106,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         Unloaded += (_, _) =>
         {
             UnsubscribePlaybackTracking();
-            if (_watchingContrast) _uiSettings.ColorValuesChanged -= DetailsHighContrastChanged;
-            _watchingContrast = false;
             Deactivate();
         };
         _titleController.OnDisplayTitleChanged = title =>
@@ -216,7 +202,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     public void SetReturnDestination(string destination)
     {
         _returnDestination = destination;
-        UpdateDetailsIcons();
     }
 
     /// <summary>
@@ -1952,13 +1937,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         AutomationProperties.SetName(MarkWatchedSplitButton, markWatchedLabel);
     }
 
-    private void DetailsHighContrastChanged(Windows.UI.ViewManagement.UISettings sender, object args) =>
-        DispatcherQueue.TryEnqueue(UpdateDetailsIcons);
-
-    private void UpdateDetailsIcons()
-    {
-    }
-
     private bool _pathExpanded;
 
     private void FilePathText_IsTextTrimmedChanged(TextBlock sender, IsTextTrimmedChangedEventArgs args) =>
@@ -2279,12 +2257,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             UpdateMatchButtonVisuals();
         }
-    }
-
-    private async void MatchButton_Click(object sender, RoutedEventArgs e)
-    {
-        RefreshMetadataMenuItem_Click(sender, e);
-        await Task.CompletedTask;
     }
 
     private async void RefreshMetadataMenuItem_Click(object sender, RoutedEventArgs e)

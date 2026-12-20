@@ -483,7 +483,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
         }
     }
 
-    private sealed class StatefulTraktServerFake(string accountId) : ITraktDataClient, ITraktListWriter
+    private sealed class StatefulTraktServerFake(string accountId) : TraktListWriterDataClientStubBase
     {
         private long _nextCreatedListId = 5000;
         private readonly Dictionary<long, (string Name, string Slug)> _lists = new();
@@ -542,10 +542,10 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
         public void AddRemoteWatchlistMovie(int tmdbId, string title, int year)
             => _watchlistMovies[tmdbId] = (title, year);
 
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(ParseJson(JsonSerializer.Serialize(new { user = new { ids = new { uuid = accountId } } })));
 
-        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             return resource.ResourceType switch
             {
@@ -558,7 +558,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             };
         }
 
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (payload.Movies is not null)
             {
@@ -593,7 +593,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(ParseJson("""{"added":{"movies":1,"episodes":0}}"""));
         }
 
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (payload.Movies is not null)
             {
@@ -628,7 +628,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(ParseJson("""{"deleted":{"movies":1,"episodes":0}}"""));
         }
 
-        public Task<TraktSyncWriteResult> AddWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> AddWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
         {
             OperationLog.Add($"ADD_WATCHLIST:{tmdbId}");
             if (kind == TraktMediaKind.Movie)
@@ -638,7 +638,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(new TraktSyncWriteResult(true, 1));
         }
 
-        public Task<TraktSyncWriteResult> RemoveWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> RemoveWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
         {
             OperationLog.Add($"REMOVE_WATCHLIST:{tmdbId}");
             if (kind == TraktMediaKind.Movie)
@@ -648,7 +648,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(new TraktSyncWriteResult(true, 1));
         }
 
-        public Task<JsonElement> CreateCustomListAsync(string name, string? description, string privacy, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> CreateCustomListAsync(string name, string? description, string privacy, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             var id = _nextCreatedListId++;
             var slug = name.ToLowerInvariant().Replace(' ', '-');
@@ -660,14 +660,14 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             })));
         }
 
-        public Task DeleteCustomListAsync(long listId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task DeleteCustomListAsync(long listId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             _lists.Remove(listId);
             _listItems.Remove(listId);
             return Task.CompletedTask;
         }
 
-        public Task<JsonElement> AddMovieToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddMovieToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (listId.HasValue)
             {
@@ -677,7 +677,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(ParseJson("""{"added":{"movies":1},"existing":{"movies":0},"not_found":{"movies":[]}}"""));
         }
 
-        public Task<JsonElement> RemoveMovieFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveMovieFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (listId.HasValue)
             {
@@ -690,7 +690,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(ParseJson("""{"deleted":{"movies":1},"not_found":{"movies":[]}}"""));
         }
 
-        public Task<JsonElement> AddShowToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddShowToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (listId.HasValue)
             {
@@ -699,7 +699,7 @@ public sealed class TraktPhase1SyncRegressionTests : IDisposable
             return Task.FromResult(ParseJson("""{"added":{"shows":1},"existing":{"shows":0},"not_found":{"shows":[]}}"""));
         }
 
-        public Task<JsonElement> RemoveShowFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveShowFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (listId.HasValue && _listItems.TryGetValue(listId.Value, out var items))
             {

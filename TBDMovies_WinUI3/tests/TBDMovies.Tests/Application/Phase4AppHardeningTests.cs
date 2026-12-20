@@ -579,7 +579,7 @@ public sealed class Phase4AppHardeningTests : IDisposable
         public Task<bool> RecordVerifiedAccountAsync(string accountId, string expectedAccessToken, CancellationToken cancellationToken = default) => Task.FromResult(true);
     }
 
-    private sealed class BlockingStartTraktClient : ITraktDataClient
+    private sealed class BlockingStartTraktClient : TraktDataClientStubBase
     {
         private readonly TaskCompletionSource _entered;
         private readonly TaskCompletionSource _release;
@@ -590,34 +590,20 @@ public sealed class Phase4AppHardeningTests : IDisposable
             _release = release;
         }
 
-        public async Task<TraktScrobbleResult> ScrobbleStartAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override async Task<TraktScrobbleResult> ScrobbleStartAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             _entered.TrySetResult();
             await _release.Task.WaitAsync(cancellationToken);
             return new TraktScrobbleResult(true, "start", payload.Progress);
         }
 
-        public Task<TraktScrobbleResult> ScrobblePauseAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
-            => Task.FromResult(new TraktScrobbleResult(true, "pause", payload.Progress));
-        public Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(new TraktScrobbleResult(true, "stop", payload.Progress));
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
-        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
     }
 
-    private sealed class FailingStopTraktClient : ITraktDataClient
+    private sealed class FailingStopTraktClient : TraktDataClientStubBase
     {
-        public Task<TraktScrobbleResult> ScrobbleStartAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
-            => Task.FromResult(new TraktScrobbleResult(true, "start", payload.Progress));
-        public Task<TraktScrobbleResult> ScrobblePauseAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
-            => Task.FromResult(new TraktScrobbleResult(true, "pause", payload.Progress));
-        public Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(new TraktScrobbleResult(false, "stop", payload.Progress, Error: "Timeout"));
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
-        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default) => Task.FromResult(default(JsonElement));
     }
 }

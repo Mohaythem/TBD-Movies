@@ -136,7 +136,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private GridView GetActiveGridForKey(string key) => key switch
     {
         "continue-watching" => ContinueGrid,
-        "recently-watched" or TraktHistoryKey => HistoryGrid,
+        "recently-watched" => HistoryGrid,
         _ => ListGrid,
     };
 
@@ -170,7 +170,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     public void Activate()
     {
         _isActivated = true;
-        _traktActive = true;
         AppServices.TraktSyncCompleted -= OnTraktSyncCompleted;
         AppServices.TraktSyncCompleted += OnTraktSyncCompleted;
 
@@ -274,7 +273,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
 
         // F8: Suppress ItemsSource reassignment if active list items match displayed items in exact order
-        if (_selectedKey is not ("continue-watching" or "recently-watched") && !IsTraktKey(_selectedKey))
+        if (_selectedKey is not ("continue-watching" or "recently-watched"))
         {
             var definitions = Definitions;
             var definition = definitions.FirstOrDefault(list => list.Key == _selectedKey) ?? definitions[0];
@@ -458,17 +457,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void Refresh()
     {
-        if (IsTraktKey(_selectedKey))
-        {
-            _cloudPosterCts?.Cancel();
-            RefreshTrakt();
-            return;
-        }
-        CancelTraktDisplay();
         TraktLoadingRing.IsActive = false;
         TraktLoadingRing.Visibility = Visibility.Collapsed;
         SyncLoadingSkeletonVisibility();
-        UpdateTraktSyncVisibility();
+        UpdateSyncStatus();
         AddMoviesButtonText.Text = LocalizationService.Text("AddMedia");
         AddMoviesButton.IsEnabled = true;
         var definitions = Definitions;
@@ -657,7 +649,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     public void SelectSystemList(string key)
     {
         if (key is not ("watch-later" or "favorites" or "continue-watching" or "recently-watched")) return;
-        CancelTraktDisplay();
         _selectedKey = key;
         _query = string.Empty;
         SearchBox.Text = string.Empty;
@@ -667,7 +658,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     public void SelectCustomList(int listId)
     {
         if (listId <= 0) return;
-        CancelTraktDisplay();
         _selectedKey = CustomKey(listId);
         _query = string.Empty;
         SearchBox.Text = string.Empty;
@@ -966,7 +956,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        var key = rawKey == "trakt" ? _selectedTraktKey : rawKey;
+        var key = rawKey;
         if (key == _selectedKey)
         {
             return;
@@ -1689,11 +1679,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// </summary>
     private async Task ShowAddMediaAsync()
     {
-        if (IsTraktKey(_selectedKey))
-        {
-            await ShowAddTraktAsync();
-            return;
-        }
         if (_selectedKey is "continue-watching" or "recently-watched") return;
         var destinationKey = _selectedKey;
         var destinationListId = ParseCustomKey(destinationKey);
@@ -1971,7 +1956,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void RandomPickerButton_Click(object sender, RoutedEventArgs e)
     {
-        if (IsTraktKey(_selectedKey) || _selectedKey is "continue-watching" or "recently-watched")
+        if (_selectedKey is "continue-watching" or "recently-watched")
         {
             return;
         }

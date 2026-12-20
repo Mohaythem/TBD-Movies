@@ -29,66 +29,7 @@ public sealed class TraktProjectionService : ITraktProjectionService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var remoteIdentity = ExtractIdentity(item.Type, item.RawElement);
-
-            TraktMatchStatus matchStatus = TraktMatchStatus.NoMatch;
-            TraktMediaKind? matchedKind = null;
-            int? matchedId = null;
-            TraktAvailability availability = TraktAvailability.Missing;
-
-            if (remoteIdentity != null && remoteIdentity.IsValid)
-            {
-                var match = snapshot.Match(remoteIdentity);
-                matchStatus = match.Status;
-                if (match.Status == TraktMatchStatus.Matched && match.Candidate != null)
-                {
-                    matchedKind = match.Candidate.Kind;
-                    matchedId = match.Candidate.LocalId;
-                    availability = match.Candidate.Availability;
-                }
-            }
-
-            bool isWatched = false;
-            int watchedEpisodeCount = 0;
-            int? totalEpisodeCount = null;
-            int playCount = 0;
-            DateTimeOffset? lastWatchedAt = null;
-
-            if (remoteIdentity != null && remoteIdentity.IsValid)
-            {
-                if (item.Type == "movie")
-                {
-                    var watch = context.GetMovieWatchStatus(remoteIdentity);
-                    isWatched = watch.IsWatched;
-                    playCount = watch.Plays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-                else if (item.Type == "show")
-                {
-                    var watch = context.GetShowWatchStatus(remoteIdentity);
-                    isWatched = watch.IsFullyWatched; // Full show not Watched just because one episode watched
-                    watchedEpisodeCount = watch.WatchedEpisodeCount;
-                    totalEpisodeCount = watch.TotalEpisodeCount;
-                    playCount = watch.TotalPlays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-                else if (item.Type == "season")
-                {
-                    var watch = context.GetSeasonWatchStatus(remoteIdentity);
-                    isWatched = watch.IsFullyWatched;
-                    watchedEpisodeCount = watch.WatchedEpisodeCount;
-                    totalEpisodeCount = watch.TotalEpisodeCount;
-                    playCount = watch.TotalPlays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-                else if (item.Type == "episode")
-                {
-                    var watch = context.GetEpisodeWatchStatus(remoteIdentity);
-                    isWatched = watch.IsWatched;
-                    playCount = watch.Plays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-            }
+            var projected = ProjectEntry(item.Type, item.RawElement, snapshot, context);
 
             result.Add(new TraktProjectedListItem(
                 Id: item.Id,
@@ -100,16 +41,16 @@ public sealed class TraktProjectionService : ITraktProjectionService
                 Title: item.Title,
                 Year: item.Year,
                 RawElement: item.RawElement,
-                RemoteIdentity: remoteIdentity,
-                MatchStatus: matchStatus,
-                MatchedLocalKind: matchedKind,
-                MatchedLocalId: matchedId,
-                Availability: availability,
-                IsWatched: isWatched,
-                WatchedEpisodeCount: watchedEpisodeCount,
-                TotalEpisodeCount: totalEpisodeCount,
-                PlayCount: playCount,
-                LastWatchedAt: lastWatchedAt));
+                RemoteIdentity: projected.RemoteIdentity,
+                MatchStatus: projected.MatchStatus,
+                MatchedLocalKind: projected.MatchedLocalKind,
+                MatchedLocalId: projected.MatchedLocalId,
+                Availability: projected.Availability,
+                IsWatched: projected.IsWatched,
+                WatchedEpisodeCount: projected.WatchedEpisodeCount,
+                TotalEpisodeCount: projected.TotalEpisodeCount,
+                PlayCount: projected.PlayCount,
+                LastWatchedAt: projected.LastWatchedAt));
         }
 
         return result;
@@ -132,66 +73,7 @@ public sealed class TraktProjectionService : ITraktProjectionService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var remoteIdentity = ExtractIdentity(item.Type, item.RawElement);
-
-            TraktMatchStatus matchStatus = TraktMatchStatus.NoMatch;
-            TraktMediaKind? matchedKind = null;
-            int? matchedId = null;
-            TraktAvailability availability = TraktAvailability.Missing;
-
-            if (remoteIdentity != null && remoteIdentity.IsValid)
-            {
-                var match = snapshot.Match(remoteIdentity);
-                matchStatus = match.Status;
-                if (match.Status == TraktMatchStatus.Matched && match.Candidate != null)
-                {
-                    matchedKind = match.Candidate.Kind;
-                    matchedId = match.Candidate.LocalId;
-                    availability = match.Candidate.Availability;
-                }
-            }
-
-            bool isWatched = false;
-            int watchedEpisodeCount = 0;
-            int? totalEpisodeCount = null;
-            int playCount = 0;
-            DateTimeOffset? lastWatchedAt = null;
-
-            if (remoteIdentity != null && remoteIdentity.IsValid)
-            {
-                if (item.Type == "movie")
-                {
-                    var watch = context.GetMovieWatchStatus(remoteIdentity);
-                    isWatched = watch.IsWatched;
-                    playCount = watch.Plays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-                else if (item.Type == "show")
-                {
-                    var watch = context.GetShowWatchStatus(remoteIdentity);
-                    isWatched = watch.IsFullyWatched; // Full show not Watched just because one episode watched
-                    watchedEpisodeCount = watch.WatchedEpisodeCount;
-                    totalEpisodeCount = watch.TotalEpisodeCount;
-                    playCount = watch.TotalPlays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-                else if (item.Type == "season")
-                {
-                    var watch = context.GetSeasonWatchStatus(remoteIdentity);
-                    isWatched = watch.IsFullyWatched;
-                    watchedEpisodeCount = watch.WatchedEpisodeCount;
-                    totalEpisodeCount = watch.TotalEpisodeCount;
-                    playCount = watch.TotalPlays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-                else if (item.Type == "episode")
-                {
-                    var watch = context.GetEpisodeWatchStatus(remoteIdentity);
-                    isWatched = watch.IsWatched;
-                    playCount = watch.Plays;
-                    lastWatchedAt = watch.LastWatchedAt;
-                }
-            }
+            var projected = ProjectEntry(item.Type, item.RawElement, snapshot, context);
 
             result.Add(new TraktProjectedWatchlistItem(
                 Id: item.Id,
@@ -203,19 +85,111 @@ public sealed class TraktProjectionService : ITraktProjectionService
                 Title: item.Title,
                 Year: item.Year,
                 RawElement: item.RawElement,
-                RemoteIdentity: remoteIdentity,
-                MatchStatus: matchStatus,
-                MatchedLocalKind: matchedKind,
-                MatchedLocalId: matchedId,
-                Availability: availability,
-                IsWatched: isWatched,
-                WatchedEpisodeCount: watchedEpisodeCount,
-                TotalEpisodeCount: totalEpisodeCount,
-                PlayCount: playCount,
-                LastWatchedAt: lastWatchedAt));
+                RemoteIdentity: projected.RemoteIdentity,
+                MatchStatus: projected.MatchStatus,
+                MatchedLocalKind: projected.MatchedLocalKind,
+                MatchedLocalId: projected.MatchedLocalId,
+                Availability: projected.Availability,
+                IsWatched: projected.IsWatched,
+                WatchedEpisodeCount: projected.WatchedEpisodeCount,
+                TotalEpisodeCount: projected.TotalEpisodeCount,
+                PlayCount: projected.PlayCount,
+                LastWatchedAt: projected.LastWatchedAt));
         }
 
         return result;
+    }
+
+    private readonly record struct ProjectedEntryState(
+        TraktIdentity? RemoteIdentity,
+        TraktMatchStatus MatchStatus,
+        TraktMediaKind? MatchedLocalKind,
+        int? MatchedLocalId,
+        TraktAvailability Availability,
+        bool IsWatched,
+        int WatchedEpisodeCount,
+        int? TotalEpisodeCount,
+        int PlayCount,
+        DateTimeOffset? LastWatchedAt);
+
+    private static ProjectedEntryState ProjectEntry(
+        string type,
+        JsonElement rawElement,
+        TraktLocalSnapshot snapshot,
+        TraktWatchedContext context)
+    {
+        var remoteIdentity = ExtractIdentity(type, rawElement);
+
+        TraktMatchStatus matchStatus = TraktMatchStatus.NoMatch;
+        TraktMediaKind? matchedKind = null;
+        int? matchedId = null;
+        TraktAvailability availability = TraktAvailability.Missing;
+
+        if (remoteIdentity != null && remoteIdentity.IsValid)
+        {
+            var match = snapshot.Match(remoteIdentity);
+            matchStatus = match.Status;
+            if (match.Status == TraktMatchStatus.Matched && match.Candidate != null)
+            {
+                matchedKind = match.Candidate.Kind;
+                matchedId = match.Candidate.LocalId;
+                availability = match.Candidate.Availability;
+            }
+        }
+
+        bool isWatched = false;
+        int watchedEpisodeCount = 0;
+        int? totalEpisodeCount = null;
+        int playCount = 0;
+        DateTimeOffset? lastWatchedAt = null;
+
+        if (remoteIdentity != null && remoteIdentity.IsValid)
+        {
+            if (type == "movie")
+            {
+                var watch = context.GetMovieWatchStatus(remoteIdentity);
+                isWatched = watch.IsWatched;
+                playCount = watch.Plays;
+                lastWatchedAt = watch.LastWatchedAt;
+            }
+            else if (type == "show")
+            {
+                var watch = context.GetShowWatchStatus(remoteIdentity);
+                isWatched = watch.IsFullyWatched; // Full show not Watched just because one episode watched
+                watchedEpisodeCount = watch.WatchedEpisodeCount;
+                totalEpisodeCount = watch.TotalEpisodeCount;
+                playCount = watch.TotalPlays;
+                lastWatchedAt = watch.LastWatchedAt;
+            }
+            else if (type == "season")
+            {
+                var watch = context.GetSeasonWatchStatus(remoteIdentity);
+                isWatched = watch.IsFullyWatched;
+                watchedEpisodeCount = watch.WatchedEpisodeCount;
+                totalEpisodeCount = watch.TotalEpisodeCount;
+                playCount = watch.TotalPlays;
+                lastWatchedAt = watch.LastWatchedAt;
+            }
+            else if (type == "episode")
+            {
+                var watch = context.GetEpisodeWatchStatus(remoteIdentity);
+                isWatched = watch.IsWatched;
+                playCount = watch.Plays;
+                lastWatchedAt = watch.LastWatchedAt;
+            }
+        }
+
+        return new ProjectedEntryState(
+            remoteIdentity,
+            matchStatus,
+            matchedKind,
+            matchedId,
+            availability,
+            isWatched,
+            watchedEpisodeCount,
+            totalEpisodeCount,
+            playCount,
+            lastWatchedAt);
     }
 
     /// <inheritdoc />

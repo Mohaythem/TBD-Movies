@@ -905,7 +905,7 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         }
     }
 
-    private sealed class TestTraktDataClient : ITraktDataClient
+    private sealed class TestTraktDataClient : TraktDataClientStubBase
     {
         public JsonElement? AccountToReturn { get; set; }
         public Dictionary<TraktResourceType, Func<JsonElement>> ResourceHandlers { get; } = new();
@@ -915,12 +915,12 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         public int PushHistoryCallCount { get; private set; }
         public int PushWatchlistCallCount { get; private set; }
 
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             return Task.FromResult(AccountToReturn ?? JsonDocument.Parse("""{"user":{"ids":{"uuid":"uuid-123"}}}""").RootElement);
         }
 
-        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (ResourceHandlers.TryGetValue(resource.ResourceType, out var handler))
             {
@@ -929,7 +929,7 @@ public sealed class TraktEcosystemAndWatchedSyncTests
             return Task.FromResult(JsonDocument.Parse("[]").RootElement);
         }
 
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             PushHistoryCallCount++;
             if (ThrowOnPush != null)
@@ -942,7 +942,7 @@ public sealed class TraktEcosystemAndWatchedSyncTests
             return Task.FromResult(JsonDocument.Parse("""{"added":{"movies":1}}""").RootElement);
         }
 
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             PushHistoryCallCount++;
             if (ThrowOnPush != null)
@@ -957,7 +957,7 @@ public sealed class TraktEcosystemAndWatchedSyncTests
 
         public (long TmdbId, TraktMediaKind Kind, bool IsAdd)? LastWatchlistCall { get; private set; }
 
-        public Task<TraktSyncWriteResult> AddWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> AddWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
         {
             PushWatchlistCallCount++;
             if (ThrowOnPush != null)
@@ -970,7 +970,7 @@ public sealed class TraktEcosystemAndWatchedSyncTests
             return Task.FromResult(new TraktSyncWriteResult(true, 1));
         }
 
-        public Task<TraktSyncWriteResult> RemoveWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> RemoveWatchlistAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
         {
             PushWatchlistCallCount++;
             if (ThrowOnPush != null)
@@ -986,25 +986,25 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         public (IReadOnlyList<long>? Movies, IReadOnlyList<long>? Shows, bool IsAdd)? LastFavoritesBatchCall { get; private set; }
         public (IReadOnlyList<long>? Movies, IReadOnlyList<long>? Shows, bool IsAdd)? LastWatchlistBatchCall { get; private set; }
 
-        public Task<TraktSyncWriteResult> AddFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> AddFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
         {
             LastFavoritesBatchCall = (movieTmdbIds, showTmdbIds, true);
             return Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));
         }
 
-        public Task<TraktSyncWriteResult> RemoveFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> RemoveFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
         {
             LastFavoritesBatchCall = (movieTmdbIds, showTmdbIds, false);
             return Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));
         }
 
-        public Task<TraktSyncWriteResult> AddWatchlistBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> AddWatchlistBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
         {
             LastWatchlistBatchCall = (movieTmdbIds, showTmdbIds, true);
             return Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));
         }
 
-        public Task<TraktSyncWriteResult> RemoveWatchlistBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> RemoveWatchlistBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
         {
             LastWatchlistBatchCall = (movieTmdbIds, showTmdbIds, false);
             return Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));

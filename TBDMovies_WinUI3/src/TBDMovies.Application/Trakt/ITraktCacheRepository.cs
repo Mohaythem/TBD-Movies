@@ -45,12 +45,8 @@ public sealed record TraktCacheEntry(
 public static class TraktCacheResourceKeys
 {
     public const string Lists = "lists";
-    public const string WatchlistMovies = "watchlist:movies";
-    public const string WatchlistShows = "watchlist:shows";
     public const string WatchedMovies = "watched:movies";
     public const string WatchedShows = "watched:shows";
-    public const string HistoryMovies = "history:movies";
-    public const string HistoryEpisodes = "history:episodes";
 
     public static string ListItems(string listId)
     {

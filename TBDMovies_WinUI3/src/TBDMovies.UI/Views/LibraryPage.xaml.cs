@@ -69,7 +69,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     /// <summary>The catalog rows for this visit, or null when they still have to be read.</summary>
     private IReadOnlyList<MovieRecord>? _movies;
-    private long _moviesRevision = -1;
     private LibrarySnapshotToken? _lastSnapshot = null;
 
     /// <summary>
@@ -160,8 +159,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (_movies is null && _shows is null) return;
 
         ReconcileLocalSnapshotChanges();
-        _moviesRevision = AppServices.CatalogRevision;
-        _showsRevision = AppServices.CatalogRevision;
 
         _lastSnapshot = AppServices.LibrarySnapshot;
         PopulateAndRestoreScroll(savedOffset);
@@ -272,8 +269,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             if (_needsRefreshOnActivate)
             {
                 ReconcileLocalSnapshotChanges();
-                _moviesRevision = AppServices.CatalogRevision;
-                _showsRevision = AppServices.CatalogRevision;
                 _lastSnapshot = currentSnapshot;
                 _needsRefreshOnActivate = false;
                 Refresh();
@@ -294,8 +289,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             _lastSnapshot = currentSnapshot;
 
             ReconcileLocalSnapshotChanges();
-            _moviesRevision = AppServices.CatalogRevision;
-            _showsRevision = AppServices.CatalogRevision;
 
             if (_needsRefreshOnActivate)
             {
@@ -381,15 +374,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     public void RecordMovieOpened(int movieId)
     {
-        var before = AppServices.CatalogRevision;
         var openedAt = AppServices.Library.RecordMovieOpened(movieId);
-        var after = AppServices.CatalogRevision;
         var movie = _movies?.FirstOrDefault(row => row.Id == movieId);
         if (movie is not null)
         {
             movie.RecordOpened(openedAt);
-            _moviesRevision = after;
-            if (_showsRevision == before) _showsRevision = after;
             _lastSnapshot = AppServices.LibrarySnapshot;
         }
         else InvalidateCatalog();
@@ -398,15 +387,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     public void RecordShowOpened(int showId)
     {
-        var before = AppServices.CatalogRevision;
         var openedAt = AppServices.Tv.RecordShowOpened(showId);
-        var after = AppServices.CatalogRevision;
         var show = _shows?.FirstOrDefault(row => row.Id == showId);
         if (show is not null)
         {
             show.RecordOpened(openedAt);
-            _showsRevision = after;
-            if (_moviesRevision == before) _moviesRevision = after;
             _lastSnapshot = AppServices.LibrarySnapshot;
         }
         else InvalidateCatalog();
@@ -1085,7 +1070,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         try
         {
-            var revision = AppServices.CatalogRevision;
             var listItems = AppServices.Library.ListMovies();
             _movieRuntimeById.Clear();
             _movieCollectionById.Clear();
@@ -1096,7 +1080,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             }
             var rows = AppServices.LocalizeMovies(listItems.Select(LibraryProjection.ToCard).ToArray());
             _movies = rows;
-            _moviesRevision = revision;
             _filterGenresRevision = -1;
             return rows;
         }
@@ -1114,7 +1097,6 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     /// cache: read once per catalog revision, filter in memory.
     /// </summary>
     private IReadOnlyList<TVShowRecord>? _shows;
-    private long _showsRevision = -1;
     /// <summary>
     /// Reads the shows grid from the catalog synchronously, caching the result in memory for this catalog revision.
     /// Matches LoadMovies() and HomePage.LoadShows() for instant, flicker-free rendering.
@@ -1125,10 +1107,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         try
         {
-            var revision = AppServices.CatalogRevision;
             var rows = AppServices.LocalizeShows(AppServices.Tv.ListShows().Select(TvProjection.ToCard).ToArray());
             _shows = rows;
-            _showsRevision = revision;
             _filterGenresRevision = -1;
             return rows;
         }

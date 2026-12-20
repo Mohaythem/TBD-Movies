@@ -454,7 +454,7 @@ public sealed class TraktFavoritesSyncTests
         }
     }
 
-    private sealed class FakeTraktDataClient : ITraktDataClient
+    private sealed class FakeTraktDataClient : TraktDataClientStubBase
     {
         public string AccountUuid { get; set; } = "acct-1";
         public string RemoteFavoriteMoviesJson { get; set; } = "[]";
@@ -467,10 +467,10 @@ public sealed class TraktFavoritesSyncTests
         public List<(long TmdbId, TraktMediaKind Kind, bool IsAdd)> FavoriteCalls { get; } = new();
         public List<(IReadOnlyList<long>? Movies, IReadOnlyList<long>? Shows, bool IsAdd)> BatchFavoriteCalls { get; } = new();
 
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(JsonDocument.Parse(JsonSerializer.Serialize(new { user = new { ids = new { uuid = AccountUuid } } })).RootElement);
 
-        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             OnGetResource?.Invoke();
             var json = resource.ResourceType switch
@@ -483,13 +483,13 @@ public sealed class TraktFavoritesSyncTests
             return Task.FromResult(JsonDocument.Parse(json).RootElement);
         }
 
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(JsonDocument.Parse("""{"added":{"movies":0}}""").RootElement);
 
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(JsonDocument.Parse("""{"deleted":{"movies":0}}""").RootElement);
 
-        public async Task<TraktSyncWriteResult> AddFavoriteAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
+        public override async Task<TraktSyncWriteResult> AddFavoriteAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
         {
             FavoriteCalls.Add((tmdbId, kind, true));
             if (AsyncFavoriteHandler != null) return await AsyncFavoriteHandler(tmdbId, kind, true, ct);
@@ -503,7 +503,7 @@ public sealed class TraktFavoritesSyncTests
             return new TraktSyncWriteResult(true, 1);
         }
 
-        public async Task<TraktSyncWriteResult> RemoveFavoriteAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
+        public override async Task<TraktSyncWriteResult> RemoveFavoriteAsync(long tmdbId, TraktMediaKind kind, string token, string? clientId = null, CancellationToken ct = default)
         {
             FavoriteCalls.Add((tmdbId, kind, false));
             if (AsyncFavoriteHandler != null) return await AsyncFavoriteHandler(tmdbId, kind, false, ct);
@@ -511,13 +511,13 @@ public sealed class TraktFavoritesSyncTests
             return new TraktSyncWriteResult(true, 1);
         }
 
-        public Task<TraktSyncWriteResult> AddFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> AddFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
         {
             BatchFavoriteCalls.Add((movieTmdbIds, showTmdbIds, true));
             return Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));
         }
 
-        public Task<TraktSyncWriteResult> RemoveFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
+        public override Task<TraktSyncWriteResult> RemoveFavoritesBatchAsync(IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string token, string? clientId = null, CancellationToken ct = default)
         {
             BatchFavoriteCalls.Add((movieTmdbIds, showTmdbIds, false));
             return Task.FromResult(new TraktSyncWriteResult(true, (movieTmdbIds?.Count ?? 0) + (showTmdbIds?.Count ?? 0)));

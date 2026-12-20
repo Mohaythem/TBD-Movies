@@ -549,9 +549,8 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
     }
 
-    private void ShowScanStatus(InfoBarSeverity severity, string message, bool autoDismiss = false)
+    private void ShowScanStatus(InfoBarSeverity severity, string message)
     {
-        _ = autoDismiss;
         AppToastService.Show(message, severity);
     }
 
@@ -753,8 +752,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
             ShowScanStatus(
                 InfoBarSeverity.Success,
-                LocalizationService.Text("RelinkSuccess"),
-                autoDismiss: true);
+                LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -813,8 +811,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             {
                 ShowScanStatus(
                     InfoBarSeverity.Informational,
-                    LocalizationService.Text("BatchRelinkNoMatches"),
-                    autoDismiss: true);
+                    LocalizationService.Text("BatchRelinkNoMatches"));
                 return;
             }
 
@@ -872,8 +869,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
             ShowScanStatus(
                 InfoBarSeverity.Success,
-                LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount),
-                autoDismiss: true);
+                LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount));
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -1561,8 +1557,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 addedExactCount > 0 ? InfoBarSeverity.Informational : InfoBarSeverity.Success,
                 addedExactCount > 0
                     ? LocalizationService.Format("DeepExactScanCompleteFormat", addedExactCount)
-                    : LocalizationService.Text("DeepExactScanNoneFound"),
-                autoDismiss: true);
+                    : LocalizationService.Text("DeepExactScanNoneFound"));
         }
         catch (OperationCanceledException) { }
         catch (Exception error)

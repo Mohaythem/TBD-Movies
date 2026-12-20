@@ -154,11 +154,6 @@ internal static class LibraryProjection
             : string.Create(CultureInfo.InvariantCulture, $"{bytes / megabyte:0} MB");
     }
 
-    private static WatchHistoryRecord ToWatchHistory(WatchEvent watch, int index) => new(
-        LocalizationService.Digits(watch.WatchedAt.ToLocalTime().ToString("MMM d, yyyy", LocalizationService.Culture)),
-        LocalizationService.Text(watch.Rewatch || index > 0 ? "Rewatch" : "FirstWatch"),
-        watch.Id);
-
     private static string? PreferenceKey(PersonalPreference preference) => preference switch
     {
         PersonalPreference.Liked => "liked",

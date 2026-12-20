@@ -211,7 +211,7 @@ public sealed class TraktListActionsTests
         public Task<TraktAuthState> CompleteDeviceAuthAsync(TraktDeviceCode deviceCode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class DataFake : ITraktDataClient, ITraktListWriter
+    private sealed class DataFake : TraktListWriterDataClientStubBase
     {
         public JsonElement Account { get; set; }
         public JsonElement PostResponse { get; set; } = Response("added");
@@ -222,40 +222,40 @@ public sealed class TraktListActionsTests
         public bool BlockAccount { get; set; }
         public Func<CancellationToken, Task<JsonElement>>? AccountHandler { get; set; }
         public Func<CancellationToken, Task<JsonElement>>? PostHandler { get; set; }
-        public Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetAccountAsync(string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             if (AccountHandler is not null) return AccountHandler(cancellationToken);
             if (BlockAccount) return Task.FromCanceled<JsonElement>(new CancellationToken(true));
             return Task.FromResult(Account);
         }
-        public Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> GetResourceAsync(TraktResourceSpec resource, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => ThrowOnRefresh ? throw new InvalidOperationException("refresh failed") : Task.FromResult(JsonDocument.Parse("[]").RootElement);
-        public Task<JsonElement> AddMovieToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddMovieToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
-        public Task<JsonElement> RemoveMovieFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveMovieFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
-        public Task<JsonElement> AddShowToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddShowToListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         { ShowPosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
-        public Task<JsonElement> RemoveShowFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveShowFromListAsync(long? listId, long tmdbId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         { ShowPosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
-        public Task<JsonElement> AddItemsToListAsync(long? listId, IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddItemsToListAsync(long? listId, IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string clientId, string accessToken, CancellationToken cancellationToken = default)
         { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
-        public Task<JsonElement> RemoveItemsFromListAsync(long? listId, IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveItemsFromListAsync(long? listId, IReadOnlyList<long>? movieTmdbIds, IReadOnlyList<long>? showTmdbIds, string clientId, string accessToken, CancellationToken cancellationToken = default)
         { MoviePosts++; return PostHandler?.Invoke(cancellationToken) ?? Task.FromResult(PostResponse); }
-        public Task<JsonElement> CreateCustomListAsync(string name, string? description, string privacy, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> CreateCustomListAsync(string name, string? description, string privacy, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             MoviePosts++;
             var json = $"{{\"name\":\"{name}\",\"ids\":{{\"trakt\":99999,\"slug\":\"{name.ToLowerInvariant()}\"}}}}";
             return Task.FromResult(JsonDocument.Parse(json).RootElement);
         }
-        public Task DeleteCustomListAsync(long listId, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task DeleteCustomListAsync(long listId, string clientId, string accessToken, CancellationToken cancellationToken = default)
         {
             MoviePosts++;
             return Task.CompletedTask;
         }
-        public Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> AddHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(JsonDocument.Parse("{}").RootElement);
-        public Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
+        public override Task<JsonElement> RemoveHistoryAsync(TraktSyncHistoryPayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
             => Task.FromResult(JsonDocument.Parse("{}").RootElement);
     }
 
