@@ -472,6 +472,24 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 int completedCount = 0;
                 int failedCount = 0;
 
+                // Resource A: Drain upstream custom-list mutations (create unlinked lists, replay pending ADD/REMOVE, delete PENDING_DELETE lists)
+                // BEFORE fetching users/me/lists and list:{id}:items so the fetched cache reflects all local mutations (C1, C2, H2).
+                EnsureOperationValid(currentGen, uuid, opToken);
+                HashSet<long> newlyCreatedTraktListIds;
+                try
+                {
+                    newlyCreatedTraktListIds = await DrainUpstreamCustomListMutationsAsync(opToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (
+                    ex is TraktAuthException ||
+                    ex is TraktInvalidGrantException ||
+                    (ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                {
+                    var sanitized = "Trakt authorization expired or rejected. Reconnection required.";
+                    UpdateState(isSyncing: false, error: sanitized, failureKind: TraktSyncFailureKind.Unauthorized);
+                    return TraktSyncResult.Aborted(uuid, sanitized, TraktSyncFailureKind.Unauthorized);
+                }
+
                 // Resource A: UserLists (Blocker 6: validate required array and list IDs before commit)
                 var activeListIds = new HashSet<long>();
                 bool userListsSuccess;
@@ -559,10 +577,13 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     }
                 }
 
-                // Resource B: Watchlist
+                // Resource B: Drain pending watchlist actions BEFORE a single Watchlist fetch so cache is fresh (H5)
+                EnsureOperationValid(currentGen, uuid, opToken);
+                bool watchlistSuccess;
                 try
                 {
-                    var watchlistSuccess = await SyncResourceAsync(
+                    await DrainPendingWatchlistActionsAsync(opToken).ConfigureAwait(false);
+                    watchlistSuccess = await SyncResourceAsync(
                         uuid,
                         TraktResourceSpec.Watchlist().ToCacheResourceKey(),
                         TraktResourceSpec.Watchlist(),
@@ -570,6 +591,22 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         opToken,
                         outcomes);
                     if (watchlistSuccess) completedCount++; else failedCount++;
+                }
+                catch (Exception ex) when (
+                    ex is TraktAuthException ||
+                    ex is TraktInvalidGrantException ||
+                    (ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                {
+                    var sanitized = "Trakt authorization expired or rejected. Reconnection required.";
+                    UpdateState(isSyncing: false, error: sanitized, failureKind: TraktSyncFailureKind.Unauthorized);
+                    return TraktSyncResult.Aborted(uuid, sanitized, TraktSyncFailureKind.Unauthorized);
+                }
+
+                // Resource C/D/E: Drain pending watched/unwatched actions BEFORE fetching WatchedMovies/WatchedShows/History (H1)
+                EnsureOperationValid(currentGen, uuid, opToken);
+                try
+                {
+                    await DrainPendingWatchedActionsAsync(opToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (
                     ex is TraktAuthException ||
@@ -655,13 +692,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 // Step 5: Downstream Watched Reconciliation (Trakt -> Local) strictly for available local media
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(3, 8, "Reconciling watch history...");
-                await DrainPendingWatchedActionsAsync(opToken).ConfigureAwait(false);
                 await ReconcileDownstreamWatchedAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
 
-                // Step 6: Downstream & Upstream Custom Lists Reconciliation (Trakt <-> Local)
+                // Step 6: Downstream Custom Lists Reconciliation (Trakt -> Local; upstream mutations already drained before Resource A)
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(4, 8, "Synchronizing custom lists...");
-                var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, opToken, syncSnapshot).ConfigureAwait(false);
+                var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, newlyCreatedTraktListIds, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step6Success) failedCount++;
 
                 // Step 7: Favorites Reconciliation (Trakt <-> Local)
@@ -670,10 +706,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 var step7Success = await ReconcileFavoritesAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step7Success) failedCount++;
 
-                // Step 8: Watchlist Reconciliation (Trakt <-> Local)
+                // Step 8: Watchlist Reconciliation (Trakt <-> Local; pending drained and Watchlist cached in Resource B)
                 EnsureOperationValid(currentGen, uuid, opToken);
                 ReportProgress(6, 8, "Reconciling watchlist...");
-                var step8Success = await ReconcileWatchlistAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                var step8Success = await ReconcileWatchlistAsync(uuid, watchlistSuccess, opToken, syncSnapshot).ConfigureAwait(false);
                 if (!step8Success) failedCount++;
 
                 // Step 9: Local Library Collection Upstream Reconciliation (Local -> Trakt Collection)
@@ -1596,6 +1632,34 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
             var now = _timeProvider.GetUtcNow();
 
+            // Defense-in-depth (H1): if any pending unwatched action survived drain (e.g., transient error),
+            // do not resurrect those movies/shows/episodes locally from remote watched cache.
+            var survivingUnwatchedMovies = new HashSet<int>();
+            var survivingUnwatchedShows = new HashSet<int>();
+            var survivingUnwatchedEpisodes = new HashSet<(int ShowTmdbId, int SeasonNumber, int EpisodeNumber)>();
+            if (_personalLibraryRepository is not null)
+            {
+                var survivingWatched = _personalLibraryRepository.ListTraktPendingWatched();
+                foreach (var group in survivingWatched.GroupBy(a => (Kind: a.MediaKind.Trim().ToUpperInvariant(), a.TmdbId, a.SeasonNumber, a.EpisodeNumber)))
+                {
+                    var latest = group.OrderBy(a => a.CreatedAt).ThenBy(a => a.Id).Last();
+                    if (latest.IsWatched) continue;
+
+                    if (group.Key.Kind == "MOVIE")
+                    {
+                        survivingUnwatchedMovies.Add(group.Key.TmdbId);
+                    }
+                    else if (group.Key.Kind == "SHOW")
+                    {
+                        survivingUnwatchedShows.Add(group.Key.TmdbId);
+                    }
+                    else if (group.Key.Kind == "EPISODE" && group.Key.SeasonNumber.HasValue && group.Key.EpisodeNumber.HasValue)
+                    {
+                        survivingUnwatchedEpisodes.Add((group.Key.TmdbId, group.Key.SeasonNumber.Value, group.Key.EpisodeNumber.Value));
+                    }
+                }
+            }
+
             // 1. Reconcile Watched Movies
             if (_personalLibraryRepository is not null)
             {
@@ -1605,6 +1669,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     cancellationToken.ThrowIfCancellationRequested();
 
                     int? tmdbId = remoteMovie.TmdbId is > 0 and <= int.MaxValue ? (int)remoteMovie.TmdbId.Value : null;
+                    if (tmdbId.HasValue && survivingUnwatchedMovies.Contains(tmdbId.Value)) continue;
+
                     var remoteIdentity = new TraktIdentity(
                         TraktMediaKind.Movie,
                         TraktId: remoteMovie.TraktId,
@@ -1640,6 +1706,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     cancellationToken.ThrowIfCancellationRequested();
 
                     int? showTmdbId = remoteShow.TmdbId is > 0 and <= int.MaxValue ? (int)remoteShow.TmdbId.Value : null;
+                    if (showTmdbId.HasValue && survivingUnwatchedShows.Contains(showTmdbId.Value)) continue;
+
                     var showIdentity = new TraktIdentity(
                         TraktMediaKind.Show,
                         TraktId: remoteShow.TraktId,
@@ -1664,6 +1732,11 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         foreach (var ep in season.Episodes)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
+
+                            if (showTmdbId.HasValue && survivingUnwatchedEpisodes.Contains((showTmdbId.Value, season.Number, ep.Number)))
+                            {
+                                continue;
+                            }
 
                             var epIdentity = new TraktIdentity(
                                 TraktMediaKind.Episode,
@@ -1700,128 +1773,118 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task<bool> ReconcileCustomListsAsync(string accountId, bool userListsSuccess, IReadOnlyDictionary<long, bool> listItemsFetchSuccess, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    private async Task<HashSet<long>> DrainUpstreamCustomListMutationsAsync(CancellationToken cancellationToken)
     {
-        if (_personalLibraryRepository is null)
+        var newlyCreatedTraktListIds = new HashSet<long>();
+        if (_personalLibraryRepository is null || _dataClient is not ITraktListWriter listWriter)
         {
-            return true;
+            return newlyCreatedTraktListIds;
         }
 
-        try
+        var now = _timeProvider.GetUtcNow();
+
+        // 0. Upstream List Creation (Local Lists without trakt_list_id -> Trakt)
+        var unlinkedLists = _personalLibraryRepository.ListUnlinkedCustomLists();
+        if (unlinkedLists.Count > 0)
         {
-            var now = _timeProvider.GetUtcNow();
-            TraktLocalSnapshot? snapshot = prebuiltSnapshot;
-            if (snapshot is null && _snapshotBuilder != null)
+            var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+            foreach (var unlinked in unlinkedLists)
             {
-                snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            // 0. Upstream List Creation (Local Lists without trakt_list_id -> Trakt)
-            if (_dataClient is ITraktListWriter listWriter)
-            {
-                var unlinkedLists = _personalLibraryRepository.ListUnlinkedCustomLists();
-                if (unlinkedLists.Count > 0)
+                cancellationToken.ThrowIfCancellationRequested();
+                try
                 {
-                    var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken);
-                    foreach (var unlinked in unlinkedLists)
+                    var createdElement = await listWriter.CreateCustomListAsync(
+                        unlinked.Name, null, "private", _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+
+                    if (createdElement.ValueKind == JsonValueKind.Object &&
+                        createdElement.TryGetProperty("ids", out var idsObj) &&
+                        idsObj.TryGetProperty("trakt", out var traktIdProp) &&
+                        idsObj.TryGetProperty("slug", out var slugProp))
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        try
+                        var traktListId = traktIdProp.GetInt64();
+                        var traktSlug = slugProp.GetString() ?? unlinked.Name.ToLowerInvariant().Replace(' ', '-');
+
+                        _personalLibraryRepository.LinkTraktCustomList(unlinked.Id, traktListId, traktSlug, now);
+                        if (traktListId > 0)
                         {
-                            var createdElement = await listWriter.CreateCustomListAsync(
-                                unlinked.Name, null, "private", _config.ClientId, token, cancellationToken);
+                            newlyCreatedTraktListIds.Add(traktListId);
+                        }
 
-                            if (createdElement.ValueKind == JsonValueKind.Object &&
-                                createdElement.TryGetProperty("ids", out var idsObj) &&
-                                idsObj.TryGetProperty("trakt", out var traktIdProp) &&
-                                idsObj.TryGetProperty("slug", out var slugProp))
+                        // Delete any pending CREATE_LIST action for this list
+                        var listPending = _personalLibraryRepository.ListPendingActions(unlinked.Id);
+                        foreach (var pa in listPending.Where(a => string.Equals(a.ActionType, "CREATE_LIST", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            _personalLibraryRepository.DeletePendingAction(pa.Id);
+                        }
+
+                        // Push any existing local items with tmdb_id to Trakt
+                        var localMembers = _personalLibraryRepository.ListLocalMembersWithTmdb(unlinked.Id);
+                        foreach (var member in localMembers)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            try
                             {
-                                var traktListId = traktIdProp.GetInt64();
-                                var traktSlug = slugProp.GetString() ?? unlinked.Name.ToLowerInvariant().Replace(' ', '-');
-
-                                _personalLibraryRepository.LinkTraktCustomList(unlinked.Id, traktListId, traktSlug, now);
-
-                                // Delete any pending CREATE_LIST action for this list
-                                var listPending = _personalLibraryRepository.ListPendingActions(unlinked.Id);
-                                foreach (var pa in listPending.Where(a => string.Equals(a.ActionType, "CREATE_LIST", StringComparison.OrdinalIgnoreCase)))
+                                if (member.Kind == CustomListMediaKind.Movie)
                                 {
-                                    _personalLibraryRepository.DeletePendingAction(pa.Id);
+                                    await listWriter.AddMovieToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
                                 }
-
-                                // Push any existing local items with tmdb_id to Trakt
-                                var localMembers = _personalLibraryRepository.ListLocalMembersWithTmdb(unlinked.Id);
-                                foreach (var member in localMembers)
+                                else if (member.Kind == CustomListMediaKind.Show)
                                 {
-                                    cancellationToken.ThrowIfCancellationRequested();
-                                    try
-                                    {
-                                        if (member.Kind == CustomListMediaKind.Movie)
-                                        {
-                                            await listWriter.AddMovieToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken);
-                                        }
-                                        else if (member.Kind == CustomListMediaKind.Show)
-                                        {
-                                            await listWriter.AddShowToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken);
-                                        }
-                                    }
-                                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
-                                    {
-                                        System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push existing member {member.TmdbId} to Trakt list {traktListId}: {ex.Message}");
-                                    }
+                                    await listWriter.AddShowToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
                                 }
                             }
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to create Trakt list for local list {unlinked.Id} '{unlinked.Name}': {ex.Message}");
+                            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
+                                                       !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                            {
+                                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push existing member {member.TmdbId} to Trakt list {traktListId}: {ex.Message}");
+                            }
                         }
                     }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
+                                           !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to create Trakt list for local list {unlinked.Id} '{unlinked.Name}': {ex.Message}");
                 }
             }
+        }
 
-            // 1. Drain offline pending actions queue (Upstream Sync Local -> Trakt)
-            var pendingActions = _personalLibraryRepository.ListPendingActions();
-            if (pendingActions.Count > 0 && _dataClient is ITraktListWriter writer)
+        // 1. Drain offline pending actions queue (Upstream Sync Local -> Trakt)
+        var pendingActions = _personalLibraryRepository.ListPendingActions();
+        if (pendingActions.Count > 0)
+        {
+            // Filter out any standalone CREATE_LIST actions that were already fulfilled
+            var itemActions = pendingActions.Where(a => !string.Equals(a.ActionType, "CREATE_LIST", StringComparison.OrdinalIgnoreCase)).ToList();
+
+            // Queue Compaction (H2): always preserve and replay the chronologically last action per (ListId, MediaKind, TmdbId).
+            // Never drop trailing REMOVE actions as "pure no-op", because the item may already exist remotely on Trakt.
+            var grouped = itemActions.GroupBy(a => (a.ListId, a.MediaKind, a.TmdbId)).ToList();
+            var compactedToReplay = new List<CustomListPendingAction>();
+
+            foreach (var group in grouped)
             {
-                // Filter out any standalone CREATE_LIST actions that were already fulfilled
-                var itemActions = pendingActions.Where(a => !string.Equals(a.ActionType, "CREATE_LIST", StringComparison.OrdinalIgnoreCase)).ToList();
+                var ordered = group.OrderBy(a => a.CreatedAt).ThenBy(a => a.Id).ToList();
+                var last = ordered[ordered.Count - 1];
 
-                // Queue Compaction: resolve net action chronologically
-                var grouped = itemActions.GroupBy(a => (a.ListId, a.MediaKind, a.TmdbId)).ToList();
-                var compactedToReplay = new List<CustomListPendingAction>();
-
-                foreach (var group in grouped)
+                for (var i = 0; i < ordered.Count - 1; i++)
                 {
-                    var ordered = group.OrderBy(a => a.CreatedAt).ThenBy(a => a.Id).ToList();
-                    var first = ordered.First();
-                    var last = ordered.Last();
-
-                    var isPureNoOp = ordered.Count % 2 == 0 &&
-                                     string.Equals(first.ActionType, "ADD", StringComparison.OrdinalIgnoreCase) &&
-                                     string.Equals(last.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase);
-
-                    if (isPureNoOp)
-                    {
-                        foreach (var action in ordered)
-                        {
-                            _personalLibraryRepository.DeletePendingAction(action.Id);
-                        }
-                    }
-                    else
-                    {
-                        for (var i = 0; i < ordered.Count - 1; i++)
-                        {
-                            _personalLibraryRepository.DeletePendingAction(ordered[i].Id);
-                        }
-                        compactedToReplay.Add(last);
-                    }
+                    _personalLibraryRepository.DeletePendingAction(ordered[i].Id);
                 }
 
+                compactedToReplay.Add(last);
+            }
+
+            if (compactedToReplay.Count > 0)
+            {
                 // Strict Chronological FIFO replay for surviving actions
-                compactedToReplay.Sort((x, y) => x.CreatedAt.CompareTo(y.CreatedAt));
+                compactedToReplay.Sort((x, y) =>
+                {
+                    var cmp = x.CreatedAt.CompareTo(y.CreatedAt);
+                    return cmp != 0 ? cmp : x.Id.CompareTo(y.Id);
+                });
 
                 var localLists = _personalLibraryRepository.ListCustomLists().ToDictionary(l => l.Id);
-                var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken);
+                var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
 
                 foreach (var action in compactedToReplay)
                 {
@@ -1840,22 +1903,22 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         {
                             if (string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase))
                             {
-                                await writer.AddMovieToListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken);
+                                await listWriter.AddMovieToListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
                             }
                             else if (string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
                             {
-                                await writer.RemoveMovieFromListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken);
+                                await listWriter.RemoveMovieFromListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
                             }
                         }
                         else if (action.MediaKind.Value == CustomListMediaKind.Show)
                         {
                             if (string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase))
                             {
-                                await writer.AddShowToListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken);
+                                await listWriter.AddShowToListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
                             }
                             else if (string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
                             {
-                                await writer.RemoveShowFromListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken);
+                                await listWriter.RemoveShowFromListAsync(localList.TraktListId.Value, action.TmdbId.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
                             }
                         }
 
@@ -1865,47 +1928,75 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     {
                         throw;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
+                                               !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
                     {
                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Pending action replay failed for action {action.Id}: {ex.Message}");
                     }
                 }
             }
+        }
 
-            // 1.5 Handle locally deleted lists (is_deleted = 1 / PENDING_DELETE)
-            var deletedLocalLists = _personalLibraryRepository.ListDeletedCustomLists();
-            var locallyDeleted = deletedLocalLists.Where(l => string.Equals(l.SyncStatus, "PENDING_DELETE", StringComparison.OrdinalIgnoreCase) && l.TraktListId.HasValue).ToList();
-            if (locallyDeleted.Count > 0 && _dataClient is ITraktListWriter listDeleter)
+        // 1.5 Handle locally deleted lists (is_deleted = 1 / PENDING_DELETE)
+        var deletedLocalLists = _personalLibraryRepository.ListDeletedCustomLists();
+        var locallyDeleted = deletedLocalLists.Where(l => string.Equals(l.SyncStatus, "PENDING_DELETE", StringComparison.OrdinalIgnoreCase) && l.TraktListId.HasValue).ToList();
+        if (locallyDeleted.Count > 0)
+        {
+            var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+            foreach (var del in locallyDeleted)
             {
-                var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken);
-                foreach (var del in locallyDeleted)
+                cancellationToken.ThrowIfCancellationRequested();
+                var remoteDeletedSuccessfully = false;
+                try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var remoteDeletedSuccessfully = false;
-                    try
-                    {
-                        await listDeleter.DeleteCustomListAsync(del.TraktListId!.Value, _config.ClientId, token, cancellationToken);
-                        remoteDeletedSuccessfully = true;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (TraktClientException tex) when (tex.StatusCode == System.Net.HttpStatusCode.NotFound)
-                    {
-                        // 404 Not Found means the list is already deleted on Trakt
-                        remoteDeletedSuccessfully = true;
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to delete remote list {del.TraktListId}: {ex.Message}");
-                    }
-
-                    if (remoteDeletedSuccessfully)
-                    {
-                        _personalLibraryRepository.DeleteCustomListCascade(del.Id);
-                    }
+                    await listWriter.DeleteCustomListAsync(del.TraktListId!.Value, _config.ClientId, token, cancellationToken).ConfigureAwait(false);
+                    remoteDeletedSuccessfully = true;
                 }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (TraktClientException tex) when (tex.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    // 404 Not Found means the list is already deleted on Trakt
+                    remoteDeletedSuccessfully = true;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
+                                           !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+                {
+                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to delete remote list {del.TraktListId}: {ex.Message}");
+                }
+
+                if (remoteDeletedSuccessfully)
+                {
+                    _personalLibraryRepository.DeleteCustomListCascade(del.Id);
+                }
+            }
+        }
+
+        return newlyCreatedTraktListIds;
+    }
+
+    private async Task<bool> ReconcileCustomListsAsync(
+        string accountId,
+        bool userListsSuccess,
+        IReadOnlyDictionary<long, bool> listItemsFetchSuccess,
+        IReadOnlySet<long> newlyCreatedTraktListIds,
+        CancellationToken cancellationToken,
+        TraktLocalSnapshot? prebuiltSnapshot = null)
+    {
+        if (_personalLibraryRepository is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            var now = _timeProvider.GetUtcNow();
+            TraktLocalSnapshot? snapshot = prebuiltSnapshot;
+            if (snapshot is null && _snapshotBuilder != null)
+            {
+                snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
             }
 
             // 2. Downstream Lists Reconciliation (Trakt -> Local)
@@ -1935,6 +2026,11 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             }
 
             var remoteTraktIds = remoteLists.Select(l => l.TraktId).ToHashSet();
+            // Preserve lists created earlier in this same sync cycle even if users/me/lists lags momentarily (C1)
+            foreach (var createdId in newlyCreatedTraktListIds)
+            {
+                remoteTraktIds.Add(createdId);
+            }
 
             // Detect remotely deleted lists: local lists with trakt_list_id that no longer exist on Trakt
             var localLinkedLists = _personalLibraryRepository.ListCustomLists()
@@ -1955,6 +2051,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 var localListId = _personalLibraryRepository.UpsertTraktCustomList(
                     remoteList.Name, remoteList.TraktId, remoteList.Slug, now);
+
+                var pendingActionsForList = _personalLibraryRepository.ListPendingActions(localListId);
+                var survivingRemoveKeys = pendingActionsForList
+                    .Where(a => a.MediaKind.HasValue && a.TmdbId.HasValue && string.Equals(a.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
+                    .Select(a => (a.MediaKind!.Value, a.TmdbId!.Value))
+                    .ToHashSet();
 
                 var listItemsSuccess = listItemsFetchSuccess.TryGetValue(remoteList.TraktId, out var s) && s;
                 var remoteItems = GetListItems(remoteList.TraktId, accountId);
@@ -1987,6 +2089,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     if (tmdbId.HasValue && tmdbId.Value > 0)
                     {
                         remoteMediaKeys.Add((kind, tmdbId.Value));
+                        if (survivingRemoveKeys.Contains((kind, tmdbId.Value))) continue;
+
                         var localId = FindLocalMediaId(snapshot, kind, tmdbId.Value);
                         if (localId > 0)
                         {
@@ -2005,7 +2109,6 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 if (listItemsSuccess)
                 {
                     var localMembers = _personalLibraryRepository.ListLocalMembersWithTmdb(localListId);
-                    var pendingActionsForList = _personalLibraryRepository.ListPendingActions(localListId);
                     var pendingKeys = pendingActionsForList
                         .Where(a => a.MediaKind.HasValue && a.TmdbId.HasValue)
                         .Select(a => (a.MediaKind!.Value, a.TmdbId!.Value))
@@ -2714,7 +2817,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 _personalLibraryRepository.DeleteTraktPendingWatched(action.Id);
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
+                                       !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
             {
                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to drain pending watched action {action.Id}: {ex.Message}");
             }
@@ -3170,54 +3274,67 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task<bool> ReconcileWatchlistAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    private async Task DrainPendingWatchlistActionsAsync(CancellationToken cancellationToken)
+    {
+        if (_personalLibraryRepository is null) return;
+
+        var pendingWatchlist = _personalLibraryRepository.ListTraktPendingWatchlist();
+        foreach (var action in pendingWatchlist)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var kind = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase)
+                    ? TraktMediaKind.Show
+                    : TraktMediaKind.Movie;
+                var res = string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase)
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (res.Success)
+                {
+                    _personalLibraryRepository.DeleteTraktPendingWatchlist(action.Id);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException &&
+                                       !(ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized))
+            {
+                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Drain watchlist action failed: {ex.Message}");
+            }
+        }
+    }
+
+    private async Task<bool> ReconcileWatchlistAsync(string accountId, bool watchlistSuccess, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         try
         {
             var now = _timeProvider.GetUtcNow();
 
-            // 1. Drain offline pending watchlist queue (Upstream FIFO replay)
-            if (_personalLibraryRepository != null)
+            // 1. Read remote watchlist cached in Resource B (after pending watchlist drain, single fetch per sync - H5)
+            if (!watchlistSuccess)
             {
-                var pendingWatchlist = _personalLibraryRepository.ListTraktPendingWatchlist();
-                foreach (var action in pendingWatchlist)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    try
-                    {
-                        var kind = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase)
-                            ? TraktMediaKind.Show
-                            : TraktMediaKind.Movie;
-                        var res = string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase)
-                            ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false)
-                            : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(action.TmdbId, kind, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
-                        if (res.Success)
-                        {
-                            _personalLibraryRepository.DeleteTraktPendingWatchlist(action.Id);
-                        }
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Drain watchlist action failed: {ex.Message}");
-                    }
-                }
+                System.Diagnostics.Debug.WriteLine("[TraktSyncService] Skipping watchlist reconciliation: watchlist fetch did not succeed.");
+                return true;
             }
 
-            // 2. Fetch remote watchlist
-            var watchlistSpec = TraktResourceSpec.Watchlist();
-            JsonElement remoteWatchlistJson;
+            var entry = _cacheRepository.Get(accountId, TraktResourceSpec.Watchlist().ToCacheResourceKey());
+            if (entry?.PayloadJson is null)
+            {
+                System.Diagnostics.Debug.WriteLine("[TraktSyncService] No watchlist cache payload found; skipping watchlist reconciliation.");
+                return true;
+            }
+
+            IReadOnlyList<TraktWatchlistItem> remoteWatchlist;
             try
             {
-                remoteWatchlistJson = await MutateWithAuthRetryAsync(token => _dataClient.GetResourceAsync(watchlistSpec, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(entry.PayloadJson);
+                remoteWatchlist = TraktDataProjections.ParseWatchlist(doc.RootElement.Clone());
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not TraktAuthException and not TraktInvalidGrantException)
+            catch (JsonException ex)
             {
-                AppDiagnosticsLog.Record("TraktWatchlist", $"Failed to fetch remote watchlist: {ex.Message}");
+                AppDiagnosticsLog.Record("TraktWatchlist", $"Aborting watchlist reconciliation due to corrupt watchlist cache: {ex.Message}");
                 return false;
             }
-
-            var remoteWatchlist = TraktDataProjections.ParseWatchlist(remoteWatchlistJson);
             var remoteWatchlistMovieTmdb = new HashSet<int>();
             var remoteWatchlistShowTmdb = new HashSet<int>();
 
