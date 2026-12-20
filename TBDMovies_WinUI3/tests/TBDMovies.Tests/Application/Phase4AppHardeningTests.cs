@@ -39,11 +39,19 @@ public sealed class Phase4AppHardeningTests : IDisposable
 
     public void Dispose()
     {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         var full = Path.GetFullPath(_workspace);
         Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), full, StringComparison.OrdinalIgnoreCase);
-        if (Directory.Exists(full))
+        try
         {
-            Directory.Delete(full, recursive: true);
+            if (Directory.Exists(full))
+            {
+                Directory.Delete(full, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best-effort temp cleanup on Windows after SQLite pool release
         }
     }
 
