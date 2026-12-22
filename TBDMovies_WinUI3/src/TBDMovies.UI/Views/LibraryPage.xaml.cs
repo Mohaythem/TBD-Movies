@@ -78,6 +78,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     /// </summary>
     private readonly bool _isReady;
     private bool _isActivated;
+    private double _lastViewportWidth = double.NaN;
 
     public LibraryPage()
     {
@@ -651,6 +652,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         if (sender is ItemsWrapGrid panel && double.IsFinite(args.EffectiveViewport.Width) && args.EffectiveViewport.Width > 0)
         {
+            if (double.IsFinite(_lastViewportWidth) && Math.Abs(args.EffectiveViewport.Width - _lastViewportWidth) < 0.5)
+            {
+                return;
+            }
+
+            _lastViewportWidth = args.EffectiveViewport.Width;
             if (ReferenceEquals(MoviesGrid.ItemsPanelRoot, panel))
             {
                 ApplyLibraryLayout(MoviesGrid, args.EffectiveViewport.Width);
@@ -699,11 +706,13 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         if (sender is FrameworkElement surface && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)
         {
-            var height = e.NewSize.Width * LibraryPosterLayout.AspectRatio;
-            if (!double.IsFinite(surface.Height) || Math.Abs(surface.Height - height) > 0.5)
+            var targetHeight = e.NewSize.Width * LibraryPosterLayout.AspectRatio;
+            if (double.IsFinite(surface.Height) && Math.Abs(surface.Height - targetHeight) < 0.5)
             {
-                surface.Height = height;
+                return;
             }
+
+            surface.Height = targetHeight;
         }
     }
 

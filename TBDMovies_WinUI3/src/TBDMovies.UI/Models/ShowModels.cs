@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Domain.Library.Movies;
 using TBDMovies.Domain.Library.Personal;
@@ -205,7 +206,11 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
             var cachedPath = AppServices.TryGetCachedPosterPathInMemory("TMDB", posterRef);
             if (cachedPath != null)
             {
-                _posterSource = new BitmapImage(new Uri(cachedPath)) { DecodePixelWidth = 360 };
+                _posterSource = new BitmapImage(new Uri(cachedPath))
+                {
+                    DecodePixelWidth = 360,
+                    DecodePixelType = DecodePixelType.Logical,
+                };
                 return _posterSource;
             }
 
@@ -214,16 +219,21 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
                 _posterRequested = true;
                 _ = Task.Run(async () =>
                 {
+                    await ArtworkLoader.DownloadSemaphore.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef);
+                        var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef).ConfigureAwait(false);
                         if (downloaded != null && File.Exists(downloaded))
                         {
                             AppServices.UiDispatcherQueue?.TryEnqueue(() =>
                             {
                                 if (EffectivePosterReference == posterRef)
                                 {
-                                    _posterSource = new BitmapImage(new Uri(downloaded)) { DecodePixelWidth = 360 };
+                                    _posterSource = new BitmapImage(new Uri(downloaded))
+                                    {
+                                        DecodePixelWidth = 360,
+                                        DecodePixelType = DecodePixelType.Logical,
+                                    };
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
                                 }
@@ -234,6 +244,10 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
                     catch (Exception ex)
                     {
                         Trace.WriteLine($"[ShowCardModel] EnsurePosterCachedAsync failed for {posterRef}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        ArtworkLoader.DownloadSemaphore.Release();
                     }
                 });
             }
@@ -670,7 +684,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
             }
         }
     }
-    public bool CanMarkWatched => _hasLocalFile || _isFileMissing;
+    public bool CanMarkWatched => _hasLocalFile || _isFileMissing || EpisodeId > 0;
     public bool CanOpenFile => _hasLocalFile && !_storageUnavailable && !_isFileMissing;
     public Visibility CanDownloadSubtitlesVisibility => CanOpenFile ? Visibility.Visible : Visibility.Collapsed;
     public bool CanPlayOrRelink => (CanOpenFile || _isFileMissing) && !_storageUnavailable;
@@ -678,7 +692,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
     public string PlayOrRelinkLabel => _isFileMissing
         ? (!string.IsNullOrWhiteSpace(Labels.Relink) ? Labels.Relink : "Relink")
         : Labels.Play;
-    public bool HasActions => _hasLocalFile || _isFileMissing;
+    public bool HasActions => _hasLocalFile || _isFileMissing || EpisodeId > 0;
     public double RowOpacity => (_hasLocalFile || _isFileMissing) ? 1.0 : 0.8;
 }
 
@@ -790,6 +804,8 @@ public sealed class UpcomingEpisodeCardRecord : INotifyPropertyChanged
 /// </summary>
 internal sealed class ArtworkLoader
 {
+    internal static readonly SemaphoreSlim DownloadSemaphore = new(4, 4);
+
     private readonly string[] _references;
     private readonly Action _changed;
     private ImageSource? _source;
@@ -821,7 +837,11 @@ internal sealed class ArtworkLoader
                 var cached = AppServices.TryGetCachedPosterPathInMemory("TMDB", reference);
                 if (cached is not null)
                 {
-                    return _source = new BitmapImage(new Uri(cached)) { DecodePixelWidth = 360 };
+                    return _source = new BitmapImage(new Uri(cached))
+                    {
+                        DecodePixelWidth = 360,
+                        DecodePixelType = DecodePixelType.Logical,
+                    };
                 }
             }
 
@@ -839,9 +859,10 @@ internal sealed class ArtworkLoader
     {
         foreach (var reference in _references)
         {
+            await DownloadSemaphore.WaitAsync().ConfigureAwait(false);
             try
             {
-                var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", reference);
+                var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", reference).ConfigureAwait(false);
                 if (downloaded is null || !File.Exists(downloaded))
                 {
                     continue;
@@ -851,7 +872,11 @@ internal sealed class ArtworkLoader
                 {
                     if (_source is null)
                     {
-                        _source = new BitmapImage(new Uri(downloaded)) { DecodePixelWidth = 360 };
+                        _source = new BitmapImage(new Uri(downloaded))
+                        {
+                            DecodePixelWidth = 360,
+                            DecodePixelType = DecodePixelType.Logical,
+                        };
                         _changed();
                     }
                 });
@@ -860,6 +885,10 @@ internal sealed class ArtworkLoader
             catch (Exception)
             {
                 // Artwork is optional. Try the next snapshot/reference and leave the local fallback.
+            }
+            finally
+            {
+                DownloadSemaphore.Release();
             }
         }
     }

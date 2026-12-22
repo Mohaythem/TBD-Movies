@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.Services;
 using TBDMovies.Domain.Media.Discovery;
@@ -209,7 +210,11 @@ public sealed record MovieRecord(
             var cachedPath = AppServices.TryGetCachedPosterPathInMemory("TMDB", PosterReference);
             if (cachedPath != null)
             {
-                _posterSource = new BitmapImage(new Uri(cachedPath)) { DecodePixelWidth = 360 };
+                _posterSource = new BitmapImage(new Uri(cachedPath))
+                {
+                    DecodePixelWidth = 360,
+                    DecodePixelType = DecodePixelType.Logical,
+                };
                 return _posterSource;
             }
 
@@ -219,16 +224,21 @@ public sealed record MovieRecord(
                 var posterRef = PosterReference;
                 _ = Task.Run(async () =>
                 {
+                    await ArtworkLoader.DownloadSemaphore.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef);
+                        var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef).ConfigureAwait(false);
                         if (downloaded != null && File.Exists(downloaded))
                         {
                             AppServices.UiDispatcherQueue?.TryEnqueue(() =>
                             {
                                 if (PosterReference == posterRef)
                                 {
-                                    _posterSource = new BitmapImage(new Uri(downloaded)) { DecodePixelWidth = 360 };
+                                    _posterSource = new BitmapImage(new Uri(downloaded))
+                                    {
+                                        DecodePixelWidth = 360,
+                                        DecodePixelType = DecodePixelType.Logical,
+                                    };
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
                                 }
@@ -239,6 +249,10 @@ public sealed record MovieRecord(
                     catch (Exception ex)
                     {
                         Trace.WriteLine($"[MovieCardModel] EnsurePosterCachedAsync failed for {posterRef}: {ex.Message}");
+                    }
+                    finally
+                    {
+                        ArtworkLoader.DownloadSemaphore.Release();
                     }
                 });
             }

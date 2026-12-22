@@ -755,6 +755,15 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
+        catch (RelinkValidationException ex)
+        {
+            if (request.IsCurrent)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    FormatRelinkValidationError(ex));
+            }
+        }
         catch (Exception)
         {
             if (request.IsCurrent)
@@ -772,6 +781,20 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             }
         }
     }
+
+    private static string FormatRelinkValidationError(RelinkValidationException ex) => ex.Kind switch
+    {
+        RelinkFailureKind.AlreadyLinked when !string.IsNullOrWhiteSpace(ex.OwningTitle) =>
+            LocalizationService.Format("RelinkAlreadyLinkedFormat", ex.OwningTitle),
+        RelinkFailureKind.SizeMismatch when ex.ExpectedSize is long expected && ex.ActualSize is long actual =>
+            LocalizationService.Format(
+                "RelinkSizeMismatchFormat",
+                LocalizationService.Digits(StorageAnalysisService.FormatBytes(expected)),
+                LocalizationService.Digits(StorageAnalysisService.FormatBytes(actual))),
+        RelinkFailureKind.FileInaccessible =>
+            LocalizationService.Text("RelinkInaccessibleHelp"),
+        _ => LocalizationService.Text("RelinkFailedHelp"),
+    };
 
     private async void RelinkFolderButton_Click(object sender, RoutedEventArgs e)
     {

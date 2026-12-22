@@ -68,7 +68,10 @@ public sealed class WrapPanel : Panel
         foreach (var child in Children)
         {
             if (child.Visibility == Visibility.Collapsed)
+            {
+                child.Measure(new Size(0, 0));
                 continue;
+            }
 
             child.Measure(availableItemSize);
             var desired = child.DesiredSize;
@@ -137,13 +140,16 @@ public sealed class WrapPanel : Panel
         foreach (var child in Children)
         {
             if (child.Visibility == Visibility.Collapsed)
+            {
+                child.Arrange(new Rect(0, 0, 0, 0));
                 continue;
+            }
 
             var desired = child.DesiredSize;
 
             if (isHorizontal)
             {
-                if (currentX > 0 && currentX + desired.Width > finalSize.Width)
+                if (currentX > 0 && currentX + desired.Width > finalSize.Width + 0.01)
                 {
                     currentX = 0;
                     currentY += currentLineHeight + rowSpacing;
@@ -156,7 +162,7 @@ public sealed class WrapPanel : Panel
             }
             else
             {
-                if (currentY > 0 && currentY + desired.Height > finalSize.Height)
+                if (currentY > 0 && currentY + desired.Height > finalSize.Height + 0.01)
                 {
                     currentY = 0;
                     currentX += currentLineWidth + colSpacing;

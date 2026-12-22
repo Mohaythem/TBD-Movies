@@ -341,7 +341,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             _skipNextActivateRefresh = true;
             BeginSeasonEnrichment(showId);
             IsLoadedSuccessfully = true;
-            if ((details.MetadataStatus == MetadataStatus.Pending || details.Seasons.Count == 0)
+            if ((details.MetadataStatus == MetadataStatus.Pending || details.Seasons.Count == 0 || details.EpisodeCount == 0)
                 && !details.Seasons.Any(s => s.Episodes.Any(e => e.HasLocalFile))
                 && !string.IsNullOrWhiteSpace(details.ExternalId))
             {
@@ -412,6 +412,19 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     public void LoadCloudShow(TVShowRecord cloudShow)
     {
         ArgumentNullException.ThrowIfNull(cloudShow);
+        if (AppServices.IsAvailable
+            && cloudShow.Id <= 0
+            && !string.IsNullOrWhiteSpace(cloudShow.ExternalId)
+            && !string.IsNullOrWhiteSpace(cloudShow.Title))
+        {
+            var upfrontId = AppServices.EnsureCloudShow(cloudShow);
+            if (upfrontId is > 0)
+            {
+                LoadShow(upfrontId.Value);
+                return;
+            }
+        }
+
         SetShow(cloudShow);
         IsLoadedSuccessfully = true;
 
@@ -1689,6 +1702,28 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             ShowStatusInfoBar(LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
+        catch (TBDMovies.Application.Services.RelinkValidationException ex)
+        {
+            if (request.IsCurrent && _show.Id == showId)
+            {
+                var errorMessage = ex.Kind switch
+                {
+                    TBDMovies.Application.Services.RelinkFailureKind.AlreadyLinked when !string.IsNullOrWhiteSpace(ex.OwningTitle) =>
+                        LocalizationService.Format("RelinkAlreadyLinkedFormat", ex.OwningTitle),
+                    TBDMovies.Application.Services.RelinkFailureKind.SizeMismatch when ex.ExpectedSize is long expected && ex.ActualSize is long actual =>
+                        LocalizationService.Format(
+                            "RelinkSizeMismatchFormat",
+                            LocalizationService.Digits(TBDMovies.Application.Services.StorageAnalysisService.FormatBytes(expected)),
+                            LocalizationService.Digits(TBDMovies.Application.Services.StorageAnalysisService.FormatBytes(actual))),
+                    TBDMovies.Application.Services.RelinkFailureKind.FileInaccessible =>
+                        LocalizationService.Text("RelinkInaccessibleHelp"),
+                    _ => LocalizationService.Text("RelinkFailedHelp"),
+                };
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    errorMessage);
+            }
+        }
         catch (Exception)
         {
             if (request.IsCurrent && _show.Id == showId)
@@ -2805,10 +2840,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             ?? _show.Seasons.FirstOrDefault(s => s.Episodes.Any(ep => ep.Id == episode.Id))?.Number
             ?? 1;
 
+        double? totalDurationSeconds = row?.DurationSeconds is > 0
+            ? row.DurationSeconds
+            : (TryParseRuntimeMinutes(episode.Runtime, out var runtimeMinutes) ? runtimeMinutes * 60.0 : (double?)null);
+
         var target = new PlaybackMediaTarget(
             MediaFileId: mediaFileId,
             FilePath: path,
-            TotalDurationSeconds: null,
+            TotalDurationSeconds: totalDurationSeconds,
             IsMovie: false,
             EpisodeId: episode.Id,
             ShowTmdbId: showTmdbId,
@@ -3133,14 +3172,27 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 try
                 {
                     if (AppServices.Poster.GetCachedPosterPath("TMDB", posterRef!) is not null) continue;
-                    await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef!, CancellationToken.None);
+                    await ArtworkLoader.DownloadSemaphore.WaitAsync(request.Token).ConfigureAwait(false);
+                    try
+                    {
+                        if (!request.IsCurrent || request.Token.IsCancellationRequested || !AppServices.IsAvailable) return;
+                        await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef!, request.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        ArtworkLoader.DownloadSemaphore.Release();
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
                 }
                 catch
                 {
                     // Preloading is best-effort
                 }
             }
-        });
+        }, request.Token);
     }
 
     private void PreloadSeasonEpisodeStills(SeasonDisplayRecord season)
@@ -3165,14 +3217,27 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 try
                 {
                     if (AppServices.Poster.GetCachedPosterPath("TMDB", stillRef!) is not null) continue;
-                    await AppServices.Poster.EnsurePosterCachedAsync("TMDB", stillRef!, CancellationToken.None);
+                    await ArtworkLoader.DownloadSemaphore.WaitAsync(request.Token).ConfigureAwait(false);
+                    try
+                    {
+                        if (!request.IsCurrent || request.Token.IsCancellationRequested || !AppServices.IsAvailable) return;
+                        await AppServices.Poster.EnsurePosterCachedAsync("TMDB", stillRef!, request.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        ArtworkLoader.DownloadSemaphore.Release();
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
                 }
                 catch
                 {
                     // Preloading is best-effort
                 }
             }
-        });
+        }, request.Token);
     }
 
     private bool HasExternalId()

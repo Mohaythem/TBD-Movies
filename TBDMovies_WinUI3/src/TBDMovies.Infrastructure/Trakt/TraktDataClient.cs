@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,9 +40,13 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         {
             var handler = new SocketsHttpHandler
             {
-                AllowAutoRedirect = false
+                AllowAutoRedirect = false,
+                ConnectTimeout = TimeSpan.FromSeconds(8)
             };
-            _httpClient = new HttpClient(handler, disposeHandler: true);
+            _httpClient = new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = TimeSpan.FromSeconds(15)
+            };
             _ownsHttpClient = true;
         }
         else
@@ -373,6 +378,15 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             catch (Exception ex)
             {
                 timeoutCts.Dispose();
+                if (IsNonTransientOfflineSocketException(ex))
+                {
+                    throw new TraktClientException(
+                        TraktFailureKind.Network,
+                        "Network unavailable while calling Trakt endpoint.",
+                        endpoint,
+                        innerException: ex);
+                }
+
                 if (attempt >= _options.MaxRateLimitRetries)
                 {
                     throw new TraktClientException(
@@ -502,6 +516,23 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
 
             return (response, timeoutCts);
         }
+    }
+
+    private static bool IsNonTransientOfflineSocketException(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is SocketException socketEx &&
+                socketEx.SocketErrorCode is SocketError.HostNotFound
+                    or SocketError.NetworkUnreachable
+                    or SocketError.HostUnreachable
+                    or SocketError.NetworkDown)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private TimeSpan CalculateRetryDelay(RetryConditionHeaderValue? retryAfter, int attempt)

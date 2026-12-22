@@ -2005,11 +2005,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     {
         if (sender is FrameworkElement surface && double.IsFinite(e.NewSize.Width) && e.NewSize.Width > 0)
         {
-            var height = e.NewSize.Width * LibraryPosterLayout.AspectRatio;
-            if (!double.IsFinite(surface.Height) || Math.Abs(surface.Height - height) > 0.5)
+            var targetHeight = e.NewSize.Width * LibraryPosterLayout.AspectRatio;
+            if (double.IsFinite(surface.Height) && Math.Abs(surface.Height - targetHeight) < 0.5)
             {
-                surface.Height = height;
+                return;
             }
+
+            surface.Height = targetHeight;
         }
     }
 

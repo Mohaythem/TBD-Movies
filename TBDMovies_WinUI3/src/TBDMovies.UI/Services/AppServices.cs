@@ -353,6 +353,12 @@ internal static class AppServices
     /// </summary>
     public static event EventHandler? TraktSyncCompleted;
 
+    /// <summary>
+    /// Raised whenever Trakt synchronization transitions out of an active syncing state
+    /// (including aborted, offline, or failed sync runs) so UI surfaces can reset progress.
+    /// </summary>
+    public static event EventHandler? TraktSyncStateChanged;
+
     #region Trakt Composition Accessors
 
     public static ITraktUiActions? Trakt => _trakt;
@@ -1661,6 +1667,10 @@ internal static class AppServices
                 TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
                 TriggerCloudHydration();
             };
+            candidateSync.SyncStateChanged += (_, _) =>
+            {
+                TraktSyncStateChanged?.Invoke(null, EventArgs.Empty);
+            };
             var projection = new TraktProjectionService();
             var json = JsonSerializer.Serialize(new TraktConfigDto(candidateConfig.ClientId, candidateConfig.RedirectUri));
 
@@ -1793,6 +1803,10 @@ internal static class AppServices
             {
                 TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
                 TriggerCloudHydration();
+            };
+            syncService.SyncStateChanged += (_, _) =>
+            {
+                TraktSyncStateChanged?.Invoke(null, EventArgs.Empty);
             };
 
             _traktAuthClient = authClient;

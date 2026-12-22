@@ -1147,6 +1147,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             ShowStatusToast(LocalizationService.Text("RelinkSuccess"));
         }
         catch (OperationCanceledException) { }
+        catch (RelinkValidationException ex)
+        {
+            if (request.IsCurrent && _movie.Id == movieId)
+            {
+                await ShowMessageAsync(
+                    LocalizationService.Text("Failed"),
+                    FormatRelinkValidationError(ex));
+            }
+        }
         catch (Exception)
         {
             if (request.IsCurrent && _movie.Id == movieId)
@@ -1164,6 +1173,20 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             }
         }
     }
+
+    private static string FormatRelinkValidationError(RelinkValidationException ex) => ex.Kind switch
+    {
+        RelinkFailureKind.AlreadyLinked when !string.IsNullOrWhiteSpace(ex.OwningTitle) =>
+            LocalizationService.Format("RelinkAlreadyLinkedFormat", ex.OwningTitle),
+        RelinkFailureKind.SizeMismatch when ex.ExpectedSize is long expected && ex.ActualSize is long actual =>
+            LocalizationService.Format(
+                "RelinkSizeMismatchFormat",
+                LocalizationService.Digits(StorageAnalysisService.FormatBytes(expected)),
+                LocalizationService.Digits(StorageAnalysisService.FormatBytes(actual))),
+        RelinkFailureKind.FileInaccessible =>
+            LocalizationService.Text("RelinkInaccessibleHelp"),
+        _ => LocalizationService.Text("RelinkFailedHelp"),
+    };
 
     /// <summary>
     /// Hands the file to whatever the user has registered for it. ShellExecute is the only way to
@@ -1195,20 +1218,25 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
 
         var mediaFileId = _movie.MediaFileId ?? _movie.Files.FirstOrDefault()?.MediaFileId ?? 0;
+        await PlayMovieFileAsync(_movie.FilePath, mediaFileId);
+    }
+
+    private async Task PlayMovieFileAsync(string filePath, int mediaFileId)
+    {
         double? durationSeconds = null;
         if (!string.IsNullOrWhiteSpace(_movie.Runtime))
         {
             var digits = new string(_movie.Runtime.TakeWhile(char.IsDigit).ToArray());
-            if (int.TryParse(digits, out var minutes) && minutes > 0)
+            if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) && minutes > 0)
             {
                 durationSeconds = minutes * 60.0;
             }
         }
-        int? tmdbId = int.TryParse(_movie.ExternalId, out var id) ? id : null;
+        int? tmdbId = int.TryParse(_movie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : null;
 
         var target = new PlaybackMediaTarget(
             MediaFileId: mediaFileId,
-            FilePath: _movie.FilePath,
+            FilePath: filePath,
             TotalDurationSeconds: durationSeconds,
             IsMovie: true,
             MovieId: _movie.Id,
@@ -1229,7 +1257,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             }
             else
             {
-                var result = await AppServices.PlayMediaFileAsync(_movie.FilePath, request.Token);
+                var result = await AppServices.PlayMediaFileAsync(filePath, request.Token);
                 if (!request.IsCurrent) return;
                 if (result.ErrorCode == "PlaybackActivityNotSaved")
                 {
@@ -1997,30 +2025,10 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             return;
         }
 
-        var request = _actionRequests.Begin();
-        try
-        {
-            var result = await AppServices.PlayMediaFileAsync(fileRecord.FilePath, request.Token);
-            if (!request.IsCurrent) return;
-            if (result.ErrorCode == "PlaybackActivityNotSaved")
-            {
-                await ShowMessageAsync(LocalizationService.Text("Failed"), LocalizationService.Text("PlaybackActivityNotSaved"));
-                return;
-            }
-            if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present &&
-                string.IsNullOrEmpty(result.ErrorCode))
-            {
-                AppToastService.Show(
-                    LocalizationService.Format("StartedPlayingFormat", _movie.Title),
-                    InfoBarSeverity.Informational);
-            }
-            await PresentActionResultAsync(result.Status);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception error)
-        {
-            if (request.IsCurrent) ReportFailure(error);
-        }
+        var mediaFileId = fileRecord.MediaFileId > 0
+            ? fileRecord.MediaFileId
+            : (_movie.MediaFileId ?? 0);
+        await PlayMovieFileAsync(fileRecord.FilePath, mediaFileId);
     }
 
     private async void OpenFileFolder_Click(object sender, RoutedEventArgs e)

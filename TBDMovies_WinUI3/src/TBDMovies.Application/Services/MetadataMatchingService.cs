@@ -562,6 +562,7 @@ public sealed class MetadataMatchingService
 
         if (fetchEpisodes && detailedSeasons.Count > 0)
         {
+            var isCloudOnlyShow = uow.TvEpisodes.ListMediaFilesByShow(showId).Count == 0;
             var returnedSeasonNumbers = new HashSet<int>();
             foreach (var season in detailedSeasons)
             {
@@ -592,6 +593,18 @@ public sealed class MetadataMatchingService
                     foreach (var episode in season.Episodes)
                     {
                         var dbEpisode = uow.TvEpisodes.GetByNumber(dbSeason.Id, episode.EpisodeNumber);
+                        if (dbEpisode is null && isCloudOnlyShow)
+                        {
+                            dbEpisode = uow.TvEpisodes.Create(
+                                dbSeason.Id,
+                                episode.EpisodeNumber,
+                                NullIfBlank(episode.Title),
+                                NullIfBlank(episode.Overview),
+                                episode.RuntimeMinutes,
+                                airDate: null,
+                                now);
+                        }
+
                         if (dbEpisode != null)
                         {
                             uow.TvEpisodes.UpdateMetadata(

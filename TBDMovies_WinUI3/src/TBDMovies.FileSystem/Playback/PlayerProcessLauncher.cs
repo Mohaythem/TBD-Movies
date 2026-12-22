@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -52,31 +53,18 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         switch (playerType)
         {
             case MediaPlayerType.Vlc:
-                var vlcPath = ResolveVlcPath();
-                var vlcPort = GetEphemeralPort();
-                var vlcPassword = GenerateSessionPassword(16);
-                var vlcArgs = BuildVlcTrackingArguments(mediaPath, startPositionSeconds, vlcPort, vlcPassword, safeSubtitlePath);
-                useShell = IsWindowsAppsPath(vlcPath);
-                startInfo = new ProcessStartInfo(vlcPath, vlcArgs) { UseShellExecute = useShell };
-                tracker = new VlcHttpTimelineTracker(vlcPort, vlcPassword);
+                (startInfo, useShell, tracker) = BuildKnownPlayerLaunchConfig(
+                    MediaPlayerType.Vlc, ResolveVlcPath(), mediaPath, startPositionSeconds, safeSubtitlePath);
                 break;
 
             case MediaPlayerType.Mpc:
-                var mpcPath = ResolveMpcPath();
-                var mpcPort = MpcWebTimelineTracker.ConfigureWebInterface(mpcPath);
-                var mpcArgs = BuildArguments(mediaPath, startPositionSeconds, playerType, subtitleFilePath: safeSubtitlePath);
-                useShell = IsWindowsAppsPath(mpcPath);
-                startInfo = new ProcessStartInfo(mpcPath, mpcArgs) { UseShellExecute = useShell };
-                tracker = new MpcWebTimelineTracker(mpcPort);
+                (startInfo, useShell, tracker) = BuildKnownPlayerLaunchConfig(
+                    MediaPlayerType.Mpc, ResolveMpcPath(), mediaPath, startPositionSeconds, safeSubtitlePath);
                 break;
 
             case MediaPlayerType.Mpv:
-                var mpvPath = ResolveMpvPath();
-                var pipeName = $"tbd_mpv_{Guid.NewGuid():N}";
-                var mpvArgs = BuildMpvTrackingArguments(mediaPath, startPositionSeconds, pipeName, safeSubtitlePath);
-                useShell = IsWindowsAppsPath(mpvPath);
-                startInfo = new ProcessStartInfo(mpvPath, mpvArgs) { UseShellExecute = useShell };
-                tracker = new MpvPipeTimelineTracker(pipeName);
+                (startInfo, useShell, tracker) = BuildKnownPlayerLaunchConfig(
+                    MediaPlayerType.Mpv, ResolveMpvPath(), mediaPath, startPositionSeconds, safeSubtitlePath);
                 break;
 
             case MediaPlayerType.Custom when !string.IsNullOrWhiteSpace(customPlayerPath):
@@ -85,15 +73,33 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                     Trace.WriteLine($"[PlayerProcessLauncher] Custom player path '{customPlayerPath}' is rejected due to unsafe script extension.");
                     return false;
                 }
-                var customArgs = BuildArguments(mediaPath, startPositionSeconds, playerType, customArgsTemplate);
-                useShell = IsWindowsAppsPath(customPlayerPath);
-                startInfo = new ProcessStartInfo(customPlayerPath, customArgs) { UseShellExecute = useShell };
+                var normalizedCustomPath = customPlayerPath.Trim().Trim('"');
+                var detectedCustomPlayer = DetectKnownPlayerType(normalizedCustomPath);
+                if (detectedCustomPlayer.HasValue)
+                {
+                    (startInfo, useShell, tracker) = BuildKnownPlayerLaunchConfig(
+                        detectedCustomPlayer.Value, normalizedCustomPath, mediaPath, startPositionSeconds, safeSubtitlePath);
+                }
+                else
+                {
+                    var customArgs = BuildArguments(mediaPath, startPositionSeconds, playerType, customArgsTemplate);
+                    useShell = IsWindowsAppsPath(normalizedCustomPath);
+                    startInfo = new ProcessStartInfo(normalizedCustomPath, customArgs) { UseShellExecute = useShell };
+                }
                 break;
 
             default:
-                useShell = true;
-                startInfo = new ProcessStartInfo(mediaPath) { UseShellExecute = true };
-                tracker = new WindowsMediaTimelineTracker();
+                if (ResolveDefaultAssociatedPlayer(mediaPath) is { } associatedPlayer)
+                {
+                    (startInfo, useShell, tracker) = BuildKnownPlayerLaunchConfig(
+                        associatedPlayer.PlayerType, associatedPlayer.ExecutablePath, mediaPath, startPositionSeconds, safeSubtitlePath);
+                }
+                else
+                {
+                    useShell = true;
+                    startInfo = new ProcessStartInfo(mediaPath) { UseShellExecute = true };
+                    tracker = new WindowsMediaTimelineTracker();
+                }
                 break;
         }
 
@@ -380,11 +386,179 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         }
     }
 
+    private static (ProcessStartInfo StartInfo, bool UseShell, IPlayerTimelineTracker Tracker) BuildKnownPlayerLaunchConfig(
+        MediaPlayerType knownPlayerType,
+        string executablePath,
+        string mediaPath,
+        double startPositionSeconds,
+        string? safeSubtitlePath)
+    {
+        var useShell = IsWindowsAppsPath(executablePath);
+        switch (knownPlayerType)
+        {
+            case MediaPlayerType.Vlc:
+                var vlcPort = GetEphemeralPort();
+                var vlcPassword = GenerateSessionPassword(16);
+                var vlcArgs = BuildVlcTrackingArguments(mediaPath, startPositionSeconds, vlcPort, vlcPassword, safeSubtitlePath);
+                return (new ProcessStartInfo(executablePath, vlcArgs) { UseShellExecute = useShell }, useShell, new VlcHttpTimelineTracker(vlcPort, vlcPassword));
+
+            case MediaPlayerType.Mpc:
+                var mpcPort = MpcWebTimelineTracker.ConfigureWebInterface(executablePath);
+                var mpcArgs = BuildArguments(mediaPath, startPositionSeconds, MediaPlayerType.Mpc, subtitleFilePath: safeSubtitlePath);
+                return (new ProcessStartInfo(executablePath, mpcArgs) { UseShellExecute = useShell }, useShell, new MpcWebTimelineTracker(mpcPort));
+
+            case MediaPlayerType.Mpv:
+                var pipeName = $"tbd_mpv_{Guid.NewGuid():N}";
+                var mpvArgs = BuildMpvTrackingArguments(mediaPath, startPositionSeconds, pipeName, safeSubtitlePath);
+                return (new ProcessStartInfo(executablePath, mpvArgs) { UseShellExecute = useShell }, useShell, new MpvPipeTimelineTracker(pipeName));
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(knownPlayerType), knownPlayerType, "Expected VLC, MPC, or mpv.");
+        }
+    }
+
+    public static MediaPlayerType? DetectKnownPlayerType(string? executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath)) return null;
+        var trimmed = executablePath.Trim().Trim('"', ' ').TrimEnd('.', ' ');
+        if (string.IsNullOrWhiteSpace(trimmed)) return null;
+
+        // Split on both Windows and POSIX separators so cross-platform unit tests work on Linux.
+        var lastSeparator = trimmed.LastIndexOfAny(['\\', '/']);
+        var fileName = lastSeparator >= 0 ? trimmed[(lastSeparator + 1)..] : trimmed;
+        var baseName = Path.GetFileNameWithoutExtension(fileName);
+        if (string.IsNullOrWhiteSpace(baseName)) return null;
+
+        if (baseName.Equals("vlc", StringComparison.OrdinalIgnoreCase))
+            return MediaPlayerType.Vlc;
+        if (baseName.Equals("mpv", StringComparison.OrdinalIgnoreCase))
+            return MediaPlayerType.Mpv;
+        if (baseName.Equals("mpc-hc", StringComparison.OrdinalIgnoreCase)
+            || baseName.Equals("mpc-hc64", StringComparison.OrdinalIgnoreCase)
+            || baseName.Equals("mpc-be", StringComparison.OrdinalIgnoreCase)
+            || baseName.Equals("mpc-be64", StringComparison.OrdinalIgnoreCase))
+            return MediaPlayerType.Mpc;
+
+        return null;
+    }
+
+    public static string? ExtractExecutableFromShellCommand(string? command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return null;
+        var trimmed = command.Trim();
+        string extracted;
+
+        if (trimmed[0] == '"')
+        {
+            var closingQuote = trimmed.IndexOf('"', 1);
+            if (closingQuote <= 1) return null;
+            extracted = trimmed[1..closingQuote].Trim();
+        }
+        else
+        {
+            var exeIndex = trimmed.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exeIndex >= 0)
+            {
+                var endOfExe = exeIndex + 4;
+                if (endOfExe == trimmed.Length || char.IsWhiteSpace(trimmed[endOfExe]))
+                {
+                    extracted = trimmed[..endOfExe].Trim();
+                }
+                else
+                {
+                    var firstSpace = trimmed.IndexOfAny([' ', '\t']);
+                    extracted = firstSpace > 0 ? trimmed[..firstSpace].Trim() : trimmed;
+                }
+            }
+            else
+            {
+                var firstSpace = trimmed.IndexOfAny([' ', '\t']);
+                extracted = firstSpace > 0 ? trimmed[..firstSpace].Trim() : trimmed;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(extracted)) return null;
+        if (extracted.Contains('%'))
+        {
+            extracted = Environment.ExpandEnvironmentVariables(extracted);
+        }
+
+        return string.IsNullOrWhiteSpace(extracted) ? null : extracted;
+    }
+
+    private static (MediaPlayerType PlayerType, string ExecutablePath)? ResolveDefaultAssociatedPlayer(string mediaPath)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+
+        var ext = Path.GetExtension(mediaPath);
+        if (string.IsNullOrWhiteSpace(ext)) return null;
+
+        try
+        {
+            string? command = null;
+
+            // 1. Prefer Explorer UserChoice ProgId for the current user.
+            using (var userChoiceKey = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"))
+            {
+                var progId = userChoiceKey?.GetValue("ProgId") as string;
+                if (!string.IsNullOrWhiteSpace(progId))
+                {
+                    command = ReadShellOpenCommandForProgId(progId);
+                }
+            }
+
+            // 2. Fallback to HKCR\<ext> ProgId or direct HKCR\<ext>\shell\open\command.
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                using var extKey = Registry.ClassesRoot.OpenSubKey(ext);
+                var fallbackProgId = extKey?.GetValue(null) as string;
+                if (!string.IsNullOrWhiteSpace(fallbackProgId))
+                {
+                    command = ReadShellOpenCommandForProgId(fallbackProgId);
+                }
+
+                if (string.IsNullOrWhiteSpace(command))
+                {
+                    using var directCmdKey = extKey?.OpenSubKey(@"shell\open\command");
+                    command = directCmdKey?.GetValue(null) as string;
+                }
+            }
+
+            var exePath = ExtractExecutableFromShellCommand(command);
+            if (string.IsNullOrWhiteSpace(exePath) || !IsPermittedCustomPlayerPath(exePath))
+                return null;
+
+            var playerType = DetectKnownPlayerType(exePath);
+            if (!playerType.HasValue || !File.Exists(exePath))
+                return null;
+
+            return (playerType.Value, exePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadShellOpenCommandForProgId(string progId)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using var cmdKey = Registry.ClassesRoot.OpenSubKey($@"{progId}\shell\open\command");
+            return cmdKey?.GetValue(null) as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static string FormatHms(double seconds)
     {
         if (seconds < 0) seconds = 0;
         var ts = TimeSpan.FromSeconds(seconds);
-        return $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}";
+        return string.Create(CultureInfo.InvariantCulture, $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}");
     }
 
     private static string ResolveVlcPath()
@@ -406,6 +580,30 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         return "vlc.exe";
     }
 
+    public static IReadOnlyList<string> GetMpcCandidatePaths(string? programFiles = null, string? programFilesX86 = null)
+    {
+        var pf = programFiles ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = programFilesX86 ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var candidates = new List<string>(7);
+
+        if (!string.IsNullOrWhiteSpace(pf))
+        {
+            candidates.Add(Path.Combine(pf, "MPC-BE x64", "mpc-be64.exe"));
+            candidates.Add(Path.Combine(pf, "MPC-HC", "mpc-hc64.exe"));
+            candidates.Add(Path.Combine(pf, "K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(pf86))
+        {
+            candidates.Add(Path.Combine(pf86, "MPC-BE", "mpc-be.exe"));
+            candidates.Add(Path.Combine(pf86, "MPC-HC", "mpc-hc.exe"));
+            candidates.Add(Path.Combine(pf86, "K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"));
+            candidates.Add(Path.Combine(pf86, "K-Lite Codec Pack", "MPC-HC", "mpc-hc.exe"));
+        }
+
+        return candidates;
+    }
+
     private static string ResolveMpcPath()
     {
         foreach (var exe in new[] { "mpc-be64.exe", "mpc-hc64.exe", "mpc-be.exe", "mpc-hc.exe" })
@@ -414,15 +612,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
             if (!string.IsNullOrWhiteSpace(appPath) && File.Exists(appPath)) return appPath;
         }
 
-        var standardPaths = new[]
-        {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MPC-BE x64", "mpc-be64.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MPC-HC", "mpc-hc64.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MPC-BE", "mpc-be.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "MPC-HC", "mpc-hc.exe")
-        };
-
-        foreach (var p in standardPaths)
+        foreach (var p in GetMpcCandidatePaths())
         {
             if (File.Exists(p)) return p;
         }
@@ -430,18 +620,74 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         return "mpc-hc64.exe";
     }
 
+    public static IReadOnlyList<string> GetMpvCandidatePaths(
+        string? programFiles = null,
+        string? localAppData = null,
+        string? userProfile = null,
+        string? programData = null,
+        string? pathEnv = null,
+        char? pathSeparator = null)
+    {
+        var pf = programFiles ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var localApp = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var profile = userProfile ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var commonApp = programData ?? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var pathVar = pathEnv ?? Environment.GetEnvironmentVariable("PATH");
+        var separator = pathSeparator ?? Path.PathSeparator;
+
+        var candidates = new List<string>(8);
+
+        if (!string.IsNullOrWhiteSpace(pf))
+        {
+            candidates.Add(Path.Combine(pf, "mpv", "mpv.exe"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(localApp))
+        {
+            candidates.Add(Path.Combine(localApp, "mpv", "mpv.exe"));
+            candidates.Add(Path.Combine(localApp, "Programs", "mpv", "mpv.exe"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile))
+        {
+            candidates.Add(Path.Combine(profile, "scoop", "shims", "mpv.exe"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(commonApp))
+        {
+            candidates.Add(Path.Combine(commonApp, "chocolatey", "bin", "mpv.exe"));
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            candidates.Add(@"C:\ProgramData\chocolatey\bin\mpv.exe");
+        }
+
+        if (!string.IsNullOrWhiteSpace(pathVar))
+        {
+            foreach (var rawDir in pathVar.Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var dir = rawDir.Trim('"');
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                try
+                {
+                    candidates.Add(Path.Combine(dir, "mpv.exe"));
+                }
+                catch
+                {
+                    // Ignore malformed PATH entries.
+                }
+            }
+        }
+
+        return candidates;
+    }
+
     private static string ResolveMpvPath()
     {
         var appPath = ReadAppPathRegistry("mpv.exe");
         if (!string.IsNullOrWhiteSpace(appPath) && File.Exists(appPath)) return appPath;
 
-        var standardPaths = new[]
-        {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "mpv", "mpv.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "mpv", "mpv.exe")
-        };
-
-        foreach (var p in standardPaths)
+        foreach (var p in GetMpvCandidatePaths())
         {
             if (File.Exists(p)) return p;
         }
@@ -536,16 +782,18 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                 _ => string.Empty
             };
 
+        var invariantStartSeconds = Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture);
+
         return playerType switch
         {
             MediaPlayerType.Vlc => startPositionSeconds > 0
-                ? $"{subPrefix}--start-time={Math.Floor(startPositionSeconds)} {quotedPath}"
+                ? $"{subPrefix}--start-time={invariantStartSeconds} {quotedPath}"
                 : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Mpc => startPositionSeconds > 0
                 ? $"{subPrefix}/startpos {FormatHms(startPositionSeconds)} {quotedPath}"
                 : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Mpv => startPositionSeconds > 0
-                ? $"{subPrefix}--start={Math.Floor(startPositionSeconds)} {quotedPath}"
+                ? $"{subPrefix}--start={invariantStartSeconds} {quotedPath}"
                 : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Custom when !string.IsNullOrWhiteSpace(customArgsTemplate) =>
                 BuildCustomArguments(customArgsTemplate, mediaPath, startPositionSeconds),
@@ -574,15 +822,20 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildVlcTrackingArguments(string mediaPath, double startPositionSeconds, int port, string password, string? subtitleFilePath = null)
     {
-        var startArg = startPositionSeconds > 0 ? $"--start-time={Math.Floor(startPositionSeconds)} " : "";
+        var startArg = startPositionSeconds > 0
+            ? $"--start-time={Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture)} "
+            : "";
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
         var subArg = quotedSub is null ? "" : $"--sub-file={quotedSub} ";
-        return $"--extraintf=http --http-host=127.0.0.1 --http-port={port} --http-password={password} --no-one-instance {subArg}{startArg}-- {QuoteCommandLineArgument(mediaPath)}";
+        var portText = port.ToString(CultureInfo.InvariantCulture);
+        return $"--extraintf=http --http-host=127.0.0.1 --http-port={portText} --http-password={password} --no-one-instance {subArg}{startArg}-- {QuoteCommandLineArgument(mediaPath)}";
     }
 
     public static string BuildMpvTrackingArguments(string mediaPath, double startPositionSeconds, string pipeName, string? subtitleFilePath = null)
     {
-        var startArg = startPositionSeconds > 0 ? $"--start={Math.Floor(startPositionSeconds)} " : "";
+        var startArg = startPositionSeconds > 0
+            ? $"--start={Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture)} "
+            : "";
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
         var subArg = quotedSub is null ? "" : $"--sub-file={quotedSub} ";
         return $"--input-ipc-server=\\\\.\\pipe\\{pipeName} {subArg}{startArg}-- {QuoteCommandLineArgument(mediaPath)}";

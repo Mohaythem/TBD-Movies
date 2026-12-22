@@ -173,16 +173,18 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         AddFilesButton.IsEnabled = !_isScanning && !_isAdding && !_isReviewingMetadata;
         ScanUnregisteredButton.IsEnabled = !_isScanning && !_isAdding && !_isReviewingMetadata;
         var hasInboundConfig = AppSettingsStore.IsInboundAutoScanEnabled && !string.IsNullOrWhiteSpace(AppSettingsStore.InboundFolder);
-        RefreshInboundButton.Visibility = hasInboundConfig ? Visibility.Visible : Visibility.Collapsed;
-        RefreshInboundButton.IsEnabled = hasInboundConfig && _state == AddMediaScanState.Idle && !_isScanning && !_isAdding && !_isReviewingMetadata;
+        var showRefreshInbound = hasInboundConfig && !_isScanning && !_isAdding && _state == AddMediaScanState.Idle;
+        RefreshInboundButton.Visibility = showRefreshInbound ? Visibility.Visible : Visibility.Collapsed;
+        RefreshInboundButton.IsEnabled = showRefreshInbound && !_isReviewingMetadata;
         BrowseButton.IsEnabled = !_isScanning && !_isAdding && !_isReviewingMetadata && !_isPickingFolder;
         CancelButton.Content = LocalizationService.Text(_isAdding ? "Cancel" : "CancelReview");
         LocalOnlyBox.IsEnabled = !_isScanning && !_isAdding && !_isReviewingMetadata;
         FolderPathBox.IsEnabled = !_isScanning && !_isAdding && !_isReviewingMetadata && !_isPickingFolder;
         if (!_isAdding && !_isReviewingMetadata) RefreshGroupHeaders();
-        CancelButton.Visibility = _isScanning || _isAdding || (_state == AddMediaScanState.Results)
+        CancelButton.Visibility = _isAdding || (_state == AddMediaScanState.Results && !_isScanning)
             ? Visibility.Visible
             : Visibility.Collapsed;
+        SourceActions.InvalidateMeasure();
         ScanButton.IsEnabled = !_isAdding && !_isReviewingMetadata;
 
         ScanProgressPanel.Visibility = _state == AddMediaScanState.Scanning

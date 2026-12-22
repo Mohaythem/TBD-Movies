@@ -131,13 +131,13 @@ public sealed class EpisodeStillsAndSeasonArtTests
         Assert.Contains("_seasonPosterPreloadRequests.Cancel();", preloadPosters, StringComparison.Ordinal);
         Assert.Contains("_ = Task.Run(async () =>", preloadPosters, StringComparison.Ordinal);
         Assert.Contains("if (!request.IsCurrent || request.Token.IsCancellationRequested || !AppServices.IsAvailable) return;", preloadPosters, StringComparison.Ordinal);
-        Assert.Contains("EnsurePosterCachedAsync(\"TMDB\", posterRef!, CancellationToken.None)", preloadPosters, StringComparison.Ordinal);
+        Assert.Contains("EnsurePosterCachedAsync(\"TMDB\", posterRef!, request.Token)", preloadPosters, StringComparison.Ordinal);
 
         var preloadStills = ExtractMethodBody(source, "private void PreloadSeasonEpisodeStills(SeasonDisplayRecord season)");
         Assert.Contains("_episodeStillPreloadRequests.Cancel();", preloadStills, StringComparison.Ordinal);
         Assert.Contains("_ = Task.Run(async () =>", preloadStills, StringComparison.Ordinal);
         Assert.Contains("if (!request.IsCurrent || request.Token.IsCancellationRequested || !AppServices.IsAvailable) return;", preloadStills, StringComparison.Ordinal);
-        Assert.Contains("EnsurePosterCachedAsync(\"TMDB\", stillRef!, CancellationToken.None)", preloadStills, StringComparison.Ordinal);
+        Assert.Contains("EnsurePosterCachedAsync(\"TMDB\", stillRef!, request.Token)", preloadStills, StringComparison.Ordinal);
 
         // UI-thread LINQ must not execute synchronous disk I/O
         var postersUiPart = preloadPosters.Substring(0, preloadPosters.IndexOf("_ = Task.Run(", StringComparison.Ordinal));

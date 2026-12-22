@@ -10,6 +10,35 @@ using TBDMovies.Domain.Media;
 
 namespace TBDMovies.Application.Services;
 
+public enum RelinkFailureKind
+{
+    FileInaccessible,
+    SizeMismatch,
+    AlreadyLinked,
+}
+
+public sealed class RelinkValidationException : InvalidOperationException
+{
+    public RelinkFailureKind Kind { get; }
+    public string? OwningTitle { get; }
+    public long? ExpectedSize { get; }
+    public long? ActualSize { get; }
+
+    public RelinkValidationException(
+        RelinkFailureKind kind,
+        string message,
+        string? owningTitle = null,
+        long? expectedSize = null,
+        long? actualSize = null)
+        : base(message)
+    {
+        Kind = kind;
+        OwningTitle = owningTitle;
+        ExpectedSize = expectedSize;
+        ActualSize = actualSize;
+    }
+}
+
 public sealed class ReconciliationService : IReconciliationUiActions
 {
     private readonly IMediaFileRepository _mediaFiles;
@@ -307,16 +336,89 @@ public sealed class ReconciliationService : IReconciliationUiActions
             throw new InvalidOperationException($"Unsupported media extension: '{Path.GetExtension(canonical)}'.");
         var inspection = _inspector.Inspect(canonical);
         if (isCancelled()) throw new OperationCanceledException();
-        if (inspection.Status != AvailabilityInspectionStatus.Present)
-            throw new InvalidOperationException("Candidate file does not exist or is not accessible.");
-        if (inspection.Size != media.FileSize)
-            throw new InvalidOperationException($"Candidate file size ({inspection.Size:N0} bytes) does not match expected size ({media.FileSize:N0} bytes).");
+        if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size is null)
+            throw new RelinkValidationException(
+                RelinkFailureKind.FileInaccessible,
+                "Candidate file does not exist or is not accessible.");
+        if (media.FileSize > 0 && inspection.Size != media.FileSize)
+            throw new RelinkValidationException(
+                RelinkFailureKind.SizeMismatch,
+                $"Candidate file size ({inspection.Size:N0} bytes) does not match expected size ({media.FileSize:N0} bytes).",
+                expectedSize: media.FileSize,
+                actualSize: inspection.Size);
         var owner = _mediaFiles.GetByPath(canonical);
         if (owner is not null && owner.Id != mediaFileId)
-            throw new InvalidOperationException("Another media record already owns the candidate path.");
+        {
+            var owningTitle = ResolveOwningTitle(owner);
+            throw new RelinkValidationException(
+                RelinkFailureKind.AlreadyLinked,
+                string.IsNullOrWhiteSpace(owningTitle)
+                    ? "Another media record already owns the candidate path."
+                    : $"Another media record ('{owningTitle}') already owns the candidate path.",
+                owningTitle: owningTitle);
+        }
+        var targetSize = media.FileSize > 0 ? media.FileSize : inspection.Size.Value;
         var previewId = Guid.NewGuid().ToString("D");
-        _relinks[previewId] = new PreparedRelink(media.Id, Path.GetFullPath(media.CurrentPath), canonical, media.FileSize);
+        _relinks[previewId] = new PreparedRelink(media.Id, Path.GetFullPath(media.CurrentPath), canonical, targetSize);
         return new RelinkPreview(previewId, media.Id, canonical, true);
+    }
+
+    private string? ResolveOwningTitle(MediaFile owner)
+    {
+        if (owner.MovieId is int movieId)
+        {
+            var movie = _movies?.GetById(movieId);
+            if (!string.IsNullOrWhiteSpace(movie?.Title))
+            {
+                return movie.Title;
+            }
+
+            if (_uowFactory is not null)
+            {
+                using var uow = _uowFactory.BeginReadOnly();
+                var uowMovie = uow.Movies.GetById(movieId);
+                if (!string.IsNullOrWhiteSpace(uowMovie?.Title))
+                {
+                    return uowMovie.Title;
+                }
+            }
+        }
+
+        if (_uowFactory is not null)
+        {
+            using var uow = _uowFactory.BeginReadOnly();
+            if (uow.TvEpisodes.GetEpisodeIdForMediaFile(owner.Id) is int episodeId)
+            {
+                var episode = uow.TvEpisodes.GetById(episodeId);
+                if (episode is not null)
+                {
+                    var season = uow.TvSeasons.GetById(episode.SeasonId);
+                    if (season is not null)
+                    {
+                        var show = uow.TvShows.GetById(season.ShowId);
+                        if (!string.IsNullOrWhiteSpace(show?.Title))
+                        {
+                            return show.Title;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(episode.Title))
+                    {
+                        return episode.Title;
+                    }
+                }
+            }
+        }
+        else if (_tvEpisodes is not null && _tvEpisodes.GetEpisodeIdForMediaFile(owner.Id) is int epId)
+        {
+            var episode = _tvEpisodes.GetById(epId);
+            if (!string.IsNullOrWhiteSpace(episode?.Title))
+            {
+                return episode.Title;
+            }
+        }
+
+        return null;
     }
 
     public RelinkResult ConfirmMediaRelink(string previewId) => ConfirmMediaRelink(previewId, () => false);

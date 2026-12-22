@@ -1,5 +1,6 @@
 using System.Globalization;
 using TBDMovies.Application.Dto;
+using TBDMovies.Application.Playback;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Library.Availability;
 using TBDMovies.Domain.Library.Personal;
@@ -723,6 +724,113 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         }
     }
 
+    private PlaybackMediaTarget? BuildPlaybackTarget(HomeActivityCard card)
+    {
+        if (string.IsNullOrWhiteSpace(card.Path))
+        {
+            return null;
+        }
+
+        if (card.MovieId is int movieId)
+        {
+            var mediaFileId = 0;
+            try
+            {
+                var files = AppServices.MediaFilesForMovie(movieId);
+                var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, card.Path, StringComparison.OrdinalIgnoreCase))
+                    ?? files.FirstOrDefault();
+                mediaFileId = matched?.Id ?? 0;
+            }
+            catch
+            {
+                mediaFileId = 0;
+            }
+
+            var durationSeconds = card.DurationSeconds;
+            if (durationSeconds is null)
+            {
+                var movie = _movies.FirstOrDefault(m => m.Id == movieId);
+                if (!string.IsNullOrWhiteSpace(movie?.Runtime))
+                {
+                    var digits = new string(movie.Runtime.TakeWhile(char.IsDigit).ToArray());
+                    if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) && minutes > 0)
+                    {
+                        durationSeconds = minutes * 60.0;
+                    }
+                }
+            }
+
+            var movieTmdbId = AppServices.GetMovieTmdbId(movieId);
+            return new PlaybackMediaTarget(
+                MediaFileId: mediaFileId,
+                FilePath: card.Path,
+                TotalDurationSeconds: durationSeconds,
+                IsMovie: true,
+                MovieId: movieId,
+                MovieTmdbId: movieTmdbId,
+                MovieTitle: card.Title,
+                MovieYear: card.Year is > 0 ? card.Year : null);
+        }
+
+        if (card.EpisodeId is int episodeId)
+        {
+            var mediaFileId = 0;
+            if (card.ShowId is int showId)
+            {
+                try
+                {
+                    var filesByEpisode = AppServices.ListEpisodeMediaFilesByShow(showId);
+                    if (filesByEpisode.TryGetValue(episodeId, out var files))
+                    {
+                        var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, card.Path, StringComparison.OrdinalIgnoreCase))
+                            ?? files.FirstOrDefault();
+                        mediaFileId = matched?.Id ?? 0;
+                    }
+                }
+                catch
+                {
+                    mediaFileId = 0;
+                }
+            }
+
+            var durationSeconds = card.DurationSeconds;
+            if (durationSeconds is null && card.ShowId is int showIdForRuntime)
+            {
+                try
+                {
+                    var details = AppServices.Tv.GetShowDetails(showIdForRuntime);
+                    var episode = details?.Seasons
+                        .SelectMany(s => s.Episodes)
+                        .FirstOrDefault(ep => ep.Id == episodeId);
+                    if (episode?.RuntimeMinutes is int mins && mins > 0)
+                    {
+                        durationSeconds = mins * 60.0;
+                    }
+                }
+                catch
+                {
+                    durationSeconds = null;
+                }
+            }
+
+            var showTmdbId = card.ShowId is int sid ? AppServices.GetShowTmdbId(sid) : null;
+            return new PlaybackMediaTarget(
+                MediaFileId: mediaFileId,
+                FilePath: card.Path,
+                TotalDurationSeconds: durationSeconds,
+                IsMovie: false,
+                EpisodeId: episodeId,
+                ShowTmdbId: showTmdbId,
+                ShowTitle: card.Title,
+                ShowYear: card.Year is > 0 ? card.Year : null,
+                SeasonNumber: card.SeasonNumber,
+                EpisodeNumber: card.EpisodeNumber,
+                EpisodeTitle: card.EpisodeTitle);
+        }
+
+        return null;
+    }
+
     private async void ContinuePlay_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: HomeActivityCard card } || !card.CanPlay)
@@ -734,6 +842,18 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         card.SetPlaying(true);
         try
         {
+            var target = BuildPlaybackTarget(card);
+            if (target is not null)
+            {
+                var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, CancellationToken.None);
+                if (!request.IsCurrent) return;
+                if (started)
+                {
+                    _activityDirty = true;
+                    return;
+                }
+            }
+
             var result = await AppServices.PlayMediaFileAsync(card.Path!, request.Token);
             if (!request.IsCurrent) return;
 

@@ -54,6 +54,9 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     public event EventHandler? SyncCompleted;
 
     /// <inheritdoc />
+    public event EventHandler? SyncStateChanged;
+
+    /// <inheritdoc />
     public event EventHandler<TraktSyncProgress>? SyncProgressChanged;
 
     private void ReportProgress(int currentStep, int totalSteps, string statusText)
@@ -363,6 +366,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
 
         var fireSyncCompleted = false;
+        var enteredSyncing = false;
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -398,6 +402,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 var startTime = _timeProvider.GetUtcNow();
                 UpdateState(isSyncing: true, lastAttempt: startTime, clearError: true);
+                enteredSyncing = true;
                 ReportProgress(1, 8, "Checking Trakt authorization...");
 
                 // Step 1: Obtain users/settings UUID first without holding any database lock
@@ -820,6 +825,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             if (fireSyncCompleted)
             {
                 try { SyncCompleted?.Invoke(this, EventArgs.Empty); } catch { }
+            }
+            if (enteredSyncing)
+            {
+                try { SyncStateChanged?.Invoke(this, EventArgs.Empty); } catch { }
             }
         }
     }

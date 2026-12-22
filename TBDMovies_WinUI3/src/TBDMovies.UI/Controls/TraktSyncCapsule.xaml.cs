@@ -28,6 +28,8 @@ public sealed partial class TraktSyncCapsule : UserControl
     {
         AppServices.TraktSyncCompleted -= OnTraktSyncCompleted;
         AppServices.TraktSyncCompleted += OnTraktSyncCompleted;
+        AppServices.TraktSyncStateChanged -= OnTraktSyncStateChanged;
+        AppServices.TraktSyncStateChanged += OnTraktSyncStateChanged;
         EnsureTraktSubscription();
         ApplyLocalization();
     }
@@ -35,6 +37,7 @@ public sealed partial class TraktSyncCapsule : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         AppServices.TraktSyncCompleted -= OnTraktSyncCompleted;
+        AppServices.TraktSyncStateChanged -= OnTraktSyncStateChanged;
         if (_subscribedTrakt is not null)
         {
             _subscribedTrakt.SyncProgressChanged -= OnSyncProgressChanged;
@@ -119,6 +122,7 @@ public sealed partial class TraktSyncCapsule : UserControl
         if (isSyncing)
         {
             SyncStatusDot.Visibility = Visibility.Collapsed;
+            ToolTipService.SetToolTip(CapsuleBorder, null);
 
             if (_lastProgress is not null)
             {
@@ -149,6 +153,13 @@ public sealed partial class TraktSyncCapsule : UserControl
 
             SyncStatusDot.Visibility = Visibility.Visible;
 
+            var hasError = !string.IsNullOrWhiteSpace(state.LastSyncError);
+            if (ResolveStatusDotBrush(hasError) is { } dotBrush)
+            {
+                SyncStatusDot.Fill = dotBrush;
+            }
+            ToolTipService.SetToolTip(CapsuleBorder, hasError ? state.LastSyncError : null);
+
             if (state.LastSyncSuccessAt.HasValue)
             {
                 var timeStr = LocalizationService.Digits(
@@ -161,7 +172,22 @@ public sealed partial class TraktSyncCapsule : UserControl
                 SyncStatusText.Text = string.Empty;
                 SyncStatusText.Visibility = Visibility.Collapsed; // No phantom spacing
             }
+
+            if (hasError)
+            {
+                SyncStatusText.Text = LocalizationService.Text("TraktSyncOfflineError");
+                SyncStatusText.Visibility = Visibility.Visible;
+            }
         }
+    }
+
+    private static Microsoft.UI.Xaml.Media.Brush? ResolveStatusDotBrush(bool hasError)
+    {
+        var key = hasError ? "SystemFillColorCautionBrush" : "SystemFillColorSuccessBrush";
+        return Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue(key, out var value)
+            && value is Microsoft.UI.Xaml.Media.Brush brush
+            ? brush
+            : null;
     }
 
     private void OnSyncProgressChanged(object? sender, TraktSyncProgress progress)
@@ -194,6 +220,15 @@ public sealed partial class TraktSyncCapsule : UserControl
         });
     }
 
+    private void OnTraktSyncStateChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            UpdateSyncStatus();
+        });
+    }
+
     private async void SyncNowButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isManualSyncing) return;
@@ -215,11 +250,16 @@ public sealed partial class TraktSyncCapsule : UserControl
 
         try
         {
-            await Task.Run(async () => await trakt.SyncAsync(CancellationToken.None));
+            var result = await Task.Run(async () => await trakt.SyncAsync(CancellationToken.None));
+            if (result is not null && !result.Success && result.FailureKind != TraktSyncFailureKind.Busy)
+            {
+                AppToastService.Show(LocalizationService.Text("TraktSyncOfflineError"), InfoBarSeverity.Warning);
+            }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[TraktSyncCapsule] Manual sync failed: {ex.Message}");
+            AppToastService.Show(LocalizationService.Text("TraktSyncOfflineError"), InfoBarSeverity.Warning);
         }
         finally
         {

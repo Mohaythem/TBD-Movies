@@ -17,6 +17,12 @@ public interface ITraktUiActions
     event System.EventHandler? SyncCompleted;
 
     /// <summary>
+    /// Raised whenever Trakt synchronization transitions out of an active syncing state
+    /// (including aborted, offline, or failed sync runs) so UI surfaces can reset progress.
+    /// </summary>
+    event System.EventHandler? SyncStateChanged;
+
+    /// <summary>
     /// Raised during Trakt synchronization to report granular progress.
     /// </summary>
     event System.EventHandler<TraktSyncProgress>? SyncProgressChanged;
