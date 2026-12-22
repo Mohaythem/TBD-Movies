@@ -572,22 +572,29 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
 
         PageContent.Opacity = 1.0;
-        if (PageContent.RenderTransform is TranslateTransform tt)
+        if (PageContent.RenderTransform is TranslateTransform pageTt)
         {
-            tt.X = 0;
-            tt.Y = 0;
+            pageTt.X = 0;
+            pageTt.Y = 0;
+        }
+
+        MovieBodyPanel.Opacity = 1.0;
+        if (MovieBodyPanel.RenderTransform is TranslateTransform bodyTt)
+        {
+            bodyTt.X = 0;
+            bodyTt.Y = 0;
         }
     }
 
-    private TranslateTransform EnsurePageContentTransform()
+    private static TranslateTransform EnsureTranslateTransform(UIElement element)
     {
-        if (PageContent.RenderTransform is TranslateTransform existing)
+        if (element.RenderTransform is TranslateTransform existing)
         {
             return existing;
         }
 
         var created = new TranslateTransform();
-        PageContent.RenderTransform = created;
+        element.RenderTransform = created;
         return created;
     }
 
@@ -616,8 +623,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     }
 
     /// <summary>
-    /// Two-phase directional slide-out -> invisible swap -> slide-in when navigating between parts
-    /// of a collection, or gentle vertical lift when switching between unrelated movies.
+    /// Two-phase directional slide-out -> invisible swap -> slide-in on MovieBodyPanel (keeping
+    /// CollectionSection rock-steady in place) when navigating between parts of the same collection,
+    /// or gentle vertical lift on PageContent when switching between unrelated movies.
     /// </summary>
     private void PlayMovieTransition()
     {
@@ -625,16 +633,17 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         _pendingSlideInDirection = 0;
         ResetMovieTransition();
 
-        var translateTransform = EnsurePageContentTransform();
+        UIElement target = direction != 0 ? MovieBodyPanel : PageContent;
+        var translateTransform = EnsureTranslateTransform(target);
         if (!_uiSettings.AnimationsEnabled)
         {
-            PageContent.Opacity = 1.0;
+            target.Opacity = 1.0;
             translateTransform.X = 0;
             translateTransform.Y = 0;
             return;
         }
 
-        PageContent.Opacity = 0.0;
+        target.Opacity = 0.0;
         var duration = TimeSpan.FromMilliseconds(220);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
@@ -645,7 +654,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             Duration = duration,
             EasingFunction = ease
         };
-        Storyboard.SetTarget(opacityAnim, PageContent);
+        Storyboard.SetTarget(opacityAnim, target);
         Storyboard.SetTargetProperty(opacityAnim, "Opacity");
 
         DoubleAnimation slideAnim;
@@ -686,7 +695,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         storyboard.Completed += (_, _) =>
         {
-            PageContent.Opacity = 1.0;
+            target.Opacity = 1.0;
             translateTransform.X = 0;
             translateTransform.Y = 0;
             if (ReferenceEquals(_activeMovieTransitionStoryboard, storyboard))
@@ -717,7 +726,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         ResetMovieTransition();
         var generation = _transitionGeneration;
-        var translateTransform = EnsurePageContentTransform();
+        var translateTransform = EnsureTranslateTransform(MovieBodyPanel);
         double visualDir = FlowDirection == FlowDirection.RightToLeft ? -direction : direction;
         double exitX = -24.0 * visualDir;
         translateTransform.X = 0;
@@ -728,12 +737,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         var opacityAnim = new DoubleAnimation
         {
-            From = PageContent.Opacity,
+            From = MovieBodyPanel.Opacity,
             To = 0.0,
             Duration = duration,
             EasingFunction = ease
         };
-        Storyboard.SetTarget(opacityAnim, PageContent);
+        Storyboard.SetTarget(opacityAnim, MovieBodyPanel);
         Storyboard.SetTargetProperty(opacityAnim, "Opacity");
 
         var slideAnim = new DoubleAnimation

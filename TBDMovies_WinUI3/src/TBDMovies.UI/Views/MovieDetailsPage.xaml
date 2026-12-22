@@ -135,6 +135,7 @@
         <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid x:Name="PageContent">
             <StackPanel Spacing="16">
+            <StackPanel x:Name="MovieBodyPanel" Spacing="16">
             <Grid ColumnSpacing="32" RowSpacing="16" x:Name="HeroGrid">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="260" x:Name="HeroPosterColumn" />
@@ -731,6 +732,7 @@
                         </StackPanel>
                         </Border>
                     </Grid>
+                    </StackPanel>
                     <StackPanel x:Name="CollectionSection" Spacing="12" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="CollectionHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
@@ -744,7 +746,7 @@
                                 <TextBlock x:Name="CollectionCountText" FontSize="12" Foreground="{ThemeResource FigmaTextSecondaryBrush}" />
                             </Border>
                         </StackPanel>
-                        <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+                        <ScrollViewer MinHeight="232" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
                             <ItemsRepeater x:Name="CollectionPartsRepeater">
                                 <ItemsRepeater.Layout>
                                     <StackLayout Orientation="Horizontal" Spacing="12" />
