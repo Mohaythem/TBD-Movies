@@ -886,6 +886,7 @@ public static class LocalizationService
         // TV show details
         ["TvShow"] = "TV Show",
         ["Seasons"] = "Seasons",
+        ["EpisodesHeading"] = "Episodes",
         ["SeasonsHelp"] = "Expand a season to review its episodes.",
         ["PlayNextEpisode"] = "Play Next Episode",
         ["MoreOptions"] = "More options",
@@ -2137,6 +2138,7 @@ public static class LocalizationService
         // TV show details
         ["TvShow"] = "مسلسل",
         ["Seasons"] = "المواسم",
+        ["EpisodesHeading"] = "الحلقات",
         ["SeasonsHelp"] = "وسّع موسمًا لمراجعة حلقاته.",
         ["PlayNextEpisode"] = "تشغيل الحلقة التالية",
         ["MoreOptions"] = "خيارات أخرى",

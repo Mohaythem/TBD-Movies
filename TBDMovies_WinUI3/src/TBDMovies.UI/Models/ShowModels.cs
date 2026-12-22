@@ -535,9 +535,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
         get
         {
             var epLabel = LocalizationService.Digits(LocalizationService.Format("EpisodeNumberFormat", EpisodeNumber));
-            return string.IsNullOrWhiteSpace(Title) || Title == ShowFormatting.EpisodeCode(SeasonNumber, EpisodeNumber)
-                ? epLabel
-                : $"{epLabel} · {Title}";
+            return ShowFormatting.FormatEpisodeDisplayTitle(epLabel, SeasonNumber, EpisodeNumber, Title);
         }
     }
 
@@ -912,4 +910,42 @@ public static class ShowFormatting
     public static string EpisodeCode(int season, int episode) =>
         "S" + season.ToString("00", CultureInfo.InvariantCulture) +
         "E" + episode.ToString("00", CultureInfo.InvariantCulture);
+
+    public static string FormatEpisodeDisplayTitle(string epLabel, int seasonNumber, int episodeNumber, string? title)
+    {
+        if (IsGenericEpisodeTitle(title, epLabel, seasonNumber, episodeNumber))
+        {
+            return epLabel;
+        }
+
+        return $"{epLabel} · {title!.Trim()}";
+    }
+
+    public static bool IsGenericEpisodeTitle(string? title, string epLabel, int seasonNumber, int episodeNumber)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return true;
+        }
+
+        var trimmed = title.Trim();
+        if (string.Equals(trimmed, epLabel, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, EpisodeCode(seasonNumber, episodeNumber), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var n = episodeNumber.ToString(CultureInfo.InvariantCulture);
+        var nPadded = episodeNumber.ToString("00", CultureInfo.InvariantCulture);
+
+        return MatchesGenericEpisodeNumber(trimmed, n)
+            || (!string.Equals(n, nPadded, StringComparison.Ordinal) && MatchesGenericEpisodeNumber(trimmed, nPadded));
+    }
+
+    private static bool MatchesGenericEpisodeNumber(string trimmedTitle, string numberText) =>
+        string.Equals(trimmedTitle, $"Episode {numberText}", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(trimmedTitle, $"الحلقة {numberText}", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(trimmedTitle, $"Ep {numberText}", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(trimmedTitle, $"Ep. {numberText}", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(trimmedTitle, $"E{numberText}", StringComparison.OrdinalIgnoreCase);
 }

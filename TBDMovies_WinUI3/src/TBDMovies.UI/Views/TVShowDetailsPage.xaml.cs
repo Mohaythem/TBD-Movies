@@ -704,7 +704,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         RemoveShowFromLibraryItem.IsEnabled = _show.Id > 0;
         OpenOnTmdbItem.Text = LocalizationService.Text("OpenOnTmdb");
         UpdateExternalLinksVisibility();
-        SeasonsTitleText.Text = LocalizationService.Text("Seasons");
+        UpdateSeasonsHeadingAndTabsVisibility();
         if (!_isBatchDownloadingSubtitles)
         {
             DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
@@ -1843,18 +1843,17 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             _activeSeasonNumber = 0;
             SeasonsSection.Visibility = Visibility.Collapsed;
-            SeasonTabsScrollViewer.Visibility = Visibility.Collapsed;
             MarkSeasonWatchedButton.Visibility = Visibility.Collapsed;
             DownloadSeasonSubtitlesButton.Visibility = Visibility.Collapsed;
             EpisodesRepeater.ItemsSource = null;
             CurrentSeasonMetaText.Text = string.Empty;
             UpdateMissingEpisodeGapsBanner(null);
             _seasonTabs = [];
+            UpdateSeasonsHeadingAndTabsVisibility();
             return;
         }
 
         SeasonsSection.Visibility = Visibility.Visible;
-        SeasonTabsScrollViewer.Visibility = Visibility.Visible;
         _seasonTabs = [];
 
         // Requirement 4: Remember selected season in session dictionary.
@@ -2288,6 +2287,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             SeasonTabsRepeater.ItemsSource = _seasonTabs.ToArray();
         }
 
+        UpdateSeasonsHeadingAndTabsVisibility();
+
         EpisodesRepeater.ItemsSource = target.Episodes;
         CurrentSeasonMetaText.Text = target.Meta;
         UpdateMarkSeasonWatchedButton(target);
@@ -2308,7 +2309,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 break;
             }
         }
-        if (targetIndex >= 0)
+        if (_seasonTabs.Count > 1 && targetIndex >= 0)
         {
             BringSeasonTabIntoView(targetIndex);
         }
@@ -2317,6 +2318,12 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             PlaySeasonTransition();
         }
+    }
+
+    private void UpdateSeasonsHeadingAndTabsVisibility()
+    {
+        SeasonTabsScrollViewer.Visibility = _seasonTabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        SeasonsTitleText.Text = LocalizationService.Text(_seasonTabs.Count == 1 ? "EpisodesHeading" : "Seasons");
     }
 
     /// <summary>
