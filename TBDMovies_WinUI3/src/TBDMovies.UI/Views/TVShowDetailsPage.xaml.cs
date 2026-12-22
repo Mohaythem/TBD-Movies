@@ -757,12 +757,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (next is not null)
         {
             _nextMissingEpisode = default;
-            HeroRelinkNextButton.IsEnabled = false;
-            HeroRelinkNextButton.Visibility = Visibility.Collapsed;
-            PlayNextButton.IsEnabled = true;
-            PlayNextButton.Visibility = Visibility.Visible;
-            PlayNextGlyph.Glyph = "\uE768";
-            
+            var episodeCode = string.Create(
+                CultureInfo.InvariantCulture,
+                $"S{next.SeasonNumber:D2}E{next.EpisodeNumber:D2}");
             var resumeSeconds = AppServices.IsAvailable
                 ? AppServices.GetEpisodeResumeSeconds(next.Episode.Id)
                 : null;
@@ -770,6 +767,20 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             var playLabel = resumeSeconds is double pos
                 ? LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", AppServices.FormatResumeTimestamp(pos)))
                 : LocalizationService.Text("PlayNextEpisode");
+            var heroPlayLabel = resumeSeconds is double heroPos
+                ? LocalizationService.Digits(LocalizationService.Format("ResumeFromFormat", AppServices.FormatResumeTimestamp(heroPos)))
+                : LocalizationService.Format("PlayEpisodeFormat", episodeCode);
+
+            HeroRelinkNextButton.IsEnabled = true;
+            HeroRelinkNextButton.Visibility = Visibility.Visible;
+            HeroRelinkNextGlyph.Glyph = "\uE768";
+            HeroRelinkNextText.Text = heroPlayLabel;
+            ToolTipService.SetToolTip(HeroRelinkNextButton, heroPlayLabel);
+            HeroRelinkNextButton.SetValue(AutomationProperties.NameProperty, heroPlayLabel);
+
+            PlayNextButton.IsEnabled = true;
+            PlayNextButton.Visibility = Visibility.Visible;
+            PlayNextGlyph.Glyph = "\uE768";
             PlayNextText.Text = playLabel;
             ToolTipService.SetToolTip(PlayNextButton, playLabel);
             PlayNextButton.SetValue(AutomationProperties.NameProperty, playLabel);
@@ -1555,7 +1566,14 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     public void TriggerPlayFromShortcut()
     {
-        if (PlayNextButton.IsEnabled && PlayNextButton.Visibility == Visibility.Visible) PlayNextButton_Click(PlayNextButton, new RoutedEventArgs());
+        if (PlayNextButton.IsEnabled && PlayNextButton.Visibility == Visibility.Visible)
+        {
+            PlayNextButton_Click(PlayNextButton, new RoutedEventArgs());
+        }
+        else if (HeroRelinkNextButton.IsEnabled && HeroRelinkNextButton.Visibility == Visibility.Visible)
+        {
+            HeroRelinkNextButton_Click(HeroRelinkNextButton, new RoutedEventArgs());
+        }
     }
 
     private async void HeroRelinkNextButton_Click(object sender, RoutedEventArgs e)
@@ -1565,6 +1583,12 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             if (_nextMissingEpisode.Episode is not null)
             {
                 await RelinkEpisodeAsync(_nextMissingEpisode.Episode.Id);
+                return;
+            }
+
+            if (_show.NextPlayableEpisode is { } selection)
+            {
+                await PlayEpisodeAsync(selection.Episode);
             }
         }
         catch (Exception error)

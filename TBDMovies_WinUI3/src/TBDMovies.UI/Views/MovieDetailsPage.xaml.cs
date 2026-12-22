@@ -66,6 +66,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private string _loadedCollectionName = string.Empty;
     private int _loadedCollectionInLibraryCount;
     private List<(TBDMovies.Domain.Metadata.Contracts.MovieCollectionPart Part, int? LocalId)> _loadedCollectionParts = [];
+    private int _pendingSlideInDirection;
+    private int _transitionGeneration;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Storyboard? _activeMovieTransitionStoryboard;
     private readonly TitleInteractionController _titleController;
@@ -562,6 +564,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void ResetMovieTransition()
     {
+        _transitionGeneration++;
         if (_activeMovieTransitionStoryboard is not null)
         {
             _activeMovieTransitionStoryboard.Stop();
@@ -571,40 +574,68 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         PageContent.Opacity = 1.0;
         if (PageContent.RenderTransform is TranslateTransform tt)
         {
+            tt.X = 0;
             tt.Y = 0;
         }
     }
 
+    private TranslateTransform EnsurePageContentTransform()
+    {
+        if (PageContent.RenderTransform is TranslateTransform existing)
+        {
+            return existing;
+        }
+
+        var created = new TranslateTransform();
+        PageContent.RenderTransform = created;
+        return created;
+    }
+
+    private int FindCollectionPartIndex(MovieRecord record)
+    {
+        if (_loadedCollectionParts.Count == 0)
+        {
+            return -1;
+        }
+
+        int? tmdbId = int.TryParse(record.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : (record.Id > 0 && AppServices.IsAvailable ? AppServices.GetMovieTmdbId(record.Id) : null);
+
+        for (var i = 0; i < _loadedCollectionParts.Count; i++)
+        {
+            var entry = _loadedCollectionParts[i];
+            if ((record.Id > 0 && entry.LocalId == record.Id)
+                || (tmdbId is > 0 && entry.Part.TmdbId == tmdbId.Value))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     /// <summary>
-    /// Smooth micro-transition (180ms fade-in and gentle upward lift) when switching between movies in place.
-    /// Resets transforms cleanly on cancellation and respects Windows accessibility animations setting.
+    /// Two-phase directional slide-out -> invisible swap -> slide-in when navigating between parts
+    /// of a collection, or gentle vertical lift when switching between unrelated movies.
     /// </summary>
     private void PlayMovieTransition()
     {
+        var direction = _pendingSlideInDirection;
+        _pendingSlideInDirection = 0;
         ResetMovieTransition();
 
-        TranslateTransform translateTransform;
-        if (PageContent.RenderTransform is TranslateTransform existing)
-        {
-            translateTransform = existing;
-        }
-        else
-        {
-            translateTransform = new TranslateTransform();
-            PageContent.RenderTransform = translateTransform;
-        }
-
+        var translateTransform = EnsurePageContentTransform();
         if (!_uiSettings.AnimationsEnabled)
         {
             PageContent.Opacity = 1.0;
+            translateTransform.X = 0;
             translateTransform.Y = 0;
             return;
         }
 
         PageContent.Opacity = 0.0;
-        translateTransform.Y = 12.0;
-
-        var duration = TimeSpan.FromMilliseconds(180);
+        var duration = TimeSpan.FromMilliseconds(220);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
         var opacityAnim = new DoubleAnimation
@@ -617,15 +648,37 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         Storyboard.SetTarget(opacityAnim, PageContent);
         Storyboard.SetTargetProperty(opacityAnim, "Opacity");
 
-        var slideAnim = new DoubleAnimation
+        DoubleAnimation slideAnim;
+        if (direction != 0)
         {
-            From = 12.0,
-            To = 0.0,
-            Duration = duration,
-            EasingFunction = ease
-        };
-        Storyboard.SetTarget(slideAnim, translateTransform);
-        Storyboard.SetTargetProperty(slideAnim, "Y");
+            double visualDir = FlowDirection == FlowDirection.RightToLeft ? -direction : direction;
+            double startX = 28.0 * visualDir;
+            translateTransform.X = startX;
+            translateTransform.Y = 0;
+            slideAnim = new DoubleAnimation
+            {
+                From = startX,
+                To = 0.0,
+                Duration = duration,
+                EasingFunction = ease
+            };
+            Storyboard.SetTarget(slideAnim, translateTransform);
+            Storyboard.SetTargetProperty(slideAnim, "X");
+        }
+        else
+        {
+            translateTransform.X = 0;
+            translateTransform.Y = 12.0;
+            slideAnim = new DoubleAnimation
+            {
+                From = 12.0,
+                To = 0.0,
+                Duration = duration,
+                EasingFunction = ease
+            };
+            Storyboard.SetTarget(slideAnim, translateTransform);
+            Storyboard.SetTargetProperty(slideAnim, "Y");
+        }
 
         var storyboard = new Storyboard();
         storyboard.Children.Add(opacityAnim);
@@ -634,6 +687,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         storyboard.Completed += (_, _) =>
         {
             PageContent.Opacity = 1.0;
+            translateTransform.X = 0;
             translateTransform.Y = 0;
             if (ReferenceEquals(_activeMovieTransitionStoryboard, storyboard))
             {
@@ -642,7 +696,86 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         };
 
         _activeMovieTransitionStoryboard = storyboard;
-        storyboard.Begin();
+        try
+        {
+            storyboard.Begin();
+        }
+        catch
+        {
+            ResetMovieTransition();
+        }
+    }
+
+    private void StartDirectionalCollectionSwitch(MovieRecord targetRecord, int direction)
+    {
+        if (!_uiSettings.AnimationsEnabled || direction == 0)
+        {
+            _pendingSlideInDirection = direction;
+            MovieSelected?.Invoke(this, targetRecord);
+            return;
+        }
+
+        ResetMovieTransition();
+        var generation = _transitionGeneration;
+        var translateTransform = EnsurePageContentTransform();
+        double visualDir = FlowDirection == FlowDirection.RightToLeft ? -direction : direction;
+        double exitX = -24.0 * visualDir;
+        translateTransform.X = 0;
+        translateTransform.Y = 0;
+
+        var duration = TimeSpan.FromMilliseconds(110);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+
+        var opacityAnim = new DoubleAnimation
+        {
+            From = PageContent.Opacity,
+            To = 0.0,
+            Duration = duration,
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(opacityAnim, PageContent);
+        Storyboard.SetTargetProperty(opacityAnim, "Opacity");
+
+        var slideAnim = new DoubleAnimation
+        {
+            From = 0.0,
+            To = exitX,
+            Duration = duration,
+            EasingFunction = ease
+        };
+        Storyboard.SetTarget(slideAnim, translateTransform);
+        Storyboard.SetTargetProperty(slideAnim, "X");
+
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(opacityAnim);
+        storyboard.Children.Add(slideAnim);
+
+        storyboard.Completed += (_, _) =>
+        {
+            if (generation != _transitionGeneration)
+            {
+                return;
+            }
+
+            if (ReferenceEquals(_activeMovieTransitionStoryboard, storyboard))
+            {
+                _activeMovieTransitionStoryboard = null;
+            }
+
+            _pendingSlideInDirection = direction;
+            MovieSelected?.Invoke(this, targetRecord);
+        };
+
+        _activeMovieTransitionStoryboard = storyboard;
+        try
+        {
+            storyboard.Begin();
+        }
+        catch
+        {
+            ResetMovieTransition();
+            MovieSelected?.Invoke(this, targetRecord);
+        }
     }
 
     private void RenderCollectionStrip(
@@ -809,7 +942,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         if (sender is Button { Tag: CollectionPartCard card } && !card.IsCurrentMovie)
         {
-            MovieSelected?.Invoke(this, card.Record);
+            var currentIndex = FindCollectionPartIndex(_movie);
+            var targetIndex = FindCollectionPartIndex(card.Record);
+            var direction = currentIndex >= 0 && targetIndex >= 0 && targetIndex != currentIndex
+                ? (targetIndex > currentIndex ? 1 : -1)
+                : 0;
+            StartDirectionalCollectionSwitch(card.Record, direction);
         }
     }
 
