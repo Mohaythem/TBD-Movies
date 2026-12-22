@@ -69,7 +69,6 @@ public sealed class WrapPanel : Panel
         {
             if (child.Visibility == Visibility.Collapsed)
             {
-                child.Measure(new Size(0, 0));
                 continue;
             }
 
@@ -141,7 +140,6 @@ public sealed class WrapPanel : Panel
         {
             if (child.Visibility == Visibility.Collapsed)
             {
-                child.Arrange(new Rect(0, 0, 0, 0));
                 continue;
             }
 

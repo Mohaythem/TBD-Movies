@@ -1068,7 +1068,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         var movieId = _movie.Id;
         var expectedPath = _movie.FilePath ?? string.Empty;
         var mediaFileId = _movie.MediaFileId ?? _movie.Files.FirstOrDefault()?.MediaFileId;
-        if (movieId <= 0 || mediaFileId is null)
+        if (movieId <= 0)
         {
             return;
         }
@@ -1092,7 +1092,54 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             }
 
             var candidatePath = picked.Path;
-            var (fileLength, prepared) = await Task.Run(() =>
+            if (mediaFileId is null)
+            {
+                var fileLength = await Task.Run(() => new FileInfo(candidatePath).Length);
+                if (!request.IsCurrent || _movie.Id != movieId)
+                {
+                    return;
+                }
+
+                var linkMessage = LocalizationService.Format(
+                    "RelinkConfirmMessage",
+                    _movie.Title,
+                    candidatePath,
+                    fileLength);
+
+                var linkDialog = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    RequestedTheme = ThemeService.ElementTheme,
+                    FlowDirection = LocalizationService.FlowDirection,
+                    Title = LocalizationService.Text("RelinkTitle"),
+                    Content = linkMessage,
+                    PrimaryButtonText = LocalizationService.Text("Confirm"),
+                    CloseButtonText = LocalizationService.Text("Cancel"),
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+
+                var linkDialogResult = await ContentDialogCoordinator.ShowAsync(linkDialog);
+                if (linkDialogResult != ContentDialogResult.Primary || !request.IsCurrent || _movie.Id != movieId)
+                {
+                    return;
+                }
+
+                await Task.Run(() => AppServices.Reconciliation.LinkFileToMovie(
+                    movieId,
+                    candidatePath,
+                    () => request.Token.IsCancellationRequested));
+
+                if (!request.IsCurrent || _movie.Id != movieId)
+                {
+                    return;
+                }
+
+                LoadMovie(movieId);
+                ShowStatusToast(LocalizationService.Text("RelinkSuccess"));
+                return;
+            }
+
+            var (relinkFileLength, prepared) = await Task.Run(() =>
             {
                 var size = new FileInfo(candidatePath).Length;
                 var preview = AppServices.Reconciliation.PrepareMediaRelink(
@@ -1112,7 +1159,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 "RelinkConfirmMessage",
                 expectedPath,
                 candidatePath,
-                fileLength);
+                relinkFileLength);
 
             var dialog = new ContentDialog
             {

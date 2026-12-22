@@ -73,12 +73,12 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
     // -------------------------------------------------------------------------
 
     [Fact]
-    public void WrapPanel_MeasuresAndArrangesCollapsedChildrenToZero_AndUsesDpiRoundingEpsilon()
+    public void WrapPanel_SkipsCollapsedChildrenWithoutZeroArrange_AndUsesDpiRoundingEpsilon()
     {
         var source = File.ReadAllText(Path.Combine(UiRoot, "Controls", "WrapPanel.cs"));
 
-        Assert.Contains("child.Measure(new Size(0, 0));", source);
-        Assert.Contains("child.Arrange(new Rect(0, 0, 0, 0));", source);
+        Assert.DoesNotContain("child.Measure(new Size(0, 0));", source);
+        Assert.DoesNotContain("child.Arrange(new Rect(0, 0, 0, 0));", source);
         Assert.Contains("currentX + desired.Width > finalSize.Width + 0.01", source);
         Assert.Contains("currentY + desired.Height > finalSize.Height + 0.01", source);
     }
@@ -286,7 +286,7 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
         }
 
         var inspector = new LocalFileAvailabilityInspector();
-        using var verifyUow = _factory.Begin();
+        using var verifyUow = _factory.BeginReadOnly();
         var service = new ReconciliationService(verifyUow.MediaFiles, inspector, verifyUow.Movies, () => Now, _factory, verifyUow.TvEpisodes);
 
         var ex = Assert.Throws<RelinkValidationException>(() => service.PrepareMediaRelink(missingFileId, ownedPath));
@@ -324,7 +324,7 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
         }
 
         var inspector = new LocalFileAvailabilityInspector();
-        using var verifyUow = _factory.Begin();
+        using var verifyUow = _factory.BeginReadOnly();
         var service = new ReconciliationService(verifyUow.MediaFiles, inspector, verifyUow.Movies, () => Now, _factory, verifyUow.TvEpisodes);
 
         var ex = Assert.Throws<RelinkValidationException>(() => service.PrepareMediaRelink(missingFileId, ownedPath));
@@ -356,7 +356,7 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
         }
 
         var inspector = new LocalFileAvailabilityInspector();
-        using var verifyUow = _factory.Begin();
+        using var verifyUow = _factory.BeginReadOnly();
         var service = new ReconciliationService(verifyUow.MediaFiles, inspector, verifyUow.Movies, () => Now, _factory, verifyUow.TvEpisodes);
 
         var sizeEx = Assert.Throws<RelinkValidationException>(() => service.PrepareMediaRelink(mediaFileId, wrongSizePath));
@@ -366,6 +366,50 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
 
         var missingEx = Assert.Throws<RelinkValidationException>(() => service.PrepareMediaRelink(mediaFileId, nonexistentPath));
         Assert.Equal(RelinkFailureKind.FileInaccessible, missingEx.Kind);
+    }
+
+    [Fact]
+    public void ReconciliationService_LinkFileToMovie_LinksCloudOnlyMovie_AndRejectsAlreadyOwnedPath()
+    {
+        var candidatePath = Path.Combine(_workspace, "The.Island.2007.mkv");
+        var ownedPath = Path.Combine(_workspace, "Other.Movie.mkv");
+        File.WriteAllBytes(candidatePath, new byte[4096]);
+        File.WriteAllBytes(ownedPath, new byte[2048]);
+
+        int cloudMovieId;
+        using (var uow = _factory.Begin())
+        {
+            var cloudMovie = uow.Movies.Create(
+                new MovieCatalogData("TMDB", "58476", "The Island", null, 2007, null,
+                    ImmutableArray<string>.Empty, null, null, null, MetadataStatus.Ready),
+                Now);
+            uow.Movies.SetCloudOnly(cloudMovie.Id, true);
+
+            var ownedMovie = uow.Movies.Create(
+                new MovieCatalogData("TMDB", "149870", "The Wind Rises", null, 2013, null,
+                    ImmutableArray<string>.Empty, null, null, null, MetadataStatus.Ready),
+                Now);
+            uow.MediaFiles.Add(new VerifiedMediaFileFacts(ownedPath, 2048, ".mkv", null, null, null, Now), ownedMovie.Id);
+            uow.Commit();
+            cloudMovieId = cloudMovie.Id;
+        }
+
+        var inspector = new LocalFileAvailabilityInspector();
+        using var verifyUow = _factory.BeginReadOnly();
+        var service = new ReconciliationService(verifyUow.MediaFiles, inspector, verifyUow.Movies, () => Now, _factory, verifyUow.TvEpisodes);
+
+        var ownedEx = Assert.Throws<RelinkValidationException>(() => service.LinkFileToMovie(cloudMovieId, ownedPath));
+        Assert.Equal(RelinkFailureKind.AlreadyLinked, ownedEx.Kind);
+        Assert.Equal("The Wind Rises", ownedEx.OwningTitle);
+
+        var linked = service.LinkFileToMovie(cloudMovieId, candidatePath);
+        Assert.Equal(cloudMovieId, linked.MovieId);
+        Assert.Equal(4096L, linked.FileSize);
+        Assert.Equal(MediaFileStatus.Present, linked.Status);
+
+        using var checkUow = _factory.BeginReadOnly();
+        Assert.Contains(checkUow.Movies.ListAll(), m => m.Id == cloudMovieId);
+        Assert.Single(checkUow.MediaFiles.GetByMovieId(cloudMovieId));
     }
 
     [Fact]

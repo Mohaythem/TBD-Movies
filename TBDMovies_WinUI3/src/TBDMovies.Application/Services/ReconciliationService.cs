@@ -454,6 +454,71 @@ public sealed class ReconciliationService : IReconciliationUiActions
 
     public void DiscardMediaRelinkPreview(string previewId) => _relinks.TryRemove(previewId, out _);
 
+    /// <summary>
+    /// Links an accessible local video file directly to an existing movie record that currently has
+    /// no local media file (for example, a cloud-only Trakt movie), clearing its cloud-only flag.
+    /// </summary>
+    public MediaFile LinkFileToMovie(int movieId, string candidatePath, Func<bool>? isCancelled = null)
+    {
+        if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+        if (movieId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(movieId), "Movie id must be positive.");
+        if (string.IsNullOrWhiteSpace(candidatePath) || !Path.IsPathFullyQualified(candidatePath))
+            throw new ArgumentException("Candidate path must be absolute.", nameof(candidatePath));
+
+        var canonical = Path.GetFullPath(candidatePath);
+        if (!MediaFormatPolicy.IsSupportedVideoPath(canonical))
+            throw new InvalidOperationException($"Unsupported media extension: '{Path.GetExtension(canonical)}'.");
+
+        var inspection = _inspector.Inspect(canonical);
+        if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+        if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size is null)
+            throw new RelinkValidationException(
+                RelinkFailureKind.FileInaccessible,
+                "Candidate file does not exist or is not accessible.");
+
+        var owner = _mediaFiles.GetByPath(canonical);
+        if (owner is not null)
+        {
+            var owningTitle = ResolveOwningTitle(owner);
+            throw new RelinkValidationException(
+                RelinkFailureKind.AlreadyLinked,
+                string.IsNullOrWhiteSpace(owningTitle)
+                    ? "Another media record already owns the candidate path."
+                    : $"Another media record ('{owningTitle}') already owns the candidate path.",
+                owningTitle: owningTitle);
+        }
+
+        var facts = new VerifiedMediaFileFacts(
+            canonical,
+            inspection.Size.Value,
+            Path.GetExtension(canonical),
+            null,
+            null,
+            null,
+            _clock());
+
+        if (_uowFactory is not null)
+        {
+            using var uow = _uowFactory.Begin();
+            var movie = uow.Movies.GetById(movieId)
+                ?? throw new KeyNotFoundException($"Movie {movieId} was not found.");
+            var created = uow.MediaFiles.Add(facts, movie.Id);
+            uow.Movies.SetCloudOnly(movie.Id, false);
+            uow.Commit();
+            return created;
+        }
+
+        if (_movies is not null && _movies.GetById(movieId) is null)
+        {
+            throw new KeyNotFoundException($"Movie {movieId} was not found.");
+        }
+
+        var added = _mediaFiles.Add(facts, movieId);
+        _movies?.SetCloudOnly(movieId, false);
+        return added;
+    }
+
     public BatchRelinkPreview PrepareBatchFolderRelink(string folderPath, Func<bool>? isCancelled = null)
     {
         if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
