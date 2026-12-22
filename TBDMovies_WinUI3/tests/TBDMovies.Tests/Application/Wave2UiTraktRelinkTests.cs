@@ -413,11 +413,100 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
     }
 
     [Fact]
+    public void ReconciliationService_LinkFileToEpisode_LinksCloudOnlyEpisode_ClearsCloudOnly_AndRejectsAlreadyOwnedPath()
+    {
+        var candidatePath = Path.Combine(_workspace, "Severance.S01E01.mkv");
+        var ownedPath = Path.Combine(_workspace, "Dark.S01E01.mkv");
+        var nonexistentPath = Path.Combine(_workspace, "Missing.S01E01.mkv");
+        File.WriteAllBytes(candidatePath, new byte[4096]);
+        File.WriteAllBytes(ownedPath, new byte[2048]);
+
+        int cloudShowId;
+        int targetEpisodeId;
+        int siblingEpisodeId;
+        using (var uow = _factory.Begin())
+        {
+            var cloudShow = uow.TvShows.Create(
+                new TvShowCatalogData("TMDB", "95396", "Severance"),
+                Now);
+            uow.TvShows.SetCloudOnly(cloudShow.Id, true);
+            var cloudSeason = uow.TvSeasons.Create(cloudShow.Id, 1, "Season 1", null, Now);
+            var ep1 = uow.TvEpisodes.Create(cloudSeason.Id, 1, "Good News About Hell", null, 57, null, Now);
+            var ep2 = uow.TvEpisodes.Create(cloudSeason.Id, 2, "Half Loop", null, 55, null, Now);
+
+            var ownedShow = uow.TvShows.Create(
+                new TvShowCatalogData("TMDB", "70523", "Dark"),
+                Now);
+            var ownedSeason = uow.TvSeasons.Create(ownedShow.Id, 1, "Season 1", null, Now);
+            var ownedEp = uow.TvEpisodes.Create(ownedSeason.Id, 1, "Secrets", null, 52, null, Now);
+            var ownedFile = uow.MediaFiles.Add(new VerifiedMediaFileFacts(ownedPath, 2048, ".mkv", null, null, null, Now));
+            uow.TvEpisodes.LinkMediaFile(ownedEp.Id, ownedFile.Id, Now);
+
+            uow.Commit();
+            cloudShowId = cloudShow.Id;
+            targetEpisodeId = ep1.Id;
+            siblingEpisodeId = ep2.Id;
+        }
+
+        // Before linking, the cloud-only show is excluded from local ListAll()
+        using (var preCheckUow = _factory.BeginReadOnly())
+        {
+            Assert.DoesNotContain(preCheckUow.TvShows.ListAll(), s => s.Id == cloudShowId);
+        }
+
+        var inspector = new LocalFileAvailabilityInspector();
+        using var verifyUow = _factory.BeginReadOnly();
+        var service = new ReconciliationService(verifyUow.MediaFiles, inspector, verifyUow.Movies, () => Now, _factory, verifyUow.TvEpisodes);
+
+        var ownedEx = Assert.Throws<RelinkValidationException>(() => service.LinkFileToEpisode(cloudShowId, targetEpisodeId, ownedPath));
+        Assert.Equal(RelinkFailureKind.AlreadyLinked, ownedEx.Kind);
+        Assert.Equal("Dark", ownedEx.OwningTitle);
+
+        var missingEx = Assert.Throws<RelinkValidationException>(() => service.LinkFileToEpisode(cloudShowId, targetEpisodeId, nonexistentPath));
+        Assert.Equal(RelinkFailureKind.FileInaccessible, missingEx.Kind);
+
+        var linked = service.LinkFileToEpisode(cloudShowId, targetEpisodeId, candidatePath);
+        Assert.Null(linked.MovieId);
+        Assert.Equal(4096L, linked.FileSize);
+        Assert.Equal(MediaFileStatus.Present, linked.Status);
+        Assert.Equal(Path.GetFullPath(candidatePath), linked.CurrentPath);
+
+        using var checkUow = _factory.BeginReadOnly();
+        Assert.Contains(checkUow.TvShows.ListAll(), s => s.Id == cloudShowId);
+        Assert.Single(checkUow.TvEpisodes.ListMediaFiles(targetEpisodeId));
+        Assert.Empty(checkUow.TvEpisodes.ListMediaFiles(siblingEpisodeId));
+    }
+
+    [Fact]
+    public void MovieAndTvDetailsPages_EnableDirectRelinkMode_ForCloudAndNoFileRecords()
+    {
+        var movieSource = File.ReadAllText(Path.Combine(UiRoot, "Views", "MovieDetailsPage.xaml.cs"));
+        var movieStart = movieSource.IndexOf("private void UpdatePlayButtonVisuals(", StringComparison.Ordinal);
+        Assert.True(movieStart >= 0);
+        var movieEnd = movieSource.IndexOf("private async Task RelinkMovieFileAsync()", movieStart, StringComparison.Ordinal);
+        Assert.True(movieEnd > movieStart);
+        var movieBody = movieSource[movieStart..movieEnd];
+
+        Assert.Contains("_isRelinkMode = isMissing && !_storageUnavailable && !_isOrganizing && _movie.Id > 0;", movieBody);
+        Assert.DoesNotContain("(_movie.MediaFileId is not null || _movie.Files.Count > 0)", movieBody);
+
+        var tvSource = File.ReadAllText(Path.Combine(UiRoot, "Views", "TVShowDetailsPage.xaml.cs"));
+        var tvXaml = File.ReadAllText(Path.Combine(UiRoot, "Views", "TVShowDetailsPage.xaml"));
+        Assert.Contains("x:Name=\"HeroRelinkNextButton\"", tvXaml);
+        Assert.Contains("Style=\"{StaticResource TvDetailsAccentButtonStyle}\"", tvXaml);
+        Assert.Contains("LocalizationService.Format(\"RelinkEpisodeFormat\", episodeCode)", tvSource);
+        Assert.Contains("AppServices.Reconciliation.LinkFileToEpisode(", tvSource);
+        Assert.Contains("HeroRelinkNextButton.Visibility = Visibility.Visible;", tvSource);
+        Assert.Contains("ContinueWatchingCard.Visibility = _hasStartedWatchingShow && hasContent", tvSource);
+    }
+
+    [Fact]
     public void LocalizationService_HasEnAndArParity_ForWave2Keys_AndCheckLibraryCatchesRelinkValidationException()
     {
         var locSource = File.ReadAllText(Path.Combine(UiRoot, "Services", "LocalizationService.cs"));
         var keys = new[]
         {
+            "RelinkEpisodeFormat",
             "RelinkAlreadyLinkedFormat",
             "RelinkSizeMismatchFormat",
             "RelinkInaccessibleHelp",

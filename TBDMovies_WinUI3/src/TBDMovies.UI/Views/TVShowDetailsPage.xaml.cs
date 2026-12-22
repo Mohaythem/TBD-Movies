@@ -757,6 +757,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (next is not null)
         {
             _nextMissingEpisode = default;
+            HeroRelinkNextButton.IsEnabled = false;
+            HeroRelinkNextButton.Visibility = Visibility.Collapsed;
             PlayNextButton.IsEnabled = true;
             PlayNextButton.Visibility = Visibility.Visible;
             PlayNextGlyph.Glyph = "\uE768";
@@ -781,41 +783,57 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
         else
         {
-            var missingEp = _show.Seasons
-                .SelectMany(s => s.Episodes.Select(e => (SeasonNumber: s.Number, Episode: (EpisodeRecord?)e)))
-                .Where(pair => pair.Episode is not null && !pair.Episode.HasLocalFile && pair.Episode.FilePath is not null)
-                .ToList();
+            var relinkCandidates = _show.Id > 0
+                ? _show.Seasons
+                    .OrderBy(s => s.Number == 0 ? int.MaxValue : s.Number)
+                    .SelectMany(s => s.Episodes
+                        .OrderBy(e => e.Number)
+                        .Select(e => (SeasonNumber: s.Number, Episode: (EpisodeRecord?)e)))
+                    .Where(pair => pair.Episode is not null
+                        && pair.Episode.Id > 0
+                        && (!pair.Episode.HasLocalFile || pair.Episode.IsFileMissing))
+                    .ToList()
+                : [];
 
-            var filesByEp = missingEp.Count > 0 && _show.Id > 0 && AppServices.IsAvailable
-                ? AppServices.ListEpisodeMediaFilesByShow(_show.Id)
-                : null;
-
-            var matchedMissing = filesByEp is not null
-                ? missingEp.FirstOrDefault(pair =>
-                    filesByEp.TryGetValue(pair.Episode!.Id, out var files) &&
-                    files.Any(f => f.Status == MediaFileStatus.Missing))
-                : default;
-
-            if (matchedMissing.Episode is not null)
+            var targetEpisode = relinkCandidates.FirstOrDefault(pair => !pair.Episode!.Watched);
+            if (targetEpisode.Episode is null && relinkCandidates.Count > 0)
             {
-                _nextMissingEpisode = matchedMissing;
+                targetEpisode = relinkCandidates[0];
+            }
+
+            if (targetEpisode.Episode is not null)
+            {
+                _nextMissingEpisode = targetEpisode;
+                var episodeCode = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"S{targetEpisode.SeasonNumber:D2}E{targetEpisode.Episode.Number:D2}");
+                var relinkLabel = LocalizationService.Format("RelinkEpisodeFormat", episodeCode);
+                HeroRelinkNextButton.IsEnabled = true;
+                HeroRelinkNextButton.Visibility = Visibility.Visible;
+                HeroRelinkNextGlyph.Glyph = "\uE71B";
+                HeroRelinkNextText.Text = relinkLabel;
+                ToolTipService.SetToolTip(HeroRelinkNextButton, relinkLabel);
+                HeroRelinkNextButton.SetValue(AutomationProperties.NameProperty, relinkLabel);
+
                 PlayNextButton.IsEnabled = true;
                 PlayNextButton.Visibility = Visibility.Visible;
                 PlayNextGlyph.Glyph = "\uE71B";
-                PlayNextText.Text = LocalizationService.Text("Relink");
+                PlayNextText.Text = relinkLabel;
                 PlayNextEpisodeText.Text = LocalizationService.Digits(LocalizationService.Format(
                     "HomeContinueEpisodeFormat",
-                    matchedMissing.SeasonNumber,
-                    matchedMissing.Episode.Number,
-                    matchedMissing.Episode.Title));
+                    targetEpisode.SeasonNumber,
+                    targetEpisode.Episode.Number,
+                    targetEpisode.Episode.Title));
                 PlayNextEpisodeText.Visibility = Visibility.Visible;
 
-                ToolTipService.SetToolTip(PlayNextButton, LocalizationService.Text("RelinkTitle"));
-                PlayNextButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("RelinkTitle"));
+                ToolTipService.SetToolTip(PlayNextButton, relinkLabel);
+                PlayNextButton.SetValue(AutomationProperties.NameProperty, relinkLabel);
             }
             else
             {
                 _nextMissingEpisode = default;
+                HeroRelinkNextButton.IsEnabled = false;
+                HeroRelinkNextButton.Visibility = Visibility.Collapsed;
                 PlayNextButton.IsEnabled = false;
                 PlayNextButton.Visibility = Visibility.Collapsed;
                 PlayNextGlyph.Glyph = "\uE768";
@@ -1540,6 +1558,22 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (PlayNextButton.IsEnabled && PlayNextButton.Visibility == Visibility.Visible) PlayNextButton_Click(PlayNextButton, new RoutedEventArgs());
     }
 
+    private async void HeroRelinkNextButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_nextMissingEpisode.Episode is not null)
+            {
+                await RelinkEpisodeAsync(_nextMissingEpisode.Episode.Id);
+            }
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("HeroRelinkNextEpisode", error, AppServices.DataFolder);
+            _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+    }
+
     /// <summary>Plays the first episode of the show that has a file on disk, or relinks if missing.</summary>
     private async void PlayNextButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1631,11 +1665,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private async Task RelinkEpisodeAsync(int episodeId)
     {
         var showId = _show.Id;
-        if (showId <= 0) return;
+        if (showId <= 0 || episodeId <= 0) return;
 
         var files = SafeEpisodeFiles(episodeId);
         var missingFile = files.FirstOrDefault(f => f.Status == MediaFileStatus.Missing);
-        if (missingFile is null) return;
 
         var request = _actionRequests.Begin();
         string? pendingPreviewId = null;
@@ -1653,6 +1686,49 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             if (picked is null || !request.IsCurrent || _show.Id != showId) return;
 
             var candidatePath = picked.Path;
+            if (missingFile is null)
+            {
+                var fileLength = await Task.Run(() => new FileInfo(candidatePath).Length);
+                if (!request.IsCurrent || _show.Id != showId) return;
+
+                var episodeLabel = FormatEpisodeRelinkDisplayName(episodeId);
+                var linkMessage = LocalizationService.Format(
+                    "RelinkConfirmMessage",
+                    episodeLabel,
+                    candidatePath,
+                    fileLength);
+
+                var linkDialog = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    RequestedTheme = ThemeService.ElementTheme,
+                    FlowDirection = LocalizationService.FlowDirection,
+                    Title = LocalizationService.Text("RelinkTitle"),
+                    Content = linkMessage,
+                    PrimaryButtonText = LocalizationService.Text("Confirm"),
+                    CloseButtonText = LocalizationService.Text("Cancel"),
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+
+                var linkDialogResult = await ContentDialogCoordinator.ShowAsync(linkDialog);
+                if (linkDialogResult != ContentDialogResult.Primary || !request.IsCurrent || _show.Id != showId)
+                {
+                    return;
+                }
+
+                await Task.Run(() => AppServices.Reconciliation.LinkFileToEpisode(
+                    showId,
+                    episodeId,
+                    candidatePath,
+                    () => request.Token.IsCancellationRequested));
+
+                if (!request.IsCurrent || _show.Id != showId) return;
+
+                LoadShow(showId);
+                ShowStatusInfoBar(LocalizationService.Text("RelinkSuccess"));
+                return;
+            }
+
             var (candidateSizeBytes, prepared) = await Task.Run(() =>
             {
                 var size = new FileInfo(candidatePath).Length;
@@ -1706,22 +1782,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             if (request.IsCurrent && _show.Id == showId)
             {
-                var errorMessage = ex.Kind switch
-                {
-                    TBDMovies.Application.Services.RelinkFailureKind.AlreadyLinked when !string.IsNullOrWhiteSpace(ex.OwningTitle) =>
-                        LocalizationService.Format("RelinkAlreadyLinkedFormat", ex.OwningTitle),
-                    TBDMovies.Application.Services.RelinkFailureKind.SizeMismatch when ex.ExpectedSize is long expected && ex.ActualSize is long actual =>
-                        LocalizationService.Format(
-                            "RelinkSizeMismatchFormat",
-                            LocalizationService.Digits(TBDMovies.Application.Services.StorageAnalysisService.FormatBytes(expected)),
-                            LocalizationService.Digits(TBDMovies.Application.Services.StorageAnalysisService.FormatBytes(actual))),
-                    TBDMovies.Application.Services.RelinkFailureKind.FileInaccessible =>
-                        LocalizationService.Text("RelinkInaccessibleHelp"),
-                    _ => LocalizationService.Text("RelinkFailedHelp"),
-                };
                 await ShowMessageAsync(
                     LocalizationService.Text("Failed"),
-                    errorMessage);
+                    FormatRelinkValidationError(ex));
             }
         }
         catch (Exception)
@@ -1741,6 +1804,37 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             }
         }
     }
+
+    private string FormatEpisodeRelinkDisplayName(int episodeId)
+    {
+        foreach (var season in _show.Seasons)
+        {
+            var episode = season.Episodes.FirstOrDefault(e => e.Id == episodeId);
+            if (episode is not null)
+            {
+                var code = string.Create(CultureInfo.InvariantCulture, $"S{season.Number:D2}E{episode.Number:D2}");
+                return string.IsNullOrWhiteSpace(episode.Title)
+                    ? $"{_show.Title} {code}"
+                    : $"{_show.Title} {code} — {episode.Title}";
+            }
+        }
+
+        return _show.Title;
+    }
+
+    private static string FormatRelinkValidationError(TBDMovies.Application.Services.RelinkValidationException ex) => ex.Kind switch
+    {
+        TBDMovies.Application.Services.RelinkFailureKind.AlreadyLinked when !string.IsNullOrWhiteSpace(ex.OwningTitle) =>
+            LocalizationService.Format("RelinkAlreadyLinkedFormat", ex.OwningTitle),
+        TBDMovies.Application.Services.RelinkFailureKind.SizeMismatch when ex.ExpectedSize is long expected && ex.ActualSize is long actual =>
+            LocalizationService.Format(
+                "RelinkSizeMismatchFormat",
+                LocalizationService.Digits(TBDMovies.Application.Services.StorageAnalysisService.FormatBytes(expected)),
+                LocalizationService.Digits(TBDMovies.Application.Services.StorageAnalysisService.FormatBytes(actual))),
+        TBDMovies.Application.Services.RelinkFailureKind.FileInaccessible =>
+            LocalizationService.Text("RelinkInaccessibleHelp"),
+        _ => LocalizationService.Text("RelinkFailedHelp"),
+    };
 
     private void UpdateSeasonsUI(IReadOnlyList<SeasonDisplayRecord> seasons)
     {

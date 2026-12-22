@@ -299,6 +299,8 @@ public interface IReconciliationUiActions
 
     TBDMovies.Domain.Library.Movies.MediaFile LinkFileToMovie(int movieId, string candidatePath, Func<bool>? isCancelled = null);
 
+    TBDMovies.Domain.Library.Movies.MediaFile LinkFileToEpisode(int showId, int episodeId, string candidatePath, Func<bool>? isCancelled = null);
+
     BatchRelinkPreview PrepareBatchFolderRelink(string folderPath, Func<bool>? isCancelled = null) =>
         throw new NotSupportedException();
     BatchRelinkResult ConfirmBatchFolderRelink(string previewId, Func<bool>? isCancelled = null) =>

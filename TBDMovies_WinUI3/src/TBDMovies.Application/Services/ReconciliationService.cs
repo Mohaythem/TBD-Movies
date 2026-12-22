@@ -519,6 +519,88 @@ public sealed class ReconciliationService : IReconciliationUiActions
         return added;
     }
 
+    /// <summary>
+    /// Links an accessible local video file directly to an existing TV episode record that currently has
+    /// no local media file (for example, a cloud-only Trakt show episode), clearing the show's cloud-only flag.
+    /// </summary>
+    public MediaFile LinkFileToEpisode(int showId, int episodeId, string candidatePath, Func<bool>? isCancelled = null)
+    {
+        if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+        if (showId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(showId), "Show id must be positive.");
+        if (episodeId <= 0)
+            throw new ArgumentOutOfRangeException(nameof(episodeId), "Episode id must be positive.");
+        if (string.IsNullOrWhiteSpace(candidatePath) || !Path.IsPathFullyQualified(candidatePath))
+            throw new ArgumentException("Candidate path must be absolute.", nameof(candidatePath));
+
+        var canonical = Path.GetFullPath(candidatePath);
+        if (!MediaFormatPolicy.IsSupportedVideoPath(canonical))
+            throw new InvalidOperationException($"Unsupported media extension: '{Path.GetExtension(canonical)}'.");
+
+        var inspection = _inspector.Inspect(canonical);
+        if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
+        if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size is null)
+            throw new RelinkValidationException(
+                RelinkFailureKind.FileInaccessible,
+                "Candidate file does not exist or is not accessible.");
+
+        var owner = _mediaFiles.GetByPath(canonical);
+        if (owner is not null)
+        {
+            var owningTitle = ResolveOwningTitle(owner);
+            throw new RelinkValidationException(
+                RelinkFailureKind.AlreadyLinked,
+                string.IsNullOrWhiteSpace(owningTitle)
+                    ? "Another media record already owns the candidate path."
+                    : $"Another media record ('{owningTitle}') already owns the candidate path.",
+                owningTitle: owningTitle);
+        }
+
+        var now = _clock();
+        var facts = new VerifiedMediaFileFacts(
+            canonical,
+            inspection.Size.Value,
+            Path.GetExtension(canonical),
+            null,
+            null,
+            null,
+            now);
+
+        if (_uowFactory is not null)
+        {
+            using var uow = _uowFactory.Begin();
+            var show = uow.TvShows.GetById(showId)
+                ?? throw new KeyNotFoundException($"TV show {showId} was not found.");
+            var episode = uow.TvEpisodes.GetById(episodeId)
+                ?? throw new KeyNotFoundException($"Episode {episodeId} was not found.");
+            var season = uow.TvSeasons.GetById(episode.SeasonId);
+            if (season is null || season.ShowId != show.Id)
+            {
+                throw new InvalidOperationException($"Episode {episodeId} does not belong to TV show {showId}.");
+            }
+
+            var created = uow.MediaFiles.Add(facts, movieId: null);
+            uow.TvEpisodes.LinkMediaFile(episode.Id, created.Id, now);
+            uow.TvShows.SetCloudOnly(show.Id, false);
+            uow.Commit();
+            return created;
+        }
+
+        if (_tvEpisodes is null)
+        {
+            throw new InvalidOperationException("TV episode repository is not configured.");
+        }
+
+        if (_tvEpisodes.GetById(episodeId) is null)
+        {
+            throw new KeyNotFoundException($"Episode {episodeId} was not found.");
+        }
+
+        var added = _mediaFiles.Add(facts, movieId: null);
+        _tvEpisodes.LinkMediaFile(episodeId, added.Id, now);
+        return added;
+    }
+
     public BatchRelinkPreview PrepareBatchFolderRelink(string folderPath, Func<bool>? isCancelled = null)
     {
         if (isCancelled?.Invoke() == true) throw new OperationCanceledException();

@@ -1038,7 +1038,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void UpdatePlayButtonVisuals(bool canOpenFile, bool isMissing)
     {
-        _isRelinkMode = isMissing && !_storageUnavailable && !_isOrganizing && (_movie.MediaFileId is not null || _movie.Files.Count > 0);
+        _isRelinkMode = isMissing && !_storageUnavailable && !_isOrganizing && _movie.Id > 0;
         if (_isRelinkMode)
         {
             PlayButton.IsEnabled = true;
