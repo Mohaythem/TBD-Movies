@@ -256,7 +256,7 @@ public sealed class Wave2CloudTvTests : IDisposable
             var season = uow.TvSeasons.Create(show.Id, 1, null, null, now);
             var ep1 = uow.TvEpisodes.Create(season.Id, 1, null, null, null, null, now);
             var mediaFile = uow.MediaFiles.Add(
-                new VerifiedMediaFileFacts("/media/Local.Show.S01E01.mkv", 1024, ".mkv", null, null, null, now));
+                new VerifiedMediaFileFacts(Path.Combine(Path.GetTempPath(), "Local.Show.S01E01.mkv"), 1024, ".mkv", null, null, null, now));
             uow.TvEpisodes.LinkMediaFile(ep1.Id, mediaFile.Id, now);
             showId = show.Id;
             uow.Commit();

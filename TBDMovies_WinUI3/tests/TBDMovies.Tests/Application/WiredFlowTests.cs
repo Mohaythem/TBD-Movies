@@ -329,18 +329,18 @@ public sealed class WiredFlowTests : IDisposable
         reconciliation.ReconcileLibraryFiles();
 
         // 1. Candidate does not exist
-        Assert.Throws<InvalidOperationException>(() =>
+        Assert.Throws<RelinkValidationException>(() =>
             reconciliation.PrepareMediaRelink(regA.MediaFile.Id, Path.Combine(_workspace, "does_not_exist.mkv")));
 
         // 2. Candidate size mismatch (file is 4096 bytes, media A was 2048 bytes)
         var wrongSize = Path.Combine(_workspace, "wrong_size.mkv");
         File.WriteAllBytes(wrongSize, new byte[4096]);
-        var sizeEx = Assert.Throws<InvalidOperationException>(() =>
+        var sizeEx = Assert.Throws<RelinkValidationException>(() =>
             reconciliation.PrepareMediaRelink(regA.MediaFile.Id, wrongSize));
         Assert.Contains("does not match expected size", sizeEx.Message);
 
         // 3. Collision: candidate path already belongs to active media file B
-        var collisionEx = Assert.Throws<InvalidOperationException>(() =>
+        var collisionEx = Assert.Throws<RelinkValidationException>(() =>
             reconciliation.PrepareMediaRelink(regA.MediaFile.Id, fileB));
         Assert.Contains("already owns", collisionEx.Message);
     }
