@@ -331,9 +331,12 @@ public static class DatabaseSafetyBackup
     /// verified, compatible backup. The caller must ensure TBDMovies is not using the database (hold the
     /// single-instance guard). The current database is preserved with a WAL-safe snapshot, the
     /// replacement is staged and swapped in with an atomic same-volume replace, and the result is
-    /// validated; on failure the original is rolled back. A fully crash-safe, journaled restore with
-    /// startup reconciliation, and the user-facing restore workflow, are a documented pre-1.0 release
-    /// gate (see FUTURE_PLAN.md); this primitive is not yet wired into any user or startup path.
+    /// validated; on failure the original is rolled back. The live WAL is checkpointed into the
+    /// main file before sidecars are removed, so a crash before the replace cannot strand
+    /// committed pages in a deleted -wal. Still deferred (pre-1.0 gate, see FUTURE_PLAN.md): a
+    /// journaled restore with startup reconciliation of .pre-restore/.restore-incoming orphans,
+    /// and keeping .pre-restore until the caller's post-restore migration succeeds. This
+    /// primitive IS wired into the Settings restore workflow.
     /// </summary>
     /// <summary>
     /// Returns true only when <paramref name="backupPath" /> resolves cleanly inside the dedicated
@@ -425,6 +428,10 @@ public static class DatabaseSafetyBackup
         var incoming = target + ".restore-incoming";
         DeleteFileAndSidecarsOrThrow(preRestore);
         DeleteFileAndSidecarsOrThrow(incoming);
+        // True only when the live database was readable SQLite and the snapshot captured it
+        // WAL-safely. The raw-copy fallback below guarantees an empty/absent WAL, so only the
+        // readable path needs (and can survive) a checkpoint before sidecars are removed.
+        var liveDatabaseReadable = false;
         if (File.Exists(target))
         {
             SqliteConnection? openedLive = null;
@@ -466,6 +473,8 @@ public static class DatabaseSafetyBackup
                     modeCmd.CommandText = "PRAGMA journal_mode = DELETE;";
                     modeCmd.ExecuteNonQuery();
                 }
+
+                liveDatabaseReadable = true;
             }
             catch (Exception ex)
             {
@@ -510,6 +519,19 @@ public static class DatabaseSafetyBackup
             }
         }
 
+        if (liveDatabaseReadable)
+        {
+            // Fold every committed WAL page into the main file BEFORE the swap removes sidecars.
+            // Deleting a non-empty -wal first would leave the live main file missing those pages
+            // if the process died before File.Replace; after a truncating checkpoint the main
+            // file is complete on its own, so that crash window loses nothing. If the checkpoint
+            // cannot complete (a reader outside the write gate holds a snapshot), abort here —
+            // before staging or touching the target — instead of deleting the only copy of
+            // those pages. The .pre-restore snapshot stays behind as evidence; the next restore
+            // removes it before taking a fresh one.
+            CheckpointWalOrThrow(target);
+        }
+
         // Stage the replacement, then swap it in atomically on the same volume. Removing a stale WAL/SHM
         // sidecar is fatal before any swap, so the swapped-in file is authoritative.
         DeleteFileAndSidecarsOrThrow(incoming);
@@ -544,6 +566,12 @@ public static class DatabaseSafetyBackup
             if (!IsReparsePoint(preRestore) && File.Exists(preRestore) && !IsReparsePoint(target))
             {
                 ClearReadOnlyBestEffort(target);
+                // The swapped-in file (or its verification open) may have left -wal/-shm beside
+                // the target; pairing those foreign sidecars with the rolled-back main file
+                // would corrupt the next open. The snapshot is journal_mode=DELETE and complete
+                // on its own, so clear sidecars first. Best-effort: a delete failure here must
+                // not mask the original error or skip the rollback copy.
+                TryDeleteSidecarsOnly(target);
                 File.Copy(preRestore, target, overwrite: true); // roll back the current data
             }
             SqliteConnection.ClearAllPools();
@@ -630,6 +658,67 @@ public static class DatabaseSafetyBackup
 
         userVersion = version;
         return true;
+    }
+
+    /// <summary>
+    /// Truncating-checkpoints the WAL at <paramref name="target" /> into its main file, or throws
+    /// <see cref="DatabaseBackupException" /> leaving the target and its sidecars untouched.
+    /// A non-WAL database (checkpoint reports log = -1) is already complete in its main file.
+    /// </summary>
+    private static void CheckpointWalOrThrow(string target)
+    {
+        try
+        {
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = target,
+                Mode = SqliteOpenMode.ReadWrite,
+                Pooling = false
+            }.ToString();
+
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
+            using (var busyCommand = connection.CreateCommand())
+            {
+                busyCommand.CommandText = "PRAGMA busy_timeout = 10000;";
+                busyCommand.ExecuteNonQuery();
+            }
+
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+            {
+                throw new DatabaseBackupException("WAL checkpoint before restore returned no result.");
+            }
+
+            var busy = reader.GetInt32(0);
+            var logPages = reader.GetInt32(1);
+            var checkpointedPages = reader.GetInt32(2);
+            if (busy != 0 || (logPages >= 0 && checkpointedPages < logPages))
+            {
+                throw new DatabaseBackupException(
+                    "Could not checkpoint the live database WAL before restore; another reader may be holding it. Restore aborted, database untouched.");
+            }
+        }
+        catch (DatabaseBackupException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new DatabaseBackupException("Failed to checkpoint the live database WAL before restore. Restore aborted, database untouched.", ex);
+        }
+
+        // Belt and braces: after a truncating checkpoint the WAL must be empty or absent.
+        // A non-empty WAL here means a writer outside the write gate appended after the
+        // checkpoint; deleting it would lose those pages, so abort instead.
+        var walPath = target + "-wal";
+        if (File.Exists(walPath) && new FileInfo(walPath).Length > 0)
+        {
+            throw new DatabaseBackupException(
+                "Live database WAL is still non-empty after checkpoint; restore aborted, database untouched.");
+        }
     }
 
     private static void DeleteFileAndSidecarsOrThrow(string basePath)

@@ -229,7 +229,15 @@ public sealed partial class TraktDataClient
                         UnprocessedMovieTmdbIds: remainingMovies,
                         UnprocessedShowTmdbIds: remainingShows);
                 }
-                return new TraktSyncWriteResult(false, totalAffected, res.Error);
+                // Partial failure (e.g. some items not_found): keep the affected
+                // count and unmatched ids instead of discarding them. Callers keep
+                // the batch pending; re-sending is idempotent.
+                return new TraktSyncWriteResult(
+                    false,
+                    totalAffected + res.AddedOrRemovedCount,
+                    res.Error,
+                    UnprocessedMovieTmdbIds: res.UnprocessedMovieTmdbIds,
+                    UnprocessedShowTmdbIds: res.UnprocessedShowTmdbIds);
             }
             totalAffected += res.AddedOrRemovedCount;
         }
@@ -410,15 +418,37 @@ public sealed partial class TraktDataClient
                         if (TryGetInt32Property(existingEl, "shows", out var esv)) count += esv;
                         if (TryGetInt32Property(existingEl, "episodes", out var eepv)) count += eepv;
                     }
-                    if (count == 0 && TryGetObjectProperty(root, "not_found", out var notFoundEl))
+                    // Partial not_found is not full success: even when other items in
+                    // the batch were added/existing, unmatched items must surface as a
+                    // failure (with the affected count and unmatched TMDB ids) so
+                    // callers keep them pending instead of clearing and never retrying.
+                    // /remove paths stay exempt: removing something Trakt does not
+                    // have is already the desired end state.
+                    if (TryGetObjectProperty(root, "not_found", out var notFoundEl) &&
+                        !relativePath.EndsWith("/remove", StringComparison.Ordinal))
                     {
                         int notFoundCount = 0;
-                        if (TryGetArrayProperty(notFoundEl, "movies", out var nfm)) notFoundCount += nfm.GetArrayLength();
-                        if (TryGetArrayProperty(notFoundEl, "shows", out var nfs)) notFoundCount += nfs.GetArrayLength();
-                        if (TryGetArrayProperty(notFoundEl, "episodes", out var nfep)) notFoundCount += nfep.GetArrayLength();
-                        if (notFoundCount > 0 && !relativePath.EndsWith("/remove", StringComparison.Ordinal))
+                        var notFoundMovies = new List<long>();
+                        var notFoundShows = new List<long>();
+                        if (TryGetArrayProperty(notFoundEl, "movies", out var nfm))
                         {
-                            return new TraktSyncWriteResult(false, 0, $"Trakt could not match {notFoundCount} item(s) (not_found)");
+                            notFoundCount += nfm.GetArrayLength();
+                            CollectNotFoundTmdbIds(nfm, notFoundMovies);
+                        }
+                        if (TryGetArrayProperty(notFoundEl, "shows", out var nfs))
+                        {
+                            notFoundCount += nfs.GetArrayLength();
+                            CollectNotFoundTmdbIds(nfs, notFoundShows);
+                        }
+                        if (TryGetArrayProperty(notFoundEl, "episodes", out var nfep)) notFoundCount += nfep.GetArrayLength();
+                        if (notFoundCount > 0)
+                        {
+                            return new TraktSyncWriteResult(
+                                false,
+                                count,
+                                $"Trakt could not match {notFoundCount} item(s) (not_found)",
+                                UnprocessedMovieTmdbIds: notFoundMovies.Count > 0 ? notFoundMovies : null,
+                                UnprocessedShowTmdbIds: notFoundShows.Count > 0 ? notFoundShows : null);
                         }
                     }
                     return new TraktSyncWriteResult(true, count);
@@ -427,6 +457,22 @@ public sealed partial class TraktDataClient
                 {
                     return new TraktSyncWriteResult(false, 0, $"Malformed JSON: {ex.Message}");
                 }
+            }
+        }
+    }
+
+    private static void CollectNotFoundTmdbIds(JsonElement items, List<long> destination)
+    {
+        foreach (var item in items.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.Object &&
+                TryGetObjectProperty(item, "ids", out var idsEl) &&
+                idsEl.TryGetProperty("tmdb", out var tmdbEl) &&
+                tmdbEl.ValueKind == JsonValueKind.Number &&
+                tmdbEl.TryGetInt64(out var tmdbId) &&
+                tmdbId > 0)
+            {
+                destination.Add(tmdbId);
             }
         }
     }

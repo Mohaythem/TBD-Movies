@@ -492,7 +492,13 @@ public static class StorageAnalysisService
                     continue;
                 }
 
-                var enriched = hashGroup
+                // The sampled hash above is only a prefilter for files over the full-hash
+                // threshold: identical head/middle/tail samples do NOT prove byte identity.
+                // Confirm every sampled collision with a full-file hash before labelling a
+                // group ExactBinaryMatch, because these groups feed bulk-delete cleanup.
+                foreach (var confirmedGroup in ConfirmExactMatches(hashGroup, fileLength, buffer, ct))
+                {
+                var enriched = confirmedGroup
                     .Select(path => (Path: path, Row: TryLookupRegistered(registeredByPath, path)))
                     .OrderByDescending(x => x.Row is not null)
                     .ThenBy(x => x.Path.Length)
@@ -533,6 +539,7 @@ public static class StorageAnalysisService
                     totalBytes,
                     reclaimableBytes,
                     candidates));
+                }
             }
         }
 
@@ -580,7 +587,9 @@ public static class StorageAnalysisService
                     var read = stream.Read(buffer, 0, toRead);
                     if (read <= 0)
                     {
-                        break;
+                        // The file shrank mid-read: a hash of the truncated content would be
+                        // silently wrong, so abandon this file instead.
+                        return null;
                     }
 
                     hasher.AppendData(buffer, 0, read);
@@ -590,15 +599,24 @@ public static class StorageAnalysisService
             else
             {
                 // First 64 KB
-                ReadChunkIntoHash(stream, 0, PartialHashChunkSize, buffer, hasher, ct);
+                if (!ReadChunkIntoHash(stream, 0, PartialHashChunkSize, buffer, hasher, ct))
+                {
+                    return null;
+                }
 
                 // Middle 64 KB
                 var middleOffset = (actualLength - PartialHashChunkSize) / 2;
-                ReadChunkIntoHash(stream, middleOffset, PartialHashChunkSize, buffer, hasher, ct);
+                if (!ReadChunkIntoHash(stream, middleOffset, PartialHashChunkSize, buffer, hasher, ct))
+                {
+                    return null;
+                }
 
                 // Last 64 KB
                 var lastOffset = actualLength - PartialHashChunkSize;
-                ReadChunkIntoHash(stream, lastOffset, PartialHashChunkSize, buffer, hasher, ct);
+                if (!ReadChunkIntoHash(stream, lastOffset, PartialHashChunkSize, buffer, hasher, ct))
+                {
+                    return null;
+                }
             }
 
             var hash = hasher.GetHashAndReset();
@@ -614,7 +632,116 @@ public static class StorageAnalysisService
         }
     }
 
-    private static void ReadChunkIntoHash(
+    /// <summary>
+    /// Splits a sampled-hash collision group into subgroups proven byte-identical by a
+    /// full-file SHA-256. Files at or below <see cref="FullHashThresholdBytes"/> were already
+    /// hashed in full by the prefilter, so their group is returned unchanged. Files whose
+    /// full hash cannot be computed (shrunk, unreadable) are dropped rather than guessed.
+    /// </summary>
+    private static IEnumerable<List<string>> ConfirmExactMatches(
+        List<string> sampledGroup,
+        long fileLength,
+        byte[] buffer,
+        CancellationToken ct)
+    {
+        if (fileLength <= FullHashThresholdBytes)
+        {
+            yield return sampledGroup;
+            yield break;
+        }
+
+        var byFullHash = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var path in sampledGroup)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var fullHash = TryComputeFullSha256(path, fileLength, buffer, ct);
+            if (fullHash is null)
+            {
+                continue;
+            }
+
+            if (!byFullHash.TryGetValue(fullHash, out var matchingPaths))
+            {
+                matchingPaths = new List<string>();
+                byFullHash[fullHash] = matchingPaths;
+            }
+
+            matchingPaths.Add(path);
+        }
+
+        foreach (var confirmed in byFullHash.Values)
+        {
+            if (confirmed.Count >= 2)
+            {
+                yield return confirmed;
+            }
+        }
+    }
+
+    private static string? TryComputeFullSha256(
+        string filePath,
+        long expectedLength,
+        byte[] buffer,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: PartialHashChunkSize,
+                options: FileOptions.SequentialScan);
+
+            if (stream.Length != expectedLength || expectedLength <= 0)
+            {
+                return null;
+            }
+
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+
+            Span<byte> lengthBytes = stackalloc byte[sizeof(long)];
+            BinaryPrimitives.WriteInt64LittleEndian(lengthBytes, expectedLength);
+            hasher.AppendData(lengthBytes);
+
+            long remaining = expectedLength;
+            while (remaining > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                var toRead = (int)Math.Min(buffer.Length, remaining);
+                var read = stream.Read(buffer, 0, toRead);
+                if (read <= 0)
+                {
+                    // Shrank mid-read: abandon rather than hash truncated content.
+                    return null;
+                }
+
+                hasher.AppendData(buffer, 0, read);
+                remaining -= read;
+            }
+
+            // Grew mid-read: the hashed prefix is not the whole file anymore.
+            if (stream.Length != expectedLength)
+            {
+                return null;
+            }
+
+            return Convert.ToHexString(hasher.GetHashAndReset());
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <returns>False when the file shrank mid-read, so the caller abandons the hash.</returns>
+    private static bool ReadChunkIntoHash(
         FileStream stream,
         long offset,
         int count,
@@ -631,12 +758,14 @@ public static class StorageAnalysisService
             var read = stream.Read(buffer, 0, toRead);
             if (read <= 0)
             {
-                break;
+                return false;
             }
 
             hasher.AppendData(buffer, 0, read);
             remaining -= read;
         }
+
+        return true;
     }
 
     private static MediaFileStorageRow? TryLookupRegistered(

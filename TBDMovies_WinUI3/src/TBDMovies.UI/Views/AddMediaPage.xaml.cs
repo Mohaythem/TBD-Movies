@@ -1946,7 +1946,12 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         }
 
         var addedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var rowsByPath = _rows.ToDictionary(row => row.Item.Path, StringComparer.OrdinalIgnoreCase);
+        // Duplicate-path rows are reachable (discovery does not dedup), and this runs after the
+        // import has committed: a plain ToDictionary would throw here, crashing the handler
+        // with no summary and no MediaRegistered. First row per path wins.
+        var rowsByPath = _rows
+            .GroupBy(row => row.Item.Path, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         _batchPresentation = true;
         foreach (var item in result.Items)
         {

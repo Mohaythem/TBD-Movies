@@ -285,6 +285,21 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
+    /// <summary>
+    /// Clears every offline pending queue (watched/watchlist/rating/custom-list rows,
+    /// settings-JSON favorites, limit-blocked favorites). Pending rows carry no account
+    /// id, so this is the only barrier against draining one account's queued actions
+    /// into another account. Used on Disconnect and when a verified sync finds the
+    /// account changed (or the queue owner is unknown) before any drain runs.
+    /// </summary>
+    private void ClearAllPendingTraktQueues()
+    {
+        _personalLibraryRepository?.ClearTraktPendingActions();
+        SavePendingFavoriteActions(new List<TraktPendingFavoriteAction>());
+        ClearLimitBlockedFavorites();
+        Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 0);
+    }
+
     /// <inheritdoc />
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
@@ -307,10 +322,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             UpdateState(auth: _authService.GetAuthState(), isSyncing: false, clearError: true, favoritesLimitReached: false);
 
             // 5. Clear pending offline actions to prevent cross-account leak
-            _personalLibraryRepository?.ClearTraktPendingActions();
-            SavePendingFavoriteActions(new List<TraktPendingFavoriteAction>());
-            ClearLimitBlockedFavorites();
-            Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 0);
+            ClearAllPendingTraktQueues();
 
             if (!string.IsNullOrWhiteSpace(activeId) && _settingsRepository != null)
             {
@@ -438,6 +450,29 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         error: $"Account ID mismatch: expected {knownAccountId}, got {uuid}. Reconnect required.",
                         failureKind: TraktSyncFailureKind.AccountMismatch);
                     return TraktSyncResult.AccountMismatch(knownAccountId, uuid);
+                }
+
+                // Step 2b: Cross-account pending-queue guard. Device auth completes with
+                // AccountId null, so the mismatch check above cannot see a switch from
+                // account A to B when no successful Disconnect cleared A's queues.
+                // Pending rows carry no account id; if there is no bound current account
+                // and the last known account differs from the verified uuid — or the
+                // queue owner is unknown (no last account ever recorded) — the queues
+                // cannot be proven to belong to this account, so clear them BEFORE any
+                // drain below replays them into the wrong account. Clearing happens
+                // before RecordVerifiedAccountAsync/_lastAccountId are updated, so a
+                // crash in between re-runs this guard instead of leaking. A bound
+                // current account equal to uuid (normal connected sync) never clears,
+                // and a same-account reconnect (_lastAccountId == uuid) keeps its queues.
+                if (knownAccountId == null &&
+                    !string.Equals(_lastAccountId, uuid, StringComparison.Ordinal))
+                {
+                    AppDiagnosticsLog.Record(
+                        "TraktSync",
+                        _lastAccountId == null
+                            ? "Clearing pending Trakt queues with unknown owner before first verified sync drain."
+                            : "Trakt account changed since pending queues were created; clearing them before drain to prevent cross-account leak.");
+                    ClearAllPendingTraktQueues();
                 }
 
                 // Step 3: RecordVerifiedAccountAsync must succeed using exact boundToken (Blocker 1)
@@ -1306,6 +1341,25 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         (ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized) ||
         (ex is HttpRequestException hex && hex.StatusCode == System.Net.HttpStatusCode.Unauthorized);
 
+    /// <summary>
+    /// True when an offline-queued retry of a push bound to <paramref name="boundAccountId"/>
+    /// cannot leak into a different account: an account is still linked (Disconnect
+    /// unlinks and intentionally clears queues, so nothing may be re-queued after it)
+    /// and the currently known account is either unknown yet (fresh device-auth
+    /// reconnect; the sync-time account-change guard clears foreign queues before
+    /// draining) or still the bound account. A known different account means the
+    /// push belongs to the previous account and must be dropped, not queued.
+    /// </summary>
+    private bool ShouldQueueOfflineRetry(string? boundAccountId)
+    {
+        var auth = _authService.GetAuthState();
+        if (!HasLinkedTraktAccount(auth)) return false;
+        var currentAccount = _currentAccountId ?? auth.AccountId;
+        return string.IsNullOrWhiteSpace(boundAccountId) ||
+               string.IsNullOrWhiteSpace(currentAccount) ||
+               string.Equals(boundAccountId, currentAccount, StringComparison.Ordinal);
+    }
+
     private async Task<bool> ExecuteGatedPushAsync(
         long boundGen,
         string? boundAccountId,
@@ -1322,49 +1376,84 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             if (_disposed) return false;
 
-            CancellationTokenSource linkedCts;
+            // Superseded before execution (generation bumped by Begin/Complete/
+            // Disconnect, connection lost, or account switched while waiting on the
+            // gate): never execute against the new session, but do not silently drop
+            // the push either. Route it through onError — the same offline-enqueue
+            // path as a network failure — unless queueing could leak it into a
+            // different account or resurrect it after Disconnect
+            // (ShouldQueueOfflineRetry). Upfront-queued pushes (favorites/watchlist/
+            // custom-list) only log in onError; their pending row already exists and
+            // drains on the next sync.
+            string? supersededReason = null;
+            CancellationTokenSource? linkedCts = null;
             lock (_ctsLock)
             {
-                if (_disposed || Interlocked.Read(ref _generation) != boundGen)
+                if (_disposed)
                 {
                     return false;
                 }
 
-                var currentAuth = _authService.GetAuthState();
-                if (!currentAuth.IsConnected || currentAuth.RequiresReconnect)
+                if (Interlocked.Read(ref _generation) != boundGen)
                 {
-                    return false;
+                    supersededReason = "Push superseded before execution.";
                 }
-
-                var currentAccount = _currentAccountId ?? currentAuth.AccountId;
-                if (!string.IsNullOrWhiteSpace(boundAccountId) &&
-                    !string.IsNullOrWhiteSpace(currentAccount) &&
-                    !string.Equals(boundAccountId, currentAccount, StringComparison.Ordinal))
+                else
                 {
-                    return false;
+                    var currentAuth = _authService.GetAuthState();
+                    if (!currentAuth.IsConnected || currentAuth.RequiresReconnect)
+                    {
+                        supersededReason = "Trakt connection lost before push execution.";
+                    }
+                    else
+                    {
+                        var currentAccount = _currentAccountId ?? currentAuth.AccountId;
+                        if (!string.IsNullOrWhiteSpace(boundAccountId) &&
+                            !string.IsNullOrWhiteSpace(currentAccount) &&
+                            !string.Equals(boundAccountId, currentAccount, StringComparison.Ordinal))
+                        {
+                            supersededReason = "Trakt account changed before push execution.";
+                        }
+                        else
+                        {
+                            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            _activeNetworkCts = linkedCts;
+                        }
+                    }
                 }
+            }
 
-                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                _activeNetworkCts = linkedCts;
+            if (supersededReason != null)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (ShouldQueueOfflineRetry(boundAccountId))
+                {
+                    onError?.Invoke(new OperationCanceledException(supersededReason));
+                }
+                return false;
             }
 
             try
             {
-                var opToken = linkedCts.Token;
+                var opToken = linkedCts!.Token;
                 if (opToken.IsCancellationRequested || Interlocked.Read(ref _generation) != boundGen)
                 {
+                    ct.ThrowIfCancellationRequested();
+                    if (ShouldQueueOfflineRetry(boundAccountId))
+                    {
+                        onError?.Invoke(new OperationCanceledException("Push superseded before execution."));
+                    }
                     return false;
                 }
 
                 var result = await pushAction(opToken).ConfigureAwait(false);
 
-                if (opToken.IsCancellationRequested || Interlocked.Read(ref _generation) != boundGen)
-                {
-                    return false;
-                }
-
                 if (result)
                 {
+                    // The remote write already landed, even if the generation moved
+                    // on while it was in flight. Always run onSuccess cleanup:
+                    // skipping it would leave the upfront-queued pending row to
+                    // drain again later — into the new account after a switch.
                     onSuccess?.Invoke();
                     succeeded = true;
                 }
@@ -1375,15 +1464,20 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             {
                 throw;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
-                // Cancelled internally by DisconnectAsync / CancelActiveNetwork; do not enqueue offline.
+                // Cancelled internally by Begin/Complete/Disconnect. Queue offline
+                // for retry unless Disconnect unlinked the account (queues were
+                // intentionally cleared) or a different account is now known.
+                if (ShouldQueueOfflineRetry(boundAccountId))
+                {
+                    onError?.Invoke(ex);
+                }
                 return false;
             }
             catch (Exception ex)
             {
-                if (Interlocked.Read(ref _generation) == boundGen &&
-                    HasLinkedTraktAccount(_authService.GetAuthState()))
+                if (ShouldQueueOfflineRetry(boundAccountId))
                 {
                     onError?.Invoke(ex);
                 }
@@ -1398,7 +1492,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         _activeNetworkCts = null;
                     }
                 }
-                linkedCts.Dispose();
+                linkedCts!.Dispose();
             }
         }
         finally
@@ -1450,7 +1544,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     try
                     {
                         var removeRes = await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
-                        if (!removeRes.Success && Interlocked.Read(ref _generation) == boundGen && HasLinkedTraktAccount(_authService.GetAuthState()))
+                        if (!removeRes.Success && ShouldQueueOfflineRetry(boundAccountId))
                         {
                             _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", _timeProvider.GetUtcNow());
                         }
@@ -1466,7 +1560,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     catch (Exception ex)
                     {
                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Best-effort watchlist removal after watch failed: {ex.Message}");
-                        if (Interlocked.Read(ref _generation) == boundGen && HasLinkedTraktAccount(_authService.GetAuthState()))
+                        if (ShouldQueueOfflineRetry(boundAccountId))
                         {
                             _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", _timeProvider.GetUtcNow());
                         }
@@ -2881,9 +2975,57 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         var pending = _personalLibraryRepository.ListTraktPendingWatched();
         if (pending.Count == 0) return;
 
+        // A pending MOVIE unwatch replays as a timestamp-less history/remove, which
+        // deletes ALL plays for the movie on Trakt. That is only correct when no
+        // local watch events remain (whole-state toggle / last entry removed).
+        // Rows queued by single-entry history removal while other entries remained
+        // must not wipe the remote history: drop them. If the local state cannot be
+        // verified, keep the row for a later sync instead of guessing.
+        var dropUnwatchIds = new HashSet<int>();
+        var holdUnwatchIds = new HashSet<int>();
+        var movieUnwatches = pending
+            .Where(a => !a.IsWatched && string.Equals(a.MediaKind, "MOVIE", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (movieUnwatches.Count > 0 && _snapshotBuilder is not null)
+        {
+            try
+            {
+                var snapshot = await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                var localIdByTmdb = new Dictionary<int, int>();
+                foreach (var candidate in snapshot.ForKind(TraktMediaKind.Movie))
+                {
+                    if (candidate.Identity.TmdbId.HasValue)
+                    {
+                        localIdByTmdb.TryAdd(candidate.Identity.TmdbId.Value, candidate.LocalId);
+                    }
+                }
+
+                foreach (var action in movieUnwatches)
+                {
+                    if (localIdByTmdb.TryGetValue(action.TmdbId, out var localId) &&
+                        _personalLibraryRepository.GetWatchEvents(localId).Count > 0)
+                    {
+                        dropUnwatchIds.Add(action.Id);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                AppDiagnosticsLog.Record("TraktSync", $"Could not verify remaining local watch events before draining pending unwatches; holding them: {ex.Message}");
+                foreach (var action in movieUnwatches) holdUnwatchIds.Add(action.Id);
+            }
+        }
+
         foreach (var action in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (holdUnwatchIds.Contains(action.Id)) continue;
+            if (dropUnwatchIds.Contains(action.Id))
+            {
+                _personalLibraryRepository.DeleteTraktPendingWatched(action.Id);
+                continue;
+            }
             try
             {
                 TraktSyncHistoryPayload? payload = null;
@@ -3861,7 +4003,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (!result.Success)
                 {
-                    if (Interlocked.Read(ref _generation) == boundGen && HasLinkedTraktAccount(_authService.GetAuthState()))
+                    if (ShouldQueueOfflineRetry(boundAccountId))
                     {
                         _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
                     }

@@ -42,6 +42,15 @@ public static class SmartCleanupService
 
     private static readonly HashSet<string> VideoExtensions = BuildVideoExtensions();
 
+    // Strict allowlist for cleanup deletion: only media/subtitle files and TBDMovies' own
+    // crash-temp files may ever be deleted through this API, regardless of what a caller
+    // passes. Anything else under an approved root (databases, settings, artwork, .nfo,
+    // executables, user documents) is refused.
+    private static readonly HashSet<string> DeletableSubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".srt", ".ass", ".vtt", ".sub", ".ssa"
+    };
+
     private static readonly HashSet<string> LanguageQualifierTokens = new(StringComparer.OrdinalIgnoreCase)
     {
         "forced", "sdh", "hi", "cc", "default"
@@ -58,8 +67,11 @@ public static class SmartCleanupService
     private static readonly char[] SubtitleTokenDelimiters =
         new[] { '.', '_', '-', ' ', '[', ']', '(', ')', '{', '}' };
 
+    // SxxExx and NxNN (1x01) episode naming. The NxNN alternative cannot match resolutions
+    // such as 720x480/1920x1080: the season part is at most 2 digits bounded by a
+    // non-alphanumeric, so a longer leading number never aligns with the 'x'.
     private static readonly Regex EpisodeMarkerRegex = new(
-        @"(?i)(?:^|[^a-z0-9])S(\d{1,2})E(\d{1,3})(?:[^a-z0-9]|$)",
+        @"(?i)(?:^|[^a-z0-9])(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{1,3}))(?:[^a-z0-9]|$)",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly HashSet<string> ProtectedDatabaseFiles = new(StringComparer.OrdinalIgnoreCase)
@@ -168,6 +180,7 @@ public static class SmartCleanupService
         var videoBaseNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var episodeMarkers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var subtitleCandidates = new List<string>();
+        var localVideoCount = 0;
 
         try
         {
@@ -187,6 +200,7 @@ public static class SmartCleanupService
                     var baseName = Path.GetFileNameWithoutExtension(file);
                     if (!string.IsNullOrEmpty(baseName))
                     {
+                        localVideoCount++;
                         videoBaseNames.Add(baseName);
                         if (TryExtractEpisodeMarker(baseName, out var marker))
                         {
@@ -275,7 +289,12 @@ public static class SmartCleanupService
             }
         }
 
-        var allowStandaloneSubsMatch = parentVideoCount == 1 && episodeMarkers.Count == 0;
+        // A standalone language subtitle (ar.srt, English.srt, Subs/ar/ar.srt) belongs to a
+        // present video whenever any video sits in the same folder or in the Subs parent
+        // folder — including beside the video itself and when the parent holds several
+        // videos/episodes. Flagging it as orphaned risks bulk-deleting a needed subtitle;
+        // the safe failure direction is to only report it when no video is nearby at all.
+        var allowStandaloneSubsMatch = localVideoCount > 0 || parentVideoCount > 0;
 
         foreach (var subPath in subtitleCandidates)
         {
@@ -383,46 +402,30 @@ public static class SmartCleanupService
             if (videoBaseNames.Contains(subBaseName))
                 return true;
 
-            // Strip optional trailing qualifier tokens (e.g. .forced, .sdh, .hi, .cc, .default).
+            // Strip trailing dot-segments that mark language/qualifier/ordinal in ANY order:
+            // movie.en, movie.en.forced, movie.forced.en, Film.2.ar, Film.ar.2 all reduce to
+            // the video base name. The first strip also accepts an arbitrary language code
+            // (movie.fr) for parity with the historical base.lang pattern; further strips
+            // must be known qualifier/language/ordinal tokens so unrelated dotted names
+            // (orphan.bluray) are not excused.
             var current = subBaseName;
-            for (var i = 0; i < 2; i++)
+            for (var strip = 0; strip < 4; strip++)
             {
                 var dot = current.LastIndexOf('.');
                 if (dot <= 0)
                     break;
 
                 var suffix = current[(dot + 1)..];
-                if (!LanguageQualifierTokens.Contains(suffix))
+                var strippable = strip == 0
+                    || LanguageQualifierTokens.Contains(suffix)
+                    || StandaloneSubtitleTokens.Contains(suffix)
+                    || IsPositiveOrdinal(suffix);
+                if (!strippable)
                     break;
 
                 current = current[..dot];
                 if (videoBaseNames.Contains(current))
                     return true;
-            }
-
-            // base.lang.ext or base.{n}.ext pattern: movie.en.srt, movie.2.srt
-            var lastDot = current.LastIndexOf('.');
-            if (lastDot > 0)
-            {
-                var withoutLastSegment = current[..lastDot];
-                var lastSegment = current[(lastDot + 1)..];
-
-                if (videoBaseNames.Contains(withoutLastSegment))
-                    return true;
-
-                // Numeric duplicate ordinals from SubtitleDownloadService:
-                // {videoBaseName}.{n}.{lang} (e.g. Film.2.ar.srt) or {videoBaseName}.{lang}.{n}
-                var prevDot = withoutLastSegment.LastIndexOf('.');
-                if (prevDot > 0)
-                {
-                    var withoutTwoSegments = withoutLastSegment[..prevDot];
-                    var prevSegment = withoutLastSegment[(prevDot + 1)..];
-                    if ((IsPositiveOrdinal(prevSegment) || IsPositiveOrdinal(lastSegment)) &&
-                        videoBaseNames.Contains(withoutTwoSegments))
-                    {
-                        return true;
-                    }
-                }
             }
         }
 
@@ -446,9 +449,11 @@ public static class SmartCleanupService
     private static bool TryExtractEpisodeMarker(string name, out string normalizedMarker)
     {
         var match = EpisodeMarkerRegex.Match(name);
+        var seasonText = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[3].Value;
+        var episodeText = match.Groups[2].Success ? match.Groups[2].Value : match.Groups[4].Value;
         if (match.Success &&
-            int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var season) &&
-            int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var episode))
+            int.TryParse(seasonText, NumberStyles.None, CultureInfo.InvariantCulture, out var season) &&
+            int.TryParse(episodeText, NumberStyles.None, CultureInfo.InvariantCulture, out var episode))
         {
             normalizedMarker = string.Create(CultureInfo.InvariantCulture, $"S{season:D2}E{episode:D2}");
             return true;
@@ -481,8 +486,9 @@ public static class SmartCleanupService
     }
 
     /// <summary>
-    /// Validates each path against <paramref name="approvedRoots"/> (canonicalization, reparse-point check,
-    /// protected DB file guard, and root containment) before deleting off the UI thread.
+    /// Validates each path against <paramref name="approvedRoots"/> (canonicalization, extension
+    /// allowlist, reparse-point check, protected DB file guard, and root containment) before
+    /// deleting off the UI thread.
     /// </summary>
     public static Task<SmartCleanupDeleteResult> DeleteFilesSafelyAsync(
         IEnumerable<string> paths,
@@ -492,7 +498,8 @@ public static class SmartCleanupService
 
     /// <summary>
     /// Validates each path against <paramref name="approvedRoots"/> (canonicalization, ADS/DOS-device check,
-    /// protected DB file guard, reparse-point check, root containment, and file existence) before invoking
+    /// protected DB file guard, extension allowlist, reparse-point check, root containment, and file
+    /// existence) before invoking
     /// <paramref name="batchDeleter"/> (or permanent <see cref="File.Delete(string)"/> when null) off the UI thread.
     /// </summary>
     public static Task<SmartCleanupDeleteResult> DeleteFilesSafelyAsync(
@@ -714,9 +721,16 @@ public static class SmartCleanupService
         }
 
         var fileName = Path.GetFileName(canonicalPath);
-        if (ProtectedDatabaseFiles.Contains(fileName))
+        // Win32 strips trailing dots/spaces, so "library.db." resolves to the protected file.
+        if (ProtectedDatabaseFiles.Contains(fileName.TrimEnd('.', ' ')))
         {
             error = $"Cannot delete protected database file: {fileName}";
+            return false;
+        }
+
+        if (!IsAllowedCleanupTarget(fileName))
+        {
+            error = $"File type is not allowed for cleanup deletion: {canonicalPath}";
             return false;
         }
 
@@ -734,6 +748,20 @@ public static class SmartCleanupService
 
         error = string.Empty;
         return true;
+    }
+
+    private static bool IsAllowedCleanupTarget(string fileName)
+    {
+        var extension = Path.GetExtension(fileName.TrimEnd('.', ' '));
+        if (VideoExtensions.Contains(extension) || DeletableSubtitleExtensions.Contains(extension))
+        {
+            return true;
+        }
+
+        // TBDMovies' own crash-temp files (*.tbdmovies-*.tmp), the only temp shape the
+        // stale-temp detector reports and cleanup is asked to remove.
+        return extension.Equals(".tmp", StringComparison.OrdinalIgnoreCase) &&
+               fileName.Contains(".tbdmovies-", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsWithinAnyRoot(string candidate, string[] normalizedRoots)

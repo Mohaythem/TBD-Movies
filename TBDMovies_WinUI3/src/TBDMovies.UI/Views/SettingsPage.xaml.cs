@@ -34,6 +34,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private CancellationTokenSource? _folderProbeCts;
     private long _folderProbeGeneration;
     private long _backupsFlyoutGeneration;
+    private int _restoreBusy;
 
     public void Deactivate()
     {
@@ -1546,6 +1547,29 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task ExecuteRestoreAsync(string backupPath)
     {
+        // Claim the restore slot and disable the button BEFORE async validation/confirmation.
+        // Previously the button was disabled only after both, so a second backup could be
+        // picked meanwhile and two restores would run back to back, the second silently
+        // overwriting the first one's result and its .pre-restore snapshot.
+        if (Interlocked.Exchange(ref _restoreBusy, 1) == 1)
+        {
+            return;
+        }
+
+        RestoreBackupButton.IsEnabled = false;
+        try
+        {
+            await ExecuteRestoreCoreAsync(backupPath);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _restoreBusy, 0);
+            RestoreBackupButton.IsEnabled = true;
+        }
+    }
+
+    private async Task ExecuteRestoreCoreAsync(string backupPath)
+    {
         var (withinSafeDirectory, isRestorable) = await Task.Run(() =>
         {
             var safe = AppServices.IsBackupWithinSafeDirectory(backupPath);
@@ -1588,7 +1612,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
-        RestoreBackupButton.IsEnabled = false;
         try
         {
             await Task.Run(() => AppServices.RestoreDatabaseBackup(backupPath));
@@ -1605,10 +1628,6 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record("SettingsRestore", error, AppServices.DataFolder);
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
-        }
-        finally
-        {
-            RestoreBackupButton.IsEnabled = true;
         }
     }
 

@@ -51,9 +51,24 @@ public sealed class CatalogUnitOfWork : ICatalogUnitOfWork
         }
         else
         {
+            // A read-only unit of work must be enforced by SQLite, not by convention: open the
+            // file Mode=ReadOnly so an accidental write through a repository throws instead of
+            // autocommitting outside DatabaseWriteGate, and hold a deferred transaction so every
+            // query in the unit sees one snapshot. The snapshot is taken at the first read;
+            // writers are not blocked (WAL), only WAL truncation waits for disposal, and every
+            // caller disposes promptly. In-memory databases keep their mode: rewriting them to
+            // ReadOnly would open a different, empty database.
             _writeGate = null;
-            _transaction = null;
-            _connection = SqliteConnections.Open(connectionString);
+            _connection = SqliteConnections.Open(ReadOnlyConnectionString(connectionString));
+            try
+            {
+                _transaction = _connection.BeginTransaction(deferred: true);
+            }
+            catch
+            {
+                _connection.Dispose();
+                throw;
+            }
         }
 
         Movies = new MovieRepository(_connection, _transaction);
@@ -65,6 +80,19 @@ public sealed class CatalogUnitOfWork : ICatalogUnitOfWork
 
     internal static CatalogUnitOfWork CreateReadOnly(string connectionString) =>
         new(connectionString, committed: null, isReadOnly: true);
+
+    private static string ReadOnlyConnectionString(string connectionString)
+    {
+        var builder = new SqliteConnectionStringBuilder(connectionString);
+        if (builder.Mode == SqliteOpenMode.Memory
+            || string.Equals(builder.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            return connectionString;
+        }
+
+        builder.Mode = SqliteOpenMode.ReadOnly;
+        return builder.ToString();
+    }
 
     public void Commit()
     {

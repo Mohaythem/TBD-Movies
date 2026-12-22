@@ -64,15 +64,16 @@ internal static class AppServices
 
     public static Microsoft.UI.Dispatching.DispatcherQueue? UiDispatcherQueue { get; set; }
 
-    /// <summary>True when every service below is safe to call.</summary>
-    public static bool IsAvailable
-    {
-        get
-        {
-            Initialize();
-            return InitializationError is null;
-        }
-    }
+    /// <summary>
+    /// True when every service below is safe to call. This is a pure flag read: it never
+    /// triggers <see cref="Initialize" /> and never takes the initialization lock, so touching
+    /// it on the UI thread (e.g. from the MainWindow constructor while startup initialization
+    /// runs on a background task) cannot block on, or synchronously perform, the full
+    /// migration/service-build. It returns false until background initialization completes;
+    /// callers must treat that as "not ready yet", not as a permanent failure.
+    /// </summary>
+    public static bool IsAvailable =>
+        Volatile.Read(ref _initialized) && InitializationError is null;
 
     /// <summary>Informational version of the application.</summary>
     public static string Version => System.Reflection.CustomAttributeExtensions

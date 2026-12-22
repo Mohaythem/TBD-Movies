@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -149,7 +151,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (!TryGetProperty(doc.RootElement, "results", out var resultsElem) || resultsElem.ValueKind != JsonValueKind.Array)
             {
@@ -246,7 +248,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -380,7 +382,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
@@ -447,7 +449,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (!TryGetProperty(doc.RootElement, "results", out var resultsElem) || resultsElem.ValueKind != JsonValueKind.Array)
             {
@@ -493,7 +495,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
 
             var movies = new List<MovieCandidate>();
@@ -725,7 +727,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -896,7 +898,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                 ThrowForStatus(response.StatusCode);
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -988,11 +990,75 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         _ => MetadataFailureKind.Api
     };
 
+    // Largest legitimate TMDB JSON payloads (TV details with translations/credits appended)
+    // are a few MB; anything past this is a broken or hostile endpoint, not metadata.
+    private const int MaxResponseBytes = 10 * 1024 * 1024;
+
+    /// <summary>
+    /// Reads a response body as a string with a hard byte cap. Sends use
+    /// <see cref="HttpCompletionOption.ResponseHeadersRead" />, so without this the body
+    /// would be buffered unbounded (HttpClient's default buffer limit is ~2 GB) and the
+    /// 10 s timeout would bound duration, not bytes. Overflow is an invalid response.
+    /// </summary>
+    private async Task<string> ReadBoundedStringAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var declaredLength = response.Content.Headers.ContentLength;
+        if (declaredLength is > MaxResponseBytes)
+        {
+            throw new MetadataServiceException(MetadataFailureKind.InvalidResponse);
+        }
+
+        // ResponseHeadersRead takes the body outside HttpClient.Timeout's buffering window,
+        // so re-apply that timeout to the read itself; a slow drip must not hold the call
+        // open past it. Callers map a non-caller cancellation to MetadataFailureKind.Timeout.
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (_httpClient.Timeout != Timeout.InfiniteTimeSpan)
+        {
+            timeoutCts.CancelAfter(_httpClient.Timeout);
+        }
+
+        using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(chunk.AsMemory(), timeoutCts.Token).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw new MetadataServiceException(MetadataFailureKind.InvalidResponse);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return DecodeResponseBody(buffer.ToArray(), response.Content.Headers.ContentType?.CharSet);
+    }
+
+    private static string DecodeResponseBody(byte[] bytes, string? charSet)
+    {
+        // Preserve ReadAsStringAsync semantics: honor the declared charset, else UTF-8
+        // (with BOM detection). An unknown charset is an invalid response, not a guess.
+        if (!string.IsNullOrWhiteSpace(charSet))
+        {
+            try
+            {
+                return Encoding.GetEncoding(charSet.Trim('"')).GetString(bytes);
+            }
+            catch (ArgumentException)
+            {
+                throw new MetadataServiceException(MetadataFailureKind.InvalidResponse);
+            }
+        }
+
+        using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
     private async Task<HttpResponseMessage> SendWithRetryAsync(HttpMethod method, string relativePath, CancellationToken cancellationToken, string? tokenOverride = null, bool reportAuthentication = true)
     {
         var token = tokenOverride ?? _tokenProvider()?.Trim();
         using var request = CreateRequest(method, relativePath, token);
-        var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (reportAuthentication && token is not null)
         {
             if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
@@ -1028,7 +1094,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             }
 
             using var retryRequest = CreateRequest(method, relativePath, token);
-            response = await _httpClient.SendAsync(retryRequest, cancellationToken).ConfigureAwait(false);
+            response = await _httpClient.SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             if (reportAuthentication && token is not null)
             {
                 if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
@@ -1093,7 +1159,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                     using var epResp = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
                     if (epResp.IsSuccessStatusCode)
                     {
-                        var epJson = await epResp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        var epJson = await ReadBoundedStringAsync(epResp, cancellationToken).ConfigureAwait(false);
                         using var epDoc = JsonDocument.Parse(epJson);
                         var val = TryGetString(epDoc.RootElement, "imdb_id");
                         if (!string.IsNullOrWhiteSpace(val)) return val.Trim();
@@ -1109,7 +1175,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var imdbVal = TryGetString(doc.RootElement, "imdb_id");
             return string.IsNullOrWhiteSpace(imdbVal) ? null : imdbVal.Trim();

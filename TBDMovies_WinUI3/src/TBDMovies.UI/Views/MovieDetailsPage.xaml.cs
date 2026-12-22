@@ -1756,7 +1756,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 LocalizationService.Format("MarkedUnwatchedToastFormat", _movie.Title),
                 InfoBarSeverity.Informational);
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            // Only push the whole-state unwatch when this was the last local watch
+            // event. PushMovieWatchedAsync(isWatched: false) sends a timestamp-less
+            // history/remove, which deletes ALL plays for the movie on Trakt; with
+            // other local entries remaining that would wipe remote history the user
+            // still has locally. Removing one of several plays has no safe Trakt
+            // equivalent here, so push nothing in that case.
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt &&
+                AppServices.Personal.ListWatchEvents(_movie.Id).Count == 0)
             {
                 var watchedAt = DateTimeOffset.TryParse(entry.Entry.Date, out var parsedDt) ? parsedDt : DateTimeOffset.UtcNow;
                 _ = Task.Run(async () =>

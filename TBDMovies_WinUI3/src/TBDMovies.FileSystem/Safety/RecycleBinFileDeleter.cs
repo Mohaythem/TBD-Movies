@@ -169,7 +169,12 @@ public static class RecycleBinFileDeleter
 
     /// <summary>
     /// Returns <see langword="true"/> only for rooted local drive paths (<c>C:\...</c> or <c>\\?\C:\...</c>);
-    /// returns <see langword="false"/> for blank, relative, device, or UNC/network paths.
+    /// returns <see langword="false"/> for blank, relative, device, or UNC/network paths, and for
+    /// paths whose segments end in a space/dot or carry an alternate-data-stream colon: the shell
+    /// (and <see cref="Path.GetFullPath(string)"/>) silently maps those to a <em>different</em>
+    /// sibling file (a file literally named <c>movie.mkv </c> would recycle <c>movie.mkv</c>),
+    /// so such paths are refused rather than normalized. <c>.</c>/<c>..</c> segments are accepted
+    /// because <see cref="NormalizeForShell"/> canonicalizes them away before the shell sees them.
     /// </summary>
     public static bool IsRecycleBinSupportedPath(string path)
     {
@@ -178,33 +183,63 @@ public static class RecycleBinFileDeleter
             return false;
         }
 
-        var trimmed = path.Trim();
-
-        if (trimmed.StartsWith(ExtendedUncPrefix, StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith(DeviceUncPrefix, StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("//", StringComparison.Ordinal))
+        // Do NOT call path.Trim() here: stripping trailing spaces before inspecting segments
+        // would hide a literal trailing-space filename (e.g. "movie.mkv ") that the shell
+        // would silently redirect to "movie.mkv".
+        if (path.StartsWith(ExtendedUncPrefix, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(DeviceUncPrefix, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("//", StringComparison.Ordinal))
         {
             return false;
         }
 
         string candidate;
-        if (trimmed.StartsWith(ExtendedPathPrefix, StringComparison.Ordinal))
+        if (path.StartsWith(ExtendedPathPrefix, StringComparison.Ordinal))
         {
-            candidate = trimmed[ExtendedPathPrefix.Length..];
+            candidate = path[ExtendedPathPrefix.Length..];
         }
-        else if (trimmed.StartsWith(@"\\", StringComparison.Ordinal))
+        else if (path.StartsWith(@"\\", StringComparison.Ordinal))
         {
             return false;
         }
         else
         {
-            candidate = trimmed;
+            candidate = path;
         }
 
-        return candidate.Length >= 3 &&
-               char.IsAsciiLetter(candidate[0]) &&
-               candidate[1] == ':' &&
-               (candidate[2] == '\\' || candidate[2] == '/');
+        if (candidate.Length < 3 ||
+            !char.IsAsciiLetter(candidate[0]) ||
+            candidate[1] != ':' ||
+            (candidate[2] != '\\' && candidate[2] != '/'))
+        {
+            return false;
+        }
+
+        return !HasShellRedirectingSegment(candidate);
+    }
+
+    /// <summary>
+    /// True when any segment after the drive root would be silently rewritten by the shell /
+    /// Win32 normalization to name a different file: a trailing space or dot (other than the
+    /// <c>.</c>/<c>..</c> navigation segments, which canonicalization resolves explicitly) or
+    /// an alternate-data-stream colon.
+    /// </summary>
+    private static bool HasShellRedirectingSegment(string drivePath)
+    {
+        foreach (var segment in drivePath[3..].Split('\\', '/'))
+        {
+            if (segment.Length == 0 || segment is "." or "..")
+            {
+                continue;
+            }
+
+            if (segment[^1] is ' ' or '.' || segment.IndexOf(':') >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -413,6 +448,12 @@ public static class RecycleBinFileDeleter
             foreach (var originalPath in originalPaths)
             {
                 var shellPath = NormalizeForShell(originalPath);
+                if (shellPath is null)
+                {
+                    errors.Add($"{originalPath}: Refusing to recycle a path that cannot be canonicalized safely.");
+                    continue;
+                }
+
                 if (!TryCreateShellItem(shellPath, out var shellItem, out var itemHr) || shellItem is null)
                 {
                     errors.Add($"{originalPath}: SHCreateItemFromParsingName failed with HRESULT 0x{itemHr:X8}.");
@@ -562,14 +603,42 @@ public static class RecycleBinFileDeleter
         }
     }
 
-    private static string NormalizeForShell(string path)
+    /// <summary>
+    /// Canonicalizes a validated local drive path for the shell, or returns
+    /// <see langword="null"/> when it cannot be canonicalized safely. The <c>\\?\</c> prefix is
+    /// stripped and the remainder run through <see cref="Path.GetFullPath(string)"/> so
+    /// <c>.</c>/<c>..</c> segments are resolved here, deterministically, instead of by the
+    /// shell: <c>\\?\C:\Movies\..\secret.mkv</c> reaches
+    /// <c>SHCreateItemFromParsingName</c> as exactly <c>C:\secret.mkv</c>, never as a
+    /// traversal the shell resolves on its own. Segments the shell would silently rewrite
+    /// to a sibling file (trailing space/dot, ADS colon) are refused by
+    /// <see cref="IsRecycleBinSupportedPath"/> before canonicalization, because
+    /// <see cref="Path.GetFullPath(string)"/> would rewrite them the same way.
+    /// Internal (not private) so tests can pin the canonicalization contract.
+    /// </summary>
+    internal static string? NormalizeForShell(string path)
     {
-        var trimmed = path.Trim();
-        if (trimmed.StartsWith(ExtendedPathPrefix, StringComparison.Ordinal))
+        if (!IsRecycleBinSupportedPath(path))
         {
-            trimmed = trimmed[ExtendedPathPrefix.Length..];
+            return null;
         }
 
-        return trimmed.Replace('/', '\\');
+        var candidate = path.StartsWith(ExtendedPathPrefix, StringComparison.Ordinal)
+            ? path[ExtendedPathPrefix.Length..]
+            : path;
+
+        string canonical;
+        try
+        {
+            canonical = Path.GetFullPath(candidate.Replace('/', '\\'));
+        }
+        catch
+        {
+            return null;
+        }
+
+        // Canonicalization must stay on a rooted local drive; anything else is refused
+        // rather than handed to the shell.
+        return IsRecycleBinSupportedPath(canonical) ? canonical : null;
     }
 }

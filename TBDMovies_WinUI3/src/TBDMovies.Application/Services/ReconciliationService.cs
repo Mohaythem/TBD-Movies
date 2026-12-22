@@ -54,6 +54,10 @@ public sealed class ReconciliationService : IReconciliationUiActions
 
         var pendingUpdates = new List<(int FileId, bool IsMissing, DateTimeOffset? MissingAt, VerifiedMediaFileFacts? Facts)>();
 
+        // Files whose storage was unavailable or whose inspection errored in this pass must
+        // never be pruned below: their absence was not confirmed on reachable storage.
+        var doNotPruneIds = new HashSet<int>();
+
         foreach (var file in files.OrderBy(file => IsNetworkPath(file.CurrentPath)))
         {
             if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
@@ -74,6 +78,7 @@ public sealed class ReconciliationService : IReconciliationUiActions
                 // availability on the next pass without re-registration. It is reported separately so a
                 // completed check never implies an offline drive's files are available.
                 storageUnavailableCount++;
+                doNotPruneIds.Add(file.Id);
                 progress?.Invoke(new LibraryReconciliationProgress(checkedCount, missingCount, 0, errors, file.CurrentPath, storageUnavailableCount));
                 continue;
             }
@@ -90,7 +95,15 @@ public sealed class ReconciliationService : IReconciliationUiActions
             }
             else if (inspection.Status == AvailabilityInspectionStatus.Present)
             {
-                if (inspection.Size is null) throw new InvalidDataException("Present inspection omitted file size.");
+                if (inspection.Size is null)
+                {
+                    // One malformed inspection must not abort the whole scan (and discard every
+                    // other file's pending update): count it as an error and leave the row as is.
+                    errors++;
+                    doNotPruneIds.Add(file.Id);
+                    progress?.Invoke(new LibraryReconciliationProgress(checkedCount, missingCount, 0, errors, file.CurrentPath, storageUnavailableCount));
+                    continue;
+                }
                 var facts = new VerifiedMediaFileFacts(
                     file.CurrentPath,
                     inspection.Size.Value,
@@ -107,11 +120,13 @@ public sealed class ReconciliationService : IReconciliationUiActions
                 // A root that became unreachable between the batch probe and the per-file inspection.
                 storageUnavailableCount++;
                 rootAvailable[rootKey] = false;
+                doNotPruneIds.Add(file.Id);
             }
             else
             {
                 // Error: inspection failed for an access/I/O reason. Non-destructive: leave the row as is.
                 errors++;
+                doNotPruneIds.Add(file.Id);
             }
             progress?.Invoke(new LibraryReconciliationProgress(checkedCount, missingCount, 0, errors, file.CurrentPath, storageUnavailableCount));
         }
@@ -172,7 +187,7 @@ public sealed class ReconciliationService : IReconciliationUiActions
             }
 
             CommitBatch();
-            PruneDeadMissingFiles();
+            PruneDeadMissingFiles(rootAvailable, doNotPruneIds);
         }
         finally
         {
@@ -181,24 +196,61 @@ public sealed class ReconciliationService : IReconciliationUiActions
         return new LibraryReconciliationProgress(checkedCount, missingCount, 0, errors, null, storageUnavailableCount);
     }
 
-    public int PruneDeadMissingFiles()
+    public int PruneDeadMissingFiles() => PruneDeadMissingFiles(null, null);
+
+    private int PruneDeadMissingFiles(
+        Dictionary<string, bool>? knownRootAvailability,
+        HashSet<int>? doNotPruneIds)
     {
+        // Pruning permanently deletes a registration, so it is gated on the missing file's
+        // storage being reachable: a version on a disconnected drive must survive (with its
+        // progress/history links) even when a sibling copy is present locally. Reconnecting
+        // the drive then restores it without re-import. Availability is probed once per root.
+        var rootAvailable = knownRootAvailability is null
+            ? new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, bool>(knownRootAvailability, StringComparer.OrdinalIgnoreCase);
+
+        bool IsPrunable(string path, int fileId)
+        {
+            if (doNotPruneIds is not null && doNotPruneIds.Contains(fileId))
+            {
+                return false;
+            }
+
+            var rootKey = StorageRootKey(path);
+            if (!rootAvailable.TryGetValue(rootKey, out var available))
+            {
+                available = _inspector.IsStorageAvailable(path);
+                rootAvailable[rootKey] = available;
+            }
+
+            return available;
+        }
+
         if (_uowFactory != null)
         {
             using var uow = _uowFactory.Begin();
-            var pruned = PruneDeadMissingFilesCore(uow.MediaFiles, uow.TvEpisodes);
+            var pruned = PruneDeadMissingFilesCore(uow.MediaFiles, uow.TvEpisodes, IsPrunable);
             uow.Commit();
             return pruned;
         }
-        return PruneDeadMissingFilesCore(_mediaFiles, _tvEpisodes);
+        return PruneDeadMissingFilesCore(_mediaFiles, _tvEpisodes, IsPrunable);
     }
 
-    private static int PruneDeadMissingFilesCore(IMediaFileRepository mediaFiles, ITvEpisodeRepository? tvEpisodes)
+    private static int PruneDeadMissingFilesCore(
+        IMediaFileRepository mediaFiles,
+        ITvEpisodeRepository? tvEpisodes,
+        Func<string, int, bool> isPrunable)
     {
         var missingFiles = mediaFiles.ListMissing();
         var pruned = 0;
         foreach (var missingFile in missingFiles)
         {
+            if (!isPrunable(missingFile.CurrentPath, missingFile.Id))
+            {
+                continue;
+            }
+
             if (tvEpisodes != null && tvEpisodes.GetEpisodeIdForMediaFile(missingFile.Id) is int episodeId)
             {
                 var epFiles = tvEpisodes.ListMediaFiles(episodeId);
