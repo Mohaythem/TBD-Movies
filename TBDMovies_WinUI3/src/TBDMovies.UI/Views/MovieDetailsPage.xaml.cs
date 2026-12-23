@@ -114,12 +114,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             WatchedDatePicker.PlaceholderText = string.Empty;
             WatchedDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
         };
-        RewatchDatePicker.MaxDate = DateTimeOffset.Now;
-        RewatchDatePicker.Loaded += (_, _) =>
-        {
-            RewatchDatePicker.PlaceholderText = string.Empty;
-            RewatchDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
-        };
         Unloaded += (_, _) =>
         {
             UnsubscribePlaybackTracking();
