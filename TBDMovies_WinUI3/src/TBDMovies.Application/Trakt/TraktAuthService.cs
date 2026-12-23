@@ -406,6 +406,60 @@ public sealed class TraktAuthService : ITraktAuthService
             return await existingRefreshTask.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // The shared refresh is detached from the first caller's cancellation:
+        // cancelling that caller must neither fault coalesced waiters nor discard
+        // a rotated token pair after Trakt already invalidated the old refresh
+        // token. The owner waits on the shared task with its own token, exactly
+        // like coalesced callers; the generation check still gates persistence
+        // (Disconnect/Begin supersede the refresh and its result is dropped).
+        _ = RunSharedRefreshAsync(refreshTcs!, oldRefreshToken, currentGen);
+        return await refreshTcs!.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RunSharedRefreshAsync(
+        TaskCompletionSource<string> refreshTcs,
+        string oldRefreshToken,
+        long currentGen)
+    {
+        try
+        {
+            await RunSharedRefreshCoreAsync(refreshTcs, oldRefreshToken, currentGen).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // The shared refresh is detached: if anything outside the core's own handlers
+            // throws, the TCS must still complete and the in-flight slot must clear, or
+            // every later caller coalesces onto a task that never finishes.
+            try
+            {
+                await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    if (ReferenceEquals(_inFlightRefreshTask, refreshTcs.Task))
+                    {
+                        _inFlightRefreshTask = null;
+                    }
+                }
+                finally
+                {
+                    _authGate.Release();
+                }
+            }
+            catch
+            {
+                // Best effort only; completing the TCS below is the critical part.
+            }
+
+            refreshTcs.TrySetException(new TraktAuthException(
+                "Token refresh failed unexpectedly. Existing session preserved.", ex));
+        }
+    }
+
+    private async Task RunSharedRefreshCoreAsync(
+        TaskCompletionSource<string> refreshTcs,
+        string oldRefreshToken,
+        long currentGen)
+    {
         TraktTokenPair newTokens;
         try
         {
@@ -413,25 +467,7 @@ public sealed class TraktAuthService : ITraktAuthService
                 _config.ClientId,
                 _config.RedirectUri,
                 oldRefreshToken,
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException oce)
-        {
-            await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
-                {
-                    _inFlightRefreshTask = null;
-                }
-            }
-            finally
-            {
-                _authGate.Release();
-            }
-
-            refreshTcs.TrySetCanceled(oce.CancellationToken);
-            throw;
+                CancellationToken.None).ConfigureAwait(false);
         }
         catch (TraktInvalidGrantException ex)
         {
@@ -439,7 +475,7 @@ public sealed class TraktAuthService : ITraktAuthService
             await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs.Task))
                 {
                     _inFlightRefreshTask = null;
                 }
@@ -460,14 +496,14 @@ public sealed class TraktAuthService : ITraktAuthService
             }
 
             refreshTcs.TrySetException(authEx);
-            throw authEx;
+            return;
         }
         catch (Exception ex)
         {
             await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+                if (ReferenceEquals(_inFlightRefreshTask, refreshTcs.Task))
                 {
                     _inFlightRefreshTask = null;
                 }
@@ -478,33 +514,29 @@ public sealed class TraktAuthService : ITraktAuthService
             }
 
             // Transient network / server failure: do not destroy session or wipe credentials.
-            // Keep existing _tokens and _state, and rethrow as TraktAuthException so caller can retry.
-            var transientEx = new TraktAuthException("Token refresh encountered a transient network failure. Existing session preserved.", ex);
-            refreshTcs.TrySetException(transientEx);
-            throw transientEx;
+            // Keep existing _tokens and _state; waiters can retry.
+            refreshTcs.TrySetException(new TraktAuthException(
+                "Token refresh encountered a transient network failure. Existing session preserved.", ex));
+            return;
         }
 
         await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
-            if (ReferenceEquals(_inFlightRefreshTask, refreshTcs!.Task))
+            if (ReferenceEquals(_inFlightRefreshTask, refreshTcs.Task))
             {
                 _inFlightRefreshTask = null;
             }
 
             if (Interlocked.Read(ref _generation) != currentGen)
             {
-                var supersededEx = new TraktAuthException("Authentication flow superseded or disconnected.");
-                refreshTcs.TrySetException(supersededEx);
-                throw supersededEx;
+                refreshTcs.TrySetException(new TraktAuthException("Authentication flow superseded or disconnected."));
+                return;
             }
 
-            if (cancellationToken.IsCancellationRequested)
-            {
-                refreshTcs.TrySetCanceled(cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
+            // Persist unconditionally once HTTP succeeded: the refresh token has
+            // already rotated server-side, so honoring any caller's cancellation
+            // here would strand the possibly-invalidated old pair on disk.
             var newPayload = new TraktCredentialPayload(
                 _config.ClientId,
                 newTokens.AccessToken,
@@ -530,7 +562,6 @@ public sealed class TraktAuthService : ITraktAuthService
                 _requiresReconnect = false;
                 _state = TraktAuthState.ConnectedState(_accountId, _tokens.ExpiresAt);
                 refreshTcs.TrySetResult(newTokens.AccessToken);
-                return newTokens.AccessToken;
             }
             catch (Exception storeEx)
             {
@@ -540,9 +571,8 @@ public sealed class TraktAuthService : ITraktAuthService
                 _tokens = null;
                 _accountId = null;
                 _state = TraktAuthState.RequiresReconnection;
-                var persistEx = new TraktAuthException("Failed to persist and verify refreshed Trakt credentials. Reconnect required.", storeEx);
-                refreshTcs.TrySetException(persistEx);
-                throw persistEx;
+                refreshTcs.TrySetException(new TraktAuthException(
+                    "Failed to persist and verify refreshed Trakt credentials. Reconnect required.", storeEx));
             }
         }
         finally

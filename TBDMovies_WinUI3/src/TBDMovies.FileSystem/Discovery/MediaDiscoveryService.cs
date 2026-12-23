@@ -435,7 +435,16 @@ public sealed partial class MediaDiscoveryService : IMediaDiscoveryService
         // Episode titles/tags after the marker cannot supply the show's release year.
         var titleStem = isEpisode ? stem[..marker.Index] : stem;
         var yearMatch = FindReleaseYear(titleStem);
-        int? year = yearMatch.Success ? int.Parse(yearMatch.Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+        // Regex \d also matches Arabic-Indic digits (e.g. "20\u0662\u0664"), which int.Parse
+        // rejects; fold to ASCII and TryParse so one such file cannot kill the whole scan.
+        int? year = yearMatch.Success
+            && int.TryParse(
+                AsciiDigits.FoldToAscii(yearMatch.Value),
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedYear)
+            ? parsedYear
+            : null;
         var titlePart = yearMatch.Success ? titleStem[..yearMatch.Index] : titleStem;
         var title = CleanReleaseTitle(titlePart);
 
@@ -514,8 +523,8 @@ public sealed partial class MediaDiscoveryService : IMediaDiscoveryService
         var culture = System.Globalization.CultureInfo.InvariantCulture;
         var styles = System.Globalization.NumberStyles.None;
 
-        if (!int.TryParse(marker.Groups["season"].Value, styles, culture, out var season)
-            || !int.TryParse(marker.Groups["episode"].Value, styles, culture, out var episode))
+        if (!int.TryParse(AsciiDigits.FoldToAscii(marker.Groups["season"].Value), styles, culture, out var season)
+            || !int.TryParse(AsciiDigits.FoldToAscii(marker.Groups["episode"].Value), styles, culture, out var episode))
         {
             return null;
         }

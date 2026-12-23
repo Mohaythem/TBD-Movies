@@ -271,24 +271,26 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         }
 
         _batchPresentation = true;
-        RegisteredSection.IsExpanded = false;
-        _detected = items;
-        _rows.Clear();
-        _tvHeaders.Clear();
-        var analyses = AnalyzeDetected(items, analysisRoot);
-        foreach (var item in items)
+        try
         {
-            analyses.TryGetValue(item.Path, out var analysis);
-            var row = new DetectedMediaDisplayRecord(analysis.Candidate?.CurrentItem ?? item, analysis.Candidate, analysis.Provenance);
-            if (row.CanAdd)
+            RegisteredSection.IsExpanded = false;
+            _detected = items;
+            _rows.Clear();
+            _tvHeaders.Clear();
+            var analyses = AnalyzeDetected(items, analysisRoot);
+            foreach (var item in items)
             {
-                row.IsSelected = true;
+                analyses.TryGetValue(item.Path, out var analysis);
+                var row = new DetectedMediaDisplayRecord(analysis.Candidate?.CurrentItem ?? item, analysis.Candidate, analysis.Provenance);
+                if (row.CanAdd)
+                {
+                    row.IsSelected = true;
+                }
+                row.PropertyChanged += SelectionChanged;
+                _rows.Add(row);
             }
-            row.PropertyChanged += SelectionChanged;
-            _rows.Add(row);
         }
-
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         RebuildVisibleQueue();
 
         // A fresh detection set starts in the natural discovery order and clears the transient "Done"
@@ -383,26 +385,29 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         }
 
         _batchPresentation = true;
-        for (var index = 0; index < _rows.Count; index++)
+        try
         {
-            if (!replacements.TryGetValue(_rows[index].Item.Path, out var newItem))
+            for (var index = 0; index < _rows.Count; index++)
             {
-                continue;
-            }
+                if (!replacements.TryGetValue(_rows[index].Item.Path, out var newItem))
+                {
+                    continue;
+                }
 
-            _rows[index].PropertyChanged -= SelectionChanged;
-            var candidate = newItem.Classification == DiscoveryClassification.TvEpisodeCandidate
-                ? new TvBatchAnalysisService().Analyze(Path.GetDirectoryName(newItem.Path)!, new[] { newItem }).AllFiles.FirstOrDefault() : null;
-            var replacement = new DetectedMediaDisplayRecord(newItem, candidate, Path.GetDirectoryName(newItem.Path));
-            if (replacement.CanAdd)
-            {
-                replacement.IsSelected = true;
+                // Reclassification must not silently undo an explicit deselection; only a row
+                // that newly becomes addable is auto-selected.
+                var wasCanAdd = _rows[index].CanAdd;
+                var wasSelected = _rows[index].IsSelected;
+                _rows[index].PropertyChanged -= SelectionChanged;
+                var candidate = newItem.Classification == DiscoveryClassification.TvEpisodeCandidate
+                    ? new TvBatchAnalysisService().Analyze(Path.GetDirectoryName(newItem.Path)!, new[] { newItem }).AllFiles.FirstOrDefault() : null;
+                var replacement = new DetectedMediaDisplayRecord(newItem, candidate, Path.GetDirectoryName(newItem.Path));
+                replacement.IsSelected = wasCanAdd ? wasSelected : replacement.CanAdd;
+                replacement.PropertyChanged += SelectionChanged;
+                _rows[index] = replacement;
             }
-            replacement.PropertyChanged += SelectionChanged;
-            _rows[index] = replacement;
         }
-
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         RebuildVisibleQueue();
         _detected = _rows.Select(row => row.Item).ToList();
         UpdateSeriesSuggestion();
@@ -579,6 +584,17 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
     private async void RowDetails_Click(object sender, RoutedEventArgs e)
     {
+        // async void: nothing may escape (dialog + type override included).
+        try { await RowDetailsCoreAsync(sender); }
+        catch (Exception error)
+        {
+            try { await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error)); }
+            catch { /* page/dialog already gone */ }
+        }
+    }
+
+    private async Task RowDetailsCoreAsync(object sender)
+    {
         var row = RowFromSender(sender);
         if (row is null) return;
 
@@ -721,11 +737,14 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private void SelectAllButton_Click(object sender, RoutedEventArgs e)
     {
         _batchPresentation = true;
-        foreach (var row in _rows.Where(row => row.CanAdd))
+        try
         {
-            row.IsSelected = true;
+            foreach (var row in _rows.Where(row => row.CanAdd))
+            {
+                row.IsSelected = true;
+            }
         }
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         Refresh();
     }
 
@@ -738,22 +757,28 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private void SelectReadyButton_Click(object sender, RoutedEventArgs e)
     {
         _batchPresentation = true;
-        foreach (var row in _rows)
+        try
         {
-            row.IsSelected = row.IsTv ? row.CanAdd : row.IsReadyToAdd;
+            foreach (var row in _rows)
+            {
+                row.IsSelected = row.IsTv ? row.CanAdd : row.IsReadyToAdd;
+            }
         }
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         Refresh();
     }
 
     private void DeselectAllButton_Click(object sender, RoutedEventArgs e)
     {
         _batchPresentation = true;
-        foreach (var row in _rows)
+        try
         {
-            row.IsSelected = false;
+            foreach (var row in _rows)
+            {
+                row.IsSelected = false;
+            }
         }
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         Refresh();
     }
 
@@ -809,15 +834,18 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
         var sorted = (_sortDescending ? ordered.Reverse() : ordered).ToList();
         _batchPresentation = true;
-        for (var targetIndex = 0; targetIndex < sorted.Count; targetIndex++)
+        try
         {
-            var current = _rows.IndexOf(sorted[targetIndex]);
-            if (current != targetIndex)
+            for (var targetIndex = 0; targetIndex < sorted.Count; targetIndex++)
             {
-                _rows.Move(current, targetIndex);
+                var current = _rows.IndexOf(sorted[targetIndex]);
+                if (current != targetIndex)
+                {
+                    _rows.Move(current, targetIndex);
+                }
             }
         }
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         RebuildVisibleQueue();
     }
 
@@ -1157,7 +1185,13 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
-        await ScanAsync();
+        // async void: ScanAsync's empty-path dialog runs outside its own try/catch.
+        try { await ScanAsync(); }
+        catch (Exception error)
+        {
+            try { await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error)); }
+            catch { /* page/dialog already gone */ }
+        }
     }
 
     /// <summary>
@@ -1383,10 +1417,9 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             {
                 _isReviewingMetadata = false;
                 _metadataCancellation = null;
-                foreach (var row in _rows.Where(r => r.IsTv && r.CanAdd))
-                {
-                    row.IsSelected = true;
-                }
+                // Deliberately no re-selection here: row checkboxes stay enabled during review,
+                // so force-selecting every TV row would silently undo episodes the user
+                // unchecked while matching (or before a re-review) and register them anyway.
                 // Matching has settled (Ready). Re-apply any active sort once so a Status/Type sort the
                 // user chose reflects the final states, without rows jumping on every row update.
                 ApplySort();
@@ -1552,8 +1585,10 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                     foreach (var member in _rows.Where(r => r.IsTv && r.TvGroupKey == row.TvGroupKey && r.CanAdd))
                     {
                         member.SetMetadataPreview(preview);
-                        member.IsSelected = true;
                     }
+                    // Matching manually implies including the clicked row, but episodes the user
+                    // explicitly unchecked stay unchecked.
+                    row.IsSelected = true;
                 }
             }
             Refresh();
@@ -1565,6 +1600,20 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     }
 
     private async void AddSelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        // async void: post-import processing runs after registration has committed, so an
+        // escaping exception would crash the app with the import already applied.
+        try { await AddSelectedCoreAsync(); }
+        catch (Exception error)
+        {
+            _isConfirming = false;
+            try { await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error)); }
+            catch { /* page/dialog already gone */ }
+            Refresh();
+        }
+    }
+
+    private async Task AddSelectedCoreAsync()
     {
         if (_isAdding || _isConfirming || _isReviewingMetadata)
         {
@@ -1828,6 +1877,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
         var confidentSelections = _rows
             .Where(row => row.CanAdd
+                && row.IsSelected
                 && row.Status == ImportItemStatus.Matched
                 && row.MetadataPreview?.MatchStatus == MatchStatus.Matched)
             .Select(row => new ImportSelection(
@@ -1955,24 +2005,27 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             .GroupBy(row => row.Item.Path, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         _batchPresentation = true;
-        foreach (var item in result.Items)
+        try
         {
-            if (!rowsByPath.TryGetValue(item.Path, out var row))
+            foreach (var item in result.Items)
             {
-                continue;
+                if (!rowsByPath.TryGetValue(item.Path, out var row))
+                {
+                    continue;
+                }
+
+                row.SetRegistrationResult(item.Status, item.Failure);
+                if (item.Registered)
+                {
+                    addedPaths.Add(item.Path);
+                }
             }
 
-            row.SetRegistrationResult(item.Status, item.Failure);
-            if (item.Registered)
-            {
-                addedPaths.Add(item.Path);
-            }
+            // Successfully registered rows leave the active queue so it answers "what still needs my
+            // attention?": failed/unresolved rows, and rows the user did not select, stay visible.
+            RemoveRows(addedPaths);
         }
-
-        // Successfully registered rows leave the active queue so it answers "what still needs my
-        // attention?": failed/unresolved rows, and rows the user did not select, stay visible.
-        RemoveRows(addedPaths);
-        _batchPresentation = false;
+        finally { _batchPresentation = false; }
         RebuildVisibleQueue();
 
         // Enter the transient "Done" phase: the status line reports what was added and what still needs

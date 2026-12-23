@@ -33,8 +33,8 @@ public class ImportService : IImportUiActions
         MetadataMatchingService? matching = null,
         IImportFileValidator? fileValidator = null)
     {
-        _uowFactory = uowFactory;
-        _metadataProvider = metadataProvider;
+        _uowFactory = uowFactory ?? throw new ArgumentNullException(nameof(uowFactory));
+        _metadataProvider = metadataProvider ?? throw new ArgumentNullException(nameof(metadataProvider));
         _discovery = discovery;
         _matching = matching;
         _fileValidator = fileValidator;
@@ -222,16 +222,63 @@ public class ImportService : IImportUiActions
         var results = new List<ImportItemResult>(selections.Count);
         var moviesPending = new List<MovieImportWork>();
         var tvShows = new Dictionary<int, TvImportGroup>();
-        var conflictingTvNames = selections.Where(s => !s.IsExcluded && !s.LocalOnly && s.Item.Classification == DiscoveryClassification.TvEpisodeCandidate
+        // Null selections/items/candidate fields must not crash the whole batch before
+        // per-item handling (the main loop reports them as failed items instead).
+        var conflictingTvNames = selections.Where(s => s?.Item is not null && !s.IsExcluded && !s.LocalOnly
+                && s.Item.Classification == DiscoveryClassification.TvEpisodeCandidate
+                && s.Item.ParsedMedia?.Title is not null
                 && s.MetadataPreview is { Status: ImportItemStatus.Matched, TvCandidate: not null })
             .GroupBy(s => s.ExistingShowId is int id ? "id:" + id : TvShowCatalogData.NormalizeTitle(s.Item.ParsedMedia!.Title!))
-            .Where(g => g.Select(s => s.MetadataPreview!.TvCandidate!.Provider.ToLowerInvariant() + ":" + s.MetadataPreview.TvCandidate.ExternalId)
+            .Where(g => g.Select(s => (s.MetadataPreview!.TvCandidate!.Provider ?? string.Empty).ToLowerInvariant()
+                    + ":" + s.MetadataPreview.TvCandidate.ExternalId)
                 .Distinct(StringComparer.Ordinal).Count() > 1)
             .SelectMany(g => g.Select(s => s.Item.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         const int BatchSize = 500;
         ICatalogUnitOfWork? batchUow = null;
         var pendingInBatch = 0;
+        var pendingResultIndexes = new List<int>();
+
+        // If the batch transaction is lost (commit failure, or savepoint rollback failure
+        // forcing disposal), every not-yet-committed registration in it is gone. Their
+        // already-appended results must stop claiming Registered, and their queued
+        // metadata enrichment must not run against rows that do not exist.
+        void MarkPendingBatchFailed(string reason)
+        {
+            if (pendingResultIndexes.Count == 0)
+            {
+                return;
+            }
+
+            var lost = pendingResultIndexes.ToHashSet();
+            foreach (var index in lost)
+            {
+                if (index >= 0 && index < results.Count
+                    && results[index].Registered && !results[index].AlreadyRegistered)
+                {
+                    results[index] = results[index] with
+                    {
+                        Registered = false,
+                        AutoMatched = false,
+                        Failure = reason,
+                        Status = ImportItemStatus.RegistrationFailed
+                    };
+                }
+            }
+
+            moviesPending.RemoveAll(work => lost.Contains(work.ResultIndex));
+            foreach (var group in tvShows.Values.ToList())
+            {
+                group.ResultIndexes.RemoveAll(lost.Contains);
+                group.EnrichmentResultIndexes.RemoveAll(lost.Contains);
+                if (group.ResultIndexes.Count == 0)
+                {
+                    tvShows.Remove(group.Show.Id);
+                }
+            }
+
+            pendingResultIndexes.Clear();
+        }
 
         void CommitBatch()
         {
@@ -240,6 +287,13 @@ public class ImportService : IImportUiActions
                 try
                 {
                     batchUow.Commit();
+                    pendingResultIndexes.Clear();
+                }
+                catch
+                {
+                    MarkPendingBatchFailed(
+                        "The import batch could not be committed; this registration was rolled back.");
+                    throw;
                 }
                 finally
                 {
@@ -257,7 +311,7 @@ public class ImportService : IImportUiActions
         {
             foreach (var selection in selections)
             {
-                if (selection is null || selection.IsExcluded) continue;
+                if (selection?.Item is null || selection.IsExcluded) continue;
                 if (cancellationToken.IsCancellationRequested) break;
                 var candidate = selection.Item;
                 if (conflictingTvNames.Contains(candidate.Path) ||
@@ -298,8 +352,17 @@ public class ImportService : IImportUiActions
                 // Real processed/total progress for the bulk-add UI, reported as each selected item is
                 // registered locally. This is the dominant per-item work in a large batch.
                 progress?.Invoke(new ImportProgress(processed, selections.Count));
-                ArgumentNullException.ThrowIfNull(selection);
+                if (selection?.Item is null)
+                {
+                    results.Add(new ImportItemResult(string.Empty, DiscoveryClassification.Error, false, false,
+                        Failure: "The selected item is missing.",
+                        Status: ImportItemStatus.RegistrationFailed));
+                    processed++;
+                    continue;
+                }
+
                 var item = selection.Item;
+                var resultCountBeforeItem = results.Count;
                 if (selection.IsExcluded)
                 {
                     results.Add(new ImportItemResult(item.Path, item.Classification, false, false,
@@ -365,7 +428,17 @@ public class ImportService : IImportUiActions
                         catch
                         {
                             try { batchUow.RollbackToSavepoint(spName); }
-                            catch { batchUow.Dispose(); batchUow = null; pendingInBatch = 0; }
+                            catch
+                            {
+                                // Whole batch transaction is lost: prior pending results
+                                // must not keep claiming registrations that rolled back.
+                                MarkPendingBatchFailed(
+                                    "The import batch was rolled back after a registration failure.");
+                                batchUow.Dispose();
+                                batchUow = null;
+                                pendingInBatch = 0;
+                            }
+
                             throw;
                         }
 
@@ -398,6 +471,7 @@ public class ImportService : IImportUiActions
                                 ?? (needsMetadata && !selection.LocalOnly && !canAttemptMetadata && staged is null
                                     ? MetadataFailureKind.NotConfigured : null),
                             AlreadyRegistered: registration.AlreadyRegistered));
+                        pendingResultIndexes.Add(resultIndex);
                         if (canAttemptMetadata)
                         {
                             moviesPending.Add(new MovieImportWork(
@@ -444,7 +518,17 @@ public class ImportService : IImportUiActions
                         catch
                         {
                             try { batchUow.RollbackToSavepoint(spName); }
-                            catch { batchUow.Dispose(); batchUow = null; pendingInBatch = 0; }
+                            catch
+                            {
+                                // Whole batch transaction is lost: prior pending results
+                                // must not keep claiming registrations that rolled back.
+                                MarkPendingBatchFailed(
+                                    "The import batch was rolled back after a registration failure.");
+                                batchUow.Dispose();
+                                batchUow = null;
+                                pendingInBatch = 0;
+                            }
+
                             throw;
                         }
 
@@ -479,6 +563,7 @@ public class ImportService : IImportUiActions
                                 ?? (needsMetadata && !selection.LocalOnly && !canAttemptMetadata && staged is null
                                     ? MetadataFailureKind.NotConfigured : null),
                             AlreadyRegistered: registration.AlreadyRegistered));
+                        pendingResultIndexes.Add(resultIndex);
 
                         if (!tvShows.TryGetValue(registration.Show.Id, out var pending))
                         {
@@ -525,14 +610,21 @@ public class ImportService : IImportUiActions
                 }
                 catch (OperationCanceledException)
                 {
-                    CommitBatch();
+                    try { CommitBatch(); }
+                    catch { /* pending results already marked failed by CommitBatch */ }
+
                     break;
                 }
                 catch (Exception error)
                 {
-                    results.Add(new ImportItemResult(item.Path, item.Classification, false, false,
-                        Failure: error.Message,
-                        Status: ImportItemStatus.RegistrationFailed));
+                    // A failure after this item's result was appended (e.g. batch commit)
+                    // already updated that result; never append a duplicate for one item.
+                    if (results.Count == resultCountBeforeItem)
+                    {
+                        results.Add(new ImportItemResult(item.Path, item.Classification, false, false,
+                            Failure: error.Message,
+                            Status: ImportItemStatus.RegistrationFailed));
+                    }
                 }
                 finally
                 {
@@ -540,7 +632,8 @@ public class ImportService : IImportUiActions
                 }
             }
 
-            CommitBatch();
+            try { CommitBatch(); }
+            catch { /* pending results already marked failed by CommitBatch */ }
         }
         finally
         {
@@ -551,8 +644,12 @@ public class ImportService : IImportUiActions
         progress?.Invoke(new ImportProgress(processed, selections.Count));
         foreach (var remaining in selections.Skip(results.Count))
         {
-            results.Add(new ImportItemResult(remaining.Item.Path, remaining.Item.Classification, false, false,
-                Status: remaining.IsExcluded ? ImportItemStatus.SkippedByUser : ImportItemStatus.NotProcessedCancelled));
+            results.Add(remaining?.Item is null
+                ? new ImportItemResult(string.Empty, DiscoveryClassification.Error, false, false,
+                    Failure: "The selected item is missing.",
+                    Status: ImportItemStatus.RegistrationFailed)
+                : new ImportItemResult(remaining.Item.Path, remaining.Item.Classification, false, false,
+                    Status: remaining.IsExcluded ? ImportItemStatus.SkippedByUser : ImportItemStatus.NotProcessedCancelled));
         }
 
         // Apply staged TV terminal states only after every episode in a grouped show is registered.

@@ -42,7 +42,7 @@ public static class MediaFolderConfigCodec
         if (string.IsNullOrWhiteSpace(raw))
             return result;
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var trimmed = raw.Trim();
 
         if (trimmed.StartsWith('[') || trimmed.StartsWith('{'))
@@ -88,7 +88,7 @@ public static class MediaFolderConfigCodec
             return string.Empty;
 
         var normalized = new List<MediaFolderEntry>(entries.Count);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
         {
             if (entry is null)
@@ -106,7 +106,7 @@ public static class MediaFolderConfigCodec
     private static void ParseJsonElement(
         JsonElement element,
         List<MediaFolderEntry> result,
-        HashSet<string> seen)
+        Dictionary<string, int> seen)
     {
         if (element.ValueKind == JsonValueKind.String)
         {
@@ -133,10 +133,18 @@ public static class MediaFolderConfigCodec
             {
                 kind = ParseKind(prop.Value.GetString());
             }
-            else if (prop.Name.Equals("enabled", StringComparison.OrdinalIgnoreCase)
-                     && prop.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            else if (prop.Name.Equals("enabled", StringComparison.OrdinalIgnoreCase))
             {
-                enabled = prop.Value.GetBoolean();
+                // Accept a real bool and the string form a hand-edited config may carry.
+                // Any other shape fails CLOSED (disabled): a folder the user meant to turn
+                // off must never silently stay an enabled approved root.
+                enabled = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    JsonValueKind.String when bool.TryParse(prop.Value.GetString(), out var parsed) => parsed,
+                    _ => false
+                };
             }
         }
 
@@ -154,7 +162,7 @@ public static class MediaFolderConfigCodec
 
     private static void TryAddEntry(
         List<MediaFolderEntry> result,
-        HashSet<string> seen,
+        Dictionary<string, int> seen,
         string? rawPath,
         MediaFolderKind kind,
         bool enabled)
@@ -163,9 +171,32 @@ public static class MediaFolderConfigCodec
             return;
 
         var trimmedPath = rawPath.Trim();
-        if (!seen.Add(trimmedPath))
+        var key = NormalizePathKey(trimmedPath);
+        if (seen.TryGetValue(key, out var existingIndex))
+        {
+            // Same folder spelled differently (trailing separator / slash direction):
+            // merge instead of double-scanning, failing closed (disabled wins) so a
+            // folder the user disabled never stays an enabled approved root.
+            var existing = result[existingIndex];
+            result[existingIndex] = existing with
+            {
+                Enabled = existing.Enabled && enabled,
+                Kind = existing.Kind == MediaFolderKind.Auto ? kind : existing.Kind
+            };
             return;
+        }
 
+        seen[key] = result.Count;
         result.Add(new MediaFolderEntry(trimmedPath, kind, enabled));
+    }
+
+    private static string NormalizePathKey(string path)
+    {
+        // Lexical only (no filesystem access, Windows paths stay intact on any host):
+        // unify separator direction and drop trailing separators, keeping a bare root.
+        var unified = path.Replace('/', '\\');
+        var trimmed = unified.TrimEnd('\\');
+        // Keep a bare root ("D:\", "\\") distinct from a drive-relative "D:".
+        return trimmed.Length == 0 || trimmed.EndsWith(':') ? unified : trimmed;
     }
 }

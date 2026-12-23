@@ -875,6 +875,9 @@ public class DatabaseMigrator
             throw new InvalidOperationException($"Database schema version {currentVersion} is invalid.");
         if (currentVersion > MigrationScripts.Count)
             throw new InvalidOperationException($"Database schema version {currentVersion} is newer than this build.");
+        if (targetVersion < currentVersion)
+            throw new InvalidOperationException(
+                $"Cannot migrate schema version {currentVersion} down to target version {targetVersion}; downgrades are not supported.");
         if (currentVersion == 0 && HasUserSchemaObjects(connection))
             throw new InvalidOperationException("A non-empty database with schema version 0 is not a supported TBDMovies schema.");
 

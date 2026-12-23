@@ -30,6 +30,13 @@ public class LibraryMaintenanceRepository : ILibraryMaintenanceRepository
         using var connection = SqliteConnections.Open(_connectionString);
         using var cmd = connection.CreateCommand();
 
+        // Refuse before taking the safety backup: a blocked clear must not write
+        // (and prune) a backup for an operation that will not run. The check is
+        // repeated inside the transaction below, which is the authoritative one.
+        cmd.CommandText = "SELECT COUNT(*) FROM file_operations WHERE state NOT IN ('COMMITTED', 'FAILED');";
+        if (Convert.ToInt32(cmd.ExecuteScalar()) != 0)
+            throw new InvalidOperationException("An unresolved file operation must be completed before clearing the library.");
+
         // Clear Library Data removes the whole catalog, personal state, watch history and metadata. Take
         // a verified safety backup first; if it cannot be created or verified, do not clear anything.
         cmd.CommandText = "PRAGMA user_version;";

@@ -165,13 +165,25 @@ public sealed class HistoricalBugPropertyTests
             Assert.Equal(parsed1, parsed2);
             Assert.Equal(serialized1, serialized2);
 
+            // Duplicates merge rather than first-occurrence-wins: first trimmed
+            // path wins, a specific kind beats Auto, enabled fails closed (AND).
             var expectedUnique = new List<MediaFolderEntry>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in input)
             {
                 var trimmed = entry.Path.Trim();
-                if (seen.Add(trimmed))
+                if (seen.TryGetValue(trimmed, out var existingIndex))
                 {
+                    var existing = expectedUnique[existingIndex];
+                    expectedUnique[existingIndex] = existing with
+                    {
+                        Enabled = existing.Enabled && entry.Enabled,
+                        Kind = existing.Kind == MediaFolderKind.Auto ? entry.Kind : existing.Kind
+                    };
+                }
+                else
+                {
+                    seen[trimmed] = expectedUnique.Count;
                     expectedUnique.Add(entry with { Path = trimmed });
                 }
             }

@@ -219,7 +219,13 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
                 _posterRequested = true;
                 _ = Task.Run(async () =>
                 {
-                    await ArtworkLoader.DownloadSemaphore.WaitAsync().ConfigureAwait(false);
+                    // Bounded wait: an unbounded queue would retain every scrolled-past card
+                    // and download artwork nobody is looking at anymore.
+                    if (!await ArtworkLoader.DownloadSemaphore.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
+                    {
+                        _posterRequested = false;
+                        return;
+                    }
                     try
                     {
                         var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef).ConfigureAwait(false);
@@ -857,7 +863,11 @@ internal sealed class ArtworkLoader
     {
         foreach (var reference in _references)
         {
-            await DownloadSemaphore.WaitAsync().ConfigureAwait(false);
+            if (!await DownloadSemaphore.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
+            {
+                _requested = false;
+                return;
+            }
             try
             {
                 var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", reference).ConfigureAwait(false);

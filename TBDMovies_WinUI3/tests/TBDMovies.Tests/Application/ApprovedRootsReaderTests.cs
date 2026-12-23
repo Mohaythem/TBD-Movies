@@ -183,7 +183,8 @@ public sealed class ApprovedRootsReaderTests : IDisposable
         Assert.Equal(new MediaFolderEntry("/media/auto", MediaFolderKind.Auto, true), entries[0]);
         Assert.Equal(new MediaFolderEntry("/media/movies", MediaFolderKind.Movies, false), entries[1]);
         Assert.Equal(new MediaFolderEntry("/media/tv", MediaFolderKind.Tv, true), entries[2]);
-        Assert.Equal(new MediaFolderEntry("/media/mixed", MediaFolderKind.Mixed, true), entries[3]);
+        // A non-bool "enabled" fails closed: the folder must not stay an approved root.
+        Assert.Equal(new MediaFolderEntry("/media/mixed", MediaFolderKind.Mixed, false), entries[3]);
         Assert.Equal(new MediaFolderEntry("/media/unknown", MediaFolderKind.Auto, true), entries[4]);
     }
 
@@ -215,7 +216,7 @@ public sealed class ApprovedRootsReaderTests : IDisposable
     }
 
     [Fact]
-    public void Codec_Parse_Deduplicates_CaseInsensitively_Preserving_First_Occurrence()
+    public void Codec_Parse_Deduplicates_CaseInsensitively_Merging_Duplicates()
     {
         const string json = """
             [
@@ -228,6 +229,7 @@ public sealed class ApprovedRootsReaderTests : IDisposable
         var entries = MediaFolderConfigCodec.Parse(json);
 
         Assert.Equal(2, entries.Count);
+        // Duplicates merge: first path/kind win, enabled fails closed (disabled copy wins).
         Assert.Equal(new MediaFolderEntry("/Media/Movies", MediaFolderKind.Movies, false), entries[0]);
         Assert.Equal(new MediaFolderEntry("/Media/Shows", MediaFolderKind.Tv, true), entries[1]);
     }
@@ -260,7 +262,7 @@ public sealed class ApprovedRootsReaderTests : IDisposable
         var parsed = MediaFolderConfigCodec.Parse(json);
 
         Assert.Equal(2, parsed.Count);
-        Assert.Equal(new MediaFolderEntry("/Media/Movies", MediaFolderKind.Movies, true), parsed[0]);
+        Assert.Equal(new MediaFolderEntry("/Media/Movies", MediaFolderKind.Movies, false), parsed[0]);
         Assert.Equal(new MediaFolderEntry("/Media/Shows", MediaFolderKind.Tv, true), parsed[1]);
         Assert.Equal(json, MediaFolderConfigCodec.Serialize(parsed));
     }

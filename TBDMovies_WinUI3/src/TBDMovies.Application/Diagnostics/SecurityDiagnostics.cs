@@ -15,14 +15,27 @@ public static partial class SecurityDiagnostics
     private const long MaxLogBytes = 1024 * 1024; // 1 MiB bounded log file
     private static readonly object SyncGate = new();
 
-    [GeneratedRegex(@"(?:(?<=^|[^A-Za-z0-9_-])|(?<=%26|%3F|%20))(api[_-]?key|access_token|refresh_token|client_secret|tmdb_read_access_token|subdl_api_key)(=|%3D)(?:(?!%26)[^&\s""';])+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // The lookbehind deliberately allows '_'/'-' before the key name so prefixed forms such as
+    // TMDB_API_KEY=..., legacy_tmdb_read_access_token=... and the x-api-key header are redacted;
+    // the previous [^A-Za-z0-9_-] class let exactly those leak. Over-redacting a longer word that
+    // merely ends in a key name is harmless for a diagnostic log.
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|pwd|secret|token|private[_-]?key|session[_-]?id|cookie)(\s*[:=]\s*|%3D)(?:(?!%26)[^&\s""';,])+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretKeyValueRegex();
 
-    [GeneratedRegex(@"""(api[_-]?key|access_token|refresh_token|client_secret|tmdb_read_access_token|subdl_api_key)""\s*:\s*""(?:\\.|[^""\\])*""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"""(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|secret|token|private[_-]?key|session[_-]?id|cookie)""\s*:\s*(?:""(?:\\.|[^""\\])*""|[^\s,}\]]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretJsonPropertyRegex();
 
-    [GeneratedRegex(@"\\""(api[_-]?key|access_token|refresh_token|client_secret|tmdb_read_access_token|subdl_api_key)\\""\s*:\s*\\""[^""]*\\""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\\""(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|secret|token|private[_-]?key|session[_-]?id|cookie)\\""\s*:\s*\\""[^""]*\\""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretEscapedJsonPropertyRegex();
+
+    [GeneratedRegex(@"\bAuthorization\s*[:=]\s*(?:Bearer|Basic|Token)?\s*[^\s,;]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AuthorizationHeaderRegex();
+
+    [GeneratedRegex(@"\b(?:Set-)?Cookie\s*:\s*[^\r\n]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CookieHeaderRegex();
+
+    [GeneratedRegex(@"(://)[^/\s:@]+:[^/\s@]+@", RegexOptions.CultureInvariant)]
+    private static partial Regex UrlUserInfoRegex();
 
     [GeneratedRegex(@"Bearer(?:\s+|%20)[A-Za-z0-9\-._~+/]+=*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BearerTokenRegex();
@@ -37,7 +50,10 @@ public static partial class SecurityDiagnostics
             return string.Empty;
         }
 
-        var redacted = SecretKeyValueRegex().Replace(text, "$1$2[REDACTED]");
+        var redacted = CookieHeaderRegex().Replace(text, "Cookie: [REDACTED]");
+        redacted = AuthorizationHeaderRegex().Replace(redacted, "Authorization: [REDACTED]");
+        redacted = UrlUserInfoRegex().Replace(redacted, "$1[REDACTED]@");
+        redacted = SecretKeyValueRegex().Replace(redacted, "$1$2[REDACTED]");
         redacted = SecretJsonPropertyRegex().Replace(redacted, @"""$1"":""[REDACTED]""");
         redacted = SecretEscapedJsonPropertyRegex().Replace(redacted, "\\\"$1\\\":\\\"[REDACTED]\\\"");
         redacted = BearerTokenRegex().Replace(redacted, "Bearer [REDACTED]");
@@ -53,8 +69,15 @@ public static partial class SecurityDiagnostics
 
     public static void Record(string category, string message, string? dataFolder = null)
     {
-        var safeCategory = string.IsNullOrWhiteSpace(category) ? "General" : category.Trim().Replace('\r', ' ').Replace('\n', ' ');
+        var safeCategory = string.IsNullOrWhiteSpace(category) ? "General" : Redact(category.Trim()).Replace('\r', ' ').Replace('\n', ' ');
         var safeMessage = Redact(message).Replace('\r', ' ').Replace('\n', ' ');
+        // Bound a single line so one huge exception message cannot blow past the rotation cap
+        // (truncation happens after redaction, so it can never expose half a secret).
+        const int MaxMessageChars = 8192;
+        if (safeMessage.Length > MaxMessageChars)
+        {
+            safeMessage = safeMessage[..MaxMessageChars] + "…[truncated]";
+        }
         var line = $"{DateTimeOffset.UtcNow:O} [{safeCategory}] {safeMessage}{Environment.NewLine}";
 
         System.Diagnostics.Debug.WriteLine(line);

@@ -36,22 +36,27 @@ public sealed partial class AddMediaPage
         foreach (var batch in batches)
         {
             var analysis = service.Analyze(batch.Root, batch.Items);
+            // Duplicate-path rows are reachable (discovery does not dedup); first entry per path
+            // wins instead of ToDictionary throwing after the queue was already cleared.
             var provenance = analysis.Series.SelectMany(s => s.Files.Select(f => (f.OriginalItem.Path, s.PathProvenance)))
-                .ToDictionary(x => x.Path, x => x.PathProvenance, StringComparer.OrdinalIgnoreCase);
+                .GroupBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().PathProvenance, StringComparer.OrdinalIgnoreCase);
             foreach (var file in analysis.AllFiles)
                 result[file.OriginalItem.Path] = (file, provenance.GetValueOrDefault(file.OriginalItem.Path) ?? batch.Root);
         }
         return result;
     }
 
-    private TvReviewGroupHeader Header(string key, string title, int? season, IReadOnlyList<DetectedMediaDisplayRecord> members)
+    private TvReviewGroupHeader Header(string key, string title, int? season,
+        IReadOnlyList<DetectedMediaDisplayRecord> visibleMembers, IReadOnlyList<DetectedMediaDisplayRecord> allMembers)
     {
         if (!_tvHeaders.TryGetValue(key, out var header))
         {
-            header = new TvReviewGroupHeader(key, title, season, members);
+            header = new TvReviewGroupHeader(key, title, season, visibleMembers);
             _tvHeaders.Add(key, header);
         }
-        header.State.Members = members;
+        header.State.Members = visibleMembers;
+        header.AllMembers = allMembers;
         header.Busy = _isAdding || _isReviewingMetadata;
         header.Refresh();
         return header;
@@ -65,13 +70,15 @@ public sealed partial class AddMediaPage
             if (!row.IsTv) { _visibleRows.Add(row); continue; }
             if (!emitted.Add(row.TvGroupKey)) continue;
             var allMembers = _rows.Where(r => r.IsTv && r.TvGroupKey == row.TvGroupKey).ToArray();
-            var series = Header("show|" + row.TvGroupKey, row.Title, null, allMembers);
+            var series = Header("show|" + row.TvGroupKey, row.Title, null,
+                allMembers.Where(r => _visibleMembers.Contains(r)).ToArray(), allMembers);
             _visibleRows.Add(series);
             if (!series.State.IsExpanded) continue;
             foreach (var seasonGroup in allMembers.Where(r => _visibleMembers.Contains(r))
                 .GroupBy(r => r.TvAnalysis?.SeasonNumber ?? -1).OrderBy(g => g.Key))
             {
                 var season = Header("season|" + row.TvGroupKey + "|" + seasonGroup.Key, row.Title, seasonGroup.Key,
+                    seasonGroup.ToArray(),
                     allMembers.Where(r => (r.TvAnalysis?.SeasonNumber ?? -1) == seasonGroup.Key).ToArray());
                 _visibleRows.Add(season);
                 if (season.State.IsExpanded)
@@ -102,8 +109,12 @@ public sealed partial class AddMediaPage
     {
         if (_isAdding || _isReviewingMetadata || sender is not CheckBox box || box.Tag is not TvReviewGroupHeader header) return;
         _batchPresentation = true;
-        header.State.Select(header.Selected != true, r => r.CanAdd, (r, selected) => r.IsSelected = selected);
-        _batchPresentation = false;
+        try
+        {
+            // State.Members is filter-visible only, so this never touches hidden rows.
+            header.State.Select(header.Selected != true, r => r.CanAdd, (r, selected) => r.IsSelected = selected);
+        }
+        finally { _batchPresentation = false; }
         Refresh();
     }
 
@@ -111,7 +122,9 @@ public sealed partial class AddMediaPage
     {
         if (_isAdding || _isReviewingMetadata) return;
         var item = (sender as FrameworkElement)?.Tag;
-        var members = item is TvReviewGroupHeader header ? header.State.Members
+        // Correction applies to the whole group, including filter-hidden members; only the
+        // group checkbox is scoped to visible rows.
+        var members = item is TvReviewGroupHeader header ? header.AllMembers
             : item is DetectedMediaDisplayRecord row ? [row] : Array.Empty<DetectedMediaDisplayRecord>();
         await CorrectTvRowsAsync(members, item is DetectedMediaDisplayRecord);
     }
@@ -170,20 +183,25 @@ public sealed partial class AddMediaPage
             if (await ContentDialogCoordinator.ShowAsync(dialog) != ContentDialogResult.Primary) return;
             CancelMetadataReview();
             _batchPresentation = true;
-            foreach (var row in members.Where(r => r.Status != ImportItemStatus.AlreadyInLibrary))
+            try
             {
-                var candidate = row.TvAnalysis ?? new TvBatchFileCandidate(row.Item, row.Item, row.Title, null, null,
-                    TvEvidenceSource.Filename, TvEvidenceSource.None, TvEvidenceSource.None, [], false, true, false, row.FileName);
-                var corrected = candidate.WithCorrection(title.Text,
-                    singleFile || oneSeason ? (int)season.Value : candidate.SeasonNumber,
-                    singleFile ? (int)episode.Value : candidate.EpisodeNumber);
-                row.CorrectTv(corrected, (target.SelectedItem as TvTargetChoice)?.Id);
-                if (row.CanAdd)
+                foreach (var row in members.Where(r => r.Status != ImportItemStatus.AlreadyInLibrary))
                 {
-                    row.IsSelected = true;
+                    // Preserve an explicit deselection: correcting the group must not silently
+                    // re-check episodes the user unchecked. Only a row the correction newly
+                    // makes addable is auto-selected.
+                    var wasCanAdd = row.CanAdd;
+                    var wasSelected = row.IsSelected;
+                    var candidate = row.TvAnalysis ?? new TvBatchFileCandidate(row.Item, row.Item, row.Title, null, null,
+                        TvEvidenceSource.Filename, TvEvidenceSource.None, TvEvidenceSource.None, [], false, true, false, row.FileName);
+                    var corrected = candidate.WithCorrection(title.Text,
+                        singleFile || oneSeason ? (int)season.Value : candidate.SeasonNumber,
+                        singleFile ? (int)episode.Value : candidate.EpisodeNumber);
+                    row.CorrectTv(corrected, (target.SelectedItem as TvTargetChoice)?.Id);
+                    row.IsSelected = wasCanAdd ? wasSelected : row.CanAdd;
                 }
             }
-            _batchPresentation = false;
+            finally { _batchPresentation = false; }
             RebuildVisibleQueue();
             BeginMetadataReview();
             Refresh();
@@ -191,7 +209,9 @@ public sealed partial class AddMediaPage
         catch (Exception error)
         {
             _batchPresentation = false;
-            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            // async void caller: the error dialog itself must never throw out of here.
+            try { await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error)); }
+            catch { /* page/dialog already gone */ }
         }
     }
 

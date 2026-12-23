@@ -205,6 +205,7 @@ public sealed class SettingsService : ISettingsUiActions
         lock (_subDlStateGate)
         {
             string? previous;
+            var previousInMemory = _subDlApiKey;
             try
             {
                 previous = _subDlCredentialStore.Read();
@@ -240,7 +241,10 @@ public sealed class SettingsService : ISettingsUiActions
                     // Uncertain protected state; clear in-memory cache.
                 }
 
-                _subDlApiKey = rollbackVerified ? previous : null;
+                // Restore the sanitized in-memory value, not the raw vault bytes: the previous
+                // vault content may be an unsanitized legacy form (quotes/whitespace) that was
+                // never what callers were using.
+                _subDlApiKey = rollbackVerified ? previousInMemory : null;
                 return false;
             }
 
@@ -365,7 +369,8 @@ public sealed class SettingsService : ISettingsUiActions
             }
 
             TmdbCredentialState previousState;
-            lock (_credentialStateGate) previousState = _tmdbState;
+            string? previousInMemoryToken;
+            lock (_credentialStateGate) { previousState = _tmdbState; previousInMemoryToken = _tmdbToken; }
 
             try
             {
@@ -387,7 +392,11 @@ public sealed class SettingsService : ISettingsUiActions
                 catch { /* The protected state is uncertain. Do not keep using a stale token. */ }
                 lock (_credentialStateGate)
                 {
-                    _tmdbToken = rollbackVerified ? previous : null;
+                    // Restore the previous in-memory token/state pair, not the raw vault value:
+                    // with an empty vault and a working environment-fallback token, restoring
+                    // `previous` (null) alongside previousState (Configured) left a contradictory
+                    // state and dropped the still-valid fallback token for the session.
+                    _tmdbToken = rollbackVerified ? previousInMemoryToken : null;
                     _tmdbState = rollbackVerified ? previousState : TmdbCredentialState.StorageUnavailable;
                 }
                 return new(false, TmdbCredentialFailure.Storage);
@@ -531,9 +540,30 @@ public sealed class SettingsService : ISettingsUiActions
             return DeleteLegacyRowWithVacuumMarkerBestEffort(settings, LegacyTmdbPlaintextKey, "SettingsService", diagnosticDataFolder: null, _clock);
         }
 
-        _credentialStore.Write(sanitizedLegacy);
-        if (!string.Equals(_credentialStore.Read(), sanitizedLegacy, StringComparison.Ordinal))
-            throw new InvalidOperationException("Credential roundtrip verification failed.");
+        // Capture the current vault content (empty, or an invalid value that failed ingress
+        // validation) so a failed write/verify can be rolled back instead of leaving a
+        // half-migrated vault value behind while the legacy row is preserved.
+        var previousVaultValue = _credentialStore.Read();
+        try
+        {
+            _credentialStore.Write(sanitizedLegacy);
+            if (!string.Equals(_credentialStore.Read(), sanitizedLegacy, StringComparison.Ordinal))
+                throw new InvalidOperationException("Credential roundtrip verification failed.");
+        }
+        catch
+        {
+            try
+            {
+                if (previousVaultValue is null) _credentialStore.Delete();
+                else _credentialStore.Write(previousVaultValue);
+            }
+            catch
+            {
+                // Rollback is best effort; the legacy row still exists and the next startup
+                // re-runs migration (a vault value that verifies wins, otherwise legacy wins).
+            }
+            throw;
+        }
         lock (_credentialStateGate) { _tmdbToken = sanitizedLegacy; _tmdbState = TmdbCredentialState.Configured; }
         return DeleteLegacyRowWithVacuumMarkerBestEffort(settings, LegacyTmdbPlaintextKey, "SettingsService", diagnosticDataFolder: null, _clock);
     }
@@ -681,6 +711,20 @@ public sealed class SettingsService : ISettingsUiActions
 
         if (storedInVault is null)
         {
+            string? previousVaultValue;
+            try
+            {
+                previousVaultValue = store.Read();
+            }
+            catch (Exception ex)
+            {
+                SecurityDiagnostics.Record(
+                    diagnosticCategory,
+                    $"Deferred legacy SubDL API key migration due to vault error: {ex.GetType().Name}: {ex.Message}",
+                    diagnosticDataFolder);
+                return false;
+            }
+
             try
             {
                 store.Write(sanitizedLegacy);
@@ -693,6 +737,19 @@ public sealed class SettingsService : ISettingsUiActions
             }
             catch (Exception ex)
             {
+                // Roll the vault back: a half-written value left behind would sanitize to a
+                // non-null garbage key on the next startup, and migration would then delete
+                // the still-valid legacy row without ever migrating it.
+                try
+                {
+                    if (previousVaultValue is null) store.Delete();
+                    else store.Write(previousVaultValue);
+                }
+                catch
+                {
+                    // Best effort only; legacy row is preserved either way.
+                }
+
                 SecurityDiagnostics.Record(
                     diagnosticCategory,
                     $"Deferred legacy SubDL API key migration due to vault error: {ex.GetType().Name}: {ex.Message}",
@@ -964,6 +1021,21 @@ public sealed class SettingsService : ISettingsUiActions
     {
         if (!Monitor.TryEnter(_clearGate))
             throw new InvalidOperationException("TBDMovies is busy with another catalog clear.");
+        // Exclude credential save/remove (and their legacy-row cleanup + secret-page VACUUM)
+        // from running concurrently with the catalog clear. Non-blocking: report busy rather
+        // than queue behind a network credential validation. Lock order is always
+        // _clearGate -> _credentialGate -> _subDlStateGate; no path acquires them in reverse.
+        if (!_credentialGate.Wait(0))
+        {
+            Monitor.Exit(_clearGate);
+            throw new InvalidOperationException("TBDMovies is busy with a credential operation.");
+        }
+        if (!Monitor.TryEnter(_subDlStateGate, 250))
+        {
+            _credentialGate.Release();
+            Monitor.Exit(_clearGate);
+            throw new InvalidOperationException("TBDMovies is busy with a credential operation.");
+        }
         try
         {
             var counts = _maintenanceRepository.ClearCatalog();
@@ -985,11 +1057,12 @@ public sealed class SettingsService : ISettingsUiActions
                 posterFiles,
                 warning,
                 counts.Shows,
-                counts.Seasons,
                 counts.Episodes);
         }
         finally
         {
+            Monitor.Exit(_subDlStateGate);
+            _credentialGate.Release();
             Monitor.Exit(_clearGate);
         }
     }

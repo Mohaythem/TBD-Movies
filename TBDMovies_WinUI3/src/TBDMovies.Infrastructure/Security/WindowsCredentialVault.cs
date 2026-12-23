@@ -14,7 +14,13 @@ internal enum DpapiDecryptStatus
 {
     Empty,
     Decrypted,
-    CorruptOrUnreadable
+    // Definitively unreadable payload (not base64, invalid UTF-8, blank): safe to purge.
+    CorruptOrUnreadable,
+    // DPAPI unprotect itself failed (or is unavailable): may be transient
+    // (profile/DPAPI service hiccup) or a blob from another user/machine.
+    // Callers must preserve the legacy row for a later retry instead of
+    // permanently deleting the only copy of the credential.
+    UnprotectFailed
 }
 
 internal interface ICredentialVaultBackend
@@ -228,7 +234,7 @@ internal sealed class WindowsCredentialVault
 
         if (!OperatingSystem.IsWindows())
         {
-            return DpapiDecryptStatus.CorruptOrUnreadable;
+            return DpapiDecryptStatus.UnprotectFailed;
         }
 
         return TryDecryptDpapiCore(
@@ -258,17 +264,51 @@ internal sealed class WindowsCredentialVault
         byte[]? dec = null;
         try
         {
-            raw = Convert.FromBase64String(cipher);
             try
             {
-                dec = unprotectBytes(raw, entropy);
+                raw = Convert.FromBase64String(cipher);
             }
-            catch (CryptographicException) when (entropy is { Length: > 0 })
+            catch (FormatException)
             {
-                dec = unprotectBytes(raw, null);
+                // Not even base64: definitively corrupt, safe for callers to purge.
+                plaintext = null;
+                return DpapiDecryptStatus.CorruptOrUnreadable;
             }
 
-            var decoded = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(dec);
+            try
+            {
+                try
+                {
+                    dec = unprotectBytes(raw, entropy);
+                }
+                catch (CryptographicException) when (entropy is { Length: > 0 })
+                {
+                    dec = unprotectBytes(raw, null);
+                }
+            }
+            catch (Exception ex)
+            {
+                // Unprotect failing is not proof the blob is corrupt: a transient
+                // DPAPI/profile failure must not cost the stored credential.
+                SecurityDiagnostics.Record(
+                    "CredentialVault",
+                    $"DPAPI unprotect failed (preserving legacy row for retry): {ex.GetType().Name}",
+                    diagnosticDataFolder);
+                plaintext = null;
+                return DpapiDecryptStatus.UnprotectFailed;
+            }
+
+            string decoded;
+            try
+            {
+                decoded = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(dec);
+            }
+            catch (DecoderFallbackException)
+            {
+                plaintext = null;
+                return DpapiDecryptStatus.CorruptOrUnreadable;
+            }
+
             if (string.IsNullOrWhiteSpace(decoded))
             {
                 plaintext = null;
@@ -282,10 +322,10 @@ internal sealed class WindowsCredentialVault
         {
             SecurityDiagnostics.Record(
                 "CredentialVault",
-                $"DPAPI decryption failed (treating blob as unreadable): {ex.GetType().Name}",
+                $"DPAPI decryption failed (preserving legacy row for retry): {ex.GetType().Name}",
                 diagnosticDataFolder);
             plaintext = null;
-            return DpapiDecryptStatus.CorruptOrUnreadable;
+            return DpapiDecryptStatus.UnprotectFailed;
         }
         finally
         {

@@ -35,6 +35,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private long _folderProbeGeneration;
     private long _backupsFlyoutGeneration;
     private int _restoreBusy;
+    private int _clearBusy;
 
     public void Deactivate()
     {
@@ -1343,6 +1344,15 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void ClearHistoryButton_Click(object sender, RoutedEventArgs e)
     {
+        // Shared with Clear Library: two confirmed clears must never run concurrently on the
+        // same tables. Claim the slot before the confirm dialog so no second dialog appears.
+        if (Interlocked.Exchange(ref _clearBusy, 1) == 1)
+        {
+            return;
+        }
+
+        ClearHistoryButton.IsEnabled = false;
+        ClearLibraryButton.IsEnabled = false;
         try
         {
             if (!await ConfirmAsync("ClearHistory", "ClearHistoryHelp"))
@@ -1361,6 +1371,12 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
+        finally
+        {
+            Interlocked.Exchange(ref _clearBusy, 0);
+            ClearHistoryButton.IsEnabled = true;
+            ClearLibraryButton.IsEnabled = true;
+        }
     }
 
     /// <summary>
@@ -1369,6 +1385,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void ClearLibraryButton_Click(object sender, RoutedEventArgs e)
     {
+        if (Interlocked.Exchange(ref _clearBusy, 1) == 1)
+        {
+            return;
+        }
+
+        ClearHistoryButton.IsEnabled = false;
+        ClearLibraryButton.IsEnabled = false;
         try
         {
             if (!await ConfirmAsync("ClearLibraryData", "ClearLibraryDataHelp"))
@@ -1390,6 +1413,12 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         catch (Exception error)
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _clearBusy, 0);
+            ClearHistoryButton.IsEnabled = true;
+            ClearLibraryButton.IsEnabled = true;
         }
     }
 

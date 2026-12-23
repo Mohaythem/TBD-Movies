@@ -66,6 +66,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private IReadOnlyList<SeasonTabItem> _seasonTabs = [];
     private readonly TitleInteractionController _titleController;
     private (int SeasonNumber, EpisodeRecord? Episode) _nextMissingEpisode;
+    private readonly HashSet<int> _cloudHydrationAttemptedShowIds = [];
     private EpisodeRecord? _upNextEpisode;
     private bool _hasStartedWatchingShow;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
@@ -343,7 +344,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             IsLoadedSuccessfully = true;
             if ((details.MetadataStatus == MetadataStatus.Pending || details.Seasons.Count == 0 || details.EpisodeCount == 0)
                 && !details.Seasons.Any(s => s.Episodes.Any(e => e.HasLocalFile))
-                && !string.IsNullOrWhiteSpace(details.ExternalId))
+                && !string.IsNullOrWhiteSpace(details.ExternalId)
+                // Hydration reloads the show on completion; without this guard a show TMDB
+                // legitimately reports with 0 episodes would re-hydrate in an endless loop.
+                && _cloudHydrationAttemptedShowIds.Add(showId))
             {
                 HydrateCloudShowMetadata(showId);
             }
@@ -1740,11 +1744,24 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                     return;
                 }
 
-                await Task.Run(() => AppServices.Reconciliation.LinkFileToEpisode(
-                    showId,
-                    episodeId,
-                    candidatePath,
-                    () => request.Token.IsCancellationRequested));
+                await Task.Run(() =>
+                {
+                    // The no-file decision came from a snapshot taken before the picker/dialog;
+                    // re-check so a file linked meanwhile is not duplicated/orphaned.
+                    if (AppServices.Tv.ListEpisodeFiles(episodeId).Count > 0)
+                    {
+                        throw new TBDMovies.Application.Services.RelinkValidationException(
+                            TBDMovies.Application.Services.RelinkFailureKind.AlreadyLinked,
+                            "Episode already has a linked media file.",
+                            owningTitle: episodeLabel);
+                    }
+
+                    AppServices.Reconciliation.LinkFileToEpisode(
+                        showId,
+                        episodeId,
+                        candidatePath,
+                        () => request.Token.IsCancellationRequested);
+                });
 
                 if (!request.IsCurrent || _show.Id != showId) return;
 
@@ -2957,7 +2974,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
 
         var files = SafeEpisodeFiles(episode.Id);
-        var mediaFile = files.FirstOrDefault(f => f.CurrentPath == path) ?? files.FirstOrDefault();
+        // Only the file actually being played may carry resume/watched progress.
+        var mediaFile = files.FirstOrDefault(f =>
+            string.Equals(f.CurrentPath, path, StringComparison.OrdinalIgnoreCase));
         int mediaFileId = mediaFile?.Id ?? 0;
         int? showTmdbId = (int.TryParse(_show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(_show.Id);
 

@@ -10,7 +10,13 @@ public sealed class TvReviewGroupHeader(string key, string title, int? season, I
     public string Key { get; } = key;
     public string Title { get; } = title;
     public int? Season { get; } = season;
+    /// <summary>
+    /// Filter-visible members only: the group checkbox, tri-state and count describe exactly the
+    /// rows on screen, so toggling the group never selects/deselects filter-hidden rows.
+    /// </summary>
     public TvReviewGroupState<DetectedMediaDisplayRecord> State { get; } = new(members);
+    /// <summary>Every member of the group, visible or filter-hidden. Correction applies to all of them.</summary>
+    public IReadOnlyList<DetectedMediaDisplayRecord> AllMembers { get; set; } = members;
     public bool Busy { get; set; }
     public bool IsEnabled => !Busy;
     public bool? Selected => State.Selection(r => r.CanAdd, r => r.IsSelected);

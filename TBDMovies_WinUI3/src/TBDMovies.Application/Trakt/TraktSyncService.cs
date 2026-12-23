@@ -659,6 +659,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
 
                 // Resource C: WatchedMovies
+                var watchedMoviesSuccess = false;
                 try
                 {
                     var moviesSuccess = await SyncResourceAsync(
@@ -668,6 +669,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         currentGen,
                         opToken,
                         outcomes);
+                    watchedMoviesSuccess = moviesSuccess;
                     if (moviesSuccess) completedCount++; else failedCount++;
                 }
                 catch (Exception ex) when (
@@ -681,6 +683,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
 
                 // Resource D: WatchedShows
+                var watchedShowsSuccess = false;
                 try
                 {
                     var showsSuccess = await SyncResourceAsync(
@@ -690,6 +693,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         currentGen,
                         opToken,
                         outcomes);
+                    watchedShowsSuccess = showsSuccess;
                     if (showsSuccess) completedCount++; else failedCount++;
                 }
                 catch (Exception ex) when (
@@ -735,7 +739,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     // Step 5: Downstream Watched Reconciliation (Trakt -> Local) strictly for available local media
                     EnsureOperationValid(currentGen, uuid, opToken);
                     ReportProgress(3, 8, "Reconciling watch history...");
-                    await ReconcileDownstreamWatchedAsync(uuid, opToken, syncSnapshot).ConfigureAwait(false);
+                    await ReconcileDownstreamWatchedAsync(uuid, watchedMoviesSuccess, watchedShowsSuccess, opToken, syncSnapshot).ConfigureAwait(false);
 
                     // Step 6: Downstream Custom Lists Reconciliation (Trakt -> Local; upstream mutations already drained before Resource A)
                     EnsureOperationValid(currentGen, uuid, opToken);
@@ -1514,6 +1518,31 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
+
+    /// <summary>
+    /// A history/list ADD whose item Trakt could not match comes back HTTP 201 with the
+    /// item under <c>not_found</c>; discarding that response reports success for a
+    /// play that never landed (and deletes the pending row on drain). Throw so the
+    /// push queues offline / the drain keeps the row. REMOVE stays exempt: removing
+    /// something Trakt does not have is already the desired end state.
+    /// </summary>
+    private static void ThrowIfWriteNotFound(JsonElement response)
+    {
+        if (response.ValueKind != JsonValueKind.Object) return;
+        if (!response.TryGetProperty("not_found", out var notFound) ||
+            notFound.ValueKind != JsonValueKind.Object) return;
+
+        var count = 0;
+        foreach (var key in new[] { "movies", "shows", "episodes", "seasons" })
+        {
+            if (notFound.TryGetProperty(key, out var items) && items.ValueKind == JsonValueKind.Array)
+                count += items.GetArrayLength();
+        }
+
+        if (count > 0)
+            throw new InvalidOperationException($"Trakt could not match {count} history item(s) (not_found).");
+    }
+
     /// <inheritdoc />
     public async Task<bool> PushMovieWatchedAsync(int tmdbId, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default)
     {
@@ -1549,7 +1578,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (isWatched)
                 {
-                    await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
                     try
                     {
                         var removeRes = await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
@@ -1633,7 +1662,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (isWatched)
                 {
-                    await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
                 }
                 else
                 {
@@ -1680,7 +1709,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (isWatched)
                 {
-                    await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
                 }
                 else
                 {
@@ -1853,7 +1882,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task ReconcileDownstreamWatchedAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    private async Task ReconcileDownstreamWatchedAsync(string accountId, bool watchedMoviesFetchSucceeded, bool watchedShowsFetchSucceeded, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         if (_snapshotBuilder is null || (_personalLibraryRepository is null && _watchHistoryRepository is null))
         {
@@ -1895,8 +1924,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
             }
 
-            // 1. Reconcile Watched Movies
-            if (_personalLibraryRepository is not null)
+            // 1. Reconcile Watched Movies. Only from a snapshot fetched THIS sync:
+            // applying the stale cache after a failed fetch resurrects movies the
+            // user unwatched online (no pending row survives to guard them).
+            if (watchedMoviesFetchSucceeded && _personalLibraryRepository is not null)
             {
                 var watchedMovies = GetWatchedMovies(accountId);
                 foreach (var remoteMovie in watchedMovies)
@@ -1932,8 +1963,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
             }
 
-            // 2. Reconcile Watched Shows and Episodes
-            if (_watchHistoryRepository is not null)
+            // 2. Reconcile Watched Shows and Episodes (same fresh-fetch gate)
+            if (watchedShowsFetchSucceeded && _watchHistoryRepository is not null)
             {
                 var watchedShows = GetWatchedShows(accountId);
                 foreach (var remoteShow in watchedShows)
@@ -1958,7 +1989,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         continue;
                     }
 
-                    var localWatchedEpisodeIds = _watchHistoryRepository.GetWatchedEpisodeIds(showCandidate.LocalId);
+                    var localWatchedEpisodeIds = new HashSet<int>(_watchHistoryRepository.GetWatchedEpisodeIds(showCandidate.LocalId));
 
                     foreach (var season in remoteShow.Seasons)
                     {
@@ -1987,7 +2018,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                 epCandidate.LocalId > 0 &&
                                 epCandidate.Availability == TraktAvailability.Available)
                             {
-                                if (!localWatchedEpisodeIds.Contains(epCandidate.LocalId))
+                                if (localWatchedEpisodeIds.Add(epCandidate.LocalId))
                                 {
                                     var watchedAt = ep.LastWatchedAt ?? now;
                                     _watchHistoryRepository.AddEpisodeWatchEvent(epCandidate.LocalId, watchedAt, now);
@@ -2498,7 +2529,14 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             if (string.IsNullOrWhiteSpace(raw)) return new List<TraktPendingFavoriteAction>();
             try
             {
-                return JsonSerializer.Deserialize<List<TraktPendingFavoriteAction>>(raw) ?? new List<TraktPendingFavoriteAction>();
+                var loaded = JsonSerializer.Deserialize<List<TraktPendingFavoriteAction>>(raw)
+                             ?? new List<TraktPendingFavoriteAction>();
+                // Corrupt entries (null item/kind/action) must not NRE later on
+                // Trim(); normalize them so strict drain validation quarantines them.
+                return loaded
+                    .Where(a => a is not null)
+                    .Select(a => a with { MediaKind = a.MediaKind ?? string.Empty, Action = a.Action ?? string.Empty })
+                    .ToList();
             }
             catch
             {
@@ -2935,7 +2973,9 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             {
                 if (isAdd)
                 {
-                    await MutateWithAuthRetryAsync(token => listWriter.AddItemsToListAsync(traktListId, movies, shows, _config.ClientId, token, opToken), opToken).ConfigureAwait(false);
+                    // not_found items never landed: fail so onSuccess does not
+                    // delete their pending actions as if the batch succeeded.
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => listWriter.AddItemsToListAsync(traktListId, movies, shows, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
                 }
                 else
                 {
@@ -3075,10 +3115,18 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         });
                 }
 
-                if (payload is not null)
+                if (payload is null)
+                {
+                    // Unknown kind or episode row without coordinates: quarantine the
+                    // row instead of silently deleting it (it may be legacy/corrupt
+                    // data a human should see, not a completed action).
+                    AppDiagnosticsLog.Record("TraktSync", $"Quarantining pending watched action {action.Id}: unknown kind '{action.MediaKind}' or missing episode coordinates.");
+                    continue;
+                }
+
                 {
                     if (action.IsWatched)
-                        await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
+                        ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false));
                     else
                         await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 }
@@ -3113,6 +3161,18 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         cancellationToken.ThrowIfCancellationRequested();
                         try
                         {
+                            // Strict validation: an unknown kind/action must never
+                            // default to MOVIE/REMOVE and delete a favorite.
+                            var kindValid = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase) ||
+                                            string.Equals(action.MediaKind, "MOVIE", StringComparison.OrdinalIgnoreCase);
+                            var actionValid = string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase) ||
+                                              string.Equals(action.Action, "REMOVE", StringComparison.OrdinalIgnoreCase);
+                            if (!kindValid || !actionValid)
+                            {
+                                AppDiagnosticsLog.Record("TraktFavorites", $"Quarantining pending favorite action kind='{action.MediaKind}' action='{action.Action}' tmdb={action.TmdbId}.");
+                                surviving.Add(action);
+                                continue;
+                            }
                             var isShow = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase);
                             var kindKey = isShow ? "SHOW" : "MOVIE";
                             var kind = isShow ? TraktMediaKind.Show : TraktMediaKind.Movie;
@@ -3558,6 +3618,16 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
+                // Strict validation: unknown kind/action quarantines the row
+                // instead of defaulting to MOVIE/REMOVE.
+                if (!(string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(action.MediaKind, "MOVIE", StringComparison.OrdinalIgnoreCase)) ||
+                    !(string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase) ||
+                      string.Equals(action.Action, "REMOVE", StringComparison.OrdinalIgnoreCase)))
+                {
+                    AppDiagnosticsLog.Record("TraktWatchlist", $"Quarantining pending watchlist action {action.Id}: kind='{action.MediaKind}' action='{action.Action}'.");
+                    continue;
+                }
                 var kind = string.Equals(action.MediaKind, "SHOW", StringComparison.OrdinalIgnoreCase)
                     ? TraktMediaKind.Show
                     : TraktMediaKind.Movie;

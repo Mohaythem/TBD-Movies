@@ -110,6 +110,15 @@ public sealed class WindowsTmdbCredentialStore : ITmdbCredentialStore
         if (SettingsService.SanitizeAndValidateTmdbToken(existing) is null)
         {
             var status = unprotect(cipher, Entropy, out var recovered);
+            if (status == DpapiDecryptStatus.UnprotectFailed)
+            {
+                SecurityDiagnostics.Record(
+                    "TmdbCredentialStore",
+                    "Preserved legacy DPAPI TMDB row after DPAPI unprotect failure; will retry on a later launch.",
+                    diagnosticFolder);
+                return false;
+            }
+
             if (status == DpapiDecryptStatus.Decrypted)
             {
                 var sanitized = SettingsService.SanitizeAndValidateTmdbToken(recovered);

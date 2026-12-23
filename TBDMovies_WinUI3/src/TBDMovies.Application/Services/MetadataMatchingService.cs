@@ -139,22 +139,31 @@ public sealed class MetadataMatchingService
         ct.ThrowIfCancellationRequested();
 
         var now = _clock();
+        // A partial provider payload (blank poster/overview/genres during a TMDB gap) must
+        // not erase rich stored metadata on a same-identity refresh/match. On an identity
+        // CHANGE blank stays blank: the old item's fields must not attach to the new one.
+        var keepExisting = string.Equals(movie.Provider, candidate.Provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(movie.ExternalId, candidate.ExternalId, StringComparison.Ordinal);
         var updatedCatalogData = new MovieCatalogData(
             provider: candidate.Provider,
             externalId: candidate.ExternalId,
-            title: metadata.Title,
-            originalTitle: NullIfBlank(metadata.OriginalTitle),
-            year: metadata.Year,
-            overview: NullIfBlank(metadata.Overview),
-            genres: metadata.Genres,
-            runtimeMinutes: metadata.RuntimeMinutes,
-            rating: metadata.Rating,
-            posterReference: NullIfBlank(metadata.PosterReference),
+            // Title is NOT NULL: blank provider title falls back to the NEW item's original
+            // title on identity change (never silently the old item's title as Ready data),
+            // and to the stored title only on same-identity refresh or as last resort.
+            title: NullIfBlank(metadata.Title)
+                ?? (keepExisting ? movie.Title : NullIfBlank(metadata.OriginalTitle) ?? movie.Title),
+            originalTitle: NullIfBlank(metadata.OriginalTitle) ?? (keepExisting ? movie.OriginalTitle : null),
+            year: metadata.Year ?? (keepExisting ? movie.Year : null),
+            overview: NullIfBlank(metadata.Overview) ?? (keepExisting ? movie.Overview : null),
+            genres: GenresOrExisting(metadata.Genres, movie.Genres, keepExisting),
+            runtimeMinutes: metadata.RuntimeMinutes ?? (keepExisting ? movie.RuntimeMinutes : null),
+            rating: metadata.Rating ?? (keepExisting ? movie.Rating : null),
+            posterReference: NullIfBlank(metadata.PosterReference) ?? (keepExisting ? movie.PosterReference : null),
             metadataStatus: MetadataStatus.Ready,
-            backdropReference: NullIfBlank(metadata.BackdropReference),
-            tagline: NullIfBlank(metadata.Tagline),
-            collectionId: metadata.CollectionId,
-            collectionName: NullIfBlank(metadata.CollectionName));
+            backdropReference: NullIfBlank(metadata.BackdropReference) ?? (keepExisting ? movie.BackdropReference : null),
+            tagline: NullIfBlank(metadata.Tagline) ?? (keepExisting ? movie.Tagline : null),
+            collectionId: metadata.CollectionId ?? (keepExisting ? movie.CollectionId : null),
+            collectionName: NullIfBlank(metadata.CollectionName) ?? (keepExisting ? movie.CollectionName : null));
 
         uow.Movies.UpdateMetadata(movieId, updatedCatalogData, now);
         // A definitive match clears the review flag; an auto-picked close/ambiguous match sets it so the
@@ -166,7 +175,7 @@ public sealed class MetadataMatchingService
         uow.Commit();
         // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
         uow.Dispose();
-        _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
+        TryUpsertLocalized(() => _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText));
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(candidate.Provider, metadata.PosterReference, CancellationToken.None);
@@ -223,22 +232,31 @@ public sealed class MetadataMatchingService
         }
         ct.ThrowIfCancellationRequested();
         var now = _clock();
+        // A partial provider payload (blank poster/overview/genres during a TMDB gap) must
+        // not erase rich stored metadata on a same-identity refresh/match. On an identity
+        // CHANGE blank stays blank: the old item's fields must not attach to the new one.
+        var keepExisting = string.Equals(movie.Provider, provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(movie.ExternalId, externalId, StringComparison.Ordinal);
         var updatedCatalogData = new MovieCatalogData(
             provider: provider,
             externalId: externalId,
-            title: metadata.Title,
-            originalTitle: NullIfBlank(metadata.OriginalTitle),
-            year: metadata.Year,
-            overview: NullIfBlank(metadata.Overview),
-            genres: metadata.Genres,
-            runtimeMinutes: metadata.RuntimeMinutes,
-            rating: metadata.Rating,
-            posterReference: NullIfBlank(metadata.PosterReference),
+            // Title is NOT NULL: blank provider title falls back to the NEW item's original
+            // title on identity change (never silently the old item's title as Ready data),
+            // and to the stored title only on same-identity refresh or as last resort.
+            title: NullIfBlank(metadata.Title)
+                ?? (keepExisting ? movie.Title : NullIfBlank(metadata.OriginalTitle) ?? movie.Title),
+            originalTitle: NullIfBlank(metadata.OriginalTitle) ?? (keepExisting ? movie.OriginalTitle : null),
+            year: metadata.Year ?? (keepExisting ? movie.Year : null),
+            overview: NullIfBlank(metadata.Overview) ?? (keepExisting ? movie.Overview : null),
+            genres: GenresOrExisting(metadata.Genres, movie.Genres, keepExisting),
+            runtimeMinutes: metadata.RuntimeMinutes ?? (keepExisting ? movie.RuntimeMinutes : null),
+            rating: metadata.Rating ?? (keepExisting ? movie.Rating : null),
+            posterReference: NullIfBlank(metadata.PosterReference) ?? (keepExisting ? movie.PosterReference : null),
             metadataStatus: MetadataStatus.Ready,
-            backdropReference: NullIfBlank(metadata.BackdropReference),
-            tagline: NullIfBlank(metadata.Tagline),
-            collectionId: metadata.CollectionId,
-            collectionName: NullIfBlank(metadata.CollectionName));
+            backdropReference: NullIfBlank(metadata.BackdropReference) ?? (keepExisting ? movie.BackdropReference : null),
+            tagline: NullIfBlank(metadata.Tagline) ?? (keepExisting ? movie.Tagline : null),
+            collectionId: metadata.CollectionId ?? (keepExisting ? movie.CollectionId : null),
+            collectionName: NullIfBlank(metadata.CollectionName) ?? (keepExisting ? movie.CollectionName : null));
 
         var updatedMovie = uow.Movies.UpdateMetadata(movieId, updatedCatalogData, now);
 
@@ -246,7 +264,7 @@ public sealed class MetadataMatchingService
         uow.Commit();
         // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
         uow.Dispose();
-        _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
+        TryUpsertLocalized(() => _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText));
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(provider, metadata.PosterReference, CancellationToken.None);
@@ -530,19 +548,24 @@ public sealed class MetadataMatchingService
         ct.ThrowIfCancellationRequested();
 
         var now = _clock();
+        // Same partial-payload guard as movies: coalesce blanks with stored values only
+        // when the identity is unchanged, never across a rematch to a different show.
+        var keepExistingShow = string.Equals(show.Data.Provider, provider, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(show.Data.ExternalId, externalId, StringComparison.Ordinal);
         var updatedCatalogData = new TvShowCatalogData(
             provider: provider,
             externalId: externalId,
-            title: showMetadata.Title,
-            originalTitle: NullIfBlank(showMetadata.OriginalTitle),
-            year: showMetadata.FirstAirYear,
-            overview: NullIfBlank(showMetadata.Overview),
-            genres: showMetadata.Genres,
-            posterReference: NullIfBlank(showMetadata.PosterReference),
+            title: NullIfBlank(showMetadata.Title)
+                ?? (keepExistingShow ? show.Data.Title : NullIfBlank(showMetadata.OriginalTitle) ?? show.Data.Title),
+            originalTitle: NullIfBlank(showMetadata.OriginalTitle) ?? (keepExistingShow ? show.Data.OriginalTitle : null),
+            year: showMetadata.FirstAirYear ?? (keepExistingShow ? show.Data.Year : null),
+            overview: NullIfBlank(showMetadata.Overview) ?? (keepExistingShow ? show.Data.Overview : null),
+            genres: GenresOrExisting(showMetadata.Genres, show.Data.Genres, keepExistingShow),
+            posterReference: NullIfBlank(showMetadata.PosterReference) ?? (keepExistingShow ? show.Data.PosterReference : null),
             metadataStatus: MetadataStatus.Ready,
-            rating: showMetadata.Rating,
-            backdropReference: NullIfBlank(showMetadata.BackdropReference),
-            tagline: NullIfBlank(showMetadata.Tagline));
+            rating: showMetadata.Rating ?? (keepExistingShow ? show.Data.Rating : null),
+            backdropReference: NullIfBlank(showMetadata.BackdropReference) ?? (keepExistingShow ? show.Data.BackdropReference : null),
+            tagline: NullIfBlank(showMetadata.Tagline) ?? (keepExistingShow ? show.Data.Tagline : null));
 
         var updatedShow = uow.TvShows.UpdateMetadata(showId, updatedCatalogData, now);
 
@@ -679,13 +702,43 @@ public sealed class MetadataMatchingService
         uow.Commit();
         // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
         uow.Dispose();
-        _localizedStore?.UpsertBatch(localizedBatch);
+        TryUpsertLocalized(() => _localizedStore?.UpsertBatch(localizedBatch));
 
         if (!string.IsNullOrWhiteSpace(showMetadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(provider, showMetadata.PosterReference, CancellationToken.None);
         }
         return updatedShow;
+    }
+
+
+
+    private static ImmutableArray<string> GenresOrExisting(
+        ImmutableArray<string> providerGenres,
+        ImmutableArray<string> existingGenres,
+        bool keepExisting)
+    {
+        var cleaned = providerGenres.IsDefaultOrEmpty
+            ? ImmutableArray<string>.Empty
+            : providerGenres
+                .Where(genre => !string.IsNullOrWhiteSpace(genre))
+                .Select(genre => genre.Trim())
+                .ToImmutableArray();
+        return cleaned.IsEmpty && keepExisting ? existingGenres : cleaned;
+    }
+
+    // Localized text is written after the catalog commit (separate gate); a failure there
+    // must not surface as a failed match/refresh when the catalog change already committed.
+    private static void TryUpsertLocalized(Action upsert)
+    {
+        try
+        {
+            upsert();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"[MetadataMatchingService] Localized upsert failed after commit: {ex.Message}");
+        }
     }
 
     private TvShowSnapshot ReadShowSnapshot(int showId)

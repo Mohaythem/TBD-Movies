@@ -87,6 +87,15 @@ public sealed class StorageAnalysisRepository
                 continue;
             }
 
+            // The caller lists paths it deleted earlier; if a file exists at the
+            // path again (re-downloaded / re-registered since the analysis), the
+            // catalog row is live data again — deleting it would cascade episode
+            // links and playback progress for a file that is back on disk.
+            if (File.Exists(path))
+            {
+                continue;
+            }
+
             keys.Add(MediaFileRepository.PathKey(path));
         }
 

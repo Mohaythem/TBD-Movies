@@ -45,7 +45,10 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             };
             _httpClient = new HttpClient(handler, disposeHandler: true)
             {
-                Timeout = TimeSpan.FromSeconds(15)
+                // 30s: ConnectTimeout (8s) + the offline-socket fast-fail already bound the
+                // offline stall; a 15s total budget also killed slow-but-alive sync pages
+                // and list writes, which share this client via the partial classes.
+                Timeout = TimeSpan.FromSeconds(30)
             };
             _ownsHttpClient = true;
         }

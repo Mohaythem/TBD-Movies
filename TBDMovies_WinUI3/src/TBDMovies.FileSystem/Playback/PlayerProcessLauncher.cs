@@ -44,7 +44,13 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         }
 
         var safeSubtitlePath = IsSafeSubtitleFile(subtitleFilePath) ? subtitleFilePath : null;
-        if (startPositionSeconds < 0) startPositionSeconds = 0;
+        // A corrupt/NaN saved position must not reach the player argv ("--start=NaN")
+        // or TimeSpan.FromSeconds in FormatHms (which throws on NaN/Infinity).
+        if (!double.IsFinite(startPositionSeconds) || startPositionSeconds < 0) startPositionSeconds = 0;
+        if (totalDurationSeconds is double duration && (!double.IsFinite(duration) || duration <= 0))
+        {
+            totalDurationSeconds = null;
+        }
 
         ProcessStartInfo startInfo;
         var useShell = false;
@@ -74,7 +80,11 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                     return false;
                 }
                 var normalizedCustomPath = customPlayerPath.Trim().Trim('"');
-                var detectedCustomPlayer = DetectKnownPlayerType(normalizedCustomPath);
+                // An explicitly configured args template wins over known-player detection;
+                // silently dropping the user's template would change their launch behavior.
+                var detectedCustomPlayer = string.IsNullOrWhiteSpace(customArgsTemplate)
+                    ? DetectKnownPlayerType(normalizedCustomPath)
+                    : null;
                 if (detectedCustomPlayer.HasValue)
                 {
                     (startInfo, useShell, tracker) = BuildKnownPlayerLaunchConfig(
@@ -543,6 +553,9 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
     private static string? ReadShellOpenCommandForProgId(string progId)
     {
         if (!OperatingSystem.IsWindows()) return null;
+        // ProgId comes from the registry; reject path separators so it cannot traverse
+        // to an unrelated shell\open\command key.
+        if (string.IsNullOrWhiteSpace(progId) || progId.IndexOfAny(['\\', '/']) >= 0) return null;
         try
         {
             using var cmdKey = Registry.ClassesRoot.OpenSubKey($@"{progId}\shell\open\command");
@@ -556,7 +569,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string FormatHms(double seconds)
     {
-        if (seconds < 0) seconds = 0;
+        if (!double.IsFinite(seconds) || seconds < 0) seconds = 0;
         var ts = TimeSpan.FromSeconds(seconds);
         return string.Create(CultureInfo.InvariantCulture, $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}");
     }
@@ -770,7 +783,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildArguments(string mediaPath, double startPositionSeconds, MediaPlayerType playerType, string? customArgsTemplate = null, string? subtitleFilePath = null)
     {
-        if (startPositionSeconds < 0) startPositionSeconds = 0;
+        if (!double.IsFinite(startPositionSeconds) || startPositionSeconds < 0) startPositionSeconds = 0;
         var quotedPath = QuoteCommandLineArgument(mediaPath);
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
         var subPrefix = quotedSub is null
@@ -822,7 +835,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildVlcTrackingArguments(string mediaPath, double startPositionSeconds, int port, string password, string? subtitleFilePath = null)
     {
-        var startArg = startPositionSeconds > 0
+        var startArg = double.IsFinite(startPositionSeconds) && startPositionSeconds > 0
             ? $"--start-time={Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture)} "
             : "";
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
@@ -833,7 +846,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildMpvTrackingArguments(string mediaPath, double startPositionSeconds, string pipeName, string? subtitleFilePath = null)
     {
-        var startArg = startPositionSeconds > 0
+        var startArg = double.IsFinite(startPositionSeconds) && startPositionSeconds > 0
             ? $"--start={Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture)} "
             : "";
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);

@@ -737,8 +737,9 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             try
             {
                 var files = AppServices.MediaFilesForMovie(movieId);
-                var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, card.Path, StringComparison.OrdinalIgnoreCase))
-                    ?? files.FirstOrDefault();
+                // Only the file actually being played may carry resume/watched progress;
+                // falling back to the first file would record progress against the wrong edition.
+                var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, card.Path, StringComparison.OrdinalIgnoreCase));
                 mediaFileId = matched?.Id ?? 0;
             }
             catch
@@ -760,7 +761,9 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
                 }
             }
 
-            var movieTmdbId = AppServices.GetMovieTmdbId(movieId);
+            int? movieTmdbId;
+            try { movieTmdbId = AppServices.GetMovieTmdbId(movieId); }
+            catch { movieTmdbId = null; }
             return new PlaybackMediaTarget(
                 MediaFileId: mediaFileId,
                 FilePath: card.Path,
@@ -782,8 +785,7 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
                     var filesByEpisode = AppServices.ListEpisodeMediaFilesByShow(showId);
                     if (filesByEpisode.TryGetValue(episodeId, out var files))
                     {
-                        var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, card.Path, StringComparison.OrdinalIgnoreCase))
-                            ?? files.FirstOrDefault();
+                        var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, card.Path, StringComparison.OrdinalIgnoreCase));
                         mediaFileId = matched?.Id ?? 0;
                     }
                 }
@@ -813,7 +815,12 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
                 }
             }
 
-            var showTmdbId = card.ShowId is int sid ? AppServices.GetShowTmdbId(sid) : null;
+            int? showTmdbId = null;
+            if (card.ShowId is int sid)
+            {
+                try { showTmdbId = AppServices.GetShowTmdbId(sid); }
+                catch { showTmdbId = null; }
+            }
             return new PlaybackMediaTarget(
                 MediaFileId: mediaFileId,
                 FilePath: card.Path,

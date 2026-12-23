@@ -1241,6 +1241,11 @@ internal static class AppServices
 
                 var dbPath = Path.Combine(DataFolder, "library.db");
                 var dbExistedBeforeMigrate = File.Exists(dbPath) && new FileInfo(dbPath).Length > 0;
+                // Heal an interrupted restore (journal/.pre-restore orphans) before
+                // migrating, while we hold the single-instance guard: a crash mid-
+                // restore must roll back or retain the snapshot, never migrate over
+                // a half-swapped database.
+                DatabaseSafetyBackup.ReconcileInterruptedRestore(connectionString);
                 new DatabaseMigrator(connectionString).Migrate();
 
                 var revisionTracker = new LibraryRevisionTracker();

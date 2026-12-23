@@ -69,6 +69,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private readonly PostHandoffRequestLifetime _cleanupRequests = new();
     private bool _hasCleanupScan;
     private bool _isScanningCleanup;
+    // A confirmed cleanup delete in flight. All cleanup scans/deletes share _cleanupRequests,
+    // whose Begin() cancels the previous request, so without this flag starting a scan or a
+    // second delete mid-delete cancelled the delete token halfway: partial deletion and, for
+    // duplicates, no catalog prune for files already gone.
+    private bool _isDeletingCleanup;
     private long _cleanupScanGeneration;
     private bool _hasDeepDuplicateScan;
     private bool _isScanningDeepDuplicates;
@@ -80,6 +85,12 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private IReadOnlyList<DuplicateGroup> _mergedDuplicates = Array.Empty<DuplicateGroup>();
     private IReadOnlyList<SeasonEpisodeGap> _missingEpisodeGaps = Array.Empty<SeasonEpisodeGap>();
     private LibrarySnapshotToken? _lastStorageSnapshot;
+    // Library state the cleanup scan results were computed against. If the library changes
+    // after a scan (import, delete, relink elsewhere), the orphan/duplicate lists can name
+    // files that are no longer orphans/duplicates, so they are discarded and a rescan is
+    // required before anything is deleted from them.
+    private LibrarySnapshotToken? _cleanupScanSnapshot;
+    private LibrarySnapshotToken? _deepScanSnapshot;
 
     public CheckLibraryPage()
     {
@@ -105,6 +116,9 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         var currentSnapshot = AppServices.LibrarySnapshot;
         if (!_lastStorageSnapshot.HasValue || _lastStorageSnapshot.Value != currentSnapshot)
         {
+            // Discard stale scan results first: invalidating after the reload
+            // wiped the just-reloaded catalog duplicates along with them.
+            DiscardStaleCleanupScan();
             ReloadStorageAnalysisFromCatalog();
             _missingEpisodeGaps = AppServices.IsAvailable
                 ? AppServices.Tv.ListMissingEpisodeGaps()
@@ -134,6 +148,97 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         {
             RefreshSmartCleanupSection();
         }
+    }
+
+    // Only the Catalog revision matters here: Personal/Playback bumps (ratings,
+    // watch progress, Trakt sync) do not change which files are orphans or
+    // duplicates, and comparing the whole token discarded finished scans
+    // whenever a background sync landed.
+    private bool CleanupScanIsStale(bool deep)
+    {
+        var snapshot = deep ? _deepScanSnapshot : _cleanupScanSnapshot;
+        var hasScan = deep ? _hasDeepDuplicateScan : _hasCleanupScan;
+        return hasScan && snapshot.HasValue
+            && snapshot.Value.Catalog != AppServices.LibrarySnapshot.Catalog;
+    }
+
+    /// <summary>
+    /// Discards whichever scan's results no longer match the catalog (per kind, so a
+    /// fresh deep scan survives a stale cleanup scan and vice versa), reloads the
+    /// catalog duplicates fresh, and returns true when anything was discarded.
+    /// </summary>
+    private bool DiscardStaleCleanupScan()
+    {
+        if (_isDeletingCleanup)
+        {
+            return false;
+        }
+
+        var discarded = false;
+        if (CleanupScanIsStale(deep: false))
+        {
+            _hasCleanupScan = false;
+            _cleanupScanSnapshot = null;
+            _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
+            discarded = true;
+        }
+
+        if (CleanupScanIsStale(deep: true))
+        {
+            _hasDeepDuplicateScan = false;
+            _deepScanSnapshot = null;
+            _exactDuplicates = Array.Empty<DuplicateGroup>();
+            discarded = true;
+        }
+
+        if (!discarded)
+        {
+            return false;
+        }
+
+        ReloadStorageAnalysisFromCatalog();
+        RefreshSmartCleanupSection();
+        return true;
+    }
+
+    /// <summary>
+    /// After this page's own delete pruned the catalog and the duplicate lists were
+    /// reloaded fresh, re-baseline the scan snapshots: otherwise the catalog bump
+    /// from our own delete makes the next delete click discard the whole list.
+    /// </summary>
+    private void RebaselineCleanupScanSnapshots()
+    {
+        var current = AppServices.LibrarySnapshot;
+        if (_hasCleanupScan)
+        {
+            _cleanupScanSnapshot = current;
+        }
+
+        if (_hasDeepDuplicateScan)
+        {
+            _deepScanSnapshot = current;
+        }
+    }
+
+    /// <summary>
+    /// Claims the single cleanup-delete slot after the confirm dialog. Two handlers can both
+    /// pass the entry guard and await dialogs; only the first to confirm may delete, and the
+    /// scan results are re-checked for staleness at claim time, not just at click time.
+    /// </summary>
+    private bool TryClaimCleanupDelete(bool requireFreshScan)
+    {
+        if (_isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates)
+        {
+            return false;
+        }
+
+        if (requireFreshScan && DiscardStaleCleanupScan())
+        {
+            return false;
+        }
+
+        _isDeletingCleanup = true;
+        return true;
     }
 
     public void ApplyLocalization()
@@ -231,7 +336,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         CrashTempInfo.Title = LocalizationService.Text("CrashTempTitle");
         CrashTempInfo.Message = LocalizationService.Format("CrashTempHelp", _staleTemps.Count);
         CrashTempPaths.Text = string.Join(Environment.NewLine, _staleTemps.Select(file => file.FilePath));
-        DeleteTempFilesButton.IsEnabled = _staleTemps.Count > 0;
+        DeleteTempFilesButton.IsEnabled = _staleTemps.Count > 0 && !_isDeletingCleanup;
 
         if (!hasResult)
         {
@@ -1203,7 +1308,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private void RefreshSmartCleanupSection()
     {
-        var isBusy = _isScanningCleanup || _isScanningDeepDuplicates;
+        var isBusy = _isScanningCleanup || _isScanningDeepDuplicates || _isDeletingCleanup;
         ScanCleanupButton.IsEnabled = !isBusy;
         ScanCleanupButton.Content = LocalizationService.Text(_isScanningCleanup ? "ScanningCleanup" : "ScanCleanup");
         DeepDuplicateScanButton.IsEnabled = !isBusy;
@@ -1378,12 +1483,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void DeleteTempFilesButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_staleTemps.Count == 0)
+        if (_isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates || _staleTemps.Count == 0)
         {
             return;
         }
 
         var request = _cleanupRequests.Begin();
+        var claimedDelete = false;
         try
         {
             var targets = _staleTemps.Select(t => t.FilePath).ToArray();
@@ -1411,7 +1517,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 return;
             }
 
+            if (!TryClaimCleanupDelete(requireFreshScan: false))
+            {
+                return;
+            }
+
+            claimedDelete = true;
             DeleteTempFilesButton.IsEnabled = false;
+            RefreshSmartCleanupSection();
             var stagingRoot = string.IsNullOrWhiteSpace(AppServices.DataFolder)
                 ? null
                 : Path.Combine(AppServices.DataFolder, "staging");
@@ -1427,11 +1540,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     targets,
                     approvedRoots,
                     RecycleBinFileDeleter.RecycleFiles,
-                    request.Token)
+                    CancellationToken.None)
                 : await SmartCleanupService.DeleteFilesSafelyAsync(
                     targets,
                     approvedRoots,
-                    request.Token);
+                    CancellationToken.None);
             if (!request.IsCurrent)
             {
                 return;
@@ -1462,16 +1575,25 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 ShowScanStatus(InfoBarSeverity.Error, error.Message);
             }
         }
+        finally
+        {
+            if (claimedDelete)
+            {
+                _isDeletingCleanup = false;
+                Refresh();
+            }
+        }
     }
 
     private async void ScanCleanupButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isScanningCleanup || _isScanningDeepDuplicates)
+        if (_isScanningCleanup || _isScanningDeepDuplicates || _isDeletingCleanup)
         {
             return;
         }
 
         var scanGeneration = ++_cleanupScanGeneration;
+        var snapshotAtStart = AppServices.LibrarySnapshot;
         var request = _cleanupRequests.Begin();
         _isScanningCleanup = true;
         RefreshSmartCleanupSection();
@@ -1492,8 +1614,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 () => AppServices.GetStorageAnalysisSnapshot(),
                 request.Token);
 
-            if (!request.IsCurrent)
+            if (!request.IsCurrent || snapshotAtStart.Catalog != AppServices.LibrarySnapshot.Catalog)
             {
+                // Library changed while scanning: results describe a library that no
+                // longer exists, so they are discarded rather than shown as fresh.
                 return;
             }
 
@@ -1501,6 +1625,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _storageRows = rows;
             _libraryDuplicates = libraryDuplicates;
             _hasCleanupScan = true;
+            _cleanupScanSnapshot = snapshotAtStart;
             RebuildMergedDuplicates();
         }
         catch (OperationCanceledException) { }
@@ -1523,12 +1648,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void DeepDuplicateScanButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isScanningCleanup || _isScanningDeepDuplicates)
+        if (_isScanningCleanup || _isScanningDeepDuplicates || _isDeletingCleanup)
         {
             return;
         }
 
         var scanGeneration = ++_deepDuplicateScanGeneration;
+        var snapshotAtStart = AppServices.LibrarySnapshot;
         var request = _cleanupRequests.Begin();
         _isScanningDeepDuplicates = true;
         RefreshSmartCleanupSection();
@@ -1564,7 +1690,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 registeredByPath,
                 request.Token);
 
-            if (!request.IsCurrent)
+            if (!request.IsCurrent || snapshotAtStart.Catalog != AppServices.LibrarySnapshot.Catalog)
             {
                 return;
             }
@@ -1573,6 +1699,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _libraryDuplicates = libraryDuplicates;
             _exactDuplicates = exactGroups;
             _hasDeepDuplicateScan = true;
+            _deepScanSnapshot = snapshotAtStart;
             RebuildMergedDuplicates();
 
             var addedExactCount = _mergedDuplicates.Count(g => g.Kind == DuplicateGroupKind.ExactBinaryMatch);
@@ -1602,6 +1729,16 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void CleanRecommendedDuplicatesButton_Click(object sender, RoutedEventArgs e)
     {
+        if (DiscardStaleCleanupScan())
+        {
+            return;
+        }
+
+        if (_isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates)
+        {
+            return;
+        }
+
         var extras = CollectReclaimableDuplicateFiles();
         if (extras.Length == 0)
         {
@@ -1609,6 +1746,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
 
         var request = _cleanupRequests.Begin();
+        var claimedDelete = false;
         try
         {
             var targets = extras.Select(f => f.FilePath).ToArray();
@@ -1638,7 +1776,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 return;
             }
 
+            if (!TryClaimCleanupDelete(requireFreshScan: true))
+            {
+                return;
+            }
+
+            claimedDelete = true;
             CleanRecommendedDuplicatesButton.IsEnabled = false;
+            RefreshSmartCleanupSection();
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
@@ -1651,11 +1796,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     targets,
                     approvedRoots,
                     RecycleBinFileDeleter.RecycleFiles,
-                    request.Token)
+                    CancellationToken.None)
                 : await SmartCleanupService.DeleteFilesSafelyAsync(
                     targets,
                     approvedRoots,
-                    request.Token);
+                    CancellationToken.None);
 
             if (result.DeletedPaths.Count > 0)
             {
@@ -1672,6 +1817,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
             _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
+            RebaselineCleanupScanSnapshots();
             RefreshSmartCleanupSection();
 
             if (result.DeletedCount > 0)
@@ -1699,16 +1845,26 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 ShowScanStatus(InfoBarSeverity.Error, error.Message);
             }
         }
+        finally
+        {
+            if (claimedDelete)
+            {
+                _isDeletingCleanup = false;
+                Refresh();
+            }
+        }
     }
 
     private async void RecycleSingleDuplicate_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: DuplicateFileRow row } || string.IsNullOrWhiteSpace(row.FilePath))
+        if (DiscardStaleCleanupScan()
+            || _isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates || sender is not Button { Tag: DuplicateFileRow row } || string.IsNullOrWhiteSpace(row.FilePath))
         {
             return;
         }
 
         var request = _cleanupRequests.Begin();
+        var claimedDelete = false;
         try
         {
             var supportsRecycleBin = RecycleBinFileDeleter.IsRecycleBinSupportedPath(row.FilePath);
@@ -1736,6 +1892,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 return;
             }
 
+            if (!TryClaimCleanupDelete(requireFreshScan: true))
+            {
+                return;
+            }
+
+            claimedDelete = true;
+            RefreshSmartCleanupSection();
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
@@ -1749,11 +1912,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     targets,
                     approvedRoots,
                     RecycleBinFileDeleter.RecycleFiles,
-                    request.Token)
+                    CancellationToken.None)
                 : await SmartCleanupService.DeleteFilesSafelyAsync(
                     targets,
                     approvedRoots,
-                    request.Token);
+                    CancellationToken.None);
 
             if (result.DeletedPaths.Count > 0)
             {
@@ -1770,6 +1933,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
             _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
+            RebaselineCleanupScanSnapshots();
             RefreshSmartCleanupSection();
 
             if (result.DeletedCount > 0)
@@ -1797,16 +1961,25 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 ShowScanStatus(InfoBarSeverity.Error, error.Message);
             }
         }
+        finally
+        {
+            if (claimedDelete)
+            {
+                _isDeletingCleanup = false;
+                Refresh();
+            }
+        }
     }
 
     private async void DeleteOrphanedSubtitlesButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_orphanedSubtitles.Count == 0)
+        if (DiscardStaleCleanupScan() || _isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates || _orphanedSubtitles.Count == 0)
         {
             return;
         }
 
         var request = _cleanupRequests.Begin();
+        var claimedDelete = false;
         try
         {
             var targets = _orphanedSubtitles.Select(s => s.FilePath).ToArray();
@@ -1834,7 +2007,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 return;
             }
 
+            if (!TryClaimCleanupDelete(requireFreshScan: true))
+            {
+                return;
+            }
+
+            claimedDelete = true;
             DeleteOrphanedSubtitlesButton.IsEnabled = false;
+            RefreshSmartCleanupSection();
             var approvedRoots = await Task.Run(
                 () => ApprovedRootsReader.ResolveApprovedRoots(
                     AppServices.SettingsStore,
@@ -1847,11 +2027,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     targets,
                     approvedRoots,
                     RecycleBinFileDeleter.RecycleFiles,
-                    request.Token)
+                    CancellationToken.None)
                 : await SmartCleanupService.DeleteFilesSafelyAsync(
                     targets,
                     approvedRoots,
-                    request.Token);
+                    CancellationToken.None);
             if (!request.IsCurrent)
             {
                 return;
@@ -1880,6 +2060,14 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             if (request.IsCurrent)
             {
                 ShowScanStatus(InfoBarSeverity.Error, error.Message);
+            }
+        }
+        finally
+        {
+            if (claimedDelete)
+            {
+                _isDeletingCleanup = false;
+                Refresh();
             }
         }
     }

@@ -333,10 +333,16 @@ public static class DatabaseSafetyBackup
     /// replacement is staged and swapped in with an atomic same-volume replace, and the result is
     /// validated; on failure the original is rolled back. The live WAL is checkpointed into the
     /// main file before sidecars are removed, so a crash before the replace cannot strand
-    /// committed pages in a deleted -wal. Still deferred (pre-1.0 gate, see FUTURE_PLAN.md): a
-    /// journaled restore with startup reconciliation of .pre-restore/.restore-incoming orphans,
-    /// and keeping .pre-restore until the caller's post-restore migration succeeds. This
-    /// primitive IS wired into the Settings restore workflow.
+    /// committed pages in a deleted -wal. The restore is journaled
+    /// (<c>library.db.restore.journal</c>, fsynced state transitions) and the pre-restore
+    /// snapshot is never simply deleted: on success it is retained as a timestamped
+    /// <c>library.*.pre-restore.*.db</c> backup (visible in <see cref="ListBackups" />,
+    /// subject to normal retention pruning), so it survives the caller's post-restore
+    /// migration failing or the process dying after the swap. An interrupted restore's
+    /// journal/.pre-restore/.restore-incoming orphans are reconciled at the start of the
+    /// next restore and via <see cref="ReconcileInterruptedRestore" /> (which the app
+    /// should also call at startup, before migrating). This primitive IS wired into the
+    /// Settings restore workflow.
     /// </summary>
     /// <summary>
     /// Returns true only when <paramref name="backupPath" /> resolves cleanly inside the dedicated
@@ -421,13 +427,27 @@ public static class DatabaseSafetyBackup
         using var gate = DatabaseWriteGate.Enter(connectionString);
         SqliteConnection.ClearAllPools();
 
+        // Reconcile any interrupted earlier restore first. Crucially, an existing
+        // .pre-restore is RETAINED as a timestamped backup here, never silently deleted
+        // to make room for this restore's snapshot: it may be the only copy of the
+        // library as it was before that earlier (possibly crashed) restore.
+        var preRestore = target + ".pre-restore";
+        var incoming = target + ".restore-incoming";
+        var journal = target + ".restore.journal";
+        ReconcileInterruptedRestoreLocked(target, connectionString);
+        if (File.Exists(preRestore) || Directory.Exists(preRestore))
+            throw new DatabaseBackupException(
+                "A previous pre-restore snapshot could not be retained; refusing to overwrite it. Restore aborted, database untouched.");
+        DeleteFileAndSidecarsOrThrow(incoming);
+
+        // Journal before touching anything, so a crash at any later point leaves
+        // evidence reconciliation can act on. Fail closed if the journal cannot be
+        // written durably.
+        WriteRestoreJournalOrThrow(journal, "staged", backupPath);
+
         // Preserve the current database with a WAL-safe snapshot, not a raw main-file copy, so committed
         // pages still in the WAL are captured in the preserved copy. Fail closed if .pre-restore or
         // .restore-incoming (or any of their SQLite sidecars) was planted as a reparse point.
-        var preRestore = target + ".pre-restore";
-        var incoming = target + ".restore-incoming";
-        DeleteFileAndSidecarsOrThrow(preRestore);
-        DeleteFileAndSidecarsOrThrow(incoming);
         // True only when the live database was readable SQLite and the snapshot captured it
         // WAL-safely. The raw-copy fallback below guarantees an empty/absent WAL, so only the
         // readable path needs (and can survive) a checkpoint before sidecars are removed.
@@ -527,10 +547,13 @@ public static class DatabaseSafetyBackup
             // file is complete on its own, so that crash window loses nothing. If the checkpoint
             // cannot complete (a reader outside the write gate holds a snapshot), abort here —
             // before staging or touching the target — instead of deleting the only copy of
-            // those pages. The .pre-restore snapshot stays behind as evidence; the next restore
-            // removes it before taking a fresh one.
+            // those pages. The .pre-restore snapshot and journal stay behind as evidence;
+            // the next restore (or startup reconciliation) retains the snapshot as a
+            // timestamped backup instead of deleting it.
             CheckpointWalOrThrow(target);
         }
+
+        WriteRestoreJournalOrThrow(journal, "snapshot-ready", backupPath);
 
         // Stage the replacement, then swap it in atomically on the same volume. Removing a stale WAL/SHM
         // sidecar is fatal before any swap, so the swapped-in file is authoritative.
@@ -547,6 +570,11 @@ public static class DatabaseSafetyBackup
             DeleteOrThrow(target + "-wal");
             DeleteOrThrow(target + "-shm");
             DeleteOrThrow(target + "-journal");
+            // Record swap intent durably BEFORE the atomic replace: after this point a
+            // crash leaves journal=swapped with either the old or the new target, and
+            // reconciliation decides from the files themselves (both outcomes are safe
+            // because the pre-restore snapshot is retained either way).
+            WriteRestoreJournalOrThrow(journal, "swapped", backupPath);
             if (File.Exists(target))
                 File.Replace(incoming, target, destinationBackupFileName: null);
             else
@@ -555,7 +583,15 @@ public static class DatabaseSafetyBackup
             if (!IsRestorableDatabase(target, out _))
                 throw new DatabaseBackupException("The restored database failed verification.");
 
-            TryDelete(preRestore);
+            WriteRestoreJournalOrThrow(journal, "verified", backupPath);
+
+            // Retain, never delete, the pre-restore snapshot: the caller's post-restore
+            // migration has not run yet, and if it fails (or the process dies) this
+            // retained backup is the way back. Best-effort: if retention fails the
+            // .pre-restore file itself is left in place for reconciliation, and the
+            // verified restore still stands.
+            RetainPreRestoreBestEffort(preRestore, connectionString);
+            TryDelete(journal);
 
             SqliteConnection.ClearAllPools();
             SqliteConnections.ClearWalCache();
@@ -563,20 +599,260 @@ public static class DatabaseSafetyBackup
         catch
         {
             TryDelete(incoming);
+            var rollbackOk = !File.Exists(preRestore);
             if (!IsReparsePoint(preRestore) && File.Exists(preRestore) && !IsReparsePoint(target))
             {
-                ClearReadOnlyBestEffort(target);
-                // The swapped-in file (or its verification open) may have left -wal/-shm beside
-                // the target; pairing those foreign sidecars with the rolled-back main file
-                // would corrupt the next open. The snapshot is journal_mode=DELETE and complete
-                // on its own, so clear sidecars first. Best-effort: a delete failure here must
-                // not mask the original error or skip the rollback copy.
-                TryDeleteSidecarsOnly(target);
-                File.Copy(preRestore, target, overwrite: true); // roll back the current data
+                try
+                {
+                    ClearReadOnlyBestEffort(target);
+                    // The swapped-in file (or its verification open) may have left -wal/-shm beside
+                    // the target; pairing those foreign sidecars with the rolled-back main file
+                    // would corrupt the next open. The snapshot is journal_mode=DELETE and complete
+                    // on its own, so clear sidecars first. Best-effort: a delete failure here must
+                    // not mask the original error or skip the rollback copy.
+                    TryDeleteSidecarsOnly(target);
+                    File.Copy(preRestore, target, overwrite: true); // roll back the current data
+                    rollbackOk = true;
+                }
+                catch (Exception rollbackException)
+                {
+                    // Never let a failed rollback mask the original restore error, and
+                    // keep journal + .pre-restore in place so reconciliation can retry.
+                    SecurityDiagnostics.Record(
+                        "DatabaseRestore",
+                        $"Rollback from pre-restore snapshot failed: {rollbackException.GetType().Name}: {rollbackException.Message}",
+                        dataDir);
+                }
             }
+
+            if (rollbackOk)
+            {
+                RetainPreRestoreBestEffort(preRestore, connectionString);
+                TryDelete(journal);
+            }
+
             SqliteConnection.ClearAllPools();
             SqliteConnections.ClearWalCache();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Reconciles an interrupted restore for the database at <paramref name="connectionString" />:
+    /// if a restore journal or .pre-restore/.restore-incoming orphans are present, the live
+    /// database is left whole (rolled back from the pre-restore snapshot when it is missing
+    /// or unreadable and the snapshot is restorable), the pre-restore snapshot is retained
+    /// as a timestamped backup instead of deleted, and the journal/incoming orphans are
+    /// removed. Returns true when anything was reconciled. The app should call this at
+    /// startup, after claiming the single-instance guard and before migrating; it is also
+    /// run at the start of every <see cref="RestoreFromBackup" />.
+    /// </summary>
+    public static bool ReconcileInterruptedRestore(string connectionString)
+    {
+        var target = new SqliteConnectionStringBuilder(connectionString).DataSource;
+        if (string.IsNullOrWhiteSpace(target))
+            throw new DatabaseBackupException("The database connection has no file to reconcile.");
+        target = Path.GetFullPath(target);
+
+        var dataDir = Path.GetDirectoryName(target);
+        if (!string.IsNullOrWhiteSpace(dataDir) && IsReparsePoint(dataDir))
+            throw new DatabaseBackupException($"Refusing to reconcile in reparse-point directory '{dataDir}'.");
+        if (IsReparsePoint(target) || HasReparseSidecar(target))
+            throw new DatabaseBackupException($"Refusing to reconcile over reparse-point target or sidecar '{target}'.");
+
+        using var gate = DatabaseWriteGate.Enter(connectionString);
+        SqliteConnection.ClearAllPools();
+        var reconciled = ReconcileInterruptedRestoreLocked(target, connectionString);
+        if (reconciled)
+        {
+            SqliteConnection.ClearAllPools();
+            SqliteConnections.ClearWalCache();
+        }
+
+        return reconciled;
+    }
+
+    /// <summary>Caller must hold the database write gate.</summary>
+    private static bool ReconcileInterruptedRestoreLocked(string target, string connectionString)
+    {
+        var preRestore = target + ".pre-restore";
+        var incoming = target + ".restore-incoming";
+        var journal = target + ".restore.journal";
+
+        // Fail closed on planted reparse points, exactly as the restore itself does.
+        foreach (var path in new[] { preRestore, incoming, journal })
+        {
+            if (IsReparsePoint(path) || HasReparseSidecar(path))
+                throw new DatabaseBackupException($"Refusing to reconcile reparse-point restore artifact '{path}'.");
+        }
+
+        var hasJournal = File.Exists(journal) || Directory.Exists(journal);
+        var hasPreRestore = File.Exists(preRestore) || Directory.Exists(preRestore);
+        var hasIncoming = File.Exists(incoming) || Directory.Exists(incoming)
+            || SqliteSidecarSuffixes.Any(suffix => File.Exists(incoming + suffix));
+        if (!hasJournal && !hasPreRestore && !hasIncoming)
+        {
+            // Sidecars without their main file cannot recover anything; sweep them so a
+            // later snapshot is not paired with foreign WAL pages.
+            TryDeleteSidecarsOnly(preRestore);
+            return false;
+        }
+
+        if (File.Exists(preRestore))
+        {
+            if (!File.Exists(target) && hasJournal)
+            {
+                // Crash left no live database; the snapshot is the only copy. Put it back
+                // (with any sidecars) rather than letting startup create an empty library.
+                TryDeleteSidecarsOnly(target);
+                ClearReadOnlyBestEffort(preRestore);
+                File.Move(preRestore, target);
+                foreach (var suffix in SqliteSidecarSuffixes)
+                {
+                    if (File.Exists(preRestore + suffix) && !IsReparsePoint(preRestore + suffix))
+                        File.Move(preRestore + suffix, target + suffix, overwrite: true);
+                }
+            }
+            else if (File.Exists(target)
+                && !VerifyBackup(target, out _))
+            {
+                var preRestoreHadSidecars = HasAnySidecar(preRestore);
+                if (IsRestorableDatabase(preRestore, out _))
+                {
+                    // Live file is unreadable (crash mid-swap or torn write) and the snapshot
+                    // is sound: roll back, then retain the snapshot as a backup as well.
+                    // VerifyBackup (not IsRestorableDatabase) judges the live file so a
+                    // newer-schema database is never rolled back just for being newer.
+                    ClearReadOnlyBestEffort(target);
+                    TryDeleteSidecarsOnly(target);
+                    File.Copy(preRestore, target, overwrite: true);
+                    // Opening a WAL-header snapshot read-only in IsRestorableDatabase can
+                    // materialize an empty -shm/-wal sidecar; strip it when the snapshot
+                    // originally had none so RetainPreRestoreBestEffort keeps it restorable.
+                    if (!preRestoreHadSidecars)
+                        TryDeleteSidecarsOnly(preRestore);
+                    RetainPreRestoreBestEffort(preRestore, connectionString);
+                }
+                else
+                {
+                    RetainPreRestoreBestEffort(preRestore, connectionString);
+                }
+            }
+            else
+            {
+                // Live database is whole (or absent without a journal): the snapshot is
+                // retained as a timestamped backup, never deleted outright.
+                RetainPreRestoreBestEffort(preRestore, connectionString);
+            }
+        }
+
+        // The incoming file is only ever a copy of a backup that still exists in
+        // backups/, so removing it loses nothing. The journal has served its purpose
+        // once the files above are settled; if the pre-restore snapshot could not be
+        // retained it is still on disk and the caller decides whether to proceed.
+        DeleteFileAndSidecarsOrThrow(incoming);
+        DeleteOrThrow(journal);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves a .pre-restore snapshot into <c>backups/</c> as a timestamped retained backup
+    /// and returns its path, or null when there is nothing to retain or retention failed
+    /// (in which case the snapshot file is left exactly where it was — retention failure
+    /// must never become deletion). A snapshot that is a restorable TBDMovies database
+    /// gets a normal <c>library.*.pre-restore.*.db</c> name: it shows in
+    /// <see cref="ListBackups" />, is covered by the legacy-secret scrub, and is bounded
+    /// by normal retention pruning. Anything else (raw copy of a corrupt database,
+    /// newer-schema snapshot, snapshot with sidecars) is kept as <c>*.db.retained</c>,
+    /// pruned to the newest two.
+    /// </summary>
+    private static string? RetainPreRestoreBestEffort(string preRestore, string connectionString)
+    {
+        if (!File.Exists(preRestore))
+            return null;
+
+        try
+        {
+            if (IsReparsePoint(preRestore) || HasReparseSidecar(preRestore))
+                return null;
+
+            var backupDirectory = BackupDirectoryFor(connectionString);
+            if (IsReparsePoint(backupDirectory))
+                return null;
+            Directory.CreateDirectory(backupDirectory);
+            if (IsReparsePoint(backupDirectory))
+                return null;
+
+            var hasSidecars = HasAnySidecar(preRestore);
+            var version = 0;
+            var restorable = !hasSidecars && IsRestorableDatabase(preRestore, out version);
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmssfff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+            var token = Guid.NewGuid().ToString("N")[..8];
+            var retainedName = restorable
+                ? $"library.{stamp}.v{version}.pre-restore.{token}.db"
+                : $"library.{stamp}.v0.pre-restore.{token}.db.retained";
+            var retainedPath = Path.Combine(backupDirectory, retainedName);
+            if (File.Exists(retainedPath) || IsReparsePoint(retainedPath))
+                return null;
+
+            ClearReadOnlyBestEffort(preRestore);
+            File.Move(preRestore, retainedPath);
+            foreach (var suffix in SqliteSidecarSuffixes)
+            {
+                if (File.Exists(preRestore + suffix) && !IsReparsePoint(preRestore + suffix))
+                {
+                    try { File.Move(preRestore + suffix, retainedPath + suffix, overwrite: true); }
+                    catch { /* sidecar stays beside the old name; main file is retained */ }
+                }
+            }
+
+            if (!restorable)
+                PruneRetainedPreRestoreCopies(backupDirectory);
+            return retainedPath;
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record(
+                "DatabaseRestore",
+                $"Could not retain pre-restore snapshot (left in place): {ex.GetType().Name}: {ex.Message}",
+                Path.GetDirectoryName(Path.GetFullPath(preRestore)));
+            return null;
+        }
+    }
+
+    private static void PruneRetainedPreRestoreCopies(string backupDirectory)
+    {
+        try
+        {
+            var retained = Directory.GetFiles(backupDirectory, "library.*.pre-restore.*.db.retained")
+                .OrderByDescending(path => path, StringComparer.Ordinal)
+                .ToList();
+            foreach (var stale in retained.Skip(2))
+            {
+                TryDelete(stale);
+            }
+        }
+        catch
+        {
+            // Best-effort bound only.
+        }
+    }
+
+    private static void WriteRestoreJournalOrThrow(string journal, string state, string backupPath)
+    {
+        try
+        {
+            if (IsReparsePoint(journal) || Directory.Exists(journal))
+                throw new IOException($"Refusing to write restore journal at '{journal}'.");
+            var content = System.Text.Encoding.UTF8.GetBytes(
+                $"state={state}\nbackup={backupPath}\nutc={DateTimeOffset.UtcNow:O}\n");
+            using var stream = new FileStream(journal, FileMode.Create, FileAccess.Write, FileShare.None);
+            stream.Write(content, 0, content.Length);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (Exception ex)
+        {
+            throw new DatabaseBackupException("Failed to write the restore journal; restore aborted.", ex);
         }
     }
 
@@ -587,11 +863,21 @@ public static class DatabaseSafetyBackup
     public static IReadOnlyList<DatabaseBackupSummary> ListBackups(string connectionString)
     {
         var backupDir = BackupDirectoryFor(connectionString);
-        if (!Directory.Exists(backupDir))
+        if (!Directory.Exists(backupDir) || IsReparsePoint(backupDir))
             return Array.Empty<DatabaseBackupSummary>();
 
         var list = new List<DatabaseBackupSummary>();
-        var files = Directory.GetFiles(backupDir, "*.db");
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(backupDir, "*.db");
+        }
+        catch
+        {
+            // An unreadable backup directory must not crash the Settings page that
+            // lists backups; it simply has nothing listable right now.
+            return Array.Empty<DatabaseBackupSummary>();
+        }
         foreach (var file in files)
         {
             try

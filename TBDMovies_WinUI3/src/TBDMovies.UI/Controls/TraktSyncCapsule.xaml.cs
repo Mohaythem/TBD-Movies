@@ -43,6 +43,9 @@ public sealed partial class TraktSyncCapsule : UserControl
             _subscribedTrakt.SyncProgressChanged -= OnSyncProgressChanged;
             _subscribedTrakt = null;
         }
+        // Invalidate any in-flight manual sync so its completion cannot clear a newer
+        // sync's state after a reload, and so the button state stays truthful.
+        unchecked { _manualSyncGeneration++; }
         _isManualSyncing = false;
         _lastProgress = null;
     }
@@ -251,15 +254,23 @@ public sealed partial class TraktSyncCapsule : UserControl
         try
         {
             var result = await Task.Run(async () => await trakt.SyncAsync(CancellationToken.None));
-            if (result is not null && !result.Success && result.FailureKind != TraktSyncFailureKind.Busy)
+            if (result is not null && !result.Success && result.FailureKind != TraktSyncFailureKind.Busy
+                && generation == _manualSyncGeneration && IsLoaded)
             {
-                AppToastService.Show(LocalizationService.Text("TraktSyncOfflineError"), InfoBarSeverity.Warning);
+                AppToastService.Show(
+                    LocalizationService.Text(result.FailureKind == TraktSyncFailureKind.NetworkError
+                        ? "TraktSyncOfflineError"
+                        : "TraktSyncFailedToast"),
+                    InfoBarSeverity.Warning);
             }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[TraktSyncCapsule] Manual sync failed: {ex.Message}");
-            AppToastService.Show(LocalizationService.Text("TraktSyncOfflineError"), InfoBarSeverity.Warning);
+            if (generation == _manualSyncGeneration && IsLoaded)
+            {
+                AppToastService.Show(LocalizationService.Text("TraktSyncFailedToast"), InfoBarSeverity.Warning);
+            }
         }
         finally
         {

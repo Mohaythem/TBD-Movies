@@ -766,11 +766,16 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             var existingLocalRowId = findLocalRow.ExecuteScalar();
             if (existingLocalRowId != null && existingLocalRowId != DBNull.Value)
             {
+                // Merge EVERY other row carrying this tmdb_id, not only cloud rows
+                // (member column IS NULL): a duplicate local row for the same TMDB
+                // title would otherwise make the UPDATE below violate
+                // ux_custom_list_members_tmdb and roll back the whole add.
                 using var purgeCloud = Command(connection, transaction,
-                    $"DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = $kind AND tmdb_id = $tmdb AND {memberCol} IS NULL;");
+                    "DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = $kind AND tmdb_id = $tmdb AND id <> $keepId;");
                 purgeCloud.Parameters.AddWithValue("$list", listId);
                 purgeCloud.Parameters.AddWithValue("$kind", kindStr);
                 purgeCloud.Parameters.AddWithValue("$tmdb", tmdbId);
+                purgeCloud.Parameters.AddWithValue("$keepId", existingLocalRowId);
                 purgeCloud.ExecuteNonQuery();
 
                 using var updateLocal = Command(connection, transaction, """

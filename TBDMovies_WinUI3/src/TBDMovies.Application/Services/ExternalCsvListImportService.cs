@@ -192,8 +192,10 @@ public sealed class ExternalCsvListImportService
         }
 
         var now = _clock();
-        var (targetListId, targetListName) = ResolveTargetList(options, now);
+        // Build the lookup index before creating any target list so a failure here cannot
+        // leave a freshly created empty list behind.
         var index = LibraryLookupIndex.Build(_movies, _tvShows);
+        var (targetListId, targetListName) = ResolveTargetList(options, now);
         var applyState = ImportApplyState.Load(_personal, _showPersonal, targetListId, options);
 
         int matched = 0;
@@ -204,20 +206,32 @@ public sealed class ExternalCsvListImportService
 
         foreach (var entry in entries)
         {
-            var match = index.Match(entry);
-            if (match is null)
+            // Per-entry isolation: there is no cross-repository transaction (the personal
+            // repository is not part of ICatalogUnitOfWork), so one failing row must not
+            // abort the import after earlier rows already committed with no summary at all.
+            // The row is counted as skipped and the summary stays honest about the outcome;
+            // re-importing is idempotent for list/watchlist/rating writes.
+            try
             {
-                unmatched++;
-                unmatchedTitles.Add(entry.Title);
-                continue;
-            }
+                var match = index.Match(entry);
+                if (match is null)
+                {
+                    unmatched++;
+                    unmatchedTitles.Add(entry.Title);
+                    continue;
+                }
 
-            matched++;
-            if (ApplyEntry(match, entry, targetListId, options, applyState, now))
-            {
-                imported++;
+                matched++;
+                if (ApplyEntry(match, entry, targetListId, options, applyState, now))
+                {
+                    imported++;
+                }
+                else
+                {
+                    skipped++;
+                }
             }
-            else
+            catch (Exception)
             {
                 skipped++;
             }
@@ -251,8 +265,8 @@ public sealed class ExternalCsvListImportService
         }
 
         var now = _clock();
-        var (targetListId, targetListName) = ResolveTargetList(options, now);
         var index = LibraryLookupIndex.Build(_movies, _tvShows);
+        var (targetListId, targetListName) = ResolveTargetList(options, now);
         var applyState = ImportApplyState.Load(_personal, _showPersonal, targetListId, options);
 
         int matched = 0;
@@ -265,26 +279,39 @@ public sealed class ExternalCsvListImportService
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var match = index.Match(entry);
-            if (match is null && options.CreateCloudCardsForUnmatched && provider is { IsConfigured: true })
+            // Per-entry isolation, as in the synchronous path. Caller cancellation still
+            // propagates (rows already applied stay applied; re-import is idempotent).
+            try
             {
-                match = await TryResolveOrCreateCloudCardAsync(entry, index, provider, now, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+                var match = index.Match(entry);
+                if (match is null && options.CreateCloudCardsForUnmatched && provider is { IsConfigured: true })
+                {
+                    match = await TryResolveOrCreateCloudCardAsync(entry, index, provider, now, cancellationToken)
+                        .ConfigureAwait(false);
+                }
 
-            if (match is null)
-            {
-                unmatched++;
-                unmatchedTitles.Add(entry.Title);
-                continue;
-            }
+                if (match is null)
+                {
+                    unmatched++;
+                    unmatchedTitles.Add(entry.Title);
+                    continue;
+                }
 
-            matched++;
-            if (ApplyEntry(match, entry, targetListId, options, applyState, now))
-            {
-                imported++;
+                matched++;
+                if (ApplyEntry(match, entry, targetListId, options, applyState, now))
+                {
+                    imported++;
+                }
+                else
+                {
+                    skipped++;
+                }
             }
-            else
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
             {
                 skipped++;
             }
@@ -551,15 +578,19 @@ public sealed class ExternalCsvListImportService
 
         if (match.Movie is { } movie)
         {
-            if (targetListId is { } listId && state.ListMovieIds.Add(movie.Id))
+            // Record state only after the write succeeds: recording first would make a
+            // duplicate row later in the same import skip a write that actually failed.
+            if (targetListId is { } listId && !state.ListMovieIds.Contains(movie.Id))
             {
                 _personal.AddMovieToCustomList(listId, movie.Id, now);
+                state.ListMovieIds.Add(movie.Id);
                 applied = true;
             }
 
-            if (options.AddToWatchlist && state.WatchlistedMovies.Add(movie.Id))
+            if (options.AddToWatchlist && !state.WatchlistedMovies.Contains(movie.Id))
             {
                 _personal.AddToWatchlist(movie.Id, now);
+                state.WatchlistedMovies.Add(movie.Id);
                 applied = true;
             }
 
@@ -573,15 +604,17 @@ public sealed class ExternalCsvListImportService
         }
         else if (match.Show is { } show)
         {
-            if (targetListId is { } listId && state.ListShowIds.Add(show.Id))
+            if (targetListId is { } listId && !state.ListShowIds.Contains(show.Id))
             {
                 _personal.AddShowToCustomList(listId, show.Id, now);
+                state.ListShowIds.Add(show.Id);
                 applied = true;
             }
 
-            if (options.AddToWatchlist && _showPersonal is not null && state.WatchlistedShows.Add(show.Id))
+            if (options.AddToWatchlist && _showPersonal is not null && !state.WatchlistedShows.Contains(show.Id))
             {
                 _showPersonal.SetWatchLater(show.Id, true, now);
+                state.WatchlistedShows.Add(show.Id);
                 applied = true;
             }
 
@@ -712,6 +745,8 @@ public sealed class ExternalCsvListImportService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(candidate.ExternalId) || string.IsNullOrWhiteSpace(candidate.Title))
+            throw new InvalidOperationException("Metadata candidate is missing its external id or title.");
         MovieMetadata? details = null;
         try
         {
@@ -746,7 +781,17 @@ public sealed class ExternalCsvListImportService
             collectionName: details?.CollectionName);
 
         var created = _movies.Create(data, now);
-        _movies.SetCloudOnly(created.Id, true);
+        try
+        {
+            _movies.SetCloudOnly(created.Id, true);
+        }
+        catch
+        {
+            // Create+SetCloudOnly is not one transaction: without compensation a failure
+            // here leaves a regular (non-cloud) catalog card with no file behind.
+            try { _movies.Delete(created.Id); } catch { /* best effort */ }
+            throw;
+        }
         return created;
     }
 
@@ -756,6 +801,8 @@ public sealed class ExternalCsvListImportService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(candidate.ExternalId) || string.IsNullOrWhiteSpace(candidate.Title))
+            throw new InvalidOperationException("Metadata candidate is missing its external id or title.");
         TvShowMetadata? details = null;
         try
         {
@@ -787,8 +834,16 @@ public sealed class ExternalCsvListImportService
             tagline: details?.Tagline);
 
         var created = _tvShows!.Create(data, now);
-        _tvShows.SetCloudOnly(created.Id, true);
-        _tvShows.RegisterAlias(created.Id, data.SortTitle, now);
+        try
+        {
+            _tvShows.SetCloudOnly(created.Id, true);
+            _tvShows.RegisterAlias(created.Id, data.SortTitle, now);
+        }
+        catch
+        {
+            try { _tvShows.Delete(created.Id); } catch { /* best effort */ }
+            throw;
+        }
         return created;
     }
 
@@ -945,8 +1000,23 @@ public sealed class ExternalCsvListImportService
 
     private static string? NormalizeImdbId(string? value)
     {
-        var trimmed = TrimOrNull(value);
-        return trimmed is null ? null : trimmed.ToLowerInvariant();
+        var trimmed = TrimOrNull(value)?.ToLowerInvariant();
+        // Only title ids (tt + digits) are matchable; anything else (person ids, garbage)
+        // falls back to title matching instead of poisoning the IMDb index / provider lookup.
+        if (trimmed is null || trimmed.Length < 3 || !trimmed.StartsWith("tt", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        for (int i = 2; i < trimmed.Length; i++)
+        {
+            if (!char.IsAsciiDigit(trimmed[i]))
+            {
+                return null;
+            }
+        }
+
+        return trimmed;
     }
 
     private static bool TryParseRawRating(string? value, out double raw)
@@ -1108,10 +1178,17 @@ public sealed class ExternalCsvListImportService
 
         public MatchedMedia? Match(ExternalCsvEntry entry)
         {
-            bool preferShow = IsSeriesTitleType(entry.TitleType);
-            if (preferShow)
+            // An explicit Title Type is authoritative: a tvSeries row must not land its
+            // rating/list membership on a same-title movie (and vice versa), matching the
+            // cloud-card resolution path. Rows without a type keep the either-kind fallback.
+            if (IsSeriesTitleType(entry.TitleType))
             {
-                return MatchShow(entry) ?? MatchMovie(entry);
+                return MatchShow(entry);
+            }
+
+            if (IsMovieTitleType(entry.TitleType))
+            {
+                return MatchMovie(entry);
             }
 
             return MatchMovie(entry) ?? MatchShow(entry);

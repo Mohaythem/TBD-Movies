@@ -193,6 +193,15 @@ public sealed class WindowsTraktCredentialStore : ITraktCredentialStore
         if (existing is null)
         {
             var status = unprotect(cipher, Entropy, out var recoveredJson);
+            if (status == DpapiDecryptStatus.UnprotectFailed)
+            {
+                SecurityDiagnostics.Record(
+                    "TraktCredentialStore",
+                    "Preserved legacy DPAPI Trakt row after DPAPI unprotect failure; will retry on a later launch.",
+                    diagnosticFolder);
+                return false;
+            }
+
             if (status == DpapiDecryptStatus.Decrypted && !string.IsNullOrWhiteSpace(recoveredJson))
             {
                 TraktCredentialPayload? recovered = null;

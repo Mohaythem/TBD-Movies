@@ -652,16 +652,22 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         if (sender is ItemsWrapGrid panel && double.IsFinite(args.EffectiveViewport.Width) && args.EffectiveViewport.Width > 0)
         {
+            // Only record the width when it is actually applied; recording it while the grid
+            // is collapsed (or for a stale panel) would suppress the layout pass that runs
+            // when the grid becomes visible again at the same width.
+            if (!ReferenceEquals(MoviesGrid.ItemsPanelRoot, panel)
+                || MoviesGrid.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
             if (double.IsFinite(_lastViewportWidth) && Math.Abs(args.EffectiveViewport.Width - _lastViewportWidth) < 0.5)
             {
                 return;
             }
 
             _lastViewportWidth = args.EffectiveViewport.Width;
-            if (ReferenceEquals(MoviesGrid.ItemsPanelRoot, panel))
-            {
-                ApplyLibraryLayout(MoviesGrid, args.EffectiveViewport.Width);
-            }
+            ApplyLibraryLayout(MoviesGrid, args.EffectiveViewport.Width);
         }
     }
 

@@ -11,6 +11,10 @@ internal static class WindowsNative
     private const uint Delete = 0x00010000;
     private const uint FileShareRead = 0x00000001;
     private const uint FileShareWrite = 0x00000002;
+    private const uint FileShareDelete = 0x00000004;
+    private const uint FileReadAttributes = 0x00000080;
+    private const uint FileAttributeReparsePoint = 0x00000400;
+    private const uint DuplicateSameAccess = 0x00000002;
     private const uint OpenExisting = 3;
     private const uint FileFlagBackupSemantics = 0x02000000;
     private const uint FileFlagOpenReparsePoint = 0x00200000;
@@ -62,6 +66,20 @@ internal static class WindowsNative
         ref FileDispositionInformation information,
         uint bufferSize);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DuplicateHandle(
+        IntPtr sourceProcessHandle,
+        SafeFileHandle sourceHandle,
+        IntPtr targetProcessHandle,
+        out SafeFileHandle targetHandle,
+        uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
+        uint options);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLinkWInternal(
@@ -96,21 +114,77 @@ internal static class WindowsNative
             FileFlagOpenReparsePoint | FileFlagSequentialScan,
             IntPtr.Zero);
         ThrowIfInvalid(handle, path);
+        AssertNotReparse(handle, path);
         return handle;
+    }
+
+    /// <summary>
+    /// Opens the just-created destination and holds it until source removal is finalized, so the
+    /// verified file cannot be deleted, renamed, or written in between. Delete sharing is only
+    /// allowed for the hard-link strategy, where the destination is the same file as the locked
+    /// source (whose handle carries DELETE access, so a stricter share would be refused); there
+    /// the caller re-verifies the destination name still identifies the held file before removing
+    /// the source.
+    /// </summary>
+    internal static SafeFileHandle OpenDestinationHold(string path, bool allowDeleteShare)
+    {
+        var handle = CreateFileW(
+            EnsureExtendedPath(path),
+            GenericRead,
+            allowDeleteShare ? FileShareRead | FileShareDelete : FileShareRead,
+            IntPtr.Zero,
+            OpenExisting,
+            FileFlagOpenReparsePoint | FileFlagSequentialScan,
+            IntPtr.Zero);
+        ThrowIfInvalid(handle, path);
+        AssertNotReparse(handle, path);
+        return handle;
+    }
+
+    /// <summary>
+    /// Duplicates a held handle so a stream can own (and dispose) the duplicate without closing
+    /// the original. Reading through the duplicate reads the verified file itself, never whatever
+    /// a path happens to resolve to later.
+    /// </summary>
+    internal static SafeFileHandle Duplicate(SafeFileHandle handle)
+    {
+        var process = GetCurrentProcess();
+        if (!DuplicateHandle(process, handle, process, out var duplicate, 0, false, DuplicateSameAccess))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not duplicate a held file handle.");
+        return duplicate;
     }
 
     internal static SafeFileHandle OpenDirectoryGuard(string path)
     {
         var handle = CreateFileW(
             EnsureExtendedPath(path),
-            0,
+            FileReadAttributes,
             FileShareRead | FileShareWrite,
             IntPtr.Zero,
             OpenExisting,
             FileFlagBackupSemantics | FileFlagOpenReparsePoint,
             IntPtr.Zero);
         ThrowIfInvalid(handle, path);
+        AssertNotReparse(handle, path);
         return handle;
+    }
+
+    // The path-based reparse walk and the open are separate steps; a component swapped for a
+    // junction/symlink in between must not be followed. Handles are opened with
+    // FILE_FLAG_OPEN_REPARSE_POINT, so the attribute on the handle itself tells the truth.
+    private static void AssertNotReparse(SafeFileHandle handle, string path)
+    {
+        if (!GetFileInformationByHandle(handle, out var info))
+        {
+            var error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            throw new Win32Exception(error, $"Could not verify '{path}' safely.");
+        }
+        if ((info.FileAttributes & FileAttributeReparsePoint) != 0)
+        {
+            handle.Dispose();
+            throw new LinkTraversalException($"Link/reparse traversal is not allowed: {path}");
+        }
     }
 
     internal static SourceIdentity Identity(string path)
@@ -128,7 +202,12 @@ internal static class WindowsNative
         var fileTime = ((long)info.LastWriteTime.dwHighDateTime << 32) |
                        (uint)info.LastWriteTime.dwLowDateTime;
         var unixEpochFileTime = DateTimeOffset.UnixEpoch.ToFileTime();
-        var mtimeNs = checked((fileTime - unixEpochFileTime) * 100L);
+        // Clamp instead of overflowing on sentinel/extreme timestamps from odd filesystems;
+        // the file index still distinguishes identities.
+        var delta = fileTime - unixEpochFileTime;
+        var mtimeNs = delta > long.MaxValue / 100L ? long.MaxValue
+            : delta < long.MinValue / 100L ? long.MinValue
+            : delta * 100L;
         var index = ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow;
         return new SourceIdentity(size, mtimeNs, info.VolumeSerialNumber, index);
     }
@@ -146,10 +225,13 @@ internal static class WindowsNative
 
     private static SafeFileHandle OpenReadIdentity(string path)
     {
+        // FileShareDelete is required: during hardlink finalize the source handle
+        // (GenericRead|Delete) is still open on this same file, and opening without
+        // delete sharing fails with Win32 32, wedging every same-volume move.
         var handle = CreateFileW(
             EnsureExtendedPath(path),
             GenericRead,
-            FileShareRead | FileShareWrite,
+            FileShareRead | FileShareWrite | FileShareDelete,
             IntPtr.Zero,
             OpenExisting,
             FileFlagOpenReparsePoint,

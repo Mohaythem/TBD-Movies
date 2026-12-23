@@ -182,7 +182,23 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
         if (_pathIndex.TryGetValue(path, out var indexedPath))
         {
-            return indexedPath;
+            // The index can outlive the file (external delete, racing prune/clear
+            // from another instance): returning a stale path here makes
+            // EnsurePosterCachedAsync report "cached" forever and never
+            // re-download. Verify and evict instead.
+            try
+            {
+                if (File.Exists(indexedPath) && new FileInfo(indexedPath).Length > 0)
+                {
+                    return indexedPath;
+                }
+            }
+            catch
+            {
+                // Fall through to eviction + disk check below.
+            }
+
+            _pathIndex.TryRemove(path, out _);
         }
 
         if (File.Exists(path) && new FileInfo(path).Length > 0)
@@ -534,19 +550,41 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
             var dir = new DirectoryInfo(_cacheDirectory);
             if (IsReparsePoint(dir)) return 0;
 
+            // Sweep crash-orphaned download temps: they are dotfiles, so size
+            // accounting and pruning below never see them and they would
+            // accumulate outside the cache budget forever. Only stale temps
+            // (an in-flight download's temp is seconds old, never an hour).
+            var staleTempCutoffUtc = DateTime.UtcNow.AddHours(-1);
+            var sweptTemps = 0;
+            foreach (var temp in dir.EnumerateFiles(".tmp_*.tmp", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (!IsReparsePoint(temp) && temp.LastWriteTimeUtc < staleTempCutoffUtc)
+                    {
+                        temp.Delete();
+                        sweptTemps++;
+                    }
+                }
+                catch
+                {
+                    // Best effort; a locked temp is retried on the next prune.
+                }
+            }
+
             var files = dir.EnumerateFiles("*", SearchOption.TopDirectoryOnly)
                 .Where(f => !f.Name.StartsWith('.') && !IsReparsePoint(f))
                 .ToList();
 
             var totalBytes = files.Sum(f => f.Length);
-            if (totalBytes <= maxBytes) return 0;
+            if (totalBytes <= maxBytes) return sweptTemps;
 
             var targetBytes = (long)(maxBytes * 0.90);
             var sortedFiles = files
                 .OrderBy(f => f.LastAccessTimeUtc > f.LastWriteTimeUtc ? f.LastAccessTimeUtc : f.LastWriteTimeUtc)
                 .ToList();
 
-            var prunedCount = 0;
+            var prunedCount = sweptTemps;
             foreach (var file in sortedFiles)
             {
                 if (totalBytes <= targetBytes) break;

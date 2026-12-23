@@ -309,13 +309,16 @@ public sealed class TvLibraryService(
         IReadOnlyDictionary<int, IReadOnlyList<MediaFile>> files,
         IReadOnlySet<int> watched)
     {
-        var dbByNumber = dbEpisodes.ToDictionary(e => e.Number);
+        var dbByNumber = FirstEpisodeByNumber(dbEpisodes);
         var result = new List<TvEpisodeDetails>();
         var seenNumbers = new HashSet<int>();
 
         foreach (var providerEp in providerEpisodes.OrderBy(e => e.EpisodeNumber))
         {
-            seenNumbers.Add(providerEp.EpisodeNumber);
+            if (!seenNumbers.Add(providerEp.EpisodeNumber))
+            {
+                continue; // duplicate provider episode number: first entry wins
+            }
             if (dbByNumber.TryGetValue(providerEp.EpisodeNumber, out var dbEp))
             {
                 result.Add(new TvEpisodeDetails(
@@ -378,7 +381,7 @@ public sealed class TvLibraryService(
             return [];
         }
 
-        var dbByNumber = dbEpisodes.ToDictionary(e => e.Number);
+        var dbByNumber = FirstEpisodeByNumber(dbEpisodes);
 
         // Specials / Season 0: Do not infer numeric gaps unless provider metadata defines them.
         if (seasonNumber == 0)
@@ -398,6 +401,23 @@ public sealed class TvLibraryService(
 
         var min = dbEpisodes.Min(e => e.Number);
         var max = dbEpisodes.Max(e => e.Number);
+        if ((long)max - min + 1 > TvEpisodeGapDetector.MaxInferredEpisodeNumber)
+        {
+            // Corrupt/huge episode number: show the real episodes only, never allocate a
+            // placeholder per inferred gap (hang/OOM on opening the show page).
+            return [.. dbEpisodes.OrderBy(e => e.Number).Select(dbEp => new TvEpisodeDetails(
+                dbEp.Id,
+                dbEp.Number,
+                dbEp.Title,
+                dbEp.RuntimeMinutes,
+                Availability(files, dbEp.Id),
+                files.TryGetValue(dbEp.Id, out var episodeFiles) ? episodeFiles : [],
+                watched.Contains(dbEp.Id),
+                StillReference: dbEp.StillReference,
+                Overview: dbEp.Overview,
+                AirDate: dbEp.AirDate?.ToString("yyyy-MM-dd")))];
+        }
+
         var result = new List<TvEpisodeDetails>(max - min + 1);
 
         for (var num = min; num <= max; num++)
@@ -430,6 +450,19 @@ public sealed class TvLibraryService(
         }
 
         return result;
+    }
+
+    // Duplicate episode numbers in one season (bad import/manual correction) must not
+    // crash show details via ToDictionary; the lowest-id row wins deterministically.
+    private static Dictionary<int, TvEpisode> FirstEpisodeByNumber(IReadOnlyList<TvEpisode> dbEpisodes)
+    {
+        var byNumber = new Dictionary<int, TvEpisode>();
+        foreach (var episode in dbEpisodes.OrderBy(e => e.Id))
+        {
+            byNumber.TryAdd(episode.Number, episode);
+        }
+
+        return byNumber;
     }
 
     /// <summary>

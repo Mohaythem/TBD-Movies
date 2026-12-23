@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -74,7 +75,7 @@ public sealed partial class TraktDataClient
         const int chunkSize = 100;
         int movieIdx = 0;
         int showIdx = 0;
-        JsonElement lastResult = default;
+        var chunkResults = new List<JsonElement>();
 
         while (movieIdx < movies.Count || showIdx < shows.Count)
         {
@@ -93,10 +94,73 @@ public sealed partial class TraktDataClient
                 shows = chunkShows
             };
 
-            lastResult = await ExecuteListMutationAsync(relativePath, payload, clientId, accessToken, cancellationToken).ConfigureAwait(false);
+            chunkResults.Add(await ExecuteListMutationAsync(relativePath, payload, clientId, accessToken, cancellationToken).ConfigureAwait(false));
         }
 
-        return lastResult;
+        return MergeChunkResults(chunkResults);
+    }
+
+    /// <summary>
+    /// Aggregates every chunk's write result. Returning only the last chunk hid
+    /// earlier chunks' <c>not_found</c> items, so callers treated a partially
+    /// unmatched batch as full success and deleted the pending actions.
+    /// </summary>
+    private static JsonElement MergeChunkResults(List<JsonElement> chunkResults)
+    {
+        if (chunkResults.Count == 1) return chunkResults[0];
+
+        var counts = new Dictionary<string, Dictionary<string, int>>();
+        var notFound = new Dictionary<string, List<JsonElement>>();
+        foreach (var result in chunkResults)
+        {
+            if (result.ValueKind != JsonValueKind.Object) continue;
+            foreach (var section in new[] { "added", "deleted", "existing" })
+            {
+                if (!TryGetObjectProperty(result, section, out var sectionEl)) continue;
+                if (!counts.TryGetValue(section, out var byKind))
+                    counts[section] = byKind = new Dictionary<string, int>();
+                foreach (var kind in new[] { "movies", "shows", "episodes", "seasons" })
+                {
+                    if (TryGetInt32Property(sectionEl, kind, out var value))
+                        byKind[kind] = byKind.GetValueOrDefault(kind) + value;
+                }
+            }
+            if (TryGetObjectProperty(result, "not_found", out var notFoundEl))
+            {
+                foreach (var kind in new[] { "movies", "shows", "episodes", "seasons" })
+                {
+                    if (!TryGetArrayProperty(notFoundEl, kind, out var items)) continue;
+                    if (!notFound.TryGetValue(kind, out var list))
+                        notFound[kind] = list = new List<JsonElement>();
+                    foreach (var item in items.EnumerateArray()) list.Add(item.Clone());
+                }
+            }
+        }
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var (section, byKind) in counts)
+            {
+                writer.WriteStartObject(section);
+                foreach (var (kind, value) in byKind) writer.WriteNumber(kind, value);
+                writer.WriteEndObject();
+            }
+            writer.WriteStartObject("not_found");
+            foreach (var kind in new[] { "movies", "shows", "episodes", "seasons" })
+            {
+                writer.WriteStartArray(kind);
+                if (notFound.TryGetValue(kind, out var items))
+                    foreach (var item in items) item.WriteTo(writer);
+                writer.WriteEndArray();
+            }
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        using var doc = JsonDocument.Parse(buffer.WrittenMemory);
+        return doc.RootElement.Clone();
     }
 
     public Task<JsonElement> AddMovieToListAsync(

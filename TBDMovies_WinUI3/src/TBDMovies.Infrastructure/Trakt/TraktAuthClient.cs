@@ -37,6 +37,28 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         }
     }
 
+    private const int MaxAuthResponseBytes = 64 * 1024;
+
+    /// <summary>
+    /// Auth payloads are tiny; never buffer an unbounded body (a gateway error
+    /// page or hostile response must not exhaust memory). Callers must use
+    /// ResponseHeadersRead so the bound applies while streaming.
+    /// </summary>
+    private static async Task<string> ReadBoundedStringAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var memory = new MemoryStream();
+        var buffer = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            if (memory.Length + read > MaxAuthResponseBytes)
+                throw new TraktAuthException("Trakt auth response exceeded the safe size limit.");
+            memory.Write(buffer, 0, read);
+        }
+        return Encoding.UTF8.GetString(memory.ToArray());
+    }
+
     public async Task<TraktDeviceCode> GenerateDeviceCodeAsync(string clientId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -67,7 +89,7 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
             throw await DeviceCodeFailureAsync(response, clientId, requestToken);
         }
 
-        var responseJson = await response.Content.ReadAsStringAsync(requestToken);
+        var responseJson = await ReadBoundedStringAsync(response, requestToken);
         DeviceCodeResponseDto? parsed;
         try
         {
@@ -187,12 +209,17 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         request.Headers.Add("trakt-api-key", clientId);
         request.Headers.Add("trakt-api-version", "2");
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        // ResponseHeadersRead: HttpClient.Timeout no longer bounds the body read,
+        // so mirror GenerateDeviceCodeAsync and bound headers+body explicitly.
+        using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestCts.CancelAfter(_httpClient.Timeout);
+        var requestToken = requestCts.Token;
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
         var statusCode = (int)response.StatusCode;
 
         return statusCode switch
         {
-            200 => await ParseTokenSuccessAsync(response, cancellationToken),
+            200 => await ParseTokenSuccessAsync(response, requestToken),
             400 => new TraktPollResponse(TraktPollStatus.Pending),
             404 => new TraktPollResponse(TraktPollStatus.Invalid),
             409 => new TraktPollResponse(TraktPollStatus.AlreadyUsed),
@@ -226,12 +253,17 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         request.Headers.Add("trakt-api-key", clientId);
         request.Headers.Add("trakt-api-version", "2");
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        // The shared refresh caller passes CancellationToken.None, so bound
+        // headers+body here or a slow-drip body wedges every coalesced caller.
+        using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestCts.CancelAfter(_httpClient.Timeout);
+        var requestToken = requestCts.Token;
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
         var statusCode = (int)response.StatusCode;
 
         if (statusCode == 200)
         {
-            var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+            var responseJson = await ReadBoundedStringAsync(response, requestToken);
             TokenResponseDto? parsed;
             try
             {
@@ -258,8 +290,28 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
 
         if (statusCode is 400 or 401)
         {
-            await response.Content.ReadAsStringAsync(cancellationToken);
-            throw new TraktInvalidGrantException("The Trakt refresh token is invalid, expired, or revoked.");
+            // Only a real invalid_grant means the refresh token is dead. Other
+            // 400/401 errors (invalid_request, invalid_client, gateway pages)
+            // must not destroy the stored session: surface them as transient
+            // auth failures so the caller preserves credentials and can retry.
+            string? errorCode = null;
+            try
+            {
+                var errorJson = await ReadBoundedStringAsync(response, requestToken);
+                using var doc = JsonDocument.Parse(errorJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("error", out var errorEl) &&
+                    errorEl.ValueKind == JsonValueKind.String)
+                {
+                    errorCode = errorEl.GetString();
+                }
+            }
+            catch (JsonException) { /* unparseable body: not proof of a dead grant */ }
+
+            if (string.Equals(errorCode, "invalid_grant", StringComparison.Ordinal))
+                throw new TraktInvalidGrantException("The Trakt refresh token is invalid, expired, or revoked.");
+
+            throw new TraktAuthException($"Trakt token refresh failed with HTTP status {statusCode}.");
         }
 
         throw new TraktAuthException($"Trakt token refresh failed with HTTP status {statusCode}.");
@@ -267,7 +319,7 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
 
     private static async Task<TraktPollResponse> ParseTokenSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+        var responseJson = await ReadBoundedStringAsync(response, cancellationToken);
         TokenResponseDto? parsed;
         try
         {
@@ -371,7 +423,7 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         request.Headers.Add("trakt-api-key", clientId.Trim());
         request.Headers.Add("trakt-api-version", "2");
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             throw new TraktAuthException($"Trakt token revocation failed with HTTP status {(int)response.StatusCode}.");

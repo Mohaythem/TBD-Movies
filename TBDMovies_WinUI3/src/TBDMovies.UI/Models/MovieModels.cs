@@ -224,7 +224,13 @@ public sealed record MovieRecord(
                 var posterRef = PosterReference;
                 _ = Task.Run(async () =>
                 {
-                    await ArtworkLoader.DownloadSemaphore.WaitAsync().ConfigureAwait(false);
+                    // Bounded wait: an unbounded queue would retain every scrolled-past card
+                    // and download artwork nobody is looking at anymore.
+                    if (!await ArtworkLoader.DownloadSemaphore.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
+                    {
+                        _posterRequested = false;
+                        return;
+                    }
                     try
                     {
                         var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef).ConfigureAwait(false);

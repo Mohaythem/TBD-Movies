@@ -77,7 +77,7 @@ public sealed class WrapPanel : Panel
 
             if (isHorizontal)
             {
-                if (currentLineWidth > 0 && currentLineWidth + desired.Width > availableSize.Width)
+                if (currentLineWidth > 0 && currentLineWidth + desired.Width > availableSize.Width + 0.01)
                 {
                     maxLineWidth = Math.Max(maxLineWidth, currentLineWidth - colSpacing);
                     totalHeight += currentLineHeight + rowSpacing;
@@ -92,7 +92,7 @@ public sealed class WrapPanel : Panel
             }
             else
             {
-                if (currentLineHeight > 0 && currentLineHeight + desired.Height > availableSize.Height)
+                if (currentLineHeight > 0 && currentLineHeight + desired.Height > availableSize.Height + 0.01)
                 {
                     totalHeight = Math.Max(totalHeight, currentLineHeight - rowSpacing);
                     maxLineWidth += currentLineWidth + colSpacing;

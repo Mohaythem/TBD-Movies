@@ -21,6 +21,8 @@ public sealed record SeasonEpisodeGap(
 /// </summary>
 public static class TvEpisodeGapDetector
 {
+    internal const int MaxInferredEpisodeNumber = 2000;
+
     public static IReadOnlyList<int> FindMissingEpisodesInSeason(
         int seasonNumber,
         IEnumerable<int> presentEpisodeNumbers)
@@ -45,6 +47,14 @@ public static class TvEpisodeGapDetector
         }
 
         var max = present.Max;
+        // A corrupt/provider episode number (e.g. 999999) must not allocate a missing-list
+        // of that size or hang the show page; beyond a generous per-season cap the numbers
+        // are untrustworthy, so report no inferred gaps rather than a fabricated list.
+        if (max > MaxInferredEpisodeNumber)
+        {
+            return Array.Empty<int>();
+        }
+
         if (present.Count == max)
         {
             return Array.Empty<int>();

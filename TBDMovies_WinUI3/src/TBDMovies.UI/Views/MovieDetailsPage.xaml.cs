@@ -1445,10 +1445,24 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                     return;
                 }
 
-                await Task.Run(() => AppServices.Reconciliation.LinkFileToMovie(
-                    movieId,
-                    candidatePath,
-                    () => request.Token.IsCancellationRequested));
+                var movieTitle = _movie.Title;
+                await Task.Run(() =>
+                {
+                    // The no-file decision came from a snapshot taken before the picker/dialog;
+                    // re-check so a file linked meanwhile is not duplicated/orphaned.
+                    if (AppServices.MediaFilesForMovie(movieId).Count > 0)
+                    {
+                        throw new RelinkValidationException(
+                            RelinkFailureKind.AlreadyLinked,
+                            "Movie already has a linked media file.",
+                            owningTitle: movieTitle);
+                    }
+
+                    AppServices.Reconciliation.LinkFileToMovie(
+                        movieId,
+                        candidatePath,
+                        () => request.Token.IsCancellationRequested);
+                });
 
                 if (!request.IsCurrent || _movie.Id != movieId)
                 {
@@ -1585,7 +1599,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             return;
         }
 
-        var mediaFileId = _movie.MediaFileId ?? _movie.Files.FirstOrDefault()?.MediaFileId ?? 0;
+        var matchedFile = _movie.Files.FirstOrDefault(f =>
+            string.Equals(f.FilePath, _movie.FilePath, StringComparison.OrdinalIgnoreCase));
+        var mediaFileId = matchedFile?.MediaFileId ?? _movie.MediaFileId ?? 0;
         await PlayMovieFileAsync(_movie.FilePath, mediaFileId);
     }
 
@@ -1600,7 +1616,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 durationSeconds = minutes * 60.0;
             }
         }
-        int? tmdbId = int.TryParse(_movie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : null;
+        int? tmdbId = int.TryParse(_movie.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0 ? id : null;
 
         var target = new PlaybackMediaTarget(
             MediaFileId: mediaFileId,
@@ -2393,9 +2409,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             return;
         }
 
-        var mediaFileId = fileRecord.MediaFileId > 0
-            ? fileRecord.MediaFileId
-            : (_movie.MediaFileId ?? 0);
+        // Never substitute the primary file's id: progress would be recorded against a
+        // different edition than the one actually playing.
+        var mediaFileId = fileRecord.MediaFileId > 0 ? fileRecord.MediaFileId : 0;
         await PlayMovieFileAsync(fileRecord.FilePath, mediaFileId);
     }
 

@@ -1,4 +1,5 @@
-﻿using System.Security.Cryptography;
+﻿using System.ComponentModel;
+using System.Security.Cryptography;
 using TBDMovies.Application.External;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Core.Operations;
@@ -164,11 +165,14 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
         try
         {
             var policy = new PathPolicy(approvedRoots);
-            policy.ValidateExistingRecoveryPath(record.Destination);
-            if (!DestinationMatches(record))
+            var canonicalDestination = policy.ValidateExistingRecoveryPath(record.Destination);
+            if (!DestinationMatches(record, canonicalDestination))
                 return UnsafeDestination(record);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        // Win32Exception (identity probe denied/locked) and FormatException (malformed journal
+        // hash) are verification failures, not reasons to abort a whole recovery sweep.
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                              or Win32Exception or FormatException)
         {
             return UnsafeDestination(record);
         }
@@ -226,6 +230,19 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
 
     private void RecordFailure(string operationId, Exception exception)
     {
+        // Never throws: the original execution exception is authoritative, and a journal
+        // failure here must not mask it. Recovery handling unsticks the journal later.
+        try
+        {
+            RecordFailureCore(operationId, exception);
+        }
+        catch
+        {
+        }
+    }
+
+    private void RecordFailureCore(string operationId, Exception exception)
+    {
         var current = Require(operationId);
         if (current.State is OperationState.Committed or OperationState.Failed) return;
         var sourceExists = EntryExists(current.Source);
@@ -246,12 +263,12 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
         }
     }
 
-    private static bool DestinationMatches(FileOperationRecord record)
+    private static bool DestinationMatches(FileOperationRecord record, string canonicalDestination)
     {
         if (record.DestinationSize is null || record.DestinationMTimeNs is null ||
             record.DestinationDev is null || record.DestinationIno is null)
             return false;
-        var identity = PathPolicy.Identity(record.Destination);
+        var identity = PathPolicy.Identity(canonicalDestination);
         if (identity != new SourceIdentity(
                 record.DestinationSize.Value,
                 record.DestinationMTimeNs.Value,
@@ -259,7 +276,7 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
                 record.DestinationIno.Value))
             return false;
         if (record.DestinationSha256 is null) return true;
-        using var stream = File.OpenRead(record.Destination);
+        using var stream = File.OpenRead(canonicalDestination);
         var actual = SHA256.HashData(stream);
         return CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(record.DestinationSha256));
     }

@@ -55,6 +55,33 @@ public sealed class PlaybackTrackingService
     private readonly Queue<Guid> _stoppedOrder = new();
     private readonly SemaphoreSlim _startPlaybackGate = new(1, 1);
     private readonly SemaphoreSlim _scrobbleGate = new(1, 1);
+    private readonly HashSet<Guid> _endedSessionIds = [];
+    private readonly Queue<Guid> _endedOrder = new();
+    private readonly object _scrobbleChainLock = new();
+    private Task _scrobbleChain = Task.CompletedTask;
+
+    private void MarkSessionEnded(Guid id)
+    {
+        lock (_sessionLock)
+        {
+            if (_endedSessionIds.Add(id))
+            {
+                _endedOrder.Enqueue(id);
+                while (_endedOrder.Count > 32)
+                {
+                    _endedSessionIds.Remove(_endedOrder.Dequeue());
+                }
+            }
+        }
+    }
+
+    private bool HasSessionEnded(Guid id)
+    {
+        lock (_sessionLock)
+        {
+            return _endedSessionIds.Contains(id);
+        }
+    }
 
     private void MarkSessionStopped(Guid id)
     {
@@ -285,13 +312,18 @@ public sealed class PlaybackTrackingService
                 }
             }
 
-            try
+            // A fast-exiting player can fire the exit callback (and PlaybackEnded) before
+            // launch returns; firing Started after Ended would invert UI state.
+            if (!HasSessionEnded(sessionId))
             {
-                PlaybackStarted?.Invoke(this, target);
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"[PlaybackTrackingService] PlaybackStarted invocation error: {ex.Message}");
+                try
+                {
+                    PlaybackStarted?.Invoke(this, target);
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine($"[PlaybackTrackingService] PlaybackStarted invocation error: {ex.Message}");
+                }
             }
 
             return true;
@@ -324,16 +356,13 @@ public sealed class PlaybackTrackingService
 
         if (!shouldScrobbleStop)
         {
-            try
-            {
-                PlaybackEnded?.Invoke(this, target.MediaFileId);
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine($"[PlaybackTrackingService] PlaybackEnded invocation error: {ex.Message}");
-            }
+            // Already stopped via StopActivePlaybackAsync (which fired PlaybackEnded) or a
+            // superseded session: never fire PlaybackEnded twice / for a stale session,
+            // or it can clear a newer session's UI state.
             return;
         }
+
+        MarkSessionEnded(sessionId);
 
         var now = _clock();
         var effectiveDuration = (discoveredDuration.HasValue && discoveredDuration.Value > 0)
@@ -358,13 +387,80 @@ public sealed class PlaybackTrackingService
             Trace.WriteLine($"[PlaybackTrackingService] PlaybackEnded invocation error: {ex.Message}");
         }
 
-        // 2. Trakt Scrobble Stop: ALWAYS send Stop to Trakt with bounded 5-second timeout
-        // (Guaranteed not to block local durability or UI reactivity)
+        // 2. Trakt Scrobble Stop: wait at most 5 seconds for it here so local durability
+        // and UI reactivity are never blocked, but never DROP the Stop when that bound
+        // expires (e.g. it is still queued behind a slow Start/Pause in the scrobble
+        // chain): it keeps running in the background, in chain order, and only a final
+        // failure enqueues the pending-watched fallback. Dropping it left Trakt stuck
+        // on "Watching Now" and lost the stop progress for sub-80% plays, which the
+        // pending-watched queue does not cover.
         using var scrobbleCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var scrobbleOk = await TryScrobbleAsync(scrobbleTarget, Math.Max(0.0, finalPosition), TraktScrobbleAction.Stop, scrobbleCts.Token).ConfigureAwait(false);
-        if (!scrobbleOk && QualifiesAsWatched(finalPosition, effectiveDuration))
+        await SendStopScrobbleAsync(
+            scrobbleTarget, target, Math.Max(0.0, finalPosition), effectiveDuration, now, scrobbleCts.Token)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Enqueues a Stop scrobble that is not bound to <paramref name="awaitToken" />: the
+    /// caller waits only until that token fires, while the Stop itself continues in the
+    /// background (the Trakt HTTP layer bounds each request). If the Stop ultimately
+    /// fails and the play qualified as watched, the pending-watched fallback is enqueued
+    /// exactly once — inline when the result is already known, otherwise from the
+    /// background continuation.
+    /// </summary>
+    private async Task SendStopScrobbleAsync(
+        PlaybackMediaTarget scrobbleTarget,
+        PlaybackMediaTarget target,
+        double positionSeconds,
+        double? durationSeconds,
+        DateTimeOffset now,
+        CancellationToken awaitToken)
+    {
+        var stopTask = TryScrobbleAsync(scrobbleTarget, positionSeconds, TraktScrobbleAction.Stop, CancellationToken.None);
+        var pendingHandled = 0;
+
+        void EnqueuePendingOnce(bool scrobbleOk)
         {
-            EnqueuePendingWatchedIfConnected(target, now);
+            if (!scrobbleOk
+                && QualifiesAsWatched(positionSeconds, durationSeconds)
+                && Interlocked.Exchange(ref pendingHandled, 1) == 0)
+            {
+                EnqueuePendingWatchedIfConnected(target, now);
+            }
+        }
+
+        _ = stopTask.ContinueWith(
+            t =>
+            {
+                if (t.Status == TaskStatus.RanToCompletion)
+                {
+                    EnqueuePendingOnce(t.Result);
+                }
+                else
+                {
+                    _ = t.Exception;
+                    EnqueuePendingOnce(false);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default);
+
+        try
+        {
+            var scrobbleOk = await stopTask.WaitAsync(awaitToken).ConfigureAwait(false);
+            EnqueuePendingOnce(scrobbleOk);
+        }
+        catch (OperationCanceledException) when (awaitToken.IsCancellationRequested)
+        {
+            // Caller bound expired; the Stop continues in the background and the
+            // continuation above owns the pending-watched fallback.
+            Trace.WriteLine("[PlaybackTrackingService] Stop scrobble still in flight; continuing in background.");
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] Stop scrobble error: {ex.Message}");
+            EnqueuePendingOnce(false);
         }
     }
 
@@ -425,20 +521,16 @@ public sealed class PlaybackTrackingService
             : target;
 
         var now = _clock();
-        var scrobbleOk = false;
-        try
-        {
-            scrobbleOk = await TryScrobbleAsync(scrobbleTarget, Math.Max(0.0, pos), TraktScrobbleAction.Stop, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Trace.WriteLine($"[PlaybackTrackingService] StopActivePlaybackAsync scrobble error: {ex.Message}");
-        }
 
+        // Local durability first, network second (same order as the player-exit path):
+        // this is the shutdown path, so awaiting the Stop scrobble before persisting
+        // meant a shutdown timeout/kill during a slow scrobble lost the watched event
+        // and the resume point entirely.
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
         RecordLocalWatchIfQualified(target, pos, duration, now);
         PersistOrClearProgress(target.MediaFileId, pos, duration, now);
+        MarkSessionEnded(session.SessionId);
         try
         {
             PlaybackEnded?.Invoke(this, target.MediaFileId);
@@ -447,10 +539,12 @@ public sealed class PlaybackTrackingService
         {
             Trace.WriteLine($"[PlaybackTrackingService] PlaybackEnded invocation error: {ex.Message}");
         }
-        if (!scrobbleOk && QualifiesAsWatched(pos, duration))
-        {
-            EnqueuePendingWatchedIfConnected(target, now);
-        }
+
+        // The caller's token bounds only how long we wait here; a cancelled/expired
+        // wait no longer drops the Stop itself (see SendStopScrobbleAsync).
+        await SendStopScrobbleAsync(
+            scrobbleTarget, target, Math.Max(0.0, pos), duration, now, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private void PersistOrClearProgress(
@@ -469,6 +563,12 @@ public sealed class PlaybackTrackingService
             else if (positionSeconds >= 10.0)
             {
                 _personalLibraryRepository.SavePlaybackProgress(mediaFileId, positionSeconds, durationSeconds, now);
+            }
+            else if (positionSeconds >= 0.0)
+            {
+                // Seeked back to (near) the start: the old resume point is stale and
+                // would yank the next play forward. Clear it.
+                _personalLibraryRepository.ClearPlaybackProgress(mediaFileId);
             }
         }
         catch (Exception ex)
@@ -516,15 +616,71 @@ public sealed class PlaybackTrackingService
            && durationSeconds is > 0
            && (positionSeconds / durationSeconds.Value) * 100.0 >= WatchedPercentThreshold;
 
-    private async Task<bool> TryScrobbleAsync(
+    // Scrobbles are chained in enqueue order: the fire-and-forget Start dispatched at
+    // launch must reach Trakt before a fast exit's Stop, or "Watching Now" sticks on a
+    // finished item. The gate alone does not guarantee that ordering.
+    private Task<bool> TryScrobbleAsync(
         PlaybackMediaTarget target,
         double currentPositionSeconds,
         TraktScrobbleAction action,
         CancellationToken cancellationToken = default)
     {
-        var dataClient = _getTraktData?.Invoke();
-        var authService = _getTraktAuth?.Invoke();
-        var clientId = _getTraktClientId?.Invoke();
+        lock (_scrobbleChainLock)
+        {
+            var previous = _scrobbleChain;
+            var task = RunScrobbleAfterAsync(previous, target, currentPositionSeconds, action, cancellationToken);
+            _scrobbleChain = task;
+            return task;
+        }
+    }
+
+    private async Task<bool> RunScrobbleAfterAsync(
+        Task previous,
+        PlaybackMediaTarget target,
+        double currentPositionSeconds,
+        TraktScrobbleAction action,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Respect this call's bound (e.g. the 5s Stop budget) while waiting for the
+            // prior scrobble; on timeout report failure instead of hanging or reordering.
+            await previous.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch
+        {
+            // A prior scrobble fault must not poison the chain.
+        }
+
+        return await TryScrobbleCoreAsync(target, currentPositionSeconds, action, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<bool> TryScrobbleCoreAsync(
+        PlaybackMediaTarget target,
+        double currentPositionSeconds,
+        TraktScrobbleAction action,
+        CancellationToken cancellationToken = default)
+    {
+        ITraktDataClient? dataClient;
+        ITraktAuthService? authService;
+        string? clientId;
+        try
+        {
+            dataClient = _getTraktData?.Invoke();
+            authService = _getTraktAuth?.Invoke();
+            clientId = _getTraktClientId?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] Trakt scrobble {action} factory error: {ex.Message}");
+            return false;
+        }
+
         if (dataClient is null || authService is null || string.IsNullOrWhiteSpace(clientId))
         {
             return false;

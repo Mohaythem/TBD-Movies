@@ -37,6 +37,21 @@ public sealed class LibraryRepairService(
         var now = _clock();
         var fileIds = uow.MediaFiles.GetByMovieId(movieId).Select(file => file.Id).ToList();
 
+        // A movie with no registered files (cloud-only / missing registration) has nothing to
+        // reclassify: deleting it would cascade away its personal state and list membership
+        // and leave only an empty episode. Refuse instead of destroying the catalog entry.
+        if (fileIds.Count == 0)
+            throw new InvalidOperationException(
+                "Cannot move a movie with no registered media files to a series.");
+
+        // Same pending-operation guard as the remove paths: a queued organize/transfer must
+        // not later execute against a file that now belongs to an episode.
+        var fileIdSet = fileIds.ToHashSet();
+        if (_fileOperations?.ListNonterminal().Any(operation =>
+                operation.MediaFileId is int id && fileIdSet.Contains(id)) == true)
+            throw new InvalidOperationException(
+                "Cannot move a movie to a series while its files have pending operations.");
+
         // Reuse the season/episode if the show already has them, so no duplicate rows are created.
         var season = uow.TvSeasons.GetByNumber(showId, seasonNumber)
             ?? uow.TvSeasons.Create(showId, seasonNumber, title: null, overview: null, now);
