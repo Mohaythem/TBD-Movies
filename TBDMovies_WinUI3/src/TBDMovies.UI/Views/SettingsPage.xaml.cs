@@ -32,6 +32,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private string? _lastExportedFilePath;
     private string? _lastBackupFilePath;
     private CancellationTokenSource? _folderProbeCts;
+    private CancellationTokenSource? _detectPlayersCts;
     private long _folderProbeGeneration;
     private long _backupsFlyoutGeneration;
     private int _restoreBusy;
@@ -76,6 +77,16 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             catch (ObjectDisposedException) { }
             folderProbeCts.Dispose();
         }
+        var detectPlayersCts = _detectPlayersCts;
+        _detectPlayersCts = null;
+        if (detectPlayersCts is not null)
+        {
+            try { detectPlayersCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            detectPlayersCts.Dispose();
+        }
+        DetectPlayersInfoBar.IsOpen = false;
+        DetectPlayersInfoBar.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>
@@ -169,6 +180,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         PlayerCustomItem.Content = LocalizationService.Text("PlayerCustom");
         CustomPlayerArgsHelpText.Text = LocalizationService.Text("PlayerCustomArgsHelp");
         BrowseCustomPlayerButton.Content = LocalizationService.Text("BrowseEllipsis");
+        DetectInstalledPlayersLabelText.Text = LocalizationService.Text("DetectInstalledPlayersLabel");
+        DetectInstalledPlayersHelpText.Text = LocalizationService.Text("DetectInstalledPlayersHelp");
+        DetectPlayersButton.Content = LocalizationService.Text("DetectInstalledPlayersAction");
+        AutoPlayNextEpisodeLabelText.Text = LocalizationService.Text("AutoPlayNextEpisodeLabel");
+        AutoPlayNextEpisodeHelpText.Text = LocalizationService.Text("AutoPlayNextEpisodeHelp");
 
         LibraryHeadingText.Text = LocalizationService.Text("LibrarySection");
         MediaFoldersLabelText.Text = LocalizationService.Text("MediaFolders");
@@ -323,6 +339,10 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             RefreshPlayerTrackingCapability(playerType);
             CustomPlayerPathBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomPath) ?? string.Empty;
             CustomPlayerArgsBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomArgs) ?? string.Empty;
+            if (AutoPlayNextEpisodeToggle is not null)
+            {
+                AutoPlayNextEpisodeToggle.IsOn = AppServices.PlaybackTracking.IsAutoPlayNextEpisodeEnabled();
+            }
             var preferredSubLang = AppServices.Settings.CurrentPreferredSubtitleLanguage();
             PreferredSubtitleLanguageSelector.SelectedIndex = preferredSubLang switch
             {
@@ -334,6 +354,10 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         else
         {
             RefreshPlayerTrackingCapability(TBDMovies.Domain.Playback.MediaPlayerType.Default);
+            if (AutoPlayNextEpisodeToggle is not null)
+            {
+                AutoPlayNextEpisodeToggle.IsOn = false;
+            }
         }
         _isSyncing = false;
     }
@@ -652,6 +676,80 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         if (_isSyncing || !AppServices.IsAvailable) return;
         AppServices.PlaybackTracking.SetCustomPlayerConfig(CustomPlayerPathBox.Text, CustomPlayerArgsBox.Text);
+    }
+
+    private void AutoPlayNextEpisodeToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
+        AppServices.PlaybackTracking.SetAutoPlayNextEpisodeEnabled(AutoPlayNextEpisodeToggle.IsOn);
+    }
+
+    private void DetectPlayersInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
+    }
+
+    private async void DetectPlayersButton_Click(object sender, RoutedEventArgs e)
+    {
+        var previousCts = _detectPlayersCts;
+        _detectPlayersCts = new CancellationTokenSource();
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            previousCts.Dispose();
+        }
+
+        var cts = _detectPlayersCts;
+        var token = cts.Token;
+        DetectPlayersButton.IsEnabled = false;
+
+        try
+        {
+            var detected = await Task.Run(
+                () => TBDMovies.FileSystem.Playback.PlayerProcessLauncher.DetectInstalledPlayers(),
+                token);
+
+            if (token.IsCancellationRequested || !IsLoaded)
+            {
+                return;
+            }
+
+            if (detected.Count > 0)
+            {
+                var summary = string.Join(" · ", detected.Select(p => $"{p.DisplayName} ({p.ExecutablePath})"));
+                DetectPlayersInfoBar.Severity = InfoBarSeverity.Success;
+                DetectPlayersInfoBar.Title = LocalizationService.Digits(
+                    LocalizationService.Format("DetectPlayersFoundTitleFormat", detected.Count));
+                DetectPlayersInfoBar.Message = summary;
+            }
+            else
+            {
+                DetectPlayersInfoBar.Severity = InfoBarSeverity.Informational;
+                DetectPlayersInfoBar.Title = LocalizationService.Text("DetectPlayersNoneTitle");
+                DetectPlayersInfoBar.Message = LocalizationService.Text("DetectPlayersNoneMessage");
+            }
+
+            DetectPlayersInfoBar.Visibility = Visibility.Visible;
+            DetectPlayersInfoBar.IsOpen = true;
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled on deactivate or re-click.
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("DetectInstalledPlayers", error, AppServices.DataFolder);
+            DetectPlayersInfoBar.Severity = InfoBarSeverity.Error;
+            DetectPlayersInfoBar.Title = LocalizationService.Text("Failed");
+            DetectPlayersInfoBar.Message = MetadataErrorText.For(error);
+            DetectPlayersInfoBar.Visibility = Visibility.Visible;
+            DetectPlayersInfoBar.IsOpen = true;
+        }
+        finally
+        {
+            DetectPlayersButton.IsEnabled = true;
+        }
     }
 
     private async void BrowseCustomPlayerButton_Click(object sender, RoutedEventArgs e)

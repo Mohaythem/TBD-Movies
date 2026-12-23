@@ -68,6 +68,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private (int SeasonNumber, EpisodeRecord? Episode) _nextMissingEpisode;
     private readonly HashSet<int> _cloudHydrationAttemptedShowIds = [];
     private EpisodeRecord? _upNextEpisode;
+    private int _upNextSeasonNumber;
+    private CancellationTokenSource? _upNextCountdownCts;
+    private int _upNextCountdownRemaining;
+    private const int AutoPlayCountdownSeconds = 5;
     private bool _hasStartedWatchingShow;
     private readonly Windows.UI.ViewManagement.UISettings _uiSettings = new();
     private Storyboard? _activeSeasonTransitionStoryboard;
@@ -166,8 +170,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _isBatchDownloadingSubtitles = false;
         _skipNextActivateRefresh = false;
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
-        _upNextEpisode = null;
-        UpNextInfoBar.IsOpen = false;
+        CancelUpNextCountdown(hideStrip: true);
         MissingEpisodeGapsInfoBar.IsOpen = false;
         MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
         _activePosterReference = null;
@@ -277,25 +280,167 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 return;
             }
 
-            var isOurFile = showDetails.Seasons
-                .SelectMany(s => s.Episodes)
-                .SelectMany(ep => ep.MediaFiles)
-                .Any(f => f.Id == mediaFileId);
-            if (!isOurFile)
+            var finishedEpisode = showDetails.Seasons
+                .SelectMany(s => s.Episodes.Select(ep => (SeasonNumber: s.SeasonNumber, Episode: ep)))
+                .FirstOrDefault(x => x.Episode.MediaFiles.Any(f => f.Id == mediaFileId));
+            if (finishedEpisode.Episode is null)
             {
                 return;
             }
 
             RefreshEpisodeProgress(showDetails);
-            if (_show.NextPlayableEpisode is { } next)
+
+            if (!AppServices.PlaybackTracking.ShouldOfferUpNext(mediaFileId))
             {
-                _upNextEpisode = next.Episode;
-                UpNextInfoBar.Title = LocalizationService.Text("UpNext");
-                UpNextInfoBar.Message = $"S{next.SeasonNumber:D2}E{next.EpisodeNumber:D2} — {next.Episode.Title}";
-                UpNextPlayButton.Content = LocalizationService.Text("PlayNextEpisode");
-                UpNextInfoBar.IsOpen = true;
+                return;
             }
+
+            var candidates = _show.Seasons
+                .SelectMany(s => s.Episodes.Select(ep => new UpNextEpisodeCandidate(
+                    ep.Id,
+                    s.Number,
+                    ep.Number,
+                    ep.HasLocalFile,
+                    ep.IsFileMissing)))
+                .ToArray();
+
+            var nextCandidate = PlaybackTrackingService.FindNextLocalEpisode(
+                candidates,
+                finishedEpisode.SeasonNumber,
+                finishedEpisode.Episode.EpisodeNumber);
+            if (nextCandidate is null)
+            {
+                return;
+            }
+
+            var nextEpisode = _show.Seasons
+                .Where(s => s.Number == nextCandidate.SeasonNumber)
+                .SelectMany(s => s.Episodes)
+                .FirstOrDefault(ep => ep.Id == nextCandidate.EpisodeId);
+            if (nextEpisode is null)
+            {
+                return;
+            }
+
+            ShowUpNextStrip(nextCandidate.SeasonNumber, nextEpisode);
         });
+    }
+
+    private void ShowUpNextStrip(int seasonNumber, EpisodeRecord nextEpisode)
+    {
+        CancelUpNextCountdown(hideStrip: false);
+        _upNextEpisode = nextEpisode;
+        _upNextSeasonNumber = seasonNumber;
+        UpdateUpNextStripText();
+        UpNextStripBorder.Visibility = Visibility.Visible;
+
+        if (AppServices.IsAvailable && AppServices.PlaybackTracking.IsAutoPlayNextEpisodeEnabled())
+        {
+            _ = RunUpNextAutoPlayCountdownAsync(nextEpisode);
+        }
+        else
+        {
+            _upNextCountdownRemaining = 0;
+            UpNextCountdownText.Visibility = Visibility.Collapsed;
+            UpNextDismissButton.Content = LocalizationService.Text("Dismiss");
+        }
+    }
+
+    private void UpdateUpNextStripText()
+    {
+        if (_upNextEpisode is null) return;
+        var episodeCode = string.Create(
+            CultureInfo.InvariantCulture,
+            $"S{_upNextSeasonNumber:D2}E{_upNextEpisode.Number:D2}");
+        UpNextStripTitleText.Text = LocalizationService.Digits(
+            LocalizationService.Format("UpNextEpisodeFormat", episodeCode, _upNextEpisode.Title));
+        UpNextPlayButton.Content = LocalizationService.Text("UpNextPlayNow");
+        if (_upNextCountdownCts is not null && _upNextCountdownRemaining > 0)
+        {
+            UpNextCountdownText.Text = LocalizationService.Digits(
+                LocalizationService.Format("UpNextAutoPlayCountdownFormat", _upNextCountdownRemaining));
+            UpNextCountdownText.Visibility = Visibility.Visible;
+            UpNextDismissButton.Content = LocalizationService.Text("Cancel");
+        }
+        else
+        {
+            UpNextCountdownText.Visibility = Visibility.Collapsed;
+            UpNextDismissButton.Content = LocalizationService.Text("Dismiss");
+        }
+    }
+
+    private async Task RunUpNextAutoPlayCountdownAsync(EpisodeRecord targetEpisode)
+    {
+        var cts = new CancellationTokenSource();
+        _upNextCountdownCts = cts;
+        var token = cts.Token;
+
+        try
+        {
+            UpNextDismissButton.Content = LocalizationService.Text("Cancel");
+            UpNextCountdownText.Visibility = Visibility.Visible;
+
+            for (var remaining = AutoPlayCountdownSeconds; remaining > 0; remaining--)
+            {
+                if (token.IsCancellationRequested || _upNextEpisode?.Id != targetEpisode.Id)
+                {
+                    return;
+                }
+
+                _upNextCountdownRemaining = remaining;
+                UpNextCountdownText.Text = LocalizationService.Digits(
+                    LocalizationService.Format("UpNextAutoPlayCountdownFormat", remaining));
+
+                await Task.Delay(1000, token);
+            }
+
+            if (token.IsCancellationRequested || _upNextEpisode?.Id != targetEpisode.Id)
+            {
+                return;
+            }
+
+            CancelUpNextCountdown(hideStrip: true);
+            await PlayEpisodeAsync(targetEpisode);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by user or page deactivation.
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("UpNextAutoPlay", error, AppServices.DataFolder);
+            CancelUpNextCountdown(hideStrip: true);
+        }
+        finally
+        {
+            if (ReferenceEquals(_upNextCountdownCts, cts))
+            {
+                _upNextCountdownCts = null;
+                _upNextCountdownRemaining = 0;
+            }
+            cts.Dispose();
+        }
+    }
+
+    private void CancelUpNextCountdown(bool hideStrip)
+    {
+        var cts = _upNextCountdownCts;
+        _upNextCountdownCts = null;
+        _upNextCountdownRemaining = 0;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            cts.Dispose();
+        }
+
+        if (hideStrip)
+        {
+            _upNextEpisode = null;
+            _upNextSeasonNumber = 0;
+            UpNextStripBorder.Visibility = Visibility.Collapsed;
+            UpNextCountdownText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private async void UpNextPlayButton_Click(object sender, RoutedEventArgs e)
@@ -303,8 +448,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         try
         {
             var episode = _upNextEpisode ?? _show.NextPlayableEpisode?.Episode;
-            _upNextEpisode = null;
-            UpNextInfoBar.IsOpen = false;
+            CancelUpNextCountdown(hideStrip: true);
             if (episode is not null)
             {
                 await PlayEpisodeAsync(episode);
@@ -317,10 +461,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
-    private void UpNextInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    private void UpNextDismissButton_Click(object sender, RoutedEventArgs e)
     {
-        _upNextEpisode = null;
-        UpNextInfoBar.IsOpen = false;
+        CancelUpNextCountdown(hideStrip: true);
     }
 
     public void SetReturnDestination(string destination)
@@ -567,8 +710,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _batchSubtitleRequests.Cancel();
         _isBatchDownloadingSubtitles = false;
         DownloadSeasonSubtitlesText.Text = LocalizationService.Text("DownloadSeasonSubtitles");
-        _upNextEpisode = null;
-        UpNextInfoBar.IsOpen = false;
+        CancelUpNextCountdown(hideStrip: true);
         MissingEpisodeGapsInfoBar.IsOpen = false;
         MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
         _activePosterReference = null;
@@ -715,6 +857,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
 
         UpdateShowSummary();
+        UpdateUpNextStripText();
         UpdateMetadataFooter();
         UpdateSeasonsUI(BuildSeasons(_show));
         UpdateMatchButtonVisuals();
@@ -1255,6 +1398,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     {
         _show = enriched;
         UpdateShowSummary();
+        UpdateUpNextStripText();
         UpdateMetadataFooter();
         UpdateSeasonsUI(BuildSeasons(_show));
         ProbeEpisodeStorageAvailability(_show);
@@ -2967,6 +3111,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
     private async Task PlayEpisodeAsync(EpisodeRecord? episode, EpisodeDisplayRecord? row = null)
     {
+        CancelUpNextCountdown(hideStrip: true);
         if (episode?.FilePath is not { Length: > 0 } path)
         {
             ReportMissingFile();

@@ -379,6 +379,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <FontIcon
                                         VerticalAlignment="Center"
@@ -398,8 +399,24 @@
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{x:Bind Subtitle}" />
-                                    <Border
+                                    <Button
                                         Grid.Column="3"
+                                        Padding="6,4"
+                                        VerticalAlignment="Center"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Click="QuickSearchDirectPlay_Click"
+                                        Tag="{x:Bind}"
+                                        ToolTipService.ToolTip="{x:Bind DirectPlayTooltip}"
+                                        AutomationProperties.Name="{x:Bind DirectPlayTooltip}"
+                                        Visibility="{x:Bind DirectPlayVisibility}">
+                                        <FontIcon
+                                            FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                            FontSize="12"
+                                            Glyph="&#xE768;" />
+                                    </Button>
+                                    <Border
+                                        Grid.Column="4"
                                         Padding="6,2"
                                         VerticalAlignment="Center"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"

@@ -510,37 +510,60 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    internal void TriggerRandomPicker() => RunRandomPicker();
+    internal void TriggerRandomPicker() => _ = RunRandomPickerAsync();
 
-    private void RandomPickerButton_Click(object sender, RoutedEventArgs e) => RunRandomPicker();
+    private void RandomPickerButton_Click(object sender, RoutedEventArgs e) => _ = RunRandomPickerAsync();
 
-    private void RunRandomPicker()
+    private async Task RunRandomPickerAsync()
     {
         try
         {
-            var localItems = GetDisplayedItems().Where(c => c.HasLocalFile).ToList();
-            if (localItems.Count == 0)
+            var displayed = GetDisplayedItems().ToArray();
+            var selectedPool = RandomPickCandidates.SelectForLibrary(
+                displayed,
+                c => c.HasLocalFile,
+                c => c.Watched);
+
+            if (selectedPool.Count == 0)
             {
                 AppToastService.Show(LocalizationService.Text("NoLocalMatchesForRandom"), InfoBarSeverity.Informational);
                 return;
             }
 
-            var unwatched = localItems.Where(c => !c.Watched).ToList();
-            var candidates = unwatched.Count > 0 ? unwatched : localItems;
-            var selected = candidates[Random.Shared.Next(candidates.Count)];
-
-            if (selected.Movie is not null)
+            if (XamlRoot is null)
             {
-                MovieSelected?.Invoke(this, selected.Movie);
+                return;
             }
-            else if (selected.Show is not null)
+
+            var candidates = selectedPool
+                .Select(TonightsPickCandidate.FromLibraryCard)
+                .ToArray();
+
+            var result = await TonightsPickDialog.ShowAsync(XamlRoot, candidates);
+            if (result.Candidate is null)
             {
-                ShowSelected?.Invoke(this, selected.Show);
+                return;
+            }
+
+            if (result.Action == TonightsPickAction.PlayNow)
+            {
+                await TonightsPickDialog.PlayCandidateAsync(result.Candidate, XamlRoot);
+            }
+            else if (result.Action == TonightsPickAction.OpenDetails)
+            {
+                if (result.Candidate.Movie is not null)
+                {
+                    MovieSelected?.Invoke(this, result.Candidate.Movie);
+                }
+                else if (result.Candidate.Show is not null)
+                {
+                    ShowSelected?.Invoke(this, result.Candidate.Show);
+                }
             }
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RunRandomPicker failed: {ex.Message}");
+            System.Diagnostics.Debug.WriteLine($"[LibraryPage] RunRandomPickerAsync failed: {ex.Message}");
         }
     }
 

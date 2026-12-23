@@ -18,6 +18,11 @@ using TBDMovies.FileSystem.Safety;
 
 namespace TBDMovies.FileSystem.Playback;
 
+public sealed record DetectedPlayerInfo(
+    MediaPlayerType PlayerType,
+    string DisplayName,
+    string ExecutablePath);
+
 public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 {
     public static readonly PlayerProcessLauncher Shared = new();
@@ -92,7 +97,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                 }
                 else
                 {
-                    var customArgs = BuildArguments(mediaPath, startPositionSeconds, playerType, customArgsTemplate);
+                    var customArgs = BuildArguments(mediaPath, startPositionSeconds, playerType, customArgsTemplate, safeSubtitlePath);
                     useShell = IsWindowsAppsPath(normalizedCustomPath);
                     startInfo = new ProcessStartInfo(normalizedCustomPath, customArgs) { UseShellExecute = useShell };
                 }
@@ -574,23 +579,107 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         return string.Create(CultureInfo.InvariantCulture, $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}");
     }
 
-    private static string ResolveVlcPath()
+    public static IReadOnlyList<string> GetVlcCandidatePaths(string? programFiles = null, string? programFilesX86 = null)
     {
-        var appPath = ReadAppPathRegistry("vlc.exe");
-        if (!string.IsNullOrWhiteSpace(appPath) && File.Exists(appPath)) return appPath;
+        var pf = programFiles ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = programFilesX86 ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var candidates = new List<string>(2);
 
-        var standardPaths = new[]
+        if (!string.IsNullOrWhiteSpace(pf))
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "VideoLAN", "VLC", "vlc.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "VideoLAN", "VLC", "vlc.exe")
-        };
-
-        foreach (var p in standardPaths)
-        {
-            if (File.Exists(p)) return p;
+            candidates.Add(Path.Combine(pf, "VideoLAN", "VLC", "vlc.exe"));
         }
 
-        return "vlc.exe";
+        if (!string.IsNullOrWhiteSpace(pf86))
+        {
+            candidates.Add(Path.Combine(pf86, "VideoLAN", "VLC", "vlc.exe"));
+        }
+
+        return candidates;
+    }
+
+    public static IReadOnlyList<DetectedPlayerInfo> DetectInstalledPlayers()
+        => DetectInstalledPlayers(
+            vlcCandidates: null,
+            mpcCandidates: null,
+            mpvCandidates: null,
+            fileExists: null,
+            includeRegistry: true);
+
+    public static IReadOnlyList<DetectedPlayerInfo> DetectInstalledPlayers(
+        IEnumerable<string>? vlcCandidates,
+        IEnumerable<string>? mpcCandidates,
+        IEnumerable<string>? mpvCandidates,
+        Func<string, bool>? fileExists = null,
+        bool includeRegistry = false)
+    {
+        var exists = fileExists ?? File.Exists;
+        var detected = new List<DetectedPlayerInfo>(3);
+
+        var vlcPath = FindFirstInstalledPath(
+            includeRegistry ? new[] { "vlc.exe" } : Array.Empty<string>(),
+            vlcCandidates ?? GetVlcCandidatePaths(),
+            exists);
+        if (!string.IsNullOrWhiteSpace(vlcPath))
+        {
+            detected.Add(new DetectedPlayerInfo(MediaPlayerType.Vlc, "VLC", vlcPath));
+        }
+
+        var mpcPath = FindFirstInstalledPath(
+            includeRegistry ? new[] { "mpc-be64.exe", "mpc-hc64.exe", "mpc-be.exe", "mpc-hc.exe" } : Array.Empty<string>(),
+            mpcCandidates ?? GetMpcCandidatePaths(),
+            exists);
+        if (!string.IsNullOrWhiteSpace(mpcPath))
+        {
+            var lastSep = mpcPath.LastIndexOfAny(['\\', '/']);
+            var fileName = lastSep >= 0 ? mpcPath[(lastSep + 1)..] : mpcPath;
+            var displayName = fileName.StartsWith("mpc-be", StringComparison.OrdinalIgnoreCase)
+                ? "MPC-BE"
+                : "MPC-HC";
+            detected.Add(new DetectedPlayerInfo(MediaPlayerType.Mpc, displayName, mpcPath));
+        }
+
+        var mpvPath = FindFirstInstalledPath(
+            includeRegistry ? new[] { "mpv.exe" } : Array.Empty<string>(),
+            mpvCandidates ?? GetMpvCandidatePaths(),
+            exists);
+        if (!string.IsNullOrWhiteSpace(mpvPath))
+        {
+            detected.Add(new DetectedPlayerInfo(MediaPlayerType.Mpv, "mpv", mpvPath));
+        }
+
+        return detected;
+    }
+
+    private static string? FindFirstInstalledPath(
+        IReadOnlyList<string> registryExeNames,
+        IEnumerable<string> candidatePaths,
+        Func<string, bool> exists)
+    {
+        foreach (var exe in registryExeNames)
+        {
+            var appPath = ReadAppPathRegistry(exe);
+            if (!string.IsNullOrWhiteSpace(appPath) && exists(appPath))
+            {
+                return appPath;
+            }
+        }
+
+        foreach (var candidate in candidatePaths)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate) && exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static string ResolveVlcPath()
+    {
+        return FindFirstInstalledPath(new[] { "vlc.exe" }, GetVlcCandidatePaths(), File.Exists)
+            ?? "vlc.exe";
     }
 
     public static IReadOnlyList<string> GetMpcCandidatePaths(string? programFiles = null, string? programFilesX86 = null)
@@ -809,23 +898,36 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                 ? $"{subPrefix}--start={invariantStartSeconds} {quotedPath}"
                 : $"{subPrefix}{quotedPath}",
             MediaPlayerType.Custom when !string.IsNullOrWhiteSpace(customArgsTemplate) =>
-                BuildCustomArguments(customArgsTemplate, mediaPath, startPositionSeconds),
+                BuildCustomArguments(customArgsTemplate, mediaPath, startPositionSeconds, subtitleFilePath),
             _ => quotedPath
         };
     }
 
-    public static string BuildCustomArguments(string customArgsTemplate, string mediaPath, double startPositionSeconds)
+    public static string BuildCustomArguments(string customArgsTemplate, string mediaPath, double startPositionSeconds, string? subtitleFilePath = null)
     {
         var quotedPath = QuoteCommandLineArgument(mediaPath);
+        var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
         var formattedSeconds = Math.Floor(Math.Max(0, startPositionSeconds)).ToString(CultureInfo.InvariantCulture);
         var formattedHms = FormatHms(startPositionSeconds);
 
+        var template = customArgsTemplate;
+        if (quotedSub is null && template.Contains("{subtitle}", StringComparison.OrdinalIgnoreCase))
+        {
+            template = Regex.Replace(
+                template,
+                @"(?:(?:--?|/)?[A-Za-z0-9_-]+=)?(?:""\{subtitle\}""|\{subtitle\})",
+                string.Empty,
+                RegexOptions.IgnoreCase);
+            template = Regex.Replace(template, @"[ \t]{2,}", " ").Trim();
+        }
+
         return Regex.Replace(
-            customArgsTemplate,
-            @"(""\{path\}""|\{path\}|\{seconds\}|\{time\})",
+            template,
+            @"(""\{path\}""|\{path\}|""\{subtitle\}""|\{subtitle\}|\{seconds\}|\{time\})",
             match => match.Value.ToLowerInvariant() switch
             {
                 "\"{path}\"" or "{path}" => quotedPath,
+                "\"{subtitle}\"" or "{subtitle}" => quotedSub ?? string.Empty,
                 "{seconds}" => formattedSeconds,
                 "{time}" => formattedHms,
                 _ => match.Value

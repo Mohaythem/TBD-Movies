@@ -455,20 +455,48 @@
                         </ItemsRepeater>
                     </ScrollViewer>
 
-                    <!-- Up Next Bar (shown after an episode finishes playing) -->
-                    <InfoBar
-                        x:Name="UpNextInfoBar"
-                        IsOpen="False"
-                        IsClosable="True"
-                        Closed="UpNextInfoBar_Closed"
-                        Severity="Informational">
-                        <InfoBar.ActionButton>
-                            <Button
-                                x:Name="UpNextPlayButton"
-                                Click="UpNextPlayButton_Click"
-                                Style="{StaticResource AccentControlButtonStyle}" />
-                        </InfoBar.ActionButton>
-                    </InfoBar>
+                    <!-- Up Next Strip (shown after an episode finishes playing with >=80% completion) -->
+                    <Border
+                        x:Name="UpNextStripBorder"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="16,12"
+                        Visibility="Collapsed">
+                        <Grid ColumnSpacing="16" RowSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock
+                                    x:Name="UpNextStripTitleText"
+                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                    TextWrapping="Wrap" />
+                                <TextBlock
+                                    x:Name="UpNextCountdownText"
+                                    Style="{StaticResource SharedDetailsCaptionStyle}"
+                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    TextWrapping="Wrap"
+                                    Visibility="Collapsed" />
+                            </StackPanel>
+                            <StackPanel
+                                Grid.Column="1"
+                                Orientation="Horizontal"
+                                Spacing="8"
+                                VerticalAlignment="Center">
+                                <Button
+                                    x:Name="UpNextPlayButton"
+                                    Click="UpNextPlayButton_Click"
+                                    Style="{StaticResource TvDetailsAccentButtonStyle}" />
+                                <Button
+                                    x:Name="UpNextDismissButton"
+                                    Click="UpNextDismissButton_Click"
+                                    Style="{StaticResource TvDetailsButtonStyle}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
 
                     <InfoBar
                         x:Name="MissingEpisodeGapsInfoBar"

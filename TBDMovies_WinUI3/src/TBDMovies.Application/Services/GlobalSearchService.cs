@@ -7,6 +7,7 @@ public enum GlobalSearchEntryKind
     Movie,
     Show,
     CustomList,
+    Episode,
 }
 
 public enum GlobalSearchMatchReason
@@ -31,7 +32,10 @@ public sealed record GlobalSearchEntry(
     IReadOnlyList<string>? FilePaths = null,
     string? CollectionName = null,
     int? RuntimeMinutes = null,
-    bool? IsWatched = null);
+    bool? IsWatched = null,
+    int? ShowId = null,
+    int? SeasonNumber = null,
+    int? EpisodeNumber = null);
 
 public sealed record GlobalSearchResult(
     GlobalSearchEntry Entry,

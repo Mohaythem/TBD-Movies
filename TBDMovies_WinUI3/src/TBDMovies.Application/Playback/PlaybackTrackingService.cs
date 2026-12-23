@@ -28,6 +28,21 @@ public sealed record PlaybackMediaTarget(
     string? EpisodeTitle = null,
     string? SubtitleFilePath = null);
 
+public sealed record PlaybackEndedSnapshot(
+    int MediaFileId,
+    double FinalPositionSeconds,
+    double? DurationSeconds,
+    double CompletionPercent,
+    bool QualifiedAsWatched,
+    bool IsNaturalExit);
+
+public sealed record UpNextEpisodeCandidate(
+    int EpisodeId,
+    int SeasonNumber,
+    int EpisodeNumber,
+    bool HasLocalFile,
+    bool IsFileMissing);
+
 public sealed class PlaybackTrackingService
 {
     private sealed record ActivePlaybackSession(
@@ -50,6 +65,7 @@ public sealed class PlaybackTrackingService
     private readonly Func<DateTimeOffset> _clock;
 
     private ActivePlaybackSession? _activeSession;
+    private PlaybackEndedSnapshot? _lastPlaybackEnded;
     private readonly object _sessionLock = new();
     private readonly HashSet<Guid> _stoppedSessionIds = [];
     private readonly Queue<Guid> _stoppedOrder = new();
@@ -99,6 +115,65 @@ public sealed class PlaybackTrackingService
 
     public event EventHandler<PlaybackMediaTarget>? PlaybackStarted;
     public event EventHandler<int>? PlaybackEnded;
+
+    public PlaybackEndedSnapshot? LastPlaybackEnded
+    {
+        get
+        {
+            lock (_sessionLock)
+            {
+                return _lastPlaybackEnded;
+            }
+        }
+    }
+
+    public bool ShouldOfferUpNext(int mediaFileId)
+    {
+        if (mediaFileId <= 0) return false;
+        lock (_sessionLock)
+        {
+            return _lastPlaybackEnded is { IsNaturalExit: true, QualifiedAsWatched: true } snapshot
+                && snapshot.MediaFileId == mediaFileId;
+        }
+    }
+
+    public static UpNextEpisodeCandidate? FindNextLocalEpisode(
+        IReadOnlyList<UpNextEpisodeCandidate> episodes,
+        int finishedSeasonNumber,
+        int finishedEpisodeNumber)
+    {
+        if (episodes is null || episodes.Count == 0) return null;
+
+        UpNextEpisodeCandidate? best = null;
+        foreach (var candidate in episodes)
+        {
+            if (!candidate.HasLocalFile || candidate.IsFileMissing)
+            {
+                continue;
+            }
+
+            if (finishedSeasonNumber > 0 && candidate.SeasonNumber <= 0)
+            {
+                continue;
+            }
+
+            var isAfter = candidate.SeasonNumber > finishedSeasonNumber
+                || (candidate.SeasonNumber == finishedSeasonNumber && candidate.EpisodeNumber > finishedEpisodeNumber);
+            if (!isAfter)
+            {
+                continue;
+            }
+
+            if (best is null
+                || candidate.SeasonNumber < best.SeasonNumber
+                || (candidate.SeasonNumber == best.SeasonNumber && candidate.EpisodeNumber < best.EpisodeNumber))
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
 
     public bool IsTrackingActive
     {
@@ -375,6 +450,21 @@ public sealed class PlaybackTrackingService
 
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
+        var qualified = QualifiesAsWatched(finalPosition, effectiveDuration);
+        var completionPercent = effectiveDuration is > 0
+            ? Math.Clamp((Math.Max(0.0, finalPosition) / effectiveDuration.Value) * 100.0, 0.0, 100.0)
+            : 0.0;
+        lock (_sessionLock)
+        {
+            _lastPlaybackEnded = new PlaybackEndedSnapshot(
+                target.MediaFileId,
+                Math.Max(0.0, finalPosition),
+                effectiveDuration,
+                completionPercent,
+                qualified,
+                IsNaturalExit: true);
+        }
+
         RecordLocalWatchIfQualified(target, finalPosition, effectiveDuration, now);
         PersistOrClearProgress(target.MediaFileId, finalPosition, effectiveDuration, now);
 
@@ -528,6 +618,21 @@ public sealed class PlaybackTrackingService
         // and the resume point entirely.
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
+        var qualified = QualifiesAsWatched(pos, duration);
+        var completionPercent = duration is > 0
+            ? Math.Clamp((Math.Max(0.0, pos) / duration.Value) * 100.0, 0.0, 100.0)
+            : 0.0;
+        lock (_sessionLock)
+        {
+            _lastPlaybackEnded = new PlaybackEndedSnapshot(
+                target.MediaFileId,
+                Math.Max(0.0, pos),
+                duration,
+                completionPercent,
+                qualified,
+                IsNaturalExit: false);
+        }
+
         RecordLocalWatchIfQualified(target, pos, duration, now);
         PersistOrClearProgress(target.MediaFileId, pos, duration, now);
         MarkSessionEnded(session.SessionId);
@@ -615,6 +720,9 @@ public sealed class PlaybackTrackingService
         => positionSeconds >= WatchedMinimumPositionSeconds
            && durationSeconds is > 0
            && (positionSeconds / durationSeconds.Value) * 100.0 >= WatchedPercentThreshold;
+
+    public static bool IsQualifiedAsWatched(double positionSeconds, double? durationSeconds)
+        => QualifiesAsWatched(positionSeconds, durationSeconds);
 
     // Scrobbles are chained in enqueue order: the fire-and-forget Start dispatched at
     // launch must reach Trakt before a fast exit's Stop, or "Watching Now" sticks on a
@@ -716,7 +824,7 @@ public sealed class PlaybackTrackingService
                         Year: target.MovieYear,
                         Ids: new TraktSyncIds(Tmdb: target.MovieTmdbId)),
                     Progress: progress,
-                    AppVersion: "1.0.0");
+                    AppVersion: "1.1.0.1");
             }
             else
             {
@@ -731,7 +839,7 @@ public sealed class PlaybackTrackingService
                         Number: target.EpisodeNumber.Value,
                         Title: target.EpisodeTitle),
                     Progress: progress,
-                    AppVersion: "1.0.0");
+                    AppVersion: "1.1.0.1");
             }
 
             var result = await SendScrobbleAsync(dataClient, action, payload, clientId, token, cancellationToken).ConfigureAwait(false);
@@ -833,5 +941,16 @@ public sealed class PlaybackTrackingService
         {
             _settingsRepository?.Set(SettingsKeys.PlaybackPlayerCustomArgs, args.Trim(), _clock());
         }
+    }
+
+    public bool IsAutoPlayNextEpisodeEnabled()
+    {
+        var raw = _settingsRepository?.Get(SettingsKeys.AutoPlayNextEpisode);
+        return string.Equals(raw?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void SetAutoPlayNextEpisodeEnabled(bool enabled)
+    {
+        _settingsRepository?.Set(SettingsKeys.AutoPlayNextEpisode, enabled ? "true" : "false", _clock());
     }
 }

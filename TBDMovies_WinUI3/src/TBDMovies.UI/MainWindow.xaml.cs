@@ -1338,7 +1338,7 @@ public sealed partial class MainWindow : Window
         QuickSearchEmptyText.FontFamily = family;
         QuickSearchHintText.FontFamily = family;
         QuickSearchKeyHintsText.FontFamily = family;
-        QuickSearchKeyHintsText.Text = LocalizationService.Text("QuickSearchKeyHints");
+        QuickSearchKeyHintsText.Text = LocalizationService.Text("CommandPaletteKeyHintsActionable");
 
         Title = LocalizationService.Text("WindowTitle");
         AutomationProperties.SetName(QuickSearchBox, LocalizationService.Text("QuickSearchTitle"));
@@ -1616,7 +1616,8 @@ public sealed partial class MainWindow : Window
 
         QuickSearchBox.PlaceholderText = LocalizationService.Text("CommandPalettePlaceholder");
         QuickSearchEmptyText.Text = LocalizationService.Text("QuickSearchEmpty");
-        QuickSearchHintText.Text = LocalizationService.Text("QuickSearchHint");
+        QuickSearchHintText.Text = LocalizationService.Text("CommandPaletteHintActionable");
+        QuickSearchKeyHintsText.Text = LocalizationService.Text("CommandPaletteKeyHintsActionable");
         QuickSearchBox.Text = string.Empty;
         PopulateQuickSearchResults(string.Empty);
         QuickSearchOverlay.Visibility = Visibility.Visible;
@@ -1741,6 +1742,129 @@ public sealed partial class MainWindow : Window
         PopulateQuickSearchResults(QuickSearchBox.Text);
     }
 
+    private QuickSearchRow[] BuildContinueWatchingPaletteRows()
+    {
+        if (!AppServices.IsAvailable)
+        {
+            return Array.Empty<QuickSearchRow>();
+        }
+
+        try
+        {
+            var activeItems = AppServices.ViewingActivity.ListActive(12);
+            if (activeItems.Count == 0)
+            {
+                return Array.Empty<QuickSearchRow>();
+            }
+
+            IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> movieProgress;
+            try
+            {
+                movieProgress = AppServices.Library.ListActivePlaybackProgress();
+            }
+            catch
+            {
+                movieProgress = new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
+            }
+
+            var candidates = new List<TBDMovies.Application.Services.CommandPaletteContinueItem>(activeItems.Count);
+            Dictionary<int, TBDMovies.Application.Dto.TvShowDetails>? showCache = null;
+
+            foreach (var item in activeItems)
+            {
+                double? resumeSeconds = null;
+                double? durationSeconds = null;
+
+                if (item.MovieId is int movieId)
+                {
+                    if (movieProgress.TryGetValue(movieId, out var prog)
+                        && prog.PositionSeconds >= 10
+                        && !(prog.DurationSeconds > 0 && (double)prog.PositionSeconds / prog.DurationSeconds >= 0.80))
+                    {
+                        resumeSeconds = prog.PositionSeconds;
+                        if (prog.DurationSeconds > 0)
+                        {
+                            durationSeconds = prog.DurationSeconds;
+                        }
+                    }
+                    else
+                    {
+                        resumeSeconds = AppServices.GetMovieResumeSeconds(movieId);
+                    }
+                }
+                else if (item.EpisodeId is int episodeId)
+                {
+                    resumeSeconds = AppServices.GetEpisodeResumeSeconds(episodeId);
+                    if (resumeSeconds is not null && item.ShowId is int showId)
+                    {
+                        showCache ??= new Dictionary<int, TBDMovies.Application.Dto.TvShowDetails>();
+                        if (!showCache.TryGetValue(showId, out var details))
+                        {
+                            try
+                            {
+                                details = AppServices.Tv.GetShowDetails(showId);
+                                showCache[showId] = details;
+                            }
+                            catch
+                            {
+                                details = null!;
+                            }
+                        }
+
+                        var ep = details?.Seasons
+                            .SelectMany(s => s.Episodes)
+                            .FirstOrDefault(e => e.Id == episodeId);
+                        if (ep?.RuntimeMinutes is int mins && mins > 0)
+                        {
+                            durationSeconds = mins * 60.0;
+                        }
+                    }
+                }
+
+                candidates.Add(new TBDMovies.Application.Services.CommandPaletteContinueItem(
+                    item.MovieId,
+                    item.ShowId,
+                    item.EpisodeId,
+                    item.Title,
+                    item.Year,
+                    item.SeasonNumber,
+                    item.EpisodeNumber,
+                    item.EpisodeTitle,
+                    item.Path,
+                    resumeSeconds,
+                    durationSeconds,
+                    item.StartedAt));
+            }
+
+            var topItems = TBDMovies.Application.Services.CommandPaletteCommands.SelectTopContinueWatching(candidates, maxItems: 3);
+            if (topItems.Count == 0)
+            {
+                return Array.Empty<QuickSearchRow>();
+            }
+
+            var continueLabel = LocalizationService.Text("ContinueWatching");
+            var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
+            return topItems.Select(item =>
+            {
+                var resumeStamp = item.ResumeSeconds is >= 10.0
+                    ? LocalizationService.Format("ResumeFromFormat", LocalizationService.Digits(AppServices.FormatResumeTimestamp(item.ResumeSeconds.Value)))
+                    : null;
+                var subtitle = TBDMovies.Application.Services.CommandPaletteCommands.FormatContinueSubtitle(item, continueLabel, resumeStamp);
+                return new QuickSearchRow(
+                    Entry: null,
+                    Title: item.Title,
+                    Subtitle: subtitle,
+                    ShortcutHint: item.IsPlayable ? "Enter" : null,
+                    ContinueItem: item,
+                    DirectPlayTooltipText: playTooltip);
+            }).ToArray();
+        }
+        catch
+        {
+            return Array.Empty<QuickSearchRow>();
+        }
+    }
+
     private QuickSearchRow[] BuildQuickActionRows()
     {
         var category = LocalizationService.Text("CommandPaletteQuickActions");
@@ -1754,6 +1878,25 @@ public sealed partial class MainWindow : Window
             new(null, LocalizationService.Text("CommandShowShortcuts"), category, CommandId: "shortcuts", ShortcutHint: "Ctrl+/"),
             new(null, LocalizationService.Text("Settings"), category, CommandId: "settings", ShortcutHint: "Ctrl+,"),
         };
+    }
+
+    private QuickSearchRow[] BuildFilterJumpRows(string rawQuery)
+    {
+        var matches = TBDMovies.Application.Services.CommandPaletteCommands.MatchFilterJumpCommands(
+            rawQuery,
+            LocalizationService.Text);
+        if (matches.Count == 0)
+        {
+            return Array.Empty<QuickSearchRow>();
+        }
+
+        var category = LocalizationService.Text("CommandPaletteFilterCategory");
+        return matches.Select(cmd => new QuickSearchRow(
+            Entry: null,
+            Title: LocalizationService.Text(cmd.TitleKey),
+            Subtitle: category,
+            CommandId: cmd.CommandId,
+            FilterCommand: cmd)).ToArray();
     }
 
     private static string GetCommandSearchAliases(string? commandId) => commandId switch
@@ -1775,39 +1918,51 @@ public sealed partial class MainWindow : Window
 
         if (string.IsNullOrEmpty(trimmed))
         {
-            QuickSearchResultsList.ItemsSource = allActions;
-            QuickSearchResultsList.SelectedIndex = allActions.Length > 0 ? 0 : -1;
+            var continueRows = BuildContinueWatchingPaletteRows();
+            var initialRows = continueRows.Length > 0
+                ? continueRows.Concat(allActions).ToArray()
+                : allActions;
+            QuickSearchResultsList.ItemsSource = initialRows;
+            QuickSearchResultsList.SelectedIndex = initialRows.Length > 0 ? 0 : -1;
             QuickSearchEmptyText.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var commandsOnly = trimmed.StartsWith('>');
-        var commandQuery = commandsOnly ? trimmed[1..].Trim() : trimmed;
+        var commandsOnly = TBDMovies.Application.Services.CommandPaletteCommands.IsCommandModeQuery(trimmed, out var commandQuery);
+        var normalizedCommandQuery = TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(commandQuery);
 
         var matchedActions = string.IsNullOrEmpty(commandQuery)
             ? allActions
             : allActions
                 .Where(a =>
-                    a.Title.Contains(commandQuery, StringComparison.OrdinalIgnoreCase)
-                    || GetCommandSearchAliases(a.CommandId).Contains(commandQuery, StringComparison.OrdinalIgnoreCase))
+                    TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(a.Title)
+                        .Contains(normalizedCommandQuery, StringComparison.OrdinalIgnoreCase)
+                    || TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(GetCommandSearchAliases(a.CommandId))
+                        .Contains(normalizedCommandQuery, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
 
         QuickSearchRow[] rows;
         if (commandsOnly)
         {
-            rows = matchedActions;
+            var matchedFilters = BuildFilterJumpRows(trimmed);
+            rows = matchedFilters.Concat(matchedActions).ToArray();
         }
         else
         {
             var maxCatalog = Math.Max(1, 15 - matchedActions.Length);
             var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(trimmed, _quickSearchEntries, maxResults: maxCatalog);
+            var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
             var catalogRows = matches.Select(m =>
             {
                 var formattedYear = m.Entry.Year is > 0
                     ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
                     : null;
                 var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
-                return new QuickSearchRow(m.Entry, m.Entry.Title, subtitle);
+                return new QuickSearchRow(
+                    m.Entry,
+                    m.Entry.Title,
+                    subtitle,
+                    DirectPlayTooltipText: playTooltip);
             });
             rows = matchedActions.Concat(catalogRows).ToArray();
         }
@@ -1822,6 +1977,12 @@ public sealed partial class MainWindow : Window
         {
             QuickSearchEmptyText.Visibility = Visibility.Visible;
         }
+    }
+
+    private static bool IsControlModifierDown()
+    {
+        var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
+        return (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
     }
 
     private void QuickSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -1853,7 +2014,14 @@ public sealed partial class MainWindow : Window
 
         if (e.Key == Windows.System.VirtualKey.Enter && QuickSearchResultsList.SelectedItem is QuickSearchRow row)
         {
-            ExecuteQuickSearchRow(row);
+            if (IsControlModifierDown() && row.CanDirectPlay)
+            {
+                _ = DirectPlayQuickSearchRowAsync(row);
+            }
+            else
+            {
+                ExecuteQuickSearchRow(row);
+            }
             e.Handled = true;
         }
     }
@@ -1870,13 +2038,48 @@ public sealed partial class MainWindow : Window
     {
         if (e.Key == Windows.System.VirtualKey.Enter && QuickSearchResultsList.SelectedItem is QuickSearchRow row)
         {
-            ExecuteQuickSearchRow(row);
+            if (IsControlModifierDown() && row.CanDirectPlay)
+            {
+                _ = DirectPlayQuickSearchRowAsync(row);
+            }
+            else
+            {
+                ExecuteQuickSearchRow(row);
+            }
             e.Handled = true;
+        }
+    }
+
+    private void QuickSearchDirectPlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: QuickSearchRow row } && row.CanDirectPlay)
+        {
+            _ = DirectPlayQuickSearchRowAsync(row);
         }
     }
 
     private void ExecuteQuickSearchRow(QuickSearchRow row)
     {
+        if (row.ContinueItem is { } continueItem)
+        {
+            if (continueItem.IsPlayable)
+            {
+                _ = DirectPlayQuickSearchRowAsync(row);
+            }
+            else
+            {
+                OpenContinueWatchingFallback(continueItem);
+            }
+            return;
+        }
+
+        if (row.FilterCommand is { } filterCommand)
+        {
+            CloseQuickSearch(restoreFocus: false);
+            ExecuteFilterJumpCommand(filterCommand);
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(row.CommandId))
         {
             CloseQuickSearch(restoreFocus: false);
@@ -1888,6 +2091,299 @@ public sealed partial class MainWindow : Window
         {
             OpenQuickSearchEntry(row.Entry);
         }
+    }
+
+    private void ExecuteFilterJumpCommand(TBDMovies.Application.Services.CommandPaletteFilterCommand filterCommand)
+    {
+        if (filterCommand.LibraryFilter is not null)
+        {
+            OpenLibraryWithFilter(this, filterCommand.LibraryFilter);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(filterCommand.SystemListKey))
+        {
+            Navigate("lists");
+            GetMyListsPage().SelectSystemList(filterCommand.SystemListKey);
+        }
+    }
+
+    private void OpenContinueWatchingFallback(TBDMovies.Application.Services.CommandPaletteContinueItem item)
+    {
+        CloseQuickSearch(restoreFocus: false);
+        if (item.MovieId is int movieId && movieId > 0)
+        {
+            if (_currentPage is not (MovieDetailsPage or TVShowDetailsPage))
+            {
+                _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+            }
+            var details = GetMovieDetailsPage();
+            details.SetReturnDestination(_detailsReturnDestination);
+            details.LoadMovie(movieId);
+            Navigate("details");
+        }
+        else if (item.ShowId is int showId && showId > 0)
+        {
+            if (_currentPage is not (MovieDetailsPage or TVShowDetailsPage))
+            {
+                _detailsReturnDestination = ReturnDestinationFor(_currentPage);
+            }
+            var details = GetShowDetailsPage();
+            details.SetReturnDestination(_detailsReturnDestination);
+            details.LoadShow(showId);
+            Navigate("show");
+        }
+    }
+
+    private async Task DirectPlayQuickSearchRowAsync(QuickSearchRow row)
+    {
+        if (!AppServices.IsAvailable) return;
+        CloseQuickSearch(restoreFocus: false);
+
+        var target = BuildDirectPlayTarget(row);
+        if (target is null || string.IsNullOrWhiteSpace(target.FilePath))
+        {
+            AppToastService.Show(LocalizationService.Text("PlaybackFailed"), InfoBarSeverity.Warning);
+            return;
+        }
+
+        try
+        {
+            var started = await AppServices.PlaybackTracking.StartPlaybackAsync(target, System.Threading.CancellationToken.None);
+            if (started)
+            {
+                return;
+            }
+
+            var result = await AppServices.PlayMediaFileAsync(target.FilePath, System.Threading.CancellationToken.None);
+            if (result.ErrorCode == "PlaybackActivityNotSaved")
+            {
+                AppToastService.Show(LocalizationService.Text("PlaybackActivityNotSaved"), InfoBarSeverity.Warning);
+                return;
+            }
+
+            if (result.Status == TBDMovies.Domain.Library.AvailabilityInspectionStatus.Present)
+            {
+                return;
+            }
+
+            if (result.Status == TBDMovies.Domain.Library.AvailabilityInspectionStatus.StorageUnavailable)
+            {
+                AppToastService.Show(LocalizationService.Text("StorageUnavailable"), InfoBarSeverity.Warning);
+            }
+            else
+            {
+                AppToastService.Show(LocalizationService.Text("PlaybackFailed"), InfoBarSeverity.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record("MainWindow.CommandPaletteDirectPlay", ex, AppServices.DataFolder);
+            AppToastService.Show(LocalizationService.Text("PlaybackFailed"), InfoBarSeverity.Error);
+        }
+    }
+
+    private static TBDMovies.Application.Playback.PlaybackMediaTarget? BuildDirectPlayTarget(QuickSearchRow row)
+    {
+        if (row.ContinueItem is { } item && !string.IsNullOrWhiteSpace(item.FilePath))
+        {
+            if (item.MovieId is int movieId && movieId > 0)
+            {
+                var mediaFileId = 0;
+                try
+                {
+                    var files = AppServices.MediaFilesForMovie(movieId);
+                    var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, item.FilePath, StringComparison.OrdinalIgnoreCase));
+                    mediaFileId = matched?.Id ?? 0;
+                }
+                catch
+                {
+                    mediaFileId = 0;
+                }
+
+                int? movieTmdbId = null;
+                try { movieTmdbId = AppServices.GetMovieTmdbId(movieId); }
+                catch { movieTmdbId = null; }
+
+                return new TBDMovies.Application.Playback.PlaybackMediaTarget(
+                    MediaFileId: mediaFileId,
+                    FilePath: item.FilePath,
+                    TotalDurationSeconds: item.DurationSeconds,
+                    IsMovie: true,
+                    MovieId: movieId,
+                    MovieTmdbId: movieTmdbId,
+                    MovieTitle: item.Title,
+                    MovieYear: item.Year is > 0 ? item.Year : null);
+            }
+
+            if (item.EpisodeId is int episodeId && episodeId > 0)
+            {
+                var mediaFileId = 0;
+                if (item.ShowId is int showId && showId > 0)
+                {
+                    try
+                    {
+                        var filesByEpisode = AppServices.ListEpisodeMediaFilesByShow(showId);
+                        if (filesByEpisode.TryGetValue(episodeId, out var files))
+                        {
+                            var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, item.FilePath, StringComparison.OrdinalIgnoreCase));
+                            mediaFileId = matched?.Id ?? 0;
+                        }
+                    }
+                    catch
+                    {
+                        mediaFileId = 0;
+                    }
+                }
+
+                int? showTmdbId = null;
+                if (item.ShowId is int sid && sid > 0)
+                {
+                    try { showTmdbId = AppServices.GetShowTmdbId(sid); }
+                    catch { showTmdbId = null; }
+                }
+
+                return new TBDMovies.Application.Playback.PlaybackMediaTarget(
+                    MediaFileId: mediaFileId,
+                    FilePath: item.FilePath,
+                    TotalDurationSeconds: item.DurationSeconds,
+                    IsMovie: false,
+                    EpisodeId: episodeId,
+                    ShowTmdbId: showTmdbId,
+                    ShowTitle: item.Title,
+                    ShowYear: item.Year is > 0 ? item.Year : null,
+                    SeasonNumber: item.SeasonNumber,
+                    EpisodeNumber: item.EpisodeNumber,
+                    EpisodeTitle: item.EpisodeTitle);
+            }
+        }
+
+        if (row.Entry is not { } entry)
+        {
+            return null;
+        }
+
+        if (entry.Kind == TBDMovies.Application.Services.GlobalSearchEntryKind.Movie)
+        {
+            try
+            {
+                var files = AppServices.MediaFilesForMovie(entry.Id);
+                var file = files.FirstOrDefault(f => f.Status == TBDMovies.Domain.Library.Movies.MediaFileStatus.Present)
+                    ?? files.FirstOrDefault();
+                var filePath = file?.CurrentPath ?? TBDMovies.Application.Services.CommandPaletteCommands.GetPrimaryLocalFilePath(entry);
+                if (string.IsNullOrWhiteSpace(filePath)) return null;
+
+                int? movieTmdbId = null;
+                try { movieTmdbId = AppServices.GetMovieTmdbId(entry.Id); }
+                catch { movieTmdbId = null; }
+
+                double? durationSeconds = entry.RuntimeMinutes is > 0 ? entry.RuntimeMinutes.Value * 60.0 : null;
+                return new TBDMovies.Application.Playback.PlaybackMediaTarget(
+                    MediaFileId: file?.Id ?? 0,
+                    FilePath: filePath,
+                    TotalDurationSeconds: durationSeconds,
+                    IsMovie: true,
+                    MovieId: entry.Id,
+                    MovieTmdbId: movieTmdbId,
+                    MovieTitle: entry.Title,
+                    MovieYear: entry.Year is > 0 ? entry.Year : null);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        if (entry.Kind == TBDMovies.Application.Services.GlobalSearchEntryKind.Episode)
+        {
+            var filePath = TBDMovies.Application.Services.CommandPaletteCommands.GetPrimaryLocalFilePath(entry);
+            if (string.IsNullOrWhiteSpace(filePath)) return null;
+
+            var mediaFileId = 0;
+            int? showTmdbId = null;
+            if (entry.ShowId is int showId && showId > 0)
+            {
+                try
+                {
+                    var filesByEpisode = AppServices.ListEpisodeMediaFilesByShow(showId);
+                    if (filesByEpisode.TryGetValue(entry.Id, out var files))
+                    {
+                        var matched = files.FirstOrDefault(f => string.Equals(f.CurrentPath, filePath, StringComparison.OrdinalIgnoreCase))
+                            ?? files.FirstOrDefault();
+                        mediaFileId = matched?.Id ?? 0;
+                    }
+                    showTmdbId = AppServices.GetShowTmdbId(showId);
+                }
+                catch
+                {
+                    mediaFileId = 0;
+                }
+            }
+
+            double? durationSeconds = entry.RuntimeMinutes is > 0 ? entry.RuntimeMinutes.Value * 60.0 : null;
+            return new TBDMovies.Application.Playback.PlaybackMediaTarget(
+                MediaFileId: mediaFileId,
+                FilePath: filePath,
+                TotalDurationSeconds: durationSeconds,
+                IsMovie: false,
+                EpisodeId: entry.Id,
+                ShowTmdbId: showTmdbId,
+                ShowTitle: entry.Title,
+                ShowYear: entry.Year is > 0 ? entry.Year : null,
+                SeasonNumber: entry.SeasonNumber,
+                EpisodeNumber: entry.EpisodeNumber);
+        }
+
+        if (entry.Kind == TBDMovies.Application.Services.GlobalSearchEntryKind.Show)
+        {
+            try
+            {
+                var details = AppServices.Tv.GetShowDetails(entry.Id);
+                var filesByEpisode = AppServices.ListEpisodeMediaFilesByShow(entry.Id);
+                var allEpisodes = details.Seasons
+                    .OrderBy(s => s.SeasonNumber)
+                    .SelectMany(s => s.Episodes.OrderBy(ep => ep.EpisodeNumber).Select(ep => (Season: s.SeasonNumber, Episode: ep)))
+                    .Where(x => filesByEpisode.TryGetValue(x.Episode.Id, out var epFiles) && epFiles.Count > 0)
+                    .ToArray();
+
+                if (allEpisodes.Length == 0) return null;
+
+                var chosen = allEpisodes.FirstOrDefault(x => !x.Episode.Watched);
+                if (chosen.Episode is null)
+                {
+                    chosen = allEpisodes[0];
+                }
+
+                var epFileList = filesByEpisode[chosen.Episode.Id];
+                var file = epFileList.FirstOrDefault(f => f.Status == TBDMovies.Domain.Library.Movies.MediaFileStatus.Present)
+                    ?? epFileList[0];
+                if (string.IsNullOrWhiteSpace(file.CurrentPath)) return null;
+
+                int? showTmdbId = null;
+                try { showTmdbId = AppServices.GetShowTmdbId(entry.Id); }
+                catch { showTmdbId = null; }
+
+                double? durationSeconds = chosen.Episode.RuntimeMinutes is > 0 ? chosen.Episode.RuntimeMinutes.Value * 60.0 : null;
+                return new TBDMovies.Application.Playback.PlaybackMediaTarget(
+                    MediaFileId: file.Id,
+                    FilePath: file.CurrentPath,
+                    TotalDurationSeconds: durationSeconds,
+                    IsMovie: false,
+                    EpisodeId: chosen.Episode.Id,
+                    ShowTmdbId: showTmdbId,
+                    ShowTitle: entry.Title,
+                    ShowYear: entry.Year is > 0 ? entry.Year : null,
+                    SeasonNumber: chosen.Season,
+                    EpisodeNumber: chosen.Episode.EpisodeNumber,
+                    EpisodeTitle: chosen.Episode.Title);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     private void ExecutePaletteCommand(string commandId)
@@ -2318,26 +2814,56 @@ public sealed record QuickSearchRow(
     string Title,
     string Subtitle,
     string? CommandId = null,
-    string? ShortcutHint = null)
+    string? ShortcutHint = null,
+    TBDMovies.Application.Services.CommandPaletteContinueItem? ContinueItem = null,
+    TBDMovies.Application.Services.CommandPaletteFilterCommand? FilterCommand = null,
+    string? DirectPlayTooltipText = null)
 {
+    public bool CanDirectPlay =>
+        (ContinueItem?.IsPlayable ?? false)
+        || TBDMovies.Application.Services.CommandPaletteCommands.CanDirectPlay(Entry);
+
+    public Visibility DirectPlayVisibility =>
+        CanDirectPlay ? Visibility.Visible : Visibility.Collapsed;
+
+    public string DirectPlayTooltip =>
+        string.IsNullOrWhiteSpace(DirectPlayTooltipText) ? "Play (Ctrl+Enter)" : DirectPlayTooltipText;
+
     public Visibility ShortcutHintVisibility =>
         string.IsNullOrWhiteSpace(ShortcutHint) ? Visibility.Collapsed : Visibility.Visible;
 
-    public string IconGlyph => CommandId switch
+    public string IconGlyph
     {
-        "sync-trakt" => "\uE895",
-        "add-media" => "\uE710",
-        "check-library" => "\uE73E",
-        "operations-log" => "\uE81C",
-        "random-movie" => "\uE8B1",
-        "shortcuts" => "\uE765",
-        "settings" => "\uE713",
-        _ => Entry?.Kind switch
+        get
         {
-            TBDMovies.Application.Services.GlobalSearchEntryKind.Movie => "\uE8B2",
-            TBDMovies.Application.Services.GlobalSearchEntryKind.Show => "\uE7F4",
-            TBDMovies.Application.Services.GlobalSearchEntryKind.CustomList => "\uE8FD",
-            _ => "\uE721",
-        },
-    };
+            if (ContinueItem is not null)
+            {
+                return "\uE768";
+            }
+
+            if (FilterCommand is not null)
+            {
+                return FilterCommand.IconGlyph;
+            }
+
+            return CommandId switch
+            {
+                "sync-trakt" => "\uE895",
+                "add-media" => "\uE710",
+                "check-library" => "\uE73E",
+                "operations-log" => "\uE81C",
+                "random-movie" => "\uE8B1",
+                "shortcuts" => "\uE765",
+                "settings" => "\uE713",
+                _ => Entry?.Kind switch
+                {
+                    TBDMovies.Application.Services.GlobalSearchEntryKind.Movie => "\uE8B2",
+                    TBDMovies.Application.Services.GlobalSearchEntryKind.Show => "\uE7F4",
+                    TBDMovies.Application.Services.GlobalSearchEntryKind.Episode => "\uE768",
+                    TBDMovies.Application.Services.GlobalSearchEntryKind.CustomList => "\uE8FD",
+                    _ => "\uE721",
+                },
+            };
+        }
+    }
 }

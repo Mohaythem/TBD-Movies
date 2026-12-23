@@ -160,13 +160,68 @@
                                     x:Name="CustomPlayerArgsBox"
                                     FlowDirection="LeftToRight"
                                     TextChanged="CustomPlayerArgsBox_TextChanged"
-                                    PlaceholderText="&quot;{path}&quot; --start={seconds}"
+                                    PlaceholderText="&quot;{path}&quot; --start={seconds} --sub-file={subtitle}"
                                     Style="{StaticResource FormInputTextBoxStyle}" />
                                 <TextBlock
                                     x:Name="CustomPlayerArgsHelpText"
                                     Style="{StaticResource SecondaryCaptionTextStyle}"
                                     TextWrapping="Wrap" />
                             </StackPanel>
+
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="DetectInstalledPlayersLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="DetectInstalledPlayersHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="DetectPlayersButton"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Click="DetectPlayersButton_Click"
+                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                            </Grid>
+
+                            <InfoBar
+                                x:Name="DetectPlayersInfoBar"
+                                Closed="DetectPlayersInfoBar_Closed"
+                                IsClosable="True"
+                                IsOpen="False"
+                                Severity="Informational"
+                                Visibility="Collapsed" />
+
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="AutoPlayNextEpisodeLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="AutoPlayNextEpisodeHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="AutoPlayNextEpisodeToggle"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    MinWidth="0"
+                                    OnContent=""
+                                    OffContent=""
+                                    AutomationProperties.LabeledBy="{x:Bind AutoPlayNextEpisodeLabelText, Mode=OneTime}"
+                                    Toggled="AutoPlayNextEpisodeToggle_Toggled" />
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>

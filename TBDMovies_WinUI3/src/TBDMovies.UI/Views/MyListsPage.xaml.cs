@@ -1954,32 +1954,60 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         };
     }
 
-    private void RandomPickerButton_Click(object sender, RoutedEventArgs e)
+    private async void RandomPickerButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedKey is "continue-watching" or "recently-watched")
+        try
         {
-            return;
-        }
+            if (_selectedKey is "continue-watching" or "recently-watched")
+            {
+                return;
+            }
 
-        var definition = Definitions.FirstOrDefault(list => list.Key == _selectedKey);
-        if (definition is null)
+            var definition = Definitions.FirstOrDefault(list => list.Key == _selectedKey);
+            if (definition is null)
+            {
+                return;
+            }
+
+            var filteredItems = SectionItems(definition)
+                .Where(item => _query.Length == 0 || MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query))
+                .ToArray();
+
+            var selectedPool = RandomPickCandidates.SelectForList(filteredItems, IsListItemWatched);
+            if (selectedPool.Count == 0)
+            {
+                ShowListFeedback(LocalizationService.Text("NoUnwatchedInList"), InfoBarSeverity.Informational);
+                return;
+            }
+
+            if (XamlRoot is null)
+            {
+                return;
+            }
+
+            var candidates = selectedPool
+                .Select(TonightsPickCandidate.FromListItem)
+                .ToArray();
+
+            var result = await TonightsPickDialog.ShowAsync(XamlRoot, candidates);
+            if (result.Candidate is null)
+            {
+                return;
+            }
+
+            if (result.Action == TonightsPickAction.PlayNow)
+            {
+                await TonightsPickDialog.PlayCandidateAsync(result.Candidate, XamlRoot);
+            }
+            else if (result.Action == TonightsPickAction.OpenDetails && result.Candidate.ListItem is { } chosen)
+            {
+                NavigateToListItem(chosen);
+            }
+        }
+        catch (Exception ex)
         {
-            return;
+            System.Diagnostics.Debug.WriteLine($"[MyListsPage] RandomPickerButton_Click failed: {ex.Message}");
         }
-
-        var candidates = SectionItems(definition)
-            .Where(item => !IsListItemWatched(item) &&
-                (_query.Length == 0 || MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query)))
-            .ToArray();
-
-        if (candidates.Length == 0)
-        {
-            ShowListFeedback(LocalizationService.Text("NoUnwatchedInList"), InfoBarSeverity.Informational);
-            return;
-        }
-
-        var chosen = candidates[Random.Shared.Next(candidates.Length)];
-        NavigateToListItem(chosen);
     }
 
     private void TraktFavoritesLimitInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
