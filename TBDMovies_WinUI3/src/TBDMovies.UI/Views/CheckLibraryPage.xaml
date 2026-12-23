@@ -136,9 +136,42 @@
 
                 <InfoBar x:Name="OfflineDrivesInfo" IsOpen="False" IsClosable="False" Severity="Warning">
                     <InfoBar.Content>
-                        <TextBlock x:Name="OfflineDriveRootsText" FlowDirection="LeftToRight" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <StackPanel Spacing="8" Margin="0,0,0,8">
+                            <ItemsRepeater x:Name="OfflineDriveRootsRepeater" Visibility="Collapsed">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="6" />
+                                </ItemsRepeater.Layout>
+                                <ItemsRepeater.ItemTemplate>
+                                    <DataTemplate x:DataType="local:OfflineDriveRootRow">
+                                        <Grid ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FlowDirection="LeftToRight"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                Text="{x:Bind RootPath, Mode=OneTime}"
+                                                IsTextSelectionEnabled="True"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <Button
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Click="RelocateOfflineRootButton_Click"
+                                                Content="{x:Bind ActionLabel, Mode=OneTime}"
+                                                Tag="{x:Bind RootPath, Mode=OneTime}"
+                                                IsEnabled="{x:Bind IsEnabled, Mode=OneTime}"
+                                                Style="{StaticResource SubtleControlButtonStyle}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsRepeater.ItemTemplate>
+                            </ItemsRepeater>
+                        </StackPanel>
                     </InfoBar.Content>
                 </InfoBar>
+
+                <InfoBar x:Name="RemapResultInfo" IsOpen="False" IsClosable="True" Severity="Success" />
 
                 <StackPanel x:Name="IssuesSection" Spacing="12" Visibility="Collapsed">
                     <Grid ColumnSpacing="12">

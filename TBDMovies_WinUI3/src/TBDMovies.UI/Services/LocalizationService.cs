@@ -1335,6 +1335,18 @@ public static class LocalizationService
         ["StatsFilterFavoritesTooltip"] = "View favorites in Library",
         ["StatsFilterWatchlistTooltip"] = "View watchlist in Library",
         ["StatsFilterCollectionTooltipFormat"] = "Filter Library by {0}",
+
+        // Wave 3: Companion Subtitle Preservation & Offline Root Remap Wizard
+        ["OrganizationSidecarSubtitleSingleNote"] = "+ 1 companion subtitle will move & rename to match",
+        ["OrganizationSidecarSubtitlesNoteFormat"] = "+ {0} companion subtitles will move & rename to match",
+        ["RelocateOfflineRootAction"] = "Relocate Offline Root...",
+        ["RelocateOfflineRootTitle"] = "Relocate Offline Storage Root",
+        ["RelocateOfflineRootNoMatchesFormat"] = "No matching files were found under {1} for {0} ({2} registered, {3} unmatched, {4} conflicts).",
+        ["RelocateOfflineRootConfirmSummaryFormat"] = "Ready to remap {0} file(s) from:\n{1}\n→ {2}\n\nUnmatched: {3} · Conflicts: {4}\n\nYour watch history, playback progress, ratings, and custom lists will stay intact.",
+        ["RelocateOfflineRootSamplesHeading"] = "Sample path updates",
+        ["RelocateOfflineRootSuccessTitle"] = "Offline root relocated",
+        ["RelocateOfflineRootSuccessFormat"] = "Updated {0} media file path(s).",
+        ["RelocateOfflineRootSuccessWithFoldersFormat"] = "Updated {0} media file path(s) and {1} configured media folder(s).",
     };
 
     private static readonly IReadOnlyDictionary<string, string> Arabic = new Dictionary<string, string>
@@ -2667,6 +2679,18 @@ public static class LocalizationService
         ["StatsFilterFavoritesTooltip"] = "عرض المفضلة في المكتبة",
         ["StatsFilterWatchlistTooltip"] = "عرض قائمة المشاهدة في المكتبة",
         ["StatsFilterCollectionTooltipFormat"] = "تصفية المكتبة حسب {0}",
+
+        // Wave 3: Companion Subtitle Preservation & Offline Root Remap Wizard
+        ["OrganizationSidecarSubtitleSingleNote"] = "+ 1 ملف ترجمة مرافق سيُنقل ويُعاد تسميته ليطابق الملف",
+        ["OrganizationSidecarSubtitlesNoteFormat"] = "+ {0} ملفات ترجمة مرافقة ستُنقل ويُعاد تسميتها لتطابق الملف",
+        ["RelocateOfflineRootAction"] = "نقل مسار القرص غير المتصل...",
+        ["RelocateOfflineRootTitle"] = "نقل مسار وحدة التخزين غير المتصلة",
+        ["RelocateOfflineRootNoMatchesFormat"] = "لم يتم العثور على ملفات مطابقة داخل {1} للمسار {0} ({2} مسجل، {3} غير مطابق، {4} تعارض).",
+        ["RelocateOfflineRootConfirmSummaryFormat"] = "جاهز لنقل {0} ملف(ات) من:\n{1}\n← {2}\n\nغير مطابق: {3} · تعارض: {4}\n\nسيبقى سجل المشاهدة وتقدم التشغيل والتقييمات والقوائم المخصصة محفوظة بالكامل.",
+        ["RelocateOfflineRootSamplesHeading"] = "أمثلة على تحديثات المسارات",
+        ["RelocateOfflineRootSuccessTitle"] = "تم نقل مسار القرص بنجاح",
+        ["RelocateOfflineRootSuccessFormat"] = "تم تحديث مسار {0} ملف(ات) وسائط.",
+        ["RelocateOfflineRootSuccessWithFoldersFormat"] = "تم تحديث مسار {0} ملف(ات) وسائط و{1} مجلد(ات) مكتبة.",
     };
 
     public static UiLanguage CurrentLanguage { get; private set; } = UiLanguage.English;

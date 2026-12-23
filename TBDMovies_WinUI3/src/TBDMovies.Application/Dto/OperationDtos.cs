@@ -1,12 +1,18 @@
 ﻿using System;
 using System.Collections.Generic;
+using TBDMovies.Application.Services;
 using TBDMovies.Domain.Core.Operations;
 using TBDMovies.Domain.Library.Movies;
 
 namespace TBDMovies.Application.Dto;
 
-public record OrganizationPreview(string PreviewId, FileOperationPlan Plan);
-public record OrganizationResult(FileOperationRecord Record);
+public record OrganizationPreview(
+    string PreviewId,
+    FileOperationPlan Plan,
+    IReadOnlyList<SidecarSubtitleMove>? SidecarSubtitles = null);
+public record OrganizationResult(
+    FileOperationRecord Record,
+    IReadOnlyList<SidecarSubtitleMove>? MovedSidecarSubtitles = null);
 
 public record OperationHistoryQuery(int Limit = 50, int Offset = 0);
 public record OperationHistoryItem(
@@ -22,8 +28,13 @@ public record OperationHistoryItem(
     string? ReversesOperationId = null);
 public record OperationDetails(FileOperationRecord Record, string MovieTitle, string? ReversedBy);
 
-public record UndoPreview(string PreviewId, FileOperationPlan ReversePlan);
-public record UndoResult(FileOperationRecord Record);
+public record UndoPreview(
+    string PreviewId,
+    FileOperationPlan ReversePlan,
+    IReadOnlyList<SidecarSubtitleMove>? SidecarSubtitles = null);
+public record UndoResult(
+    FileOperationRecord Record,
+    IReadOnlyList<SidecarSubtitleMove>? RestoredSidecarSubtitles = null);
 
 public record RecoveryAssessment(FileOperationRecord Record, RecoverySituation Situation, string? Details);
 public record RecoveryResult(FileOperationRecord Record, OperationState NewState);

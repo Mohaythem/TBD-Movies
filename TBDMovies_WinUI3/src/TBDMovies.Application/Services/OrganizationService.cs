@@ -21,16 +21,19 @@ public sealed class OrganizationService : IOrganizationUiActions
     private readonly IMediaFileRepository _mediaFiles;
     private readonly IFileOperationCoordinator _coordinator;
     private readonly Func<IReadOnlyList<string>>? _approvedRootsProvider;
+    private readonly string? _sidecarLedgerDirectory;
     private readonly ConcurrentDictionary<string, PreparedOrganization> _previews = new(StringComparer.Ordinal);
 
     public OrganizationService(
         IMediaFileRepository mediaFiles,
         IFileOperationCoordinator coordinator,
-        Func<IReadOnlyList<string>>? approvedRootsProvider = null)
+        Func<IReadOnlyList<string>>? approvedRootsProvider = null,
+        string? sidecarLedgerDirectory = null)
     {
         _mediaFiles = mediaFiles;
         _coordinator = coordinator;
         _approvedRootsProvider = approvedRootsProvider;
+        _sidecarLedgerDirectory = sidecarLedgerDirectory;
     }
 
     public OrganizationPreview PrepareOrganization(int mediaFileId, string destinationRoot, string destinationFilename)
@@ -62,9 +65,10 @@ public sealed class OrganizationService : IOrganizationUiActions
             throw new OrganizationDestinationConflictException();
         var (plan, identity) = _coordinator.Preview(
             operationType, media.CurrentPath, destination, roots, media.Id);
+        var sidecars = SidecarSubtitlePlanner.PlanSidecarMoves(plan.Source, plan.Destination, roots);
         var previewId = Guid.NewGuid().ToString("D");
-        _previews[previewId] = new PreparedOrganization(media.Id, plan, roots, identity);
-        return new OrganizationPreview(previewId, plan);
+        _previews[previewId] = new PreparedOrganization(media.Id, plan, roots, identity, sidecars);
+        return new OrganizationPreview(previewId, plan, sidecars);
     }
 
     public OrganizationResult ConfirmOrganization(string previewId)
@@ -84,7 +88,17 @@ public sealed class OrganizationService : IOrganizationUiActions
             prepared.Roots,
             prepared.MediaFileId,
             expectedSourceIdentity: prepared.Identity);
-        return new OrganizationResult(_coordinator.Execute(plan.OperationId, prepared.Roots));
+        var record = _coordinator.Execute(plan.OperationId, prepared.Roots);
+        IReadOnlyList<SidecarSubtitleMove> movedSidecars = Array.Empty<SidecarSubtitleMove>();
+        if (record.State == OperationState.Committed && prepared.SidecarSubtitles.Count > 0)
+        {
+            movedSidecars = SidecarSubtitlePlanner.ExecuteSidecarMoves(prepared.SidecarSubtitles, prepared.Roots);
+            if (movedSidecars.Count > 0)
+            {
+                SidecarOperationLedger.RecordMoves(_sidecarLedgerDirectory, record.Id, movedSidecars);
+            }
+        }
+        return new OrganizationResult(record, movedSidecars);
     }
 
     public void DiscardOrganizationPreview(string previewId) => _previews.TryRemove(previewId, out _);
@@ -107,7 +121,8 @@ public sealed class OrganizationService : IOrganizationUiActions
         int MediaFileId,
         FileOperationPlan PreviewPlan,
         IReadOnlyList<string> Roots,
-        SourceIdentity Identity);
+        SourceIdentity Identity,
+        IReadOnlyList<SidecarSubtitleMove> SidecarSubtitles);
 }
 
 public sealed class OrganizationDestinationConflictException : InvalidOperationException

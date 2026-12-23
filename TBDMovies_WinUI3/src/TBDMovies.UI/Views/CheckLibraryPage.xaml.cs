@@ -69,6 +69,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     private readonly PostHandoffRequestLifetime _cleanupRequests = new();
     private bool _hasCleanupScan;
     private bool _isScanningCleanup;
+    private bool _isRemappingRoot;
     // A confirmed cleanup delete in flight. All cleanup scans/deletes share _cleanupRequests,
     // whose Begin() cancels the previous request, so without this flag starting a scan or a
     // second delete mid-delete cancelled the delete token halfway: partial deletion and, for
@@ -341,8 +342,8 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         if (!hasResult)
         {
             OfflineDrivesInfo.IsOpen = false;
-            OfflineDriveRootsText.Text = string.Empty;
-            OfflineDriveRootsText.Visibility = Visibility.Collapsed;
+            OfflineDriveRootsRepeater.ItemsSource = Array.Empty<OfflineDriveRootRow>();
+            OfflineDriveRootsRepeater.Visibility = Visibility.Collapsed;
             IssuesRepeater.ItemsSource = null;
             TvShowRelinkRepeater.ItemsSource = null;
             IssuesSurface.Visibility = Visibility.Collapsed;
@@ -375,10 +376,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         OfflineDrivesInfo.Message = totalOfflineFiles > 0
             ? LocalizationService.Format("OfflineDrivesBannerHelpFormat", totalOfflineFiles)
             : LocalizationService.Text("OfflineDrivesBannerSimpleHelp");
-        OfflineDriveRootsText.Text = _offlineRoots.Count > 0
-            ? string.Join(Environment.NewLine, _offlineRoots.OrderBy(r => r, StringComparer.OrdinalIgnoreCase))
-            : string.Empty;
-        OfflineDriveRootsText.Visibility = _offlineRoots.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var relocateLabel = LocalizationService.Text("RelocateOfflineRootAction");
+        var offlineRootRows = _offlineRoots
+            .OrderBy(r => r, StringComparer.OrdinalIgnoreCase)
+            .Select(root => new OfflineDriveRootRow(root, relocateLabel, !_isRemappingRoot))
+            .ToArray();
+        OfflineDriveRootsRepeater.ItemsSource = offlineRootRows;
+        OfflineDriveRootsRepeater.Visibility = offlineRootRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         string help;
         if (attention == 0 && storageUnavailable == 0)
@@ -681,6 +685,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         _expandedShowIds.Clear();
         _resolvedIssueMovieIds.Clear();
         _staleTemps = [];
+        RemapResultInfo.IsOpen = false;
         CheckProgressBar.IsIndeterminate = true;
         CheckProgressText.Text = LocalizationService.Format("CheckedCountFormat", 0);
         Refresh();
@@ -1016,6 +1021,189 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             {
                 AppServices.Reconciliation.DiscardBatchFolderRelinkPreview(previewId);
             }
+        }
+    }
+
+    private async void RelocateOfflineRootButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string oldRoot }
+            || string.IsNullOrWhiteSpace(oldRoot)
+            || !AppServices.IsAvailable
+            || _isRemappingRoot)
+        {
+            return;
+        }
+
+        var request = _relinkRequests.Begin();
+        _isRemappingRoot = true;
+        Refresh();
+
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHandle);
+
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder is null || !request.IsCurrent)
+            {
+                return;
+            }
+
+            var newRoot = folder.Path;
+            var uowFactory = new TBDMovies.Infrastructure.Persistence.Repositories.CatalogUnitOfWorkFactory(
+                AppServices.LibraryConnectionString(),
+                tracker: AppServices.RevisionTracker);
+
+            var preview = await Task.Run(
+                () => OfflineRootRemapService.PreviewRemap(oldRoot, newRoot, uowFactory),
+                request.Token);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            if (preview.MatchedItems.Count == 0)
+            {
+                RemapResultInfo.Severity = InfoBarSeverity.Informational;
+                RemapResultInfo.Title = LocalizationService.Text("RelocateOfflineRootTitle");
+                RemapResultInfo.Message = LocalizationService.Format(
+                    "RelocateOfflineRootNoMatchesFormat",
+                    preview.OldRoot,
+                    preview.NewRoot,
+                    preview.TotalUnderOldRoot,
+                    preview.UnmatchedCount,
+                    preview.ConflictCount);
+                RemapResultInfo.IsOpen = true;
+                return;
+            }
+
+            var contentPanel = new StackPanel { Spacing = 12 };
+            contentPanel.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.Format(
+                    "RelocateOfflineRootConfirmSummaryFormat",
+                    preview.MatchedItems.Count,
+                    preview.OldRoot,
+                    preview.NewRoot,
+                    preview.UnmatchedCount,
+                    preview.ConflictCount),
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            if (preview.SamplePairs.Count > 0)
+            {
+                contentPanel.Children.Add(new TextBlock
+                {
+                    Text = LocalizationService.Text("RelocateOfflineRootSamplesHeading"),
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                });
+
+                var sampleLines = preview.SamplePairs
+                    .Select(pair => $"{pair.OldPath} → {pair.NewPath}")
+                    .ToArray();
+                contentPanel.Children.Add(new TextBlock
+                {
+                    Text = string.Join(Environment.NewLine, sampleLines),
+                    FlowDirection = FlowDirection.LeftToRight,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                    Opacity = 0.82,
+                });
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("RelocateOfflineRootTitle"),
+                Content = contentPanel,
+                PrimaryButtonText = LocalizationService.Text("Confirm"),
+                CloseButtonText = LocalizationService.Text("Cancel"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+
+            var dialogResult = await ContentDialogCoordinator.ShowAsync(dialog);
+            if (dialogResult != ContentDialogResult.Primary || !request.IsCurrent)
+            {
+                return;
+            }
+
+            var result = await Task.Run(
+                () => OfflineRootRemapService.ExecuteRemap(preview, uowFactory, AppServices.SettingsStore),
+                CancellationToken.None);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            if (result.UpdatedFolderConfigCount > 0)
+            {
+                AppServices.RefreshInboundWatcher();
+            }
+
+            var remappedSet = result.RemappedMediaFileIds.ToHashSet();
+            _missing = _missing.Where(file => !remappedSet.Contains(file.Id)).ToList();
+            foreach (var id in result.RemappedMediaFileIds)
+            {
+                _missingEpisodeFiles.Remove(id);
+            }
+            _missingEpisodeContexts = _missingEpisodeContexts
+                .Where(kv => !remappedSet.Contains(kv.Key))
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
+
+            var configuredFolderPaths = AppSettingsStore.ConfiguredMediaFolderEntries
+                .Select(entry => entry.Path)
+                .ToArray();
+            var remainingMissingPaths = _missing.Select(file => file.CurrentPath).ToArray();
+            var (updatedOfflineRoots, libraryDuplicates, storageRows) = await Task.Run(() =>
+            {
+                var offline = ProbeOfflineRoots(remainingMissingPaths.Concat(configuredFolderPaths));
+                var (_, dups, rows) = AppServices.GetStorageAnalysisSnapshot();
+                return (offline, dups, rows);
+            }, CancellationToken.None);
+
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+
+            _offlineRoots = updatedOfflineRoots;
+            _storageRows = storageRows;
+            _libraryDuplicates = libraryDuplicates;
+            RebuildMergedDuplicates();
+            _lastStorageSnapshot = null;
+
+            RemapResultInfo.Severity = InfoBarSeverity.Success;
+            RemapResultInfo.Title = LocalizationService.Text("RelocateOfflineRootSuccessTitle");
+            RemapResultInfo.Message = result.UpdatedFolderConfigCount > 0
+                ? LocalizationService.Format(
+                    "RelocateOfflineRootSuccessWithFoldersFormat",
+                    result.RemappedCount,
+                    result.UpdatedFolderConfigCount)
+                : LocalizationService.Format("RelocateOfflineRootSuccessFormat", result.RemappedCount);
+            RemapResultInfo.IsOpen = true;
+
+            MediaRegistered?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (request.IsCurrent)
+            {
+                RemapResultInfo.Severity = InfoBarSeverity.Error;
+                RemapResultInfo.Title = LocalizationService.Text("Failed");
+                RemapResultInfo.Message = error.Message;
+                RemapResultInfo.IsOpen = true;
+            }
+        }
+        finally
+        {
+            _isRemappingRoot = false;
+            Refresh();
         }
     }
 
@@ -2197,6 +2385,11 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         return string.IsNullOrWhiteSpace(parent) ? filePath : parent;
     }
 }
+
+public sealed record OfflineDriveRootRow(
+    string RootPath,
+    string ActionLabel,
+    bool IsEnabled);
 
 public sealed record MissingEpisodeGapRow(
     int ShowId,

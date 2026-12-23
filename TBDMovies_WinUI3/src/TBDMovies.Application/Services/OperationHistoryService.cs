@@ -17,6 +17,7 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
     private readonly IMovieRepository? _movies;
     private readonly ILibraryRevisionTracker? _tracker;
     private readonly Func<IReadOnlyList<string>>? _approvedRootsProvider;
+    private readonly string? _sidecarLedgerDirectory;
     private readonly ConcurrentDictionary<string, PreparedUndo> _undoPreviews = new(StringComparer.Ordinal);
     // Original operation ids with a ConfirmUndo currently executing. Two previews of the same
     // operation confirmed concurrently would otherwise both pass the "not yet reversed" check
@@ -32,7 +33,8 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
         IMediaFileRepository? mediaFiles = null,
         IMovieRepository? movies = null,
         ILibraryRevisionTracker? tracker = null,
-        Func<IReadOnlyList<string>>? approvedRootsProvider = null)
+        Func<IReadOnlyList<string>>? approvedRootsProvider = null,
+        string? sidecarLedgerDirectory = null)
     {
         _store = store;
         _coordinator = coordinator;
@@ -40,6 +42,7 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
         _movies = movies;
         _tracker = tracker;
         _approvedRootsProvider = approvedRootsProvider;
+        _sidecarLedgerDirectory = sidecarLedgerDirectory;
     }
 
     public IReadOnlyList<OperationHistoryItem> ListOperationHistory(OperationHistoryQuery? query = null)
@@ -110,9 +113,11 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
         var previewPlan = new FileOperationPlan(
             $"preview-{previewId}", record.OperationType, record.Destination, record.Source,
             record.MediaFileId, record.Id);
+        var recordedSidecars = SidecarOperationLedger.GetMoves(_sidecarLedgerDirectory, record.Id);
+        var undoSidecars = SidecarSubtitlePlanner.PlanUndoMoves(recordedSidecars, roots);
         PruneUndoPreviews();
         _undoPreviews[previewId] = new PreparedUndo(record.Id, previewPlan, roots, identity, DateTimeOffset.UtcNow);
-        return new UndoPreview(previewId, previewPlan);
+        return new UndoPreview(previewId, previewPlan, undoSidecars);
     }
 
     public UndoResult ConfirmUndo(string previewId)
@@ -159,7 +164,18 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
                 current.MediaFileId,
                 current.Id,
                 identity);
-            var result = new UndoResult(coordinator.Execute(plan.OperationId, roots));
+            var record = coordinator.Execute(plan.OperationId, roots);
+            IReadOnlyList<SidecarSubtitleMove> restoredSidecars = Array.Empty<SidecarSubtitleMove>();
+            if (record.State == OperationState.Committed)
+            {
+                var recordedSidecars = SidecarOperationLedger.GetMoves(_sidecarLedgerDirectory, current.Id);
+                var reversePlans = SidecarSubtitlePlanner.PlanUndoMoves(recordedSidecars, roots);
+                if (reversePlans.Count > 0)
+                {
+                    restoredSidecars = SidecarSubtitlePlanner.ExecuteSidecarMoves(reversePlans, roots);
+                }
+            }
+            var result = new UndoResult(record, restoredSidecars);
             _tracker?.IncrementAll();
             return result;
         }

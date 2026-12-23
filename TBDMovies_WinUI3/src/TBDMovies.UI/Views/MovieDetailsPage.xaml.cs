@@ -1845,11 +1845,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         var renameDuringMove = !rename && !StringComparer.Ordinal.Equals(Path.GetFileName(preview.Plan.Source), Path.GetFileName(preview.Plan.Destination));
         var oldFileName = Path.GetFileName(preview.Plan.Source);
         var newFileName = Path.GetFileName(preview.Plan.Destination);
+        var sidecarCount = preview.SidecarSubtitles?.Count ?? 0;
 
-        object content;
+        var stack = new StackPanel { Spacing = 8, MaxWidth = rename ? 440 : 520 };
         if (rename)
         {
-            var stack = new StackPanel { Spacing = 8, MaxWidth = 440 };
             stack.Children.Add(new TextBlock
             {
                 Text = oldFileName,
@@ -1862,17 +1862,35 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
             });
-            content = stack;
         }
         else
         {
-            content = new TextBlock
+            stack.Children.Add(new TextBlock
             {
                 Text = LocalizationService.Format("OrganizationMoveSimple", oldFileName, preview.Plan.Destination),
                 TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 520,
-            };
+            });
         }
+
+        if (sidecarCount > 0)
+        {
+            var noteText = sidecarCount == 1
+                ? LocalizationService.Text("OrganizationSidecarSubtitleSingleNote")
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    LocalizationService.Text("OrganizationSidecarSubtitlesNoteFormat"),
+                    LocalizationService.Number(sidecarCount));
+            stack.Children.Add(new TextBlock
+            {
+                Text = noteText,
+                Opacity = 0.78,
+                FontSize = 12.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0),
+            });
+        }
+
+        object content = stack;
 
         var dialog = new ContentDialog
         {
