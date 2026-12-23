@@ -2162,12 +2162,12 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            if (result.Status == TBDMovies.Domain.Library.AvailabilityInspectionStatus.Present)
+            if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.Present)
             {
                 return;
             }
 
-            if (result.Status == TBDMovies.Domain.Library.AvailabilityInspectionStatus.StorageUnavailable)
+            if (result.Status == TBDMovies.Domain.Library.Availability.AvailabilityInspectionStatus.StorageUnavailable)
             {
                 AppToastService.Show(LocalizationService.Text("StorageUnavailable"), InfoBarSeverity.Warning);
             }
@@ -2341,8 +2341,8 @@ public sealed partial class MainWindow : Window
                 var details = AppServices.Tv.GetShowDetails(entry.Id);
                 var filesByEpisode = AppServices.ListEpisodeMediaFilesByShow(entry.Id);
                 var allEpisodes = details.Seasons
-                    .OrderBy(s => s.SeasonNumber)
-                    .SelectMany(s => s.Episodes.OrderBy(ep => ep.EpisodeNumber).Select(ep => (Season: s.SeasonNumber, Episode: ep)))
+                    .OrderBy(s => s.Number)
+                    .SelectMany(s => s.Episodes.OrderBy(ep => ep.Number).Select(ep => (Season: s.Number, Episode: ep)))
                     .Where(x => filesByEpisode.TryGetValue(x.Episode.Id, out var epFiles) && epFiles.Count > 0)
                     .ToArray();
 
@@ -2374,7 +2374,7 @@ public sealed partial class MainWindow : Window
                     ShowTitle: entry.Title,
                     ShowYear: entry.Year is > 0 ? entry.Year : null,
                     SeasonNumber: chosen.Season,
-                    EpisodeNumber: chosen.Episode.EpisodeNumber,
+                    EpisodeNumber: chosen.Episode.Number,
                     EpisodeTitle: chosen.Episode.Title);
             }
             catch

@@ -281,7 +281,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             }
 
             var finishedEpisode = showDetails.Seasons
-                .SelectMany(s => s.Episodes.Select(ep => (SeasonNumber: s.SeasonNumber, Episode: ep)))
+                .SelectMany(s => s.Episodes.Select(ep => (SeasonNumber: s.Number, Episode: ep)))
                 .FirstOrDefault(x => x.Episode.MediaFiles.Any(f => f.Id == mediaFileId));
             if (finishedEpisode.Episode is null)
             {
@@ -307,7 +307,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             var nextCandidate = PlaybackTrackingService.FindNextLocalEpisode(
                 candidates,
                 finishedEpisode.SeasonNumber,
-                finishedEpisode.Episode.EpisodeNumber);
+                finishedEpisode.Episode.Number);
             if (nextCandidate is null)
             {
                 return;
