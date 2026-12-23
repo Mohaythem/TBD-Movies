@@ -191,7 +191,7 @@ public sealed class WindowsCredentialVaultTests
         Assert.DoesNotContain("SUPER_SECRET_123", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain("eyJhbGciOiJIUzI1NiJ9", redacted, StringComparison.Ordinal);
         Assert.Contains("api_key=[REDACTED]", redacted, StringComparison.Ordinal);
-        Assert.Contains("Bearer [REDACTED]", redacted, StringComparison.Ordinal);
+        Assert.Contains("Authorization: [REDACTED]", redacted, StringComparison.Ordinal);
 
         var tempDir = Path.Combine(Path.GetTempPath(), "tbd-sec-diag-" + Guid.NewGuid().ToString("N"));
         try

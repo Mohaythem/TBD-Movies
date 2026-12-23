@@ -1057,6 +1057,7 @@ public sealed class SettingsService : ISettingsUiActions
                 posterFiles,
                 warning,
                 counts.Shows,
+                counts.Seasons,
                 counts.Episodes);
         }
         finally

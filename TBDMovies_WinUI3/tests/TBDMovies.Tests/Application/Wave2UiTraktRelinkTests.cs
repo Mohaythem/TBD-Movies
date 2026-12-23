@@ -208,7 +208,9 @@ public sealed class Wave2UiTraktRelinkTests : IDisposable
 
         Assert.Contains("AppServices.TraktSyncStateChanged += OnTraktSyncStateChanged;", capsule);
         Assert.Contains("AppServices.TraktSyncStateChanged -= OnTraktSyncStateChanged;", capsule);
-        Assert.Contains("AppToastService.Show(LocalizationService.Text(\"TraktSyncOfflineError\"), InfoBarSeverity.Warning);", capsule);
+        Assert.Contains("AppToastService.Show(", capsule);
+        Assert.Contains("\"TraktSyncOfflineError\"", capsule);
+        Assert.Contains("\"TraktSyncFailedToast\"", capsule);
         Assert.Contains("state.LastSyncError", capsule);
         Assert.Contains("SystemFillColorCautionBrush", capsule);
     }

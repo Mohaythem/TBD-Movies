@@ -151,12 +151,19 @@ public sealed class Phase4AppHardeningTests : IDisposable
             var started = await service.StartPlaybackAsync(qualifyingTarget);
             Assert.True(started);
 
-            // Wait for the exit callback (which hits the 5s scrobble gate timeout) to finish cleanly.
+            // Wait for the exit callback (which hits the 5s caller wait bound) to finish cleanly.
             var exitTask = launcher.ExitCallbackTask;
             Assert.NotNull(exitTask);
             var completedInTime = await Task.WhenAny(exitTask!, Task.Delay(TimeSpan.FromSeconds(12))) == exitTask;
             Assert.True(completedInTime, "Exit callback should finish after 5s scrobble gate timeout.");
             await exitTask!; // Must NOT throw OperationCanceledException
+
+            // Release the blocked Start so the background Stop runs and fails, triggering the
+            // continuation fallback that enqueues the qualifying pending-watched row.
+            releaseStartGate.TrySetResult();
+            Assert.True(
+                SpinWait.SpinUntil(() => personalRepo.ListTraktPendingWatched().Count == 1, TimeSpan.FromSeconds(5)),
+                "Background Stop failure should enqueue pending watched.");
 
             var pending = personalRepo.ListTraktPendingWatched();
             var item = Assert.Single(pending);
@@ -598,7 +605,7 @@ public sealed class Phase4AppHardeningTests : IDisposable
         }
 
         public override Task<TraktScrobbleResult> ScrobbleStopAsync(TraktScrobblePayload payload, string clientId, string accessToken, CancellationToken cancellationToken = default)
-            => Task.FromResult(new TraktScrobbleResult(true, "stop", payload.Progress));
+            => Task.FromResult(new TraktScrobbleResult(false, "stop", payload.Progress, Error: "Timeout"));
     }
 
     private sealed class FailingStopTraktClient : TraktDataClientStubBase
