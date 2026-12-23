@@ -445,7 +445,8 @@ public sealed class HistoricalBugPropertyTests
             }
         }
 
-        // Rank monotonicity check across tiers: Title < Year < Genre < FileName < FilePath
+        // Rank monotonicity check across tiers: TitlePrefix < TitleContains < Genre
+        // Raw file paths and extensions are intentionally excluded from Quick Search.
         var token = NextToken(rng, 5, 8).ToLowerInvariant();
         var tierEntries = new List<GlobalSearchEntry>
         {
@@ -457,7 +458,7 @@ public sealed class HistoricalBugPropertyTests
         };
 
         var ranked = GlobalSearchService.SearchWithContext(token, tierEntries, maxResults: 10);
-        Assert.Equal([101, 102, 103, 104, 105], ranked.Select(r => r.Entry.Id).ToArray());
+        Assert.Equal([101, 102, 103], ranked.Select(r => r.Entry.Id).ToArray());
     }
 
     // =========================================================================

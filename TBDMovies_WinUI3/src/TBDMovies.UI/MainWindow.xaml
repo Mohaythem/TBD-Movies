@@ -373,38 +373,39 @@
                         SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:QuickSearchRow">
-                                <Grid Padding="8,8" ColumnSpacing="10">
+                                <Grid Padding="10,8" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <FontIcon
                                         VerticalAlignment="Center"
                                         FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                        FontSize="14"
+                                        FontSize="16"
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Glyph="{x:Bind IconGlyph}" />
-                                    <TextBlock
+                                    <StackPanel
                                         Grid.Column="1"
-                                        VerticalAlignment="Center"
-                                        FontWeight="SemiBold"
-                                        Text="{x:Bind Title}"
-                                        TextTrimming="CharacterEllipsis" />
-                                    <TextBlock
-                                        Grid.Column="2"
-                                        VerticalAlignment="Center"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Style="{StaticResource CaptionTextBlockStyle}"
-                                        Text="{x:Bind Subtitle}" />
+                                        Spacing="2"
+                                        VerticalAlignment="Center">
+                                        <TextBlock
+                                            FontWeight="SemiBold"
+                                            Text="{x:Bind Title}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="NoWrap" />
+                                        <TextBlock
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Style="{StaticResource CaptionTextBlockStyle}"
+                                            Text="{x:Bind Subtitle}"
+                                            TextTrimming="CharacterEllipsis"
+                                            TextWrapping="NoWrap" />
+                                    </StackPanel>
                                     <Button
-                                        Grid.Column="3"
-                                        Padding="6,4"
+                                        Grid.Column="2"
+                                        Padding="8,6"
                                         VerticalAlignment="Center"
-                                        Background="Transparent"
-                                        BorderThickness="0"
+                                        Style="{StaticResource SubtleControlButtonStyle}"
                                         Click="QuickSearchDirectPlay_Click"
                                         Tag="{x:Bind}"
                                         ToolTipService.ToolTip="{x:Bind DirectPlayTooltip}"
@@ -415,21 +416,6 @@
                                             FontSize="12"
                                             Glyph="&#xE768;" />
                                     </Button>
-                                    <Border
-                                        Grid.Column="4"
-                                        Padding="6,2"
-                                        VerticalAlignment="Center"
-                                        Background="{ThemeResource ControlFillColorSecondaryBrush}"
-                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CornerRadius="4"
-                                        FlowDirection="LeftToRight"
-                                        Visibility="{x:Bind ShortcutHintVisibility}">
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Style="{StaticResource CaptionTextBlockStyle}"
-                                            Text="{x:Bind ShortcutHint}" />
-                                    </Border>
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>

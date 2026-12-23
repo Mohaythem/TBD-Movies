@@ -198,22 +198,14 @@ public sealed class QuickUxFeaturesTests
 
         var results = GlobalSearchService.SearchWithContext("action", entries);
 
-        Assert.Equal([1, 2, 3, 4, 5, 6, 7], results.Select(r => r.Entry.Id).ToArray());
+        // Raw file paths and extensions (entries 5, 6, 7) are intentionally excluded from Quick Search.
+        Assert.Equal([1, 2, 3, 4], results.Select(r => r.Entry.Id).ToArray());
 
         Assert.Equal(GlobalSearchMatchReason.Title, results[0].MatchReason);
         Assert.Equal("Movie · 1988", GlobalSearchService.FormatSubtitle(results[0]));
 
         Assert.Equal(GlobalSearchMatchReason.Genre, results[2].MatchReason);
         Assert.Equal("Movie · 2015 · Action", GlobalSearchService.FormatSubtitle(results[2]));
-
-        Assert.Equal(GlobalSearchMatchReason.FileName, results[4].MatchReason);
-        Assert.Equal("Movie · 2021 · action_trailer_4k.mp4", GlobalSearchService.FormatSubtitle(results[4]));
-
-        Assert.Equal(GlobalSearchMatchReason.FileName, results[5].MatchReason);
-        Assert.Equal("TV Show · 2020 · best_action_scene.mkv", GlobalSearchService.FormatSubtitle(results[5]));
-
-        Assert.Equal(GlobalSearchMatchReason.FilePath, results[6].MatchReason);
-        Assert.Equal(@"Movie · 2019 · Action\disc1.mkv", GlobalSearchService.FormatSubtitle(results[6]));
     }
 
     [Fact]

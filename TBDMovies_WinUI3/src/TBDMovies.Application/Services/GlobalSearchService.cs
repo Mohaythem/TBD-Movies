@@ -189,12 +189,6 @@ public static class GlobalSearchService
             }
         }
 
-        var (fileRank, fileReason, matchedFile) = MatchFilePaths(entry.FilePaths, query);
-        if (fileRank < int.MaxValue)
-        {
-            return (fileRank + 2, fileReason, matchedFile);
-        }
-
         return (int.MaxValue, GlobalSearchMatchReason.Title, null);
     }
 

@@ -24,6 +24,8 @@ public sealed record StorageBucketRow(
     double Percent,
     FlowDirection LabelFlowDirection = FlowDirection.LeftToRight);
 
+public sealed record StatsScopeOption(string Label, StatsTimeScope Scope);
+
 public sealed record StorageLargestItemRow(
     string Kind,
     int ItemId,
@@ -114,23 +116,21 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         _syncingScopeCombo = true;
         try
         {
-            var items = new List<ComboBoxItem>
+            var items = new List<StatsScopeOption>
             {
-                new() { Content = LocalizationService.Text("StatsScopeAllTime"), Tag = StatsTimeScope.AllTime },
-                new() { Content = LocalizationService.Text("StatsScopeLast30Days"), Tag = StatsTimeScope.Last30Days }
+                new(LocalizationService.Text("StatsScopeAllTime"), StatsTimeScope.AllTime),
+                new(LocalizationService.Text("StatsScopeLast30Days"), StatsTimeScope.Last30Days)
             };
 
             foreach (var year in _scopedSummary.AvailableYears)
             {
-                items.Add(new ComboBoxItem
-                {
-                    Content = LocalizationService.Digits(year.ToString(CultureInfo.InvariantCulture)),
-                    Tag = StatsTimeScope.Year(year)
-                });
+                items.Add(new StatsScopeOption(
+                    LocalizationService.Digits(year.ToString(CultureInfo.InvariantCulture)),
+                    StatsTimeScope.Year(year)));
             }
 
             ScopeSelectorCombo.ItemsSource = items.ToArray();
-            var idx = items.FindIndex(i => i.Tag is StatsTimeScope s && s == _selectedScope);
+            var idx = items.FindIndex(i => i.Scope == _selectedScope);
             ScopeSelectorCombo.SelectedIndex = idx >= 0 ? idx : 0;
         }
         finally
@@ -545,7 +545,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     private void ScopeSelectorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingScopeCombo) return;
-        if (ScopeSelectorCombo?.SelectedItem is ComboBoxItem { Tag: StatsTimeScope scope } && scope != _selectedScope)
+        if (ScopeSelectorCombo?.SelectedItem is StatsScopeOption { Scope: var scope } && scope != _selectedScope)
         {
             _selectedScope = scope;
             _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);

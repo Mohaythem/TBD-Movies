@@ -531,8 +531,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         WatchedDatePicker.Date = null;
         MarkOnDateButton.IsEnabled = false;
-        RewatchDatePicker.Date = null;
-        LogRewatchOnDateButton.IsEnabled = false;
         UpdatePosterVisuals();
         ApplyLocalization();
         ProbeStorageAvailability(movie);
@@ -1335,12 +1333,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         WatchedDatePicker.PlaceholderText = string.Empty;
         WatchedDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
         MarkOnDateButton.Content = LocalizationService.Text("MarkOnDate");
-        LogRewatchText.Text = LocalizationService.Text("WatchDiaryLogRewatch");
-        RewatchDateLabel.Text = LocalizationService.Text("WatchDiaryLogRewatchDate");
-        RewatchDatePicker.Language = LocalizationService.Culture.Name;
-        RewatchDatePicker.PlaceholderText = string.Empty;
-        RewatchDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
-        LogRewatchOnDateButton.Content = LocalizationService.Text("WatchDiaryLogOnDate");
         HistoryTitleText.Text = LocalizationService.Format("DetailsViewings", LocalizationService.Number(_history.Count));
         UpdatePathActionLabels();
         NoHistoryText.Text = LocalizationService.Text("NoWatchesHelp");
@@ -2185,63 +2177,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private void WatchedDatePicker_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args) =>
         MarkOnDateButton.IsEnabled = sender.Date is not null;
 
-    private void LogRewatchSplitButton_Click(SplitButton sender, SplitButtonClickEventArgs args)
-    {
-        LogMovieRewatch(DateTimeOffset.Now);
-    }
-
-    private void LogRewatchOnDateButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (RewatchDatePicker.Date is DateTimeOffset date)
-        {
-            LogMovieRewatch(date);
-            RewatchDatePicker.Date = null;
-            LogRewatchOnDateButton.IsEnabled = false;
-            LogRewatchDateFlyout.Hide();
-        }
-    }
-
-    private void RewatchDatePicker_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args) =>
-        LogRewatchOnDateButton.IsEnabled = sender.Date is not null;
-
-    private void LogMovieRewatch(DateTimeOffset date)
-    {
-        if (_movie.Id <= 0)
-        {
-            return;
-        }
-
-        try
-        {
-            CreateWatchDiaryService().LogRewatch(_movie.Id, date);
-            AppToastService.Show(
-                LocalizationService.Format("WatchDiaryRewatchLoggedToast", _movie.Title),
-                InfoBarSeverity.Success);
-            UpdatePlayButtonVisuals(PlayButton.IsEnabled, _isRelinkMode);
-            var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
-            {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await trakt.PushMovieWatchedAsync(tmdbId.Value, date, isWatched: true).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchedAsync rewatch failed: {ex.Message}");
-                    }
-                });
-            }
-        }
-        catch (Exception error)
-        {
-            ReportFailure(error);
-        }
-
-        ReloadPersonalState();
-    }
-
     private void EditHistoryDateButton_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is Button button)
@@ -2549,12 +2484,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 "WatchDiaryWatchedCountFormat",
                 LocalizationService.Number(_history.Count));
         }
-
-        LogRewatchSplitButton.Visibility = isWatched && _movie.Id > 0 ? Visibility.Visible : Visibility.Collapsed;
-        LogRewatchSplitButton.IsEnabled = isWatched && _movie.Id > 0;
-        var logRewatchLabel = LocalizationService.Text("WatchDiaryLogRewatch");
-        ToolTipService.SetToolTip(LogRewatchSplitButton, logRewatchLabel);
-        AutomationProperties.SetName(LogRewatchSplitButton, logRewatchLabel);
 
         NoHistoryText.Visibility = isWatched ? Visibility.Collapsed : Visibility.Visible;
         HistoryRepeater.Visibility = isWatched ? Visibility.Visible : Visibility.Collapsed;

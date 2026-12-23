@@ -1914,58 +1914,30 @@ public sealed partial class MainWindow : Window
     private void PopulateQuickSearchResults(string? rawQuery)
     {
         var trimmed = rawQuery?.Trim() ?? string.Empty;
-        var allActions = BuildQuickActionRows();
 
         if (string.IsNullOrEmpty(trimmed))
         {
             var continueRows = BuildContinueWatchingPaletteRows();
-            var initialRows = continueRows.Length > 0
-                ? continueRows.Concat(allActions).ToArray()
-                : allActions;
-            QuickSearchResultsList.ItemsSource = initialRows;
-            QuickSearchResultsList.SelectedIndex = initialRows.Length > 0 ? 0 : -1;
-            QuickSearchEmptyText.Visibility = Visibility.Collapsed;
+            QuickSearchResultsList.ItemsSource = continueRows;
+            QuickSearchResultsList.SelectedIndex = continueRows.Length > 0 ? 0 : -1;
+            QuickSearchEmptyText.Visibility = continueRows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
             return;
         }
 
-        var commandsOnly = TBDMovies.Application.Services.CommandPaletteCommands.IsCommandModeQuery(trimmed, out var commandQuery);
-        var normalizedCommandQuery = TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(commandQuery);
-
-        var matchedActions = string.IsNullOrEmpty(commandQuery)
-            ? allActions
-            : allActions
-                .Where(a =>
-                    TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(a.Title)
-                        .Contains(normalizedCommandQuery, StringComparison.OrdinalIgnoreCase)
-                    || TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(GetCommandSearchAliases(a.CommandId))
-                        .Contains(normalizedCommandQuery, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-
-        QuickSearchRow[] rows;
-        if (commandsOnly)
+        var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(trimmed, _quickSearchEntries, maxResults: 15);
+        var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
+        var rows = matches.Select(m =>
         {
-            var matchedFilters = BuildFilterJumpRows(trimmed);
-            rows = matchedFilters.Concat(matchedActions).ToArray();
-        }
-        else
-        {
-            var maxCatalog = Math.Max(1, 15 - matchedActions.Length);
-            var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(trimmed, _quickSearchEntries, maxResults: maxCatalog);
-            var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
-            var catalogRows = matches.Select(m =>
-            {
-                var formattedYear = m.Entry.Year is > 0
-                    ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                    : null;
-                var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
-                return new QuickSearchRow(
-                    m.Entry,
-                    m.Entry.Title,
-                    subtitle,
-                    DirectPlayTooltipText: playTooltip);
-            });
-            rows = matchedActions.Concat(catalogRows).ToArray();
-        }
+            var formattedYear = m.Entry.Year is > 0
+                ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : null;
+            var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
+            return new QuickSearchRow(
+                m.Entry,
+                m.Entry.Title,
+                subtitle,
+                DirectPlayTooltipText: playTooltip);
+        }).ToArray();
 
         QuickSearchResultsList.ItemsSource = rows;
         if (rows.Length > 0)

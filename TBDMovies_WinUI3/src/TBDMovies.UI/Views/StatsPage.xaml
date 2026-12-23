@@ -62,7 +62,7 @@
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="Padding" Value="8,6" />
-            <Setter Property="Margin" Value="-8,-4" />
+            <Setter Property="Margin" Value="0" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
@@ -117,13 +117,13 @@
 
         <Style x:Key="StatsOverviewTileButtonStyle" TargetType="Button" BasedOn="{StaticResource StatsBarRowButtonStyle}">
             <Setter Property="Padding" Value="6,6" />
-            <Setter Property="Margin" Value="-6,-6" />
+            <Setter Property="Margin" Value="0" />
             <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Top" />
         </Style>
 
         <ItemsPanelTemplate x:Key="StatBarItemsPanel">
-            <StackPanel Spacing="12" />
+            <StackPanel Spacing="6" />
         </ItemsPanelTemplate>
 
         <DataTemplate x:Key="StatBarRowTemplate" x:DataType="views:StatBarDisplayItem">
@@ -158,7 +158,6 @@
                 Style="{StaticResource StatsBarRowButtonStyle}"
                 Click="StatBarRow_Click"
                 Tag="{x:Bind}"
-                ToolTipService.ToolTip="{x:Bind ToolTip}"
                 AutomationProperties.Name="{x:Bind ToolTip}">
                 <StackPanel Spacing="8">
                     <Grid ColumnSpacing="8">
@@ -328,6 +327,7 @@
                     <ComboBox
                         x:Name="ScopeSelectorCombo"
                         MinWidth="160"
+                        DisplayMemberPath="Label"
                         VerticalAlignment="Center"
                         SelectionChanged="ScopeSelectorCombo_SelectionChanged" />
                     <Button
@@ -881,24 +881,18 @@
 
                         <StackPanel x:Name="StorageResolutionPanel" Spacing="12">
                             <TextBlock x:Name="StorageResolutionHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <ItemsRepeater
+                            <ItemsControl
                                 x:Name="StorageResolutionRepeater"
-                                ItemTemplate="{StaticResource StorageBucketRowTemplate}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="12" />
-                                </ItemsRepeater.Layout>
-                            </ItemsRepeater>
+                                ItemsPanel="{StaticResource StatBarItemsPanel}"
+                                ItemTemplate="{StaticResource StorageBucketRowTemplate}" />
                         </StackPanel>
 
                         <StackPanel x:Name="StorageDrivePanel" Grid.Column="1" Spacing="12">
                             <TextBlock x:Name="StorageDriveHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                            <ItemsRepeater
+                            <ItemsControl
                                 x:Name="StorageDriveRepeater"
-                                ItemTemplate="{StaticResource StorageBucketRowTemplate}">
-                                <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="12" />
-                                </ItemsRepeater.Layout>
-                            </ItemsRepeater>
+                                ItemsPanel="{StaticResource StatBarItemsPanel}"
+                                ItemTemplate="{StaticResource StorageBucketRowTemplate}" />
                         </StackPanel>
                     </Grid>
 
@@ -906,8 +900,8 @@
                         <Border Style="{StaticResource HairlineDividerStyle}" />
                         <TextBlock x:Name="StorageLargestHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <Border Style="{StaticResource ListSurfaceBorderStyle}">
-                            <ItemsRepeater x:Name="StorageLargestRepeater">
-                                <ItemsRepeater.ItemTemplate>
+                            <ItemsControl x:Name="StorageLargestRepeater">
+                                <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="views:StorageLargestItemRow">
                                         <Border Style="{StaticResource RowDividerStyle}">
                                             <Grid ColumnSpacing="12" MinHeight="48">
@@ -942,8 +936,8 @@
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
-                                </ItemsRepeater.ItemTemplate>
-                            </ItemsRepeater>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </Border>
                     </StackPanel>
                 </StackPanel>

@@ -105,7 +105,6 @@ public sealed class TonightsPickDialog : ContentDialog
     private readonly StackPanel _genresPanel;
     private readonly TextBlock _overviewText;
     private readonly TextBlock _availabilityNoteText;
-    private readonly TextBlock _counterText;
     private readonly Button _rerollButton;
 
     private ResolvedPick? _currentPick;
@@ -251,23 +250,6 @@ public sealed class TonightsPickDialog : ContentDialog
         };
         detailsPanel.Children.Add(_availabilityNoteText);
 
-        Grid.SetColumn(detailsPanel, 1);
-        mainGrid.Children.Add(detailsPanel);
-        root.Children.Add(mainGrid);
-
-        var footerGrid = new Grid { ColumnSpacing = 12 };
-        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _counterText = new TextBlock
-        {
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = ThemeService.ResolveThemeBrush("TextFillColorTertiaryBrush"),
-        };
-        Grid.SetColumn(_counterText, 0);
-        footerGrid.Children.Add(_counterText);
-
         var rerollContent = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -290,7 +272,8 @@ public sealed class TonightsPickDialog : ContentDialog
         {
             Content = rerollContent,
             IsEnabled = _session.CanReroll,
-            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 6, 0, 0),
         };
         if (Microsoft.UI.Xaml.Application.Current.Resources.TryGetValue("SubtleControlButtonStyle", out var subtleBtnStyle)
             && subtleBtnStyle is Style sbs)
@@ -298,16 +281,11 @@ public sealed class TonightsPickDialog : ContentDialog
             _rerollButton.Style = sbs;
         }
         _rerollButton.Click += (_, _) => RollNext();
-        Grid.SetColumn(_rerollButton, 1);
-        footerGrid.Children.Add(_rerollButton);
+        detailsPanel.Children.Add(_rerollButton);
 
-        root.Children.Add(new Border
-        {
-            BorderBrush = ThemeService.ResolveThemeBrush("DividerStrokeColorDefaultBrush"),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(0, 10, 0, 0),
-            Child = footerGrid,
-        });
+        Grid.SetColumn(detailsPanel, 1);
+        mainGrid.Children.Add(detailsPanel);
+        root.Children.Add(mainGrid);
 
         Content = root;
         Closed += (_, _) => UnsubscribePosterNotifier();
@@ -516,8 +494,6 @@ public sealed class TonightsPickDialog : ContentDialog
         IsPrimaryButtonEnabled = pick.CanPlayNow;
         DefaultButton = pick.CanPlayNow ? ContentDialogButton.Primary : ContentDialogButton.Secondary;
 
-        _counterText.Text = LocalizationService.Digits(
-            LocalizationService.Format("TonightsPickCounterFormat", _session.ShownCount, _session.TotalCount));
         _rerollButton.IsEnabled = _session.CanReroll;
     }
 

@@ -347,7 +347,7 @@ public sealed class PlaybackTrackingService
 
                     if (shouldScrobblePause)
                     {
-                        PersistOrClearProgress(target.MediaFileId, pos, duration, _clock());
+                        SaveLivePlaybackProgress(target.MediaFileId, pos, duration, _clock());
                         await TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Pause).ConfigureAwait(false);
                     }
                     else if (shouldScrobbleResume)
@@ -356,7 +356,7 @@ public sealed class PlaybackTrackingService
                     }
                     else if (pos >= 10.0)
                     {
-                        PersistOrClearProgress(target.MediaFileId, pos, duration, _clock());
+                        SaveLivePlaybackProgress(target.MediaFileId, pos, duration, _clock());
                     }
                 },
                 subtitleFilePath: subtitlePath).ConfigureAwait(false);
@@ -652,6 +652,26 @@ public sealed class PlaybackTrackingService
             .ConfigureAwait(false);
     }
 
+    private void SaveLivePlaybackProgress(
+        int mediaFileId,
+        double positionSeconds,
+        double? durationSeconds,
+        DateTimeOffset now)
+    {
+        if (_personalLibraryRepository is null || mediaFileId <= 0) return;
+        try
+        {
+            if (positionSeconds >= 10.0)
+            {
+                _personalLibraryRepository.SavePlaybackProgress(mediaFileId, positionSeconds, durationSeconds, now);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[PlaybackTrackingService] Failed to save live playback progress: {ex.Message}");
+        }
+    }
+
     private void PersistOrClearProgress(
         int mediaFileId,
         double positionSeconds,
@@ -824,7 +844,7 @@ public sealed class PlaybackTrackingService
                         Year: target.MovieYear,
                         Ids: new TraktSyncIds(Tmdb: target.MovieTmdbId)),
                     Progress: progress,
-                    AppVersion: "1.1.0.3");
+                    AppVersion: "1.1.0.4");
             }
             else
             {
@@ -839,7 +859,7 @@ public sealed class PlaybackTrackingService
                         Number: target.EpisodeNumber.Value,
                         Title: target.EpisodeTitle),
                     Progress: progress,
-                    AppVersion: "1.1.0.3");
+                    AppVersion: "1.1.0.4");
             }
 
             var result = await SendScrobbleAsync(dataClient, action, payload, clientId, token, cancellationToken).ConfigureAwait(false);

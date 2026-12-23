@@ -717,7 +717,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
             if (detected.Count > 0)
             {
-                var summary = string.Join(" · ", detected.Select(p => $"{p.DisplayName} ({p.ExecutablePath})"));
+                var summary = string.Join(Environment.NewLine, detected.Select(p => $"{p.DisplayName}: {p.ExecutablePath}"));
                 DetectPlayersInfoBar.Severity = InfoBarSeverity.Success;
                 DetectPlayersInfoBar.Title = LocalizationService.Digits(
                     LocalizationService.Format("DetectPlayersFoundTitleFormat", detected.Count));
