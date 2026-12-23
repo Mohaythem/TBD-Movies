@@ -1,3 +1,4 @@
+using System.Globalization;
 using TBDMovies.Application.Dto;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Library.Personal;
@@ -54,7 +55,7 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
             upsert.Parameters.AddWithValue("$id", (object?)movieId ?? episodeId!.Value);
             upsert.Parameters.AddWithValue("$media", mediaId);
             upsert.Parameters.AddWithValue("$path", path);
-            upsert.Parameters.AddWithValue("$started", startedAt.ToUniversalTime().ToString("O"));
+            upsert.Parameters.AddWithValue("$started", startedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
             upsert.ExecuteNonQuery();
         }
         using var result = Command(connection, transaction,
@@ -85,6 +86,247 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
                 Text(reader, 7), Int(reader, 8), Int(reader, 9), Text(reader, 10), Text(reader, 11), Text(reader, 12),
                 MovieRepository.ParseTimestamp(reader.GetString(13)),
                 MovieRepository.ParseTimestamp(reader.GetString(14)), reader.GetInt32(15) != 0));
+        }
+        return result;
+    }
+
+    public IReadOnlyList<WatchDiaryEntry> ListWatchDiary(
+        int? year = null,
+        int? month = null,
+        WatchEventMediaKind? kind = null,
+        int limit = 500,
+        int offset = 0)
+    {
+        if (month is < 1 or > 12)
+            throw new ArgumentOutOfRangeException(nameof(month), "Month must be between 1 and 12.");
+        if (year is < 1 or > 9999)
+            throw new ArgumentOutOfRangeException(nameof(year), "Year must be between 1 and 9999.");
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+
+        using var connection = SqliteConnections.Open(connectionString);
+        using var command = connection.CreateCommand();
+        command.CommandText = WatchDiaryBaseCte + WatchDiaryListSelect;
+        command.Parameters.AddWithValue("$kind", kind switch
+        {
+            WatchEventMediaKind.Movie => "MOVIE",
+            WatchEventMediaKind.Episode => "EPISODE",
+            _ => (object)DBNull.Value,
+        });
+        command.Parameters.AddWithValue("$year", year.HasValue ? year.Value : (object)DBNull.Value);
+        command.Parameters.AddWithValue("$month", month.HasValue ? month.Value : (object)DBNull.Value);
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
+        return ReadDiaryEntries(command);
+    }
+
+    public IReadOnlyList<int> ListWatchDiaryYears()
+    {
+        using var connection = SqliteConnections.Open(connectionString);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT DISTINCT CAST(strftime('%Y', watched_at) AS INTEGER) AS yr
+              FROM watch_events
+             WHERE watched_at IS NOT NULL AND TRIM(watched_at) <> ''
+             ORDER BY yr DESC;
+            """;
+        var years = new List<int>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(0))
+            {
+                var y = reader.GetInt32(0);
+                if (y > 0) years.Add(y);
+            }
+        }
+        return years;
+    }
+
+    public WatchDiaryEntry LogRewatch(int movieId, DateTimeOffset watchedAt, DateTimeOffset createdAt)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(movieId);
+
+        using var gate = DatabaseWriteGate.Enter(connectionString);
+        using var connection = SqliteConnections.Open(connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        using (var exists = Command(connection, transaction, "SELECT 1 FROM movies WHERE id = $movie;"))
+        {
+            exists.Parameters.AddWithValue("$movie", movieId);
+            if (exists.ExecuteScalar() is null)
+                throw new KeyNotFoundException($"Movie {movieId} was not found.");
+        }
+
+        var watchedIso = watchedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var createdIso = createdAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+        long eventId;
+        using (var insert = Command(connection, transaction, """
+            INSERT INTO watch_events(
+                media_kind, movie_id, watched_at, created_at, title_snapshot, year_snapshot,
+                artwork_reference, poster_reference)
+            SELECT 'MOVIE', id, $watched, $created, title, year,
+                   COALESCE(backdrop_path, poster_path), poster_path
+              FROM movies WHERE id = $movie;
+            SELECT last_insert_rowid();
+            """))
+        {
+            insert.Parameters.AddWithValue("$movie", movieId);
+            insert.Parameters.AddWithValue("$watched", watchedIso);
+            insert.Parameters.AddWithValue("$created", createdIso);
+            eventId = (long)(insert.ExecuteScalar() ?? throw new InvalidOperationException("Watch insert returned no ID."));
+        }
+
+        using (var active = Command(connection, transaction, "DELETE FROM active_viewings WHERE movie_id = $movie;"))
+        {
+            active.Parameters.AddWithValue("$movie", movieId);
+            active.ExecuteNonQuery();
+        }
+
+        int watchlistRemoved;
+        using (var clearWatchlist = Command(connection, transaction, """
+            DELETE FROM movie_personal_state
+             WHERE movie_id = $movie AND preference = 'NO_OPINION' AND watchlist_added_at IS NOT NULL;
+            UPDATE movie_personal_state
+               SET watchlist_added_at = NULL, updated_at = $created
+             WHERE movie_id = $movie AND watchlist_added_at IS NOT NULL;
+            """))
+        {
+            clearWatchlist.Parameters.AddWithValue("$movie", movieId);
+            clearWatchlist.Parameters.AddWithValue("$created", createdIso);
+            watchlistRemoved = clearWatchlist.ExecuteNonQuery();
+        }
+
+        WatchDiaryEntry entry;
+        using (var read = Command(connection, transaction, WatchDiaryBaseCte + WatchDiarySingleSelect))
+        {
+            read.Parameters.AddWithValue("$id", eventId);
+            entry = ReadDiaryEntries(read).Single();
+        }
+
+        transaction.Commit();
+        if (watchlistRemoved > 0)
+        {
+            tracker?.IncrementPersonal();
+        }
+        tracker?.IncrementPlayback();
+        return entry;
+    }
+
+    public WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(eventId);
+
+        using var gate = DatabaseWriteGate.Enter(connectionString);
+        using var connection = SqliteConnections.Open(connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        using (var update = Command(connection, transaction, "UPDATE watch_events SET watched_at = $watched WHERE id = $id;"))
+        {
+            update.Parameters.AddWithValue("$watched", newDate.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            update.Parameters.AddWithValue("$id", eventId);
+            if (update.ExecuteNonQuery() == 0)
+                throw new KeyNotFoundException($"Watch event {eventId} was not found.");
+        }
+
+        WatchDiaryEntry entry;
+        using (var read = Command(connection, transaction, WatchDiaryBaseCte + WatchDiarySingleSelect))
+        {
+            read.Parameters.AddWithValue("$id", eventId);
+            entry = ReadDiaryEntries(read).Single();
+        }
+
+        transaction.Commit();
+        tracker?.IncrementPlayback();
+        return entry;
+    }
+
+    public WatchEventDeleteResult DeleteWatchEvent(long eventId)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(eventId);
+
+        using var gate = DatabaseWriteGate.Enter(connectionString);
+        using var connection = SqliteConnections.Open(connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        WatchEventMediaKind kind;
+        int? movieId;
+        int? episodeId;
+        int? showId;
+        DateTimeOffset watchedAt;
+
+        using (var find = Command(connection, transaction, """
+            SELECT w.media_kind, w.movie_id, w.episode_id, se.show_id, w.watched_at
+              FROM watch_events w
+              LEFT JOIN tv_episodes e ON e.id = w.episode_id
+              LEFT JOIN tv_seasons se ON se.id = e.season_id
+             WHERE w.id = $id;
+            """))
+        {
+            find.Parameters.AddWithValue("$id", eventId);
+            using var reader = find.ExecuteReader();
+            if (!reader.Read())
+                throw new KeyNotFoundException($"Watch event {eventId} was not found.");
+            kind = reader.GetString(0) == "MOVIE" ? WatchEventMediaKind.Movie : WatchEventMediaKind.Episode;
+            movieId = Int(reader, 1);
+            episodeId = Int(reader, 2);
+            showId = Int(reader, 3);
+            watchedAt = MovieRepository.ParseTimestamp(reader.GetString(4));
+        }
+
+        using (var delete = Command(connection, transaction, "DELETE FROM watch_events WHERE id = $id;"))
+        {
+            delete.Parameters.AddWithValue("$id", eventId);
+            delete.ExecuteNonQuery();
+        }
+
+        int remainingCount = 0;
+        if (kind == WatchEventMediaKind.Movie && movieId.HasValue)
+        {
+            using var count = Command(connection, transaction,
+                "SELECT COUNT(*) FROM watch_events WHERE media_kind = 'MOVIE' AND movie_id = $movieId;");
+            count.Parameters.AddWithValue("$movieId", movieId.Value);
+            remainingCount = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+        else if (kind == WatchEventMediaKind.Episode && episodeId.HasValue)
+        {
+            using var count = Command(connection, transaction,
+                "SELECT COUNT(*) FROM watch_events WHERE media_kind = 'EPISODE' AND episode_id = $episodeId;");
+            count.Parameters.AddWithValue("$episodeId", episodeId.Value);
+            remainingCount = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        transaction.Commit();
+        tracker?.IncrementPlayback();
+        return new WatchEventDeleteResult(
+            eventId,
+            kind,
+            kind == WatchEventMediaKind.Movie ? movieId : showId,
+            episodeId,
+            watchedAt,
+            remainingCount);
+    }
+
+    private static IReadOnlyList<WatchDiaryEntry> ReadDiaryEntries(SqliteCommand command)
+    {
+        var result = new List<WatchDiaryEntry>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result.Add(new WatchDiaryEntry(
+                reader.GetInt64(0),
+                reader.GetString(1) == "MOVIE" ? WatchEventMediaKind.Movie : WatchEventMediaKind.Episode,
+                Int(reader, 2),
+                Int(reader, 3),
+                reader.GetString(4),
+                Int(reader, 5),
+                Text(reader, 6),
+                Int(reader, 7),
+                Int(reader, 8),
+                MovieRepository.ParseTimestamp(reader.GetString(9)),
+                MovieRepository.ParseTimestamp(reader.GetString(10)),
+                reader.GetInt32(11) != 0));
         }
         return result;
     }
@@ -332,5 +574,107 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
           LEFT JOIN tv_shows s ON s.id = se.show_id
          WHERE w.viewing_rank = 1
          ORDER BY julianday(w.watched_at) DESC, w.id DESC LIMIT $limit OFFSET $offset;
+        """;
+
+    private const string WatchDiaryBaseCte = """
+        WITH resolved AS (
+            SELECT w.id,
+                   w.media_kind,
+                   COALESCE(w.movie_id,
+                       CASE WHEN w.media_kind = 'MOVIE' AND TRIM(COALESCE(w.title_snapshot, '')) <> '' THEN (
+                           SELECT m2.id FROM movies m2
+                            WHERE m2.is_cloud_only = 0
+                              AND LOWER(TRIM(m2.title)) = LOWER(TRIM(w.title_snapshot))
+                              AND (w.year_snapshot IS NULL OR m2.year IS NULL OR m2.year = w.year_snapshot)
+                            ORDER BY m2.id DESC LIMIT 1
+                       ) ELSE NULL END) AS resolved_movie_id,
+                   COALESCE(w.episode_id,
+                       CASE WHEN w.media_kind = 'EPISODE'
+                             AND TRIM(COALESCE(w.show_title_snapshot, '')) <> ''
+                             AND w.season_number_snapshot IS NOT NULL
+                             AND w.episode_number_snapshot IS NOT NULL THEN (
+                           SELECT e2.id FROM tv_episodes e2
+                             JOIN tv_seasons se2 ON se2.id = e2.season_id
+                             JOIN tv_shows s2 ON s2.id = se2.show_id
+                            WHERE s2.is_cloud_only = 0
+                              AND LOWER(TRIM(s2.title)) = LOWER(TRIM(w.show_title_snapshot))
+                              AND se2.season_number = w.season_number_snapshot
+                              AND e2.episode_number = w.episode_number_snapshot
+                            ORDER BY e2.id DESC LIMIT 1
+                       ) ELSE NULL END) AS resolved_episode_id,
+                   w.watched_at,
+                   w.created_at,
+                   w.title_snapshot,
+                   w.year_snapshot,
+                   w.show_title_snapshot,
+                   w.season_number_snapshot,
+                   w.episode_number_snapshot
+              FROM watch_events w
+        ),
+        numbered AS (
+            SELECT r.*,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY CASE
+                           WHEN r.media_kind = 'MOVIE' AND r.resolved_movie_id IS NOT NULL THEN 'M:' || r.resolved_movie_id
+                           WHEN r.media_kind = 'EPISODE' AND r.resolved_episode_id IS NOT NULL THEN 'E:' || r.resolved_episode_id
+                           ELSE 'X:' || r.id END
+                       ORDER BY julianday(r.watched_at) ASC, r.id ASC
+                   ) AS watch_ordinal
+              FROM resolved r
+        )
+        """;
+
+    private const string WatchDiaryListSelect = """
+        SELECT n.id,
+               n.media_kind,
+               CASE WHEN n.media_kind = 'MOVIE' THEN n.resolved_movie_id ELSE se.show_id END AS media_id,
+               n.resolved_episode_id,
+               CASE WHEN n.media_kind = 'MOVIE'
+                    THEN COALESCE(NULLIF(m.custom_display_title, ''), m.title, n.title_snapshot, '')
+                    ELSE COALESCE(e.title, n.title_snapshot, '') END AS title,
+               CASE WHEN n.media_kind = 'MOVIE'
+                    THEN COALESCE(m.year, n.year_snapshot)
+                    ELSE COALESCE(s.year, n.year_snapshot) END AS year,
+               COALESCE(NULLIF(s.custom_display_title, ''), s.title, n.show_title_snapshot) AS show_title,
+               COALESCE(se.season_number, n.season_number_snapshot) AS season_number,
+               COALESCE(e.episode_number, n.episode_number_snapshot) AS episode_number,
+               n.watched_at,
+               n.created_at,
+               CASE WHEN n.watch_ordinal > 1 THEN 1 ELSE 0 END AS is_rewatch
+          FROM numbered n
+          LEFT JOIN movies m ON m.id = n.resolved_movie_id
+          LEFT JOIN tv_episodes e ON e.id = n.resolved_episode_id
+          LEFT JOIN tv_seasons se ON se.id = e.season_id
+          LEFT JOIN tv_shows s ON s.id = se.show_id
+         WHERE ($kind IS NULL OR n.media_kind = $kind)
+           AND ($year IS NULL OR CAST(strftime('%Y', n.watched_at) AS INTEGER) = $year)
+           AND ($month IS NULL OR CAST(strftime('%m', n.watched_at) AS INTEGER) = $month)
+         ORDER BY julianday(n.watched_at) DESC, n.id DESC
+         LIMIT $limit OFFSET $offset;
+        """;
+
+    private const string WatchDiarySingleSelect = """
+        SELECT n.id,
+               n.media_kind,
+               CASE WHEN n.media_kind = 'MOVIE' THEN n.resolved_movie_id ELSE se.show_id END AS media_id,
+               n.resolved_episode_id,
+               CASE WHEN n.media_kind = 'MOVIE'
+                    THEN COALESCE(NULLIF(m.custom_display_title, ''), m.title, n.title_snapshot, '')
+                    ELSE COALESCE(e.title, n.title_snapshot, '') END AS title,
+               CASE WHEN n.media_kind = 'MOVIE'
+                    THEN COALESCE(m.year, n.year_snapshot)
+                    ELSE COALESCE(s.year, n.year_snapshot) END AS year,
+               COALESCE(NULLIF(s.custom_display_title, ''), s.title, n.show_title_snapshot) AS show_title,
+               COALESCE(se.season_number, n.season_number_snapshot) AS season_number,
+               COALESCE(e.episode_number, n.episode_number_snapshot) AS episode_number,
+               n.watched_at,
+               n.created_at,
+               CASE WHEN n.watch_ordinal > 1 THEN 1 ELSE 0 END AS is_rewatch
+          FROM numbered n
+          LEFT JOIN movies m ON m.id = n.resolved_movie_id
+          LEFT JOIN tv_episodes e ON e.id = n.resolved_episode_id
+          LEFT JOIN tv_seasons se ON se.id = e.season_id
+          LEFT JOIN tv_shows s ON s.id = se.show_id
+         WHERE n.id = $id;
         """;
 }

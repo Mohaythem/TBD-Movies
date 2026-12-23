@@ -39,7 +39,11 @@ public sealed record LibraryNavigationFilter(
     string? Genre = null,
     LibraryYearRange YearRange = LibraryYearRange.All,
     bool RatedOnly = false,
-    int? PersonalRating = null)
+    int? PersonalRating = null,
+    int? Decade = null,
+    bool FavoritesOnly = false,
+    bool WatchlistOnly = false,
+    string? Collection = null)
 {
     public static LibraryNavigationFilter ForWatchedAll() =>
         new(MediaTypeFilter: "all", WatchedFilter: LibraryTriFilter.Include);
@@ -59,6 +63,12 @@ public sealed record LibraryNavigationFilter(
     public static LibraryNavigationFilter ForLocalTvShows() =>
         new(MediaTypeFilter: "shows", LocalFilter: LibraryTriFilter.Include);
 
+    public static LibraryNavigationFilter ForFavorites() =>
+        new(MediaTypeFilter: "all", FavoritesOnly: true);
+
+    public static LibraryNavigationFilter ForWatchlist() =>
+        new(MediaTypeFilter: "all", WatchlistOnly: true);
+
     public static LibraryNavigationFilter? ForGenre(string? genre) =>
         string.IsNullOrWhiteSpace(genre)
             ? null
@@ -73,6 +83,16 @@ public sealed record LibraryNavigationFilter(
         year > 0
             ? new LibraryNavigationFilter(YearRange: LibraryFilterPolicy.FromYear(year))
             : null;
+
+    public static LibraryNavigationFilter? ForDecade(int decade) =>
+        LibraryFilterPolicy.NormalizeDecade(decade) is int normalized
+            ? new LibraryNavigationFilter(Decade: normalized)
+            : null;
+
+    public static LibraryNavigationFilter? ForCollection(string? collection) =>
+        string.IsNullOrWhiteSpace(collection)
+            ? null
+            : new LibraryNavigationFilter(MediaTypeFilter: "movies", Collection: collection.Trim());
 }
 
 /// <summary>
@@ -82,6 +102,12 @@ public static class LibraryFilterPolicy
 {
     public static int? NormalizePersonalRating(int? rating) =>
         rating is >= 1 and <= 10 ? rating : null;
+
+    public static int? NormalizeDecade(int? decade) =>
+        decade is >= 1800 and <= 2100 ? (decade.Value / 10) * 10 : null;
+
+    public static bool MatchesDecade(int year, int? decade) =>
+        NormalizeDecade(decade) is not int normalized || (year >= normalized && year <= normalized + 9);
 
     public static string NormalizeMediaTypeFilter(string? mediaType) =>
         mediaType?.Trim().ToLowerInvariant() switch
@@ -106,7 +132,12 @@ public static class LibraryFilterPolicy
         LibraryMatchFilter matchFilter,
         int? userRating = null,
         bool ratedOnly = false,
-        int? selectedPersonalRating = null)
+        int? selectedPersonalRating = null,
+        int? selectedDecade = null,
+        bool isFavorite = false,
+        bool favoritesOnly = false,
+        bool inWatchlist = false,
+        bool watchlistOnly = false)
     {
         var normalizedPersonalRating = NormalizePersonalRating(selectedPersonalRating);
         if (normalizedPersonalRating.HasValue)
@@ -117,6 +148,16 @@ public static class LibraryFilterPolicy
             }
         }
         else if (ratedOnly && userRating is not (>= 1 and <= 10))
+        {
+            return false;
+        }
+
+        if (favoritesOnly && !isFavorite)
+        {
+            return false;
+        }
+
+        if (watchlistOnly && !inWatchlist)
         {
             return false;
         }
@@ -146,6 +187,11 @@ public static class LibraryFilterPolicy
         }
 
         if (!MatchesYear(year, yearRange))
+        {
+            return false;
+        }
+
+        if (!MatchesDecade(year, selectedDecade))
         {
             return false;
         }

@@ -399,6 +399,39 @@
                             RowSpacing="8"
                             ColumnSpacing="8"
                             VerticalAlignment="Center">
+                            <Border
+                                x:Name="SeasonFilterPillBar"
+                                Background="{ThemeResource FigmaSurfaceControlBrush}"
+                                BorderBrush="{ThemeResource FigmaBorderDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="{ThemeResource ControlCornerRadius}"
+                                Padding="2"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <Button
+                                        x:Name="SeasonFilterAllButton"
+                                        Click="SeasonFilterAllButton_Click"
+                                        Style="{StaticResource TvDetailsSelectedButtonStyle}"
+                                        Padding="10,4"
+                                        MinHeight="30"
+                                        FontSize="12" />
+                                    <Button
+                                        x:Name="SeasonFilterUnwatchedButton"
+                                        Click="SeasonFilterUnwatchedButton_Click"
+                                        Style="{StaticResource TvDetailsButtonStyle}"
+                                        Padding="10,4"
+                                        MinHeight="30"
+                                        FontSize="12" />
+                                    <Button
+                                        x:Name="SeasonFilterMissingButton"
+                                        Click="SeasonFilterMissingButton_Click"
+                                        Style="{StaticResource TvDetailsButtonStyle}"
+                                        Padding="10,4"
+                                        MinHeight="30"
+                                        FontSize="12" />
+                                </StackPanel>
+                            </Border>
                             <Button
                                 x:Name="MarkSeasonWatchedButton"
                                 Click="MarkSeasonWatchedButton_Click"

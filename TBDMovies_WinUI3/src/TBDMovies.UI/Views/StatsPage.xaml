@@ -264,6 +264,13 @@
                         <Setter Target="RatingDistributionCard.(Grid.Column)" Value="0" />
                         <Setter Target="RatingDistributionCard.(Grid.ColumnSpan)" Value="2" />
 
+                        <Setter Target="RewatchesCard.(Grid.Row)" Value="0" />
+                        <Setter Target="RewatchesCard.(Grid.Column)" Value="0" />
+                        <Setter Target="RewatchesCard.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="CollectionsProgressCard.(Grid.Row)" Value="1" />
+                        <Setter Target="CollectionsProgressCard.(Grid.Column)" Value="0" />
+                        <Setter Target="CollectionsProgressCard.(Grid.ColumnSpan)" Value="2" />
+
                         <Setter Target="OverviewMoviesPanel.(Grid.Row)" Value="0" />
                         <Setter Target="OverviewMoviesPanel.(Grid.Column)" Value="0" />
                         <Setter Target="OverviewMoviesPanel.(Grid.ColumnSpan)" Value="2" />
@@ -304,10 +311,43 @@
     <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
         <StackPanel Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
             <!-- Header -->
-            <StackPanel Spacing="4">
-                <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
-                <TextBlock x:Name="PageSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" />
-            </StackPanel>
+            <Grid ColumnSpacing="16" RowSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock x:Name="PageSubtitleText" Style="{StaticResource SecondaryBodyTextStyle}" />
+                </StackPanel>
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    VerticalAlignment="Center">
+                    <ComboBox
+                        x:Name="ScopeSelectorCombo"
+                        MinWidth="160"
+                        VerticalAlignment="Center"
+                        SelectionChanged="ScopeSelectorCombo_SelectionChanged" />
+                    <Button
+                        x:Name="WatchDiaryButton"
+                        VerticalAlignment="Center"
+                        Style="{StaticResource SubtleControlButtonStyle}"
+                        Click="WatchDiaryButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="14"
+                                Glyph="&#xE81C;"
+                                VerticalAlignment="Center" />
+                            <TextBlock
+                                x:Name="WatchDiaryButtonText"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
 
             <!-- 4 Balanced KPI Cards -->
             <Grid ColumnSpacing="16" RowSpacing="16">
@@ -549,7 +589,7 @@
                                 TextAlignment="Center"
                                 TextWrapping="Wrap" />
                         </StackPanel>
-                        <ItemsControl x:Name="DecadeBreakdownList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource StatBarRowTemplate}" />
+                        <ItemsControl x:Name="DecadeBreakdownList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource InteractiveStatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
 
@@ -576,6 +616,103 @@
                                 TextWrapping="Wrap" />
                         </StackPanel>
                         <ItemsControl x:Name="RatingDistributionList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource InteractiveStatBarRowTemplate}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Two-Column Breakdown: Rewatches & Collections Progress -->
+            <Grid x:Name="RewatchesCollectionsGrid" ColumnSpacing="16" RowSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Watches & Rewatches -->
+                <Border x:Name="RewatchesCard" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="16"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xE72C;" />
+                            <TextBlock
+                                x:Name="RewatchesTitleText"
+                                Grid.Column="1"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="TotalWatchesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <TextBlock x:Name="TotalWatchesValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="RewatchesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <TextBlock x:Name="RewatchesValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <TextBlock
+                            x:Name="RewatchesSubText"
+                            Style="{StaticResource SecondaryCaptionTextStyle}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Collections Progress -->
+                <Border x:Name="CollectionsProgressCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="16">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="16"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Glyph="&#xE8F1;" />
+                            <TextBlock
+                                x:Name="CollectionsProgressTitleText"
+                                Grid.Column="1"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                VerticalAlignment="Center" />
+                        </Grid>
+                        <StackPanel
+                            x:Name="NoCollectionsProgressEmptyState"
+                            Spacing="8"
+                            Padding="0,16"
+                            HorizontalAlignment="Center"
+                            Visibility="Collapsed">
+                            <FontIcon
+                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                FontSize="24"
+                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                Glyph="&#xE8F1;"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="NoCollectionsProgressText"
+                                Style="{StaticResource SecondaryBodyTextStyle}"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ItemsControl x:Name="CollectionsProgressList" ItemsPanel="{StaticResource StatBarItemsPanel}" ItemTemplate="{StaticResource InteractiveStatBarRowTemplate}" />
                     </StackPanel>
                 </Border>
             </Grid>
@@ -622,14 +759,32 @@
                                 <TextBlock x:Name="LocalShowsLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Button>
-                        <StackPanel x:Name="OverviewFavoritesPanel" Grid.Column="2" Spacing="4">
-                            <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                            <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                        </StackPanel>
-                        <StackPanel x:Name="OverviewWatchlistPanel" Grid.Column="3" Spacing="4">
-                            <TextBlock x:Name="WatchlistValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                            <TextBlock x:Name="WatchlistLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                        </StackPanel>
+                        <Button x:Name="OverviewFavoritesPanel" Grid.Column="2" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewFavoritesCard_Click">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="FavoritesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <FontIcon x:Name="OverviewFavoritesChevronIcon" Grid.Column="1" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock x:Name="FavoritesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="OverviewWatchlistPanel" Grid.Column="3" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewWatchlistCard_Click">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="WatchlistValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                    <FontIcon x:Name="OverviewWatchlistChevronIcon" Grid.Column="1" FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                                <TextBlock x:Name="WatchlistLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
                 </StackPanel>
             </Border>

@@ -36,6 +36,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private LibraryTriFilter _filterExcluded = LibraryTriFilter.Exclude;
     private bool _filterRatedOnly;
     private int? _filterPersonalRating;
+    private int? _filterDecade;
+    private bool _filterFavoritesOnly;
+    private bool _filterWatchlistOnly;
     private bool _needsRefreshOnActivate;
     private bool _reviewMatchBannerDismissed;
     private string? _filterGenre;
@@ -49,6 +52,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private long _filterGenresRevision = -1;
     private long _personalStateRevision = -1;
     private HashSet<int> _blacklistedMovieIds = new();
+    private HashSet<int> _favoriteMovieIds = new();
+    private HashSet<int> _watchlistMovieIds = new();
+    private HashSet<int> _favoriteShowIds = new();
+    private HashSet<int> _watchlistShowIds = new();
     private IReadOnlyDictionary<int, int> _cachedMovieRatings = new Dictionary<int, int>();
     private IReadOnlyDictionary<int, int> _cachedShowRatings = new Dictionary<int, int>();
     private string _mediaTypeFilter = "all";
@@ -364,6 +371,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _lastSnapshot = null;
         _personalStateRevision = -1;
         _blacklistedMovieIds = new HashSet<int>();
+        _favoriteMovieIds = new HashSet<int>();
+        _watchlistMovieIds = new HashSet<int>();
+        _favoriteShowIds = new HashSet<int>();
+        _watchlistShowIds = new HashSet<int>();
         _cachedMovieRatings = new Dictionary<int, int>();
         _cachedShowRatings = new Dictionary<int, int>();
         _showCards.Clear();
@@ -792,8 +803,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             AddFilterPill("ratedOnly", LocalizationService.Text("FilterRatedOnly"));
         if (!string.IsNullOrWhiteSpace(_filterGenre))
             AddFilterPill("genre", LocalizationService.Genre(_filterGenre));
+        if (_filterDecade is int decade)
+            AddFilterPill("decade", LocalizationService.Digits(LocalizationService.Format("StatsDecadeFormat", decade)));
         if (_filterYear != LibraryYearRange.All)
             AddFilterPill("year", YearRangeLabel(_filterYear));
+        if (_filterFavoritesOnly)
+            AddFilterPill("favorites", LocalizationService.Text("Favorites"));
+        if (_filterWatchlistOnly)
+            AddFilterPill("watchlist", LocalizationService.Text("Watchlist"));
         if (_filterMatch != LibraryMatchFilter.All)
             AddFilterPill("match", LocalizationService.Text(_filterMatch == LibraryMatchFilter.Matched ? "FilterMatched" : "FilterNeedsReview"));
         if (!string.IsNullOrWhiteSpace(_filterCollection))
@@ -979,6 +996,58 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
                 try
                 {
+                    _favoriteMovieIds = AppServices.Personal
+                        .ListPersonalMovies(PersonalLibrarySection.Liked)
+                        .Select(m => m.Id)
+                        .ToHashSet();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                    _favoriteMovieIds = new HashSet<int>();
+                }
+
+                try
+                {
+                    _watchlistMovieIds = AppServices.Personal
+                        .ListPersonalMovies(PersonalLibrarySection.Watchlist)
+                        .Select(m => m.Id)
+                        .ToHashSet();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                    _watchlistMovieIds = new HashSet<int>();
+                }
+
+                try
+                {
+                    _favoriteShowIds = AppServices.ShowPersonal
+                        .ListShows(PersonalLibrarySection.Liked)
+                        .Select(s => s.Id)
+                        .ToHashSet();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                    _favoriteShowIds = new HashSet<int>();
+                }
+
+                try
+                {
+                    _watchlistShowIds = AppServices.ShowPersonal
+                        .ListShows(PersonalLibrarySection.Watchlist)
+                        .Select(s => s.Id)
+                        .ToHashSet();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                    _watchlistShowIds = new HashSet<int>();
+                }
+
+                try
+                {
                     _cachedShowRatings = AppServices.GetPersonalRatingsByKind("SHOW");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -990,6 +1059,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             else
             {
                 _blacklistedMovieIds = new HashSet<int>();
+                _favoriteMovieIds = new HashSet<int>();
+                _watchlistMovieIds = new HashSet<int>();
+                _favoriteShowIds = new HashSet<int>();
+                _watchlistShowIds = new HashSet<int>();
                 _cachedMovieRatings = new Dictionary<int, int>();
                 _cachedShowRatings = new Dictionary<int, int>();
             }
@@ -1052,7 +1125,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     matchFilter: _filterMatch,
                     userRating: item.UserRating,
                     ratedOnly: _filterRatedOnly,
-                    selectedPersonalRating: _filterPersonalRating))
+                    selectedPersonalRating: _filterPersonalRating,
+                    selectedDecade: _filterDecade,
+                    isFavorite: item.IsShow ? _favoriteShowIds.Contains(item.Id) : _favoriteMovieIds.Contains(item.Id),
+                    favoritesOnly: _filterFavoritesOnly,
+                    inWatchlist: item.IsShow ? _watchlistShowIds.Contains(item.Id) : _watchlistMovieIds.Contains(item.Id),
+                    watchlistOnly: _filterWatchlistOnly))
                      .Where(MatchesItem)
                      .Where(MatchesStage3Filters);
 
@@ -1218,6 +1296,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterExcluded != LibraryTriFilter.Exclude ||
         !string.IsNullOrWhiteSpace(_filterGenre) ||
         _filterYear != LibraryYearRange.All ||
+        _filterDecade.HasValue ||
+        _filterFavoritesOnly ||
+        _filterWatchlistOnly ||
         _filterMatch != LibraryMatchFilter.All ||
         !string.IsNullOrWhiteSpace(_filterCollection) ||
         !string.IsNullOrWhiteSpace(_filterRuntime) ||
@@ -1401,6 +1482,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterGenre = (FilterGenreCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
         if (string.IsNullOrWhiteSpace(_filterGenre)) _filterGenre = null;
         _filterYear = (FilterYearCombo?.SelectedItem as ComboBoxItem)?.Tag is LibraryYearRange yr ? yr : LibraryYearRange.All;
+        if (_filterYear != LibraryYearRange.All) _filterDecade = null;
         _filterCollection = (FilterCollectionCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
         if (string.IsNullOrWhiteSpace(_filterCollection)) _filterCollection = null;
         _filterRuntime = (FilterRuntimeCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
@@ -1580,9 +1662,18 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 _filterGenre = null;
                 PopulateAdvancedFilterCombos();
                 break;
+            case "decade":
+                _filterDecade = null;
+                break;
             case "year":
                 _filterYear = LibraryYearRange.All;
                 PopulateAdvancedFilterCombos();
+                break;
+            case "favorites":
+                _filterFavoritesOnly = false;
+                break;
+            case "watchlist":
+                _filterWatchlistOnly = false;
                 break;
             case "match":
                 _filterMatch = LibraryMatchFilter.All;
@@ -1620,6 +1711,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterExcluded = LibraryTriFilter.Exclude;
         _filterGenre = null;
         _filterYear = LibraryYearRange.All;
+        _filterDecade = null;
+        _filterFavoritesOnly = false;
+        _filterWatchlistOnly = false;
         _filterMatch = LibraryMatchFilter.All;
         _filterCollection = null;
         _filterRuntime = null;
@@ -1713,9 +1807,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         _filterWatched = filter.WatchedFilter;
         _filterExcluded = LibraryTriFilter.Exclude;
         _filterGenre = string.IsNullOrWhiteSpace(filter.Genre) ? null : filter.Genre.Trim();
-        _filterYear = filter.YearRange;
+        _filterDecade = LibraryFilterPolicy.NormalizeDecade(filter.Decade);
+        _filterYear = _filterDecade.HasValue ? LibraryYearRange.All : filter.YearRange;
+        _filterFavoritesOnly = filter.FavoritesOnly;
+        _filterWatchlistOnly = filter.WatchlistOnly;
         _filterMatch = LibraryMatchFilter.All;
-        _filterCollection = null;
+        _filterCollection = string.IsNullOrWhiteSpace(filter.Collection) ? null : filter.Collection.Trim();
         _filterRuntime = null;
         _filterPersonalRating = LibraryFilterPolicy.NormalizePersonalRating(filter.PersonalRating);
         _filterRatedOnly = filter.RatedOnly && !_filterPersonalRating.HasValue;

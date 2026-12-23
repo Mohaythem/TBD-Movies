@@ -60,6 +60,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     private string? _inFlightPosterReference;
     private static readonly Dictionary<int, int> _selectedSeasonByShowId = new();
     private int _activeSeasonNumber;
+    private TvSeasonEpisodeFilter _activeSeasonFilter = TvSeasonEpisodeFilter.All;
     public int ActiveSeasonNumber => _activeSeasonNumber;
     public static IReadOnlyDictionary<int, int> SelectedSeasonByShowId => _selectedSeasonByShowId;
     private IReadOnlyList<SeasonDisplayRecord> _seasons = [];
@@ -173,6 +174,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         CancelUpNextCountdown(hideStrip: true);
         MissingEpisodeGapsInfoBar.IsOpen = false;
         MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
+        _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+        SeasonFilterPillBar.Visibility = Visibility.Collapsed;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _activeSeasonTransitionStoryboard?.Stop();
@@ -258,6 +261,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             UpdateMarkShowWatchedItem();
             var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
             UpdateMarkSeasonWatchedButton(activeSeason);
+            ApplySeasonFilter(activeSeason);
         }
     }
 
@@ -713,6 +717,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         CancelUpNextCountdown(hideStrip: true);
         MissingEpisodeGapsInfoBar.IsOpen = false;
         MissingEpisodeGapsInfoBar.Visibility = Visibility.Collapsed;
+        _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+        SeasonFilterPillBar.Visibility = Visibility.Collapsed;
         _activePosterReference = null;
         _inFlightPosterReference = null;
         _seasons = [];
@@ -2027,6 +2033,8 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         if (seasons.Count == 0)
         {
             _activeSeasonNumber = 0;
+            _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+            SeasonFilterPillBar.Visibility = Visibility.Collapsed;
             SeasonsSection.Visibility = Visibility.Collapsed;
             MarkSeasonWatchedButton.Visibility = Visibility.Collapsed;
             DownloadSeasonSubtitlesButton.Visibility = Visibility.Collapsed;
@@ -2446,6 +2454,10 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         var seasonChanged = _activeSeasonNumber != target.Number;
         _activeSeasonNumber = target.Number;
+        if (seasonChanged)
+        {
+            _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+        }
 
         if (_show.Id > 0)
         {
@@ -2474,7 +2486,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         UpdateSeasonsHeadingAndTabsVisibility();
 
-        EpisodesRepeater.ItemsSource = target.Episodes;
+        ApplySeasonFilter(target);
         CurrentSeasonMetaText.Text = target.Meta;
         UpdateMarkSeasonWatchedButton(target);
         UpdateMissingEpisodeGapsBanner(target);
@@ -2509,6 +2521,97 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
     {
         SeasonTabsScrollViewer.Visibility = _seasonTabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         SeasonsTitleText.Text = LocalizationService.Text(_seasonTabs.Count == 1 ? "EpisodesHeading" : "Seasons");
+    }
+
+    private void ApplySeasonFilter(SeasonDisplayRecord? season)
+    {
+        if (season is null || season.Episodes.Count == 0)
+        {
+            _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+            SeasonFilterPillBar.Visibility = Visibility.Collapsed;
+            EpisodesRepeater.ItemsSource = Array.Empty<EpisodeDisplayRecord>();
+            return;
+        }
+
+        var summary = TvSeasonFilterHelper.AnalyzeSeason(
+            season.Episodes,
+            static ep => ep.Watched,
+            static ep => ep.IsMissing || !ep.HasLocalFile);
+
+        if (!summary.HasMixedStates)
+        {
+            _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+            SeasonFilterPillBar.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            if (_activeSeasonFilter == TvSeasonEpisodeFilter.Unwatched && summary.UnwatchedCount == 0)
+            {
+                _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+            }
+            else if (_activeSeasonFilter == TvSeasonEpisodeFilter.Missing && summary.MissingCount == 0)
+            {
+                _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+            }
+
+            var allLabel = LocalizationService.Text("SeasonFilterAll");
+            var unwatchedLabel = LocalizationService.Text("SeasonFilterUnwatched");
+            var missingLabel = LocalizationService.Text("SeasonFilterMissing");
+
+            SeasonFilterAllButton.Content = allLabel;
+            SeasonFilterUnwatchedButton.Content = unwatchedLabel;
+            SeasonFilterMissingButton.Content = missingLabel;
+
+            AutomationProperties.SetName(SeasonFilterAllButton, allLabel);
+            AutomationProperties.SetName(SeasonFilterUnwatchedButton, unwatchedLabel);
+            AutomationProperties.SetName(SeasonFilterMissingButton, missingLabel);
+
+            SeasonFilterAllButton.IsEnabled = true;
+            SeasonFilterUnwatchedButton.IsEnabled = summary.UnwatchedCount > 0;
+            SeasonFilterMissingButton.IsEnabled = summary.MissingCount > 0;
+
+            UpdateSeasonFilterPillStyles();
+            SeasonFilterPillBar.Visibility = Visibility.Visible;
+        }
+
+        var filtered = TvSeasonFilterHelper.FilterEpisodes(
+            season.Episodes,
+            _activeSeasonFilter,
+            static ep => ep.Watched,
+            static ep => ep.IsMissing || !ep.HasLocalFile);
+
+        EpisodesRepeater.ItemsSource = filtered.ToArray();
+    }
+
+    private void UpdateSeasonFilterPillStyles()
+    {
+        var selectedStyle = (Style)Resources["TvDetailsSelectedButtonStyle"];
+        var normalStyle = (Style)Resources["TvDetailsButtonStyle"];
+
+        SeasonFilterAllButton.Style = _activeSeasonFilter == TvSeasonEpisodeFilter.All ? selectedStyle : normalStyle;
+        SeasonFilterUnwatchedButton.Style = _activeSeasonFilter == TvSeasonEpisodeFilter.Unwatched ? selectedStyle : normalStyle;
+        SeasonFilterMissingButton.Style = _activeSeasonFilter == TvSeasonEpisodeFilter.Missing ? selectedStyle : normalStyle;
+    }
+
+    private void SeasonFilterAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSeasonFilter == TvSeasonEpisodeFilter.All) return;
+        _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+        ApplySeasonFilter(_seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber));
+    }
+
+    private void SeasonFilterUnwatchedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSeasonFilter == TvSeasonEpisodeFilter.Unwatched) return;
+        _activeSeasonFilter = TvSeasonEpisodeFilter.Unwatched;
+        ApplySeasonFilter(_seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber));
+    }
+
+    private void SeasonFilterMissingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSeasonFilter == TvSeasonEpisodeFilter.Missing) return;
+        _activeSeasonFilter = TvSeasonEpisodeFilter.Missing;
+        ApplySeasonFilter(_seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber));
     }
 
     /// <summary>
@@ -2868,6 +2971,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateMarkShowWatchedItem();
         var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
         UpdateMarkSeasonWatchedButton(activeSeason);
+        ApplySeasonFilter(activeSeason);
     }
 
     private void UpdateNextEpisodeHighlights()
@@ -2938,6 +3042,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         var activeSeason = _seasons.FirstOrDefault(s => s.Number == _activeSeasonNumber);
         UpdateMarkSeasonWatchedButton(activeSeason);
         UpdateMissingEpisodeGapsBanner(activeSeason);
+        ApplySeasonFilter(activeSeason);
     }
 
     private void UpdateMissingEpisodeGapsBanner(SeasonDisplayRecord? season)
@@ -3042,9 +3147,43 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
 
         var canDownloadSubtitles = row.CanOpenFile && !string.IsNullOrWhiteSpace(row.FilePath);
         var canRateEpisode = row.EpisodeId > 0 && AppServices.IsAvailable;
-        if (canDownloadSubtitles || canRateEpisode)
+        var unwatchedUpToHere = _show.Id > 0 && AppServices.IsAvailable
+            ? TvSeasonFilterHelper.GetUnwatchedEpisodesUpTo(
+                _show.Seasons.SelectMany(s => s.Episodes.Select(ep => new CatchUpEpisodeCandidate(
+                    ep.Id,
+                    s.Number,
+                    ep.Number,
+                    ep.Watched))),
+                row.SeasonNumber,
+                row.EpisodeNumber)
+            : Array.Empty<CatchUpEpisodeTarget>();
+        var canMarkWatchedUpToHere = unwatchedUpToHere.Count > 0;
+
+        if (canDownloadSubtitles || canRateEpisode || canMarkWatchedUpToHere)
         {
             flyout.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        if (canMarkWatchedUpToHere)
+        {
+            var catchUpItem = new MenuFlyoutItem
+            {
+                Text = LocalizationService.Text("MarkWatchedUpToHere"),
+                Icon = new FontIcon { Glyph = "\uE73E" }
+            };
+            catchUpItem.Click += async (_, _) =>
+            {
+                try
+                {
+                    await MarkWatchedUpToHereAsync(unwatchedUpToHere);
+                }
+                catch (Exception error)
+                {
+                    SecurityDiagnostics.Record("MarkWatchedUpToHere", error, AppServices.DataFolder);
+                    _ = ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+                }
+            };
+            flyout.Items.Add(catchUpItem);
         }
 
         if (canDownloadSubtitles)
@@ -3085,6 +3224,67 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
 
         flyout.ShowAt(button);
+    }
+
+    private async Task MarkWatchedUpToHereAsync(IReadOnlyList<CatchUpEpisodeTarget> targets)
+    {
+        if (_show.Id <= 0 || !AppServices.IsAvailable || targets.Count == 0)
+        {
+            return;
+        }
+
+        var showId = _show.Id;
+        var showTmdbId = ResolveShowTmdbId();
+        var targetsArray = targets.ToArray();
+        var watchedAt = DateTimeOffset.UtcNow;
+
+        await Task.Run(() =>
+        {
+            foreach (var target in targetsArray)
+            {
+                AppServices.WatchHistory.RecordEpisodeWatch(target.EpisodeId, watchedAt);
+            }
+        });
+
+        if (_show.Id == showId)
+        {
+            RefreshEpisodeProgress();
+        }
+
+        var toastMessage = targetsArray.Length == 1
+            ? LocalizationService.Text("MarkedEpisodesWatchedUpToHereSingleToast")
+            : LocalizationService.Digits(LocalizationService.Format(
+                "MarkedEpisodesWatchedUpToHereToastFormat",
+                targetsArray.Length));
+        AppToastService.Show(toastMessage);
+
+        if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
+        {
+            var auth = trakt.GetSyncState().AuthState;
+            if (auth.IsConnected || auth.RequiresReconnect)
+            {
+                _ = Task.Run(async () =>
+                {
+                    foreach (var target in targetsArray)
+                    {
+                        try
+                        {
+                            await trakt.PushEpisodeWatchedAsync(
+                                showTmdbId.Value,
+                                target.SeasonNumber,
+                                target.EpisodeNumber,
+                                watchedAt,
+                                isWatched: true).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine(
+                                $"[TVShowDetailsPage] Trakt catch-up watch sync failed for S{target.SeasonNumber:D2}E{target.EpisodeNumber:D2}: {ex.Message}");
+                        }
+                    }
+                });
+            }
+        }
     }
 
     private void ShowStatusInfoBar(string message, InfoBarSeverity severity = InfoBarSeverity.Success)

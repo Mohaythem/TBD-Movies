@@ -9,6 +9,7 @@ using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.Domain.Playback;
 using TBDMovies.FileSystem.Safety;
+using TBDMovies.Infrastructure.Persistence.Repositories;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Controls;
 using TBDMovies.UI.Services;
@@ -112,6 +113,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             WatchedDatePicker.PlaceholderText = string.Empty;
             WatchedDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
+        };
+        RewatchDatePicker.MaxDate = DateTimeOffset.Now;
+        RewatchDatePicker.Loaded += (_, _) =>
+        {
+            RewatchDatePicker.PlaceholderText = string.Empty;
+            RewatchDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
         };
         Unloaded += (_, _) =>
         {
@@ -524,6 +531,8 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         WatchedDatePicker.Date = null;
         MarkOnDateButton.IsEnabled = false;
+        RewatchDatePicker.Date = null;
+        LogRewatchOnDateButton.IsEnabled = false;
         UpdatePosterVisuals();
         ApplyLocalization();
         ProbeStorageAvailability(movie);
@@ -1326,6 +1335,12 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         WatchedDatePicker.PlaceholderText = string.Empty;
         WatchedDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
         MarkOnDateButton.Content = LocalizationService.Text("MarkOnDate");
+        LogRewatchText.Text = LocalizationService.Text("WatchDiaryLogRewatch");
+        RewatchDateLabel.Text = LocalizationService.Text("WatchDiaryLogRewatchDate");
+        RewatchDatePicker.Language = LocalizationService.Culture.Name;
+        RewatchDatePicker.PlaceholderText = string.Empty;
+        RewatchDatePicker.PlaceholderText = LocalizationService.Text("PickDate");
+        LogRewatchOnDateButton.Content = LocalizationService.Text("WatchDiaryLogOnDate");
         HistoryTitleText.Text = LocalizationService.Format("DetailsViewings", LocalizationService.Number(_history.Count));
         UpdatePathActionLabels();
         NoHistoryText.Text = LocalizationService.Text("NoWatchesHelp");
@@ -2130,6 +2145,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         }
     }
 
+    private static WatchDiaryService CreateWatchDiaryService() =>
+        new(new ViewingActivityRepository(AppServices.LibraryConnectionString(), AppServices.RevisionTracker));
+
     private void MarkWatchedSplitButton_Click(SplitButton sender, SplitButtonClickEventArgs args)
     {
         AddWatch(DateTimeOffset.Now);
@@ -2149,6 +2167,162 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private void WatchedDatePicker_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args) =>
         MarkOnDateButton.IsEnabled = sender.Date is not null;
 
+    private void LogRewatchSplitButton_Click(SplitButton sender, SplitButtonClickEventArgs args)
+    {
+        LogMovieRewatch(DateTimeOffset.Now);
+    }
+
+    private void LogRewatchOnDateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (RewatchDatePicker.Date is DateTimeOffset date)
+        {
+            LogMovieRewatch(date);
+            RewatchDatePicker.Date = null;
+            LogRewatchOnDateButton.IsEnabled = false;
+            LogRewatchDateFlyout.Hide();
+        }
+    }
+
+    private void RewatchDatePicker_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args) =>
+        LogRewatchOnDateButton.IsEnabled = sender.Date is not null;
+
+    private void LogMovieRewatch(DateTimeOffset date)
+    {
+        if (_movie.Id <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            CreateWatchDiaryService().LogRewatch(_movie.Id, date);
+            AppToastService.Show(
+                LocalizationService.Format("WatchDiaryRewatchLoggedToast", _movie.Title),
+                InfoBarSeverity.Success);
+            UpdatePlayButtonVisuals(PlayButton.IsEnabled, _isRelinkMode);
+            var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await trakt.PushMovieWatchedAsync(tmdbId.Value, date, isWatched: true).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchedAsync rewatch failed: {ex.Message}");
+                    }
+                });
+            }
+        }
+        catch (Exception error)
+        {
+            ReportFailure(error);
+        }
+
+        ReloadPersonalState();
+    }
+
+    private void EditHistoryDateButton_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+        {
+            var label = LocalizationService.Text("WatchDiaryEditDate");
+            ToolTipService.SetToolTip(button, label);
+            AutomationProperties.SetName(button, label);
+        }
+    }
+
+    private async void EditHistoryDateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: WatchHistoryDisplayRecord entry } || entry.Entry.EventId is not int eventId)
+        {
+            return;
+        }
+
+        DateTimeOffset initialDate = DateTimeOffset.Now;
+        try
+        {
+            var existing = AppServices.Personal.ListWatchEvents(_movie.Id).FirstOrDefault(ev => ev.Id == eventId);
+            if (existing is not null)
+            {
+                initialDate = existing.WatchedAt.ToLocalTime();
+            }
+        }
+        catch
+        {
+            // Fallback to current date if lookup fails.
+        }
+
+        var picker = new CalendarDatePicker
+        {
+            Date = initialDate,
+            MaxDate = DateTimeOffset.Now,
+            Language = LocalizationService.Culture.Name,
+            PlaceholderText = LocalizationService.Text("PickDate"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 240,
+        };
+
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = LocalizationService.Text("PickCustomDate"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(picker);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            RequestedTheme = ThemeService.ElementTheme,
+            FlowDirection = LocalizationService.FlowDirection,
+            Title = LocalizationService.Text("WatchDiaryEditDateTitle"),
+            Content = panel,
+            PrimaryButtonText = LocalizationService.Text("Save"),
+            CloseButtonText = LocalizationService.Text("Cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = picker.Date is not null,
+        };
+        picker.DateChanged += (s, _) => dialog.IsPrimaryButtonEnabled = s.Date is not null;
+
+        var result = await ContentDialogCoordinator.ShowAsync(dialog);
+        if (result != ContentDialogResult.Primary || picker.Date is not DateTimeOffset selectedDate)
+        {
+            return;
+        }
+
+        try
+        {
+            CreateWatchDiaryService().UpdateWatchEventDate(eventId, selectedDate);
+            AppToastService.Show(
+                LocalizationService.Format("WatchDiaryDateUpdatedToast", _movie.Title),
+                InfoBarSeverity.Success);
+            var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await trakt.PushMovieWatchedAsync(tmdbId.Value, selectedDate, isWatched: true).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchedAsync date edit failed: {ex.Message}");
+                    }
+                });
+            }
+        }
+        catch (Exception error)
+        {
+            ReportFailure(error);
+        }
+
+        ReloadPersonalState();
+    }
+
     private void RemoveHistoryButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: WatchHistoryDisplayRecord entry })
@@ -2163,9 +2337,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         try
         {
-            AppServices.Personal.RemoveWatchEvent(eventId);
+            var deleteResult = CreateWatchDiaryService().DeleteWatchEvent(eventId);
             AppToastService.Show(
-                LocalizationService.Format("MarkedUnwatchedToastFormat", _movie.Title),
+                LocalizationService.Format(
+                    deleteResult.IsStillWatched ? "WatchDiaryEventRemovedToast" : "MarkedUnwatchedToastFormat",
+                    _movie.Title),
                 InfoBarSeverity.Informational);
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             // Only push the whole-state unwatch when this was the last local watch
@@ -2174,10 +2350,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             // other local entries remaining that would wipe remote history the user
             // still has locally. Removing one of several plays has no safe Trakt
             // equivalent here, so push nothing in that case.
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt &&
-                AppServices.Personal.ListWatchEvents(_movie.Id).Count == 0)
+            if (tmdbId is > 0 && AppServices.Trakt is { } trakt && !deleteResult.IsStillWatched)
             {
-                var watchedAt = DateTimeOffset.TryParse(entry.Entry.Date, out var parsedDt) ? parsedDt : DateTimeOffset.UtcNow;
+                var watchedAt = deleteResult.WatchedAt;
                 _ = Task.Run(async () =>
                 {
                     try
@@ -2346,8 +2521,23 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private void UpdateHistoryVisibility()
     {
         var isWatched = _history.Count > 0;
+        var hasRewatches = _history.Count >= 2;
         HistoryTitleText.Text = LocalizationService.Format("DetailsViewings", LocalizationService.Number(_history.Count));
         WatchingTitleText.Text = LocalizationService.Text(isWatched ? "DetailsWatched" : "DetailsNotWatched");
+        WatchedCountBadge.Visibility = hasRewatches ? Visibility.Visible : Visibility.Collapsed;
+        if (hasRewatches)
+        {
+            WatchedCountBadgeText.Text = LocalizationService.Format(
+                "WatchDiaryWatchedCountFormat",
+                LocalizationService.Number(_history.Count));
+        }
+
+        LogRewatchSplitButton.Visibility = isWatched && _movie.Id > 0 ? Visibility.Visible : Visibility.Collapsed;
+        LogRewatchSplitButton.IsEnabled = isWatched && _movie.Id > 0;
+        var logRewatchLabel = LocalizationService.Text("WatchDiaryLogRewatch");
+        ToolTipService.SetToolTip(LogRewatchSplitButton, logRewatchLabel);
+        AutomationProperties.SetName(LogRewatchSplitButton, logRewatchLabel);
+
         NoHistoryText.Visibility = isWatched ? Visibility.Collapsed : Visibility.Visible;
         HistoryRepeater.Visibility = isWatched ? Visibility.Visible : Visibility.Collapsed;
         var markWatchedLabel = LocalizationService.Text(isWatched ? "DetailsWatched" : "MarkWatched");

@@ -301,11 +301,54 @@ public interface IWatchHistoryRepository
     int ClearWatchHistory();
 }
 
+public sealed record WatchDiaryEntry(
+    long EventId,
+    WatchEventMediaKind Kind,
+    int? MediaId,
+    int? EpisodeId,
+    string Title,
+    int? Year,
+    string? ShowTitle,
+    int? SeasonNumber,
+    int? EpisodeNumber,
+    DateTimeOffset WatchedAt,
+    DateTimeOffset CreatedAt,
+    bool IsRewatch);
+
+public sealed record WatchEventDeleteResult(
+    long EventId,
+    WatchEventMediaKind Kind,
+    int? MediaId,
+    int? EpisodeId,
+    DateTimeOffset WatchedAt,
+    int RemainingEventCount)
+{
+    public bool IsStillWatched => RemainingEventCount > 0;
+}
+
 public interface IViewingActivityRepository
 {
     IReadOnlyList<TBDMovies.Application.Dto.ActiveViewingItem> ListActive(int limit);
     TBDMovies.Application.Dto.ActiveViewingItem RecordSuccessfulPlay(string path, DateTimeOffset startedAt);
     IReadOnlyList<WatchHistoryEntry> ListRecentCompleted(int limit, int offset = 0);
+
+    IReadOnlyList<WatchDiaryEntry> ListWatchDiary(
+        int? year = null,
+        int? month = null,
+        WatchEventMediaKind? kind = null,
+        int limit = 500,
+        int offset = 0) => Array.Empty<WatchDiaryEntry>();
+
+    IReadOnlyList<int> ListWatchDiaryYears() => Array.Empty<int>();
+
+    WatchDiaryEntry LogRewatch(int movieId, DateTimeOffset watchedAt, DateTimeOffset createdAt) =>
+        throw new NotSupportedException();
+
+    WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate) =>
+        throw new NotSupportedException();
+
+    WatchEventDeleteResult DeleteWatchEvent(long eventId) =>
+        throw new NotSupportedException();
 }
 
 public interface ILibraryMaintenanceRepository

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -35,6 +36,11 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 {
     private LibraryStatistics _stats = LibraryStatistics.Empty;
     private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
+    private IReadOnlyList<WatchHistoryItem> _watchEvents = Array.Empty<WatchHistoryItem>();
+    private IReadOnlyList<MovieListItem> _movies = Array.Empty<MovieListItem>();
+    private StatsTimeScope _selectedScope = StatsTimeScope.AllTime;
+    private ScopedStatsSummary _scopedSummary = ScopedStatsSummary.Empty(StatsTimeScope.AllTime);
+    private bool _syncingScopeCombo;
     private LibrarySnapshotToken? _lastLoadedSnapshot;
     private string _currentVisualState = string.Empty;
 
@@ -59,8 +65,78 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 
         _stats = AppServices.GetLibraryStatistics();
         _storageSummary = AppServices.GetStorageAnalysisSummary();
+        LoadScopedInputs();
+        _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);
+        if (_selectedScope.Kind == StatsTimeScopeKind.Year &&
+            (!_selectedScope.SelectedYear.HasValue || !_scopedSummary.AvailableYears.Contains(_selectedScope.SelectedYear.Value)))
+        {
+            _selectedScope = StatsTimeScope.AllTime;
+            _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);
+        }
+        PopulateScopeSelector();
         _lastLoadedSnapshot = currentSnapshot;
         RenderStats();
+    }
+
+    private void LoadScopedInputs()
+    {
+        if (!AppServices.IsAvailable)
+        {
+            _watchEvents = Array.Empty<WatchHistoryItem>();
+            _movies = Array.Empty<MovieListItem>();
+            return;
+        }
+
+        try
+        {
+            _watchEvents = AppServices.WatchHistory.ListRecentWatchHistory(limit: 50000);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[StatsPage.LoadScopedInputs] WatchHistory: {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            _watchEvents = Array.Empty<WatchHistoryItem>();
+        }
+
+        try
+        {
+            _movies = AppServices.Library.ListMoviesIncludingCloud();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[StatsPage.LoadScopedInputs] Movies: {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            _movies = Array.Empty<MovieListItem>();
+        }
+    }
+
+    private void PopulateScopeSelector()
+    {
+        if (ScopeSelectorCombo is null) return;
+        _syncingScopeCombo = true;
+        try
+        {
+            var items = new List<ComboBoxItem>
+            {
+                new() { Content = LocalizationService.Text("StatsScopeAllTime"), Tag = StatsTimeScope.AllTime },
+                new() { Content = LocalizationService.Text("StatsScopeLast30Days"), Tag = StatsTimeScope.Last30Days }
+            };
+
+            foreach (var year in _scopedSummary.AvailableYears)
+            {
+                items.Add(new ComboBoxItem
+                {
+                    Content = LocalizationService.Digits(year.ToString(CultureInfo.InvariantCulture)),
+                    Tag = StatsTimeScope.Year(year)
+                });
+            }
+
+            ScopeSelectorCombo.ItemsSource = items.ToArray();
+            var idx = items.FindIndex(i => i.Tag is StatsTimeScope s && s == _selectedScope);
+            ScopeSelectorCombo.SelectedIndex = idx >= 0 ? idx : 0;
+        }
+        finally
+        {
+            _syncingScopeCombo = false;
+        }
     }
 
     public void ApplyLocalization()
@@ -68,6 +144,8 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         FlowDirection = LocalizationService.FlowDirection;
         PageTitleText.Text = LocalizationService.Text("StatsTitle");
         PageSubtitleText.Text = LocalizationService.Text("StatsSubtitle");
+        WatchDiaryButtonText.Text = LocalizationService.Text("StatsWatchDiaryAction");
+        AutomationProperties.SetName(ScopeSelectorCombo, LocalizationService.Text("StatsScopeSelectorLabel"));
         WatchTimeLabelText.Text = LocalizationService.Text("StatsTotalWatchTime");
         MoviesWatchedLabelText.Text = LocalizationService.Text("StatsMoviesWatched");
         EpisodesWatchedLabelText.Text = LocalizationService.Text("StatsEpisodesWatched");
@@ -79,13 +157,17 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         TopGenresTitleText.Text = LocalizationService.Text("StatsTopGenres");
         NoGenresText.Text = LocalizationService.Text("StatsNoGenresYet");
         MonthlyActivityTitleText.Text = LocalizationService.Text("StatsMonthlyActivity");
-        MonthlyActivitySubText.Text = LocalizationService.Text("StatsLastSixMonths");
         NoMonthlyActivityTitleText.Text = LocalizationService.Text("NothingWatched");
         NoMonthlyActivityHelpText.Text = LocalizationService.Text("NothingWatchedHelp");
         DecadeBreakdownTitleText.Text = LocalizationService.Text("StatsDecadeBreakdown");
         NoDecadesText.Text = LocalizationService.Text("StatsNoDecadesYet");
         RatingDistributionTitleText.Text = LocalizationService.Text("StatsRatingDistribution");
         NoRatingDistText.Text = LocalizationService.Text("StatsNoRatingsYet");
+        RewatchesTitleText.Text = LocalizationService.Text("StatsRewatchesTitle");
+        TotalWatchesLabelText.Text = LocalizationService.Text("StatsTotalWatchesLabel");
+        RewatchesLabelText.Text = LocalizationService.Text("StatsRewatchesLabel");
+        CollectionsProgressTitleText.Text = LocalizationService.Text("StatsCollectionsProgressTitle");
+        NoCollectionsProgressText.Text = LocalizationService.Text("StatsNoCollectionsProgressYet");
         LibraryOverviewTitleText.Text = LocalizationService.Text("StatsLibraryOverview");
         LocalMoviesLabelText.Text = LocalizationService.Text("StatsLocalMoviesLabel");
         LocalShowsLabelText.Text = LocalizationService.Text("StatsLocalShowsLabel");
@@ -109,6 +191,8 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         AvgRatingChevronIcon.Glyph = chevronGlyph;
         OverviewMoviesChevronIcon.Glyph = chevronGlyph;
         OverviewShowsChevronIcon.Glyph = chevronGlyph;
+        OverviewFavoritesChevronIcon.Glyph = chevronGlyph;
+        OverviewWatchlistChevronIcon.Glyph = chevronGlyph;
 
         ApplyInteractiveCue(KpiWatchTimeCard, LocalizationService.Text("StatsFilterWatchedTooltip"));
         ApplyInteractiveCue(KpiMoviesCard, LocalizationService.Text("StatsFilterWatchedMoviesTooltip"));
@@ -116,7 +200,10 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         ApplyInteractiveCue(KpiRatingCard, LocalizationService.Text("StatsFilterRatedTooltip"));
         ApplyInteractiveCue(OverviewMoviesPanel, LocalizationService.Text("StatsFilterLocalMoviesTooltip"));
         ApplyInteractiveCue(OverviewShowsPanel, LocalizationService.Text("StatsFilterLocalShowsTooltip"));
+        ApplyInteractiveCue(OverviewFavoritesPanel, LocalizationService.Text("StatsFilterFavoritesTooltip"));
+        ApplyInteractiveCue(OverviewWatchlistPanel, LocalizationService.Text("StatsFilterWatchlistTooltip"));
 
+        PopulateScopeSelector();
         RenderStats();
     }
 
@@ -131,7 +218,9 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 
     private void RenderStats()
     {
-        var totalHours = _stats.TotalWatchMinutes / 60;
+        var isAllTime = _selectedScope.Kind == StatsTimeScopeKind.AllTime;
+        var watchMinutes = isAllTime ? _stats.TotalWatchMinutes : _scopedSummary.EstimatedWatchMinutes;
+        var totalHours = watchMinutes / 60;
         var days = totalHours / 24;
         var remHours = totalHours % 24;
 
@@ -141,11 +230,22 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         WatchTimeSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsWatchHoursFormat", totalHours));
         WatchTimeSubText.Opacity = days == 0 ? 0 : 1;
 
-        MoviesWatchedValueText.Text = LocalizationService.Number(_stats.WatchedMovies);
-        MoviesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsOfTotalFormat", _stats.TotalMovies));
+        if (isAllTime)
+        {
+            MoviesWatchedValueText.Text = LocalizationService.Number(_stats.WatchedMovies);
+            MoviesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsOfTotalFormat", _stats.TotalMovies));
 
-        EpisodesWatchedValueText.Text = LocalizationService.Number(_stats.WatchedEpisodes);
-        EpisodesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsOfTotalFormat", _stats.TotalEpisodes));
+            EpisodesWatchedValueText.Text = LocalizationService.Number(_stats.WatchedEpisodes);
+            EpisodesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsOfTotalFormat", _stats.TotalEpisodes));
+        }
+        else
+        {
+            MoviesWatchedValueText.Text = LocalizationService.Number(_scopedSummary.UniqueMoviesWatched);
+            MoviesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsScopeWatchesFormat", _scopedSummary.MovieWatchEvents));
+
+            EpisodesWatchedValueText.Text = LocalizationService.Number(_scopedSummary.UniqueEpisodesWatched);
+            EpisodesTotalSubText.Text = LocalizationService.Digits(LocalizationService.Format("StatsScopeWatchesFormat", _scopedSummary.EpisodeWatchEvents));
+        }
 
         if (_stats.TotalRatings > 0)
         {
@@ -169,11 +269,12 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 
         var chevronGlyph = GetChevronGlyph();
 
-        if (_stats.TopGenres.Count > 0)
+        var topGenres = isAllTime ? _stats.TopGenres : _scopedSummary.TopGenres;
+        if (topGenres.Count > 0)
         {
             NoGenresEmptyState.Visibility = Visibility.Collapsed;
             TopGenresList.Visibility = Visibility.Visible;
-            TopGenresList.ItemsSource = _stats.TopGenres
+            TopGenresList.ItemsSource = topGenres
                 .Select(g =>
                 {
                     var label = LocalizationService.Genre(g.Genre);
@@ -194,11 +295,22 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             TopGenresList.ItemsSource = Array.Empty<StatBarDisplayItem>();
         }
 
-        if (_stats.MonthlyActivity.Count > 0 && _stats.MonthlyActivity.Any(m => m.Count > 0))
+        MonthlyActivitySubText.Text = _selectedScope.Kind switch
+        {
+            StatsTimeScopeKind.Year when _selectedScope.SelectedYear.HasValue =>
+                LocalizationService.Digits(_selectedScope.SelectedYear.Value.ToString(CultureInfo.InvariantCulture)),
+            StatsTimeScopeKind.Last30Days => LocalizationService.Text("StatsScopeLast30Days"),
+            _ => LocalizationService.Text("StatsLastTwelveMonths")
+        };
+
+        var monthlyActivity = _scopedSummary.MonthlyActivity.Count > 0
+            ? _scopedSummary.MonthlyActivity
+            : _stats.MonthlyActivity;
+        if (monthlyActivity.Count > 0 && monthlyActivity.Any(m => m.Count > 0))
         {
             NoMonthlyActivityEmptyState.Visibility = Visibility.Collapsed;
             MonthlyActivityList.Visibility = Visibility.Visible;
-            MonthlyActivityList.ItemsSource = _stats.MonthlyActivity
+            MonthlyActivityList.ItemsSource = monthlyActivity
                 .Select(m =>
                 {
                     var dt = new DateTime(m.Year, m.Month, 1);
@@ -214,15 +326,23 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             MonthlyActivityList.ItemsSource = Array.Empty<StatBarDisplayItem>();
         }
 
-        if (_stats.DecadeBreakdown.Count > 0)
+        var decadeBreakdown = isAllTime ? _stats.DecadeBreakdown : _scopedSummary.DecadeBreakdown;
+        if (decadeBreakdown.Count > 0)
         {
             NoDecadesEmptyState.Visibility = Visibility.Collapsed;
             DecadeBreakdownList.Visibility = Visibility.Visible;
-            DecadeBreakdownList.ItemsSource = _stats.DecadeBreakdown
-                .Select(d => new StatBarDisplayItem(
-                    LocalizationService.Digits(LocalizationService.Format("StatsDecadeFormat", d.Decade)),
-                    LocalizationService.Number(d.Count),
-                    d.PercentOfMax))
+            DecadeBreakdownList.ItemsSource = decadeBreakdown
+                .Select(d =>
+                {
+                    var label = LocalizationService.Digits(LocalizationService.Format("StatsDecadeFormat", d.Decade));
+                    return new StatBarDisplayItem(
+                        label,
+                        LocalizationService.Number(d.Count),
+                        d.PercentOfMax,
+                        NavigationFilter: LibraryNavigationFilter.ForDecade(d.Decade),
+                        ToolTip: LocalizationService.Format("StatsFilterDecadeTooltipFormat", label),
+                        ChevronGlyph: chevronGlyph);
+                })
                 .ToArray();
         }
         else
@@ -257,6 +377,35 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             NoRatingDistEmptyState.Visibility = Visibility.Visible;
             RatingDistributionList.Visibility = Visibility.Collapsed;
             RatingDistributionList.ItemsSource = Array.Empty<StatBarDisplayItem>();
+        }
+
+        TotalWatchesValueText.Text = LocalizationService.Number(_scopedSummary.TotalWatches);
+        RewatchesValueText.Text = LocalizationService.Number(_scopedSummary.RewatchCount);
+        var firstTimeWatches = Math.Max(0, _scopedSummary.TotalWatches - _scopedSummary.RewatchCount);
+        RewatchesSubText.Text = _scopedSummary.TotalWatches > 0
+            ? LocalizationService.Digits(LocalizationService.Format("StatsRewatchesSummaryFormat", firstTimeWatches, _scopedSummary.RewatchCount))
+            : LocalizationService.Text("StatsNoRewatchesYet");
+
+        if (_scopedSummary.CollectionsProgress.Count > 0)
+        {
+            NoCollectionsProgressEmptyState.Visibility = Visibility.Collapsed;
+            CollectionsProgressList.Visibility = Visibility.Visible;
+            CollectionsProgressList.ItemsSource = _scopedSummary.CollectionsProgress
+                .Take(8)
+                .Select(c => new StatBarDisplayItem(
+                    c.CollectionName,
+                    LocalizationService.Digits(LocalizationService.Format("StatsCollectionProgressFormat", c.WatchedCount, c.TotalCount)),
+                    c.PercentComplete,
+                    NavigationFilter: LibraryNavigationFilter.ForCollection(c.CollectionName),
+                    ToolTip: LocalizationService.Format("StatsFilterCollectionTooltipFormat", c.CollectionName),
+                    ChevronGlyph: chevronGlyph))
+                .ToArray();
+        }
+        else
+        {
+            NoCollectionsProgressEmptyState.Visibility = Visibility.Visible;
+            CollectionsProgressList.Visibility = Visibility.Collapsed;
+            CollectionsProgressList.ItemsSource = Array.Empty<StatBarDisplayItem>();
         }
 
         LocalMoviesValueText.Text = LocalizationService.Number(_stats.LocalMovies);
@@ -393,6 +542,35 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         VisualStateManager.GoToState(this, targetState, useTransitions: false);
     }
 
+    private void ScopeSelectorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingScopeCombo) return;
+        if (ScopeSelectorCombo?.SelectedItem is ComboBoxItem { Tag: StatsTimeScope scope } && scope != _selectedScope)
+        {
+            _selectedScope = scope;
+            _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);
+            RenderStats();
+        }
+    }
+
+    private async void WatchDiaryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is null) return;
+        try
+        {
+            await WatchDiaryDialog.ShowAsync(
+                XamlRoot,
+                movieId => MovieReviewRequested?.Invoke(this, movieId),
+                showId => ShowReviewRequested?.Invoke(this, showId));
+            _lastLoadedSnapshot = null;
+            Activate();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[StatsPage.WatchDiaryButton_Click] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
+    }
+
     private void AnalyzeStorageButton_Click(object sender, RoutedEventArgs e)
     {
         CheckLibraryRequested?.Invoke(this, EventArgs.Empty);
@@ -415,6 +593,12 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
 
     private void OverviewLocalShowsCard_Click(object sender, RoutedEventArgs e) =>
         LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForLocalTvShows());
+
+    private void OverviewFavoritesCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForFavorites());
+
+    private void OverviewWatchlistCard_Click(object sender, RoutedEventArgs e) =>
+        LibraryFilterRequested?.Invoke(this, LibraryNavigationFilter.ForWatchlist());
 
     private void StatBarRow_Click(object sender, RoutedEventArgs e)
     {
