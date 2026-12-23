@@ -1580,11 +1580,13 @@ public sealed partial class MainWindow : Window
 
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
         Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
+    private Dictionary<(TBDMovies.Application.Services.GlobalSearchEntryKind Kind, int Id), string> _quickSearchPosterPaths = new();
 
     private void InvalidateQuickSearchCache()
     {
         _quickSearchCacheKey = null;
         _quickSearchEntries = Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
+        _quickSearchPosterPaths = new();
     }
 
     private async Task ShowDiscoverFeaturesDialogAsync()
@@ -1610,7 +1612,7 @@ public sealed partial class MainWindow : Window
 
         if (_quickSearchCacheKey != currentKey)
         {
-            _quickSearchEntries = BuildQuickSearchEntries(currentKey.Language, currentKey.KeepForeignTitlesInEnglish);
+            (_quickSearchEntries, _quickSearchPosterPaths) = BuildQuickSearchEntries(currentKey.Language, currentKey.KeepForeignTitlesInEnglish);
             _quickSearchCacheKey = currentKey;
         }
 
@@ -1631,11 +1633,12 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private static List<TBDMovies.Application.Services.GlobalSearchEntry> BuildQuickSearchEntries(
+    private static (List<TBDMovies.Application.Services.GlobalSearchEntry> Entries, Dictionary<(TBDMovies.Application.Services.GlobalSearchEntryKind Kind, int Id), string> PosterPaths) BuildQuickSearchEntries(
         TBDMovies.Domain.Configuration.UiLanguage language,
         bool keepForeignTitlesInEnglish)
     {
         var entries = new List<TBDMovies.Application.Services.GlobalSearchEntry>();
+        var posterPaths = new Dictionary<(TBDMovies.Application.Services.GlobalSearchEntryKind Kind, int Id), string>();
         var locStore = AppServices.LocalizedMetadata;
         var isArabic = language == TBDMovies.Domain.Configuration.UiLanguage.Arabic;
         var activeLang = isArabic ? "ar" : "en";
@@ -1668,6 +1671,11 @@ public sealed partial class MainWindow : Window
                 CollectionName: m.CollectionName,
                 RuntimeMinutes: m.RuntimeMinutes,
                 IsWatched: m.Watched));
+            if (!string.IsNullOrWhiteSpace(m.PosterReference)
+                && AppServices.TryGetCachedPosterPathInMemory("TMDB", m.PosterReference) is { } moviePoster)
+            {
+                posterPaths[(TBDMovies.Application.Services.GlobalSearchEntryKind.Movie, m.Id)] = moviePoster;
+            }
         }
 
         var showActive = locStore?.GetByType("show", activeLang);
@@ -1695,22 +1703,14 @@ public sealed partial class MainWindow : Window
                 GenreLocalization.ExpandBilingual(s.Genres, language),
                 showFilePaths.GetValueOrDefault(s.Id),
                 IsWatched: s.EpisodeCount > 0 && s.WatchedEpisodeCount >= s.EpisodeCount));
+            if (!string.IsNullOrWhiteSpace(s.PosterReference)
+                && AppServices.TryGetCachedPosterPathInMemory("TMDB", s.PosterReference) is { } showPoster)
+            {
+                posterPaths[(TBDMovies.Application.Services.GlobalSearchEntryKind.Show, s.Id)] = showPoster;
+            }
         }
 
-        var listLabel = LocalizationService.Text("MyLists");
-        foreach (var list in AppServices.Personal.ListCustomLists())
-        {
-            entries.Add(new TBDMovies.Application.Services.GlobalSearchEntry(
-                TBDMovies.Application.Services.GlobalSearchEntryKind.CustomList,
-                list.Id,
-                list.Name,
-                null,
-                null,
-                null,
-                listLabel));
-        }
-
-        return entries;
+        return (entries, posterPaths);
     }
 
     private void CloseQuickSearch(bool restoreFocus = true)
@@ -1850,13 +1850,22 @@ public sealed partial class MainWindow : Window
                     ? LocalizationService.Format("ResumeFromFormat", LocalizationService.Digits(AppServices.FormatResumeTimestamp(item.ResumeSeconds.Value)))
                     : null;
                 var subtitle = TBDMovies.Application.Services.CommandPaletteCommands.FormatContinueSubtitle(item, continueLabel, resumeStamp);
+                string? posterPath = null;
+                if (item.MovieId is int mId && mId > 0)
+                {
+                    _quickSearchPosterPaths.TryGetValue((TBDMovies.Application.Services.GlobalSearchEntryKind.Movie, mId), out posterPath);
+                }
+                else if (item.ShowId is int sId && sId > 0)
+                {
+                    _quickSearchPosterPaths.TryGetValue((TBDMovies.Application.Services.GlobalSearchEntryKind.Show, sId), out posterPath);
+                }
                 return new QuickSearchRow(
                     Entry: null,
                     Title: item.Title,
                     Subtitle: subtitle,
-                    ShortcutHint: item.IsPlayable ? "Enter" : null,
                     ContinueItem: item,
-                    DirectPlayTooltipText: playTooltip);
+                    DirectPlayTooltipText: playTooltip,
+                    PosterSource: CreateSmallPosterImage(posterPath));
             }).ToArray();
         }
         catch
@@ -1932,11 +1941,13 @@ public sealed partial class MainWindow : Window
                 ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 : null;
             var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
+            _quickSearchPosterPaths.TryGetValue((m.Entry.Kind, m.Entry.Id), out var posterPath);
             return new QuickSearchRow(
                 m.Entry,
                 m.Entry.Title,
                 subtitle,
-                DirectPlayTooltipText: playTooltip);
+                DirectPlayTooltipText: playTooltip,
+                PosterSource: CreateSmallPosterImage(posterPath));
         }).ToArray();
 
         QuickSearchResultsList.ItemsSource = rows;
@@ -1955,6 +1966,27 @@ public sealed partial class MainWindow : Window
     {
         var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
         return (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
+    }
+
+    private static Microsoft.UI.Xaml.Media.ImageSource? CreateSmallPosterImage(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            return new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path))
+            {
+                DecodePixelWidth = 56,
+                DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical,
+            };
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void QuickSearchBox_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -2789,8 +2821,15 @@ public sealed record QuickSearchRow(
     string? ShortcutHint = null,
     TBDMovies.Application.Services.CommandPaletteContinueItem? ContinueItem = null,
     TBDMovies.Application.Services.CommandPaletteFilterCommand? FilterCommand = null,
-    string? DirectPlayTooltipText = null)
+    string? DirectPlayTooltipText = null,
+    Microsoft.UI.Xaml.Media.ImageSource? PosterSource = null)
 {
+    public Visibility PosterVisibility =>
+        PosterSource is not null ? Visibility.Visible : Visibility.Collapsed;
+
+    public Visibility IconFallbackVisibility =>
+        PosterSource is null ? Visibility.Visible : Visibility.Collapsed;
+
     public bool CanDirectPlay =>
         (ContinueItem?.IsPlayable ?? false)
         || TBDMovies.Application.Services.CommandPaletteCommands.CanDirectPlay(Entry);

@@ -196,7 +196,16 @@
                                 IsClosable="True"
                                 IsOpen="False"
                                 Severity="Informational"
-                                Visibility="Collapsed" />
+                                Visibility="Collapsed">
+                                <InfoBar.Content>
+                                    <TextBlock
+                                        x:Name="DetectPlayersMessageText"
+                                        Margin="0,0,0,10"
+                                        IsTextSelectionEnabled="True"
+                                        Style="{StaticResource SecondaryBodyTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </InfoBar.Content>
+                            </InfoBar>
 
                             <Border Style="{StaticResource HairlineDividerStyle}" />
 

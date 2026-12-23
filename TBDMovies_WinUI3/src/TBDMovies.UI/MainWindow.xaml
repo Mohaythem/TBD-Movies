@@ -373,18 +373,35 @@
                         SelectionMode="Single">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="local:QuickSearchRow">
-                                <Grid Padding="10,8" ColumnSpacing="12">
+                                <Grid Padding="8,6" ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon
+                                    <Border
+                                        Width="28"
+                                        Height="42"
+                                        CornerRadius="4"
                                         VerticalAlignment="Center"
-                                        FontFamily="{StaticResource SymbolThemeFontFamily}"
-                                        FontSize="16"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Glyph="{x:Bind IconGlyph}" />
+                                        Background="{ThemeResource LayerFillColorAltBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1">
+                                        <Grid>
+                                            <FontIcon
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                                                FontSize="13"
+                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                Glyph="{x:Bind IconGlyph}"
+                                                Visibility="{x:Bind IconFallbackVisibility}" />
+                                            <Image
+                                                Source="{x:Bind PosterSource}"
+                                                Stretch="UniformToFill"
+                                                Visibility="{x:Bind PosterVisibility}" />
+                                        </Grid>
+                                    </Border>
                                     <StackPanel
                                         Grid.Column="1"
                                         Spacing="2"

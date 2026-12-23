@@ -9,10 +9,10 @@
 ; uninstall leave user data and media untouched.
 ;
 ; Build:  ISCC.exe packaging\TBD-Movies.iss
-; Output: artifacts\release\1.1.0.4\TBDMoviesSetup.exe
+; Output: artifacts\release\1.1.0.5\TBDMoviesSetup.exe
 
 #define MyAppName "TBD Movies"
-#define MyAppVersion "1.1.0.4"
+#define MyAppVersion "1.1.0.5"
 #define MyAppPublisher "TBD Movies"
 #define MyAppExeName "TBD-Movies.exe"
 ; Payload = the self-contained Release BUILD output for win-x64. We package the build output, not the
@@ -32,7 +32,7 @@
 AppId={{1A127282-7849-4212-A5F1-A8FD87661B8D}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-VersionInfoVersion=1.1.0.4
+VersionInfoVersion=1.1.0.5
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}

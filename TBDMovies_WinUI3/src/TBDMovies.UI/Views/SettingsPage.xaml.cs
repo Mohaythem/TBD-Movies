@@ -721,13 +721,15 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 DetectPlayersInfoBar.Severity = InfoBarSeverity.Success;
                 DetectPlayersInfoBar.Title = LocalizationService.Digits(
                     LocalizationService.Format("DetectPlayersFoundTitleFormat", detected.Count));
-                DetectPlayersInfoBar.Message = summary;
+                DetectPlayersInfoBar.Message = string.Empty;
+                DetectPlayersMessageText.Text = summary;
             }
             else
             {
                 DetectPlayersInfoBar.Severity = InfoBarSeverity.Informational;
                 DetectPlayersInfoBar.Title = LocalizationService.Text("DetectPlayersNoneTitle");
-                DetectPlayersInfoBar.Message = LocalizationService.Text("DetectPlayersNoneMessage");
+                DetectPlayersInfoBar.Message = string.Empty;
+                DetectPlayersMessageText.Text = LocalizationService.Text("DetectPlayersNoneMessage");
             }
 
             DetectPlayersInfoBar.Visibility = Visibility.Visible;
