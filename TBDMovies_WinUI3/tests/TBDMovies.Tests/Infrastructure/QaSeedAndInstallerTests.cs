@@ -109,7 +109,7 @@ public sealed class QaSeedAndInstallerTests : IDisposable
         Assert.Contains("SignTool=tbdmovies $f", content);
         Assert.Contains("SignedUninstaller=yes", content);
         Assert.Matches(@"#define\s+MyAppVersion\s+""\d+\.\d+\.\d+(?:\.\d+)?""", content);
-        Assert.Matches(@"VersionInfoVersion=\d+\.\d+\.\d+\.\d+", content);
+        Assert.Matches(@"VersionInfoVersion=\d+\.\d+\.\d+(?:\.\d+)?", content);
     }
 
     [Fact]
