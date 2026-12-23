@@ -1192,11 +1192,13 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
+            TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record(
+                "CheckLibraryPage.RelocateOfflineRoot", error, AppServices.DataFolder);
             if (request.IsCurrent)
             {
                 RemapResultInfo.Severity = InfoBarSeverity.Error;
                 RemapResultInfo.Title = LocalizationService.Text("Failed");
-                RemapResultInfo.Message = error.Message;
+                RemapResultInfo.Message = LocalizationService.Text("RelinkFailedHelp");
                 RemapResultInfo.IsOpen = true;
             }
         }
