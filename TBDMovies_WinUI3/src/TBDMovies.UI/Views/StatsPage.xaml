@@ -6,9 +6,27 @@
     Background="Transparent">
 
     <Page.Resources>
+        <Style x:Key="BorderlessCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+
+        <Style x:Key="BorderlessTileStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource ControlFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+
         <Style x:Key="StatsInteractiveCardButtonStyle" TargetType="Button" BasedOn="{StaticResource CardActionButtonStyle}">
             <Setter Property="Padding" Value="16" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
             <Setter Property="VerticalContentAlignment" Value="Stretch" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -25,7 +43,6 @@
                                     <VisualState x:Name="PointerOver">
                                         <VisualState.Setters>
                                             <Setter Target="CardOverlay.Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
-                                            <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource ControlStrongStrokeColorDefaultBrush}" />
                                         </VisualState.Setters>
                                     </VisualState>
                                     <VisualState x:Name="Pressed">
@@ -61,7 +78,7 @@
         <Style x:Key="StatsBarRowButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Padding" Value="8" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -69,7 +86,7 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -116,7 +133,7 @@
         </Style>
 
         <Style x:Key="StatsOverviewTileButtonStyle" TargetType="Button" BasedOn="{StaticResource StatsBarRowButtonStyle}">
-            <Setter Property="Padding" Value="6,6" />
+            <Setter Property="Padding" Value="8" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Top" />
@@ -308,7 +325,7 @@
         </VisualStateManager.VisualStateGroups>
 
     <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
-        <StackPanel Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
+        <StackPanel Spacing="24" Padding="0,0,0,32" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
             <!-- Header -->
             <Grid ColumnSpacing="16" RowSpacing="16">
                 <Grid.ColumnDefinitions>
@@ -447,7 +464,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Current Watch Streak -->
-                <Border x:Name="CurrentStreakCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="CurrentStreakCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -463,7 +480,7 @@
                 </Border>
 
                 <!-- Longest Watch Streak -->
-                <Border x:Name="LongestStreakCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="LongestStreakCard" Grid.Column="1" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="8">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -491,7 +508,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Top Genres -->
-                <Border x:Name="TopGenresCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="TopGenresCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="TopGenresTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -517,7 +534,7 @@
                 </Border>
 
                 <!-- Monthly Activity -->
-                <Border x:Name="MonthlyActivityCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="MonthlyActivityCard" Grid.Column="1" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -568,7 +585,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Decade Breakdown -->
-                <Border x:Name="DecadeBreakdownCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="DecadeBreakdownCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="DecadeBreakdownTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -594,7 +611,7 @@
                 </Border>
 
                 <!-- 1-10 Rating Distribution -->
-                <Border x:Name="RatingDistributionCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="RatingDistributionCard" Grid.Column="1" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="RatingDistributionTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <StackPanel
@@ -632,7 +649,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Watches & Rewatches -->
-                <Border x:Name="RewatchesCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="RewatchesCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -655,13 +672,13 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Border Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                            <Border Style="{StaticResource BorderlessTileStyle}" Padding="16">
                                 <StackPanel Spacing="4">
                                     <TextBlock x:Name="TotalWatchesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                     <TextBlock x:Name="TotalWatchesValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 </StackPanel>
                             </Border>
-                            <Border Grid.Column="1" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                            <Border Grid.Column="1" Style="{StaticResource BorderlessTileStyle}" Padding="16">
                                 <StackPanel Spacing="4">
                                     <TextBlock x:Name="RewatchesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                     <TextBlock x:Name="RewatchesValueText" Style="{StaticResource TitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -676,7 +693,7 @@
                 </Border>
 
                 <!-- Collections Progress -->
-                <Border x:Name="CollectionsProgressCard" Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="CollectionsProgressCard" Grid.Column="1" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -718,7 +735,7 @@
             </Grid>
 
             <!-- Library & Lists Overview Card -->
-            <Border Style="{StaticResource CardBorderStyle}">
+            <Border Style="{StaticResource BorderlessCardStyle}">
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="LibraryOverviewTitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Grid ColumnSpacing="16" RowSpacing="16">
@@ -790,7 +807,7 @@
             </Border>
 
             <!-- Local Storage Summary Card -->
-            <Border Style="{StaticResource CardBorderStyle}">
+            <Border Style="{StaticResource BorderlessCardStyle}">
                 <StackPanel Spacing="16">
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
@@ -834,28 +851,28 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <Border x:Name="StorageTotalTile" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageTotalTile" Style="{StaticResource BorderlessTileStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageTotalLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTotalValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTotalSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Border>
-                        <Border x:Name="StorageMoviesTile" Grid.Column="1" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageMoviesTile" Grid.Column="1" Style="{StaticResource BorderlessTileStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageMoviesLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageMoviesValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageMoviesSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Border>
-                        <Border x:Name="StorageTvTile" Grid.Column="2" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageTvTile" Grid.Column="2" Style="{StaticResource BorderlessTileStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageTvLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTvValueText" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageTvSubText" Style="{StaticResource TertiaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                             </StackPanel>
                         </Border>
-                        <Border x:Name="StorageReclaimableTile" Grid.Column="3" Style="{StaticResource TileSurfaceStyle}" Padding="16">
+                        <Border x:Name="StorageReclaimableTile" Grid.Column="3" Style="{StaticResource BorderlessTileStyle}" Padding="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="StorageReclaimableLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 <TextBlock x:Name="StorageReclaimableValueText" Foreground="{ThemeResource SystemFillColorCautionBrush}" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
@@ -896,48 +913,51 @@
                         </StackPanel>
                     </Grid>
 
-                    <StackPanel x:Name="StorageLargestSection" Spacing="8" Visibility="Collapsed">
+                    <StackPanel x:Name="StorageLargestSection" Spacing="16" Visibility="Collapsed">
                         <TextBlock x:Name="StorageLargestHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <Border Style="{StaticResource ListSurfaceBorderStyle}">
-                            <ItemsControl x:Name="StorageLargestRepeater">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="views:StorageLargestItemRow">
-                                        <Border Padding="0,8">
-                                            <Grid ColumnSpacing="16" MinHeight="48">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel VerticalAlignment="Center" Spacing="2">
-                                                    <TextBlock
-                                                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                        Text="{x:Bind Title, Mode=OneTime}"
-                                                        TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock
-                                                        Style="{StaticResource TertiaryCaptionTextStyle}"
-                                                        Text="{x:Bind MetaText, Mode=OneTime}"
-                                                        TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
+                        <ItemsControl x:Name="StorageLargestRepeater" ItemsPanel="{StaticResource StatBarItemsPanel}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="views:StorageLargestItemRow">
+                                    <Border
+                                        Background="{ThemeResource ControlFillColorDefaultBrush}"
+                                        BorderBrush="Transparent"
+                                        BorderThickness="0"
+                                        CornerRadius="8"
+                                        Padding="16,8">
+                                        <Grid ColumnSpacing="16" MinHeight="48">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center" Spacing="2">
                                                 <TextBlock
-                                                    Grid.Column="1"
-                                                    VerticalAlignment="Center"
                                                     Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                    Text="{x:Bind SizeText, Mode=OneTime}" />
-                                                <Button
-                                                    Grid.Column="2"
-                                                    VerticalAlignment="Center"
-                                                    Click="StorageLargestOpenDetails_Click"
-                                                    Content="{x:Bind OpenDetailsLabel, Mode=OneTime}"
-                                                    Tag="{x:Bind}"
-                                                    Style="{StaticResource SubtleControlButtonStyle}" />
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </Border>
+                                                    Text="{x:Bind Title, Mode=OneTime}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <TextBlock
+                                                    Style="{StaticResource TertiaryCaptionTextStyle}"
+                                                    Text="{x:Bind MetaText, Mode=OneTime}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="{x:Bind SizeText, Mode=OneTime}" />
+                                            <Button
+                                                Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                Click="StorageLargestOpenDetails_Click"
+                                                Content="{x:Bind OpenDetailsLabel, Mode=OneTime}"
+                                                Tag="{x:Bind}"
+                                                Style="{StaticResource SubtleControlButtonStyle}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </StackPanel>
             </Border>

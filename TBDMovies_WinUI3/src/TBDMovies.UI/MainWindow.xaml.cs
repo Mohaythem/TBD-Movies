@@ -1087,6 +1087,7 @@ public sealed partial class MainWindow : Window
             var raw = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AmbientRainBackdrop);
             enabled = !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
         }
+        AmbientRainLayer.IsRightToLeft = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
         AmbientRainLayer.IsActive = enabled;
     }
 
@@ -1348,6 +1349,10 @@ public sealed partial class MainWindow : Window
     private void ApplyLocalization()
     {
         RootGrid.FlowDirection = LocalizationService.FlowDirection;
+        if (AmbientRainLayer is not null)
+        {
+            AmbientRainLayer.IsRightToLeft = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
+        }
 
         // Font properties inherit down the tree, but only from an element that owns them: a Grid
         // does not, the shell's NavigationView does, and everything the user reads - the pane, the

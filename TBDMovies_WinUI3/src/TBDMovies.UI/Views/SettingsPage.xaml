@@ -7,13 +7,35 @@
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
+    <Page.Resources>
+        <Style x:Key="BorderlessCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style x:Key="BorderlessDangerCardStyle" TargetType="Border" BasedOn="{StaticResource BorderlessCardStyle}">
+            <Setter Property="Background" Value="{ThemeResource DangerControlBackgroundBrush}" />
+        </Style>
+        <Style x:Key="BorderlessKeycapStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FlowDirection" Value="LeftToRight" />
+        </Style>
+    </Page.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Padding="24,24,24,12">
+        <Grid Grid.Row="0" Padding="24,24,24,16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="{StaticResource PageContentMaxWidth}" />
             </Grid.ColumnDefinitions>
@@ -36,7 +58,7 @@
         <ScrollViewer
             x:Name="Root"
             Grid.Row="1"
-            Padding="24,12,24,32"
+            Padding="24,8,24,32"
             HorizontalScrollBarVisibility="Disabled"
             HorizontalScrollMode="Disabled"
             VerticalScrollBarVisibility="Auto">
@@ -45,12 +67,12 @@
                 <ColumnDefinition Width="*" MaxWidth="{StaticResource PageContentMaxWidth}" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Spacing="24">
-                <StackPanel x:Name="GeneralSectionPanel" Spacing="24">
+            <StackPanel Spacing="32">
+                <StackPanel x:Name="GeneralSectionPanel" Spacing="32">
                 <!--  Appearance: the section heading sits above its card, like the design source.  -->
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="AppearanceHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                    <Border Style="{StaticResource BorderlessCardStyle}">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -103,7 +125,7 @@
                 <!--  Media Player  -->
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="MediaPlayerHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                    <Border Style="{StaticResource BorderlessCardStyle}">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -196,7 +218,7 @@
                                 <InfoBar.Content>
                                     <TextBlock
                                         x:Name="DetectPlayersMessageText"
-                                        Margin="0,0,0,10"
+                                        Margin="0,0,0,8"
                                         IsTextSelectionEnabled="True"
                                         Style="{StaticResource SecondaryBodyTextStyle}"
                                         TextWrapping="Wrap" />
@@ -254,11 +276,11 @@
 
                 </StackPanel>
 
-                <StackPanel x:Name="LibrarySectionPanel" Spacing="24" Visibility="Collapsed">
+                <StackPanel x:Name="LibrarySectionPanel" Spacing="32" Visibility="Collapsed">
                 <!--  Library folders  -->
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="LibraryHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                    <Border Style="{StaticResource BorderlessCardStyle}">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -490,9 +512,9 @@
                 </StackPanel>
                 </StackPanel>
 
-                <StackPanel x:Name="IntegrationsSectionPanel" Spacing="16" Visibility="Collapsed">
+                <StackPanel x:Name="IntegrationsSectionPanel" Spacing="24" Visibility="Collapsed">
                 <!--  TMDB  -->
-                <Border x:Name="TmdbCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="TmdbCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -572,7 +594,7 @@
                 </Border>
 
                 <!--  Trakt  -->
-                <Border x:Name="TraktCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="TraktCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -643,7 +665,7 @@
                         <StackPanel x:Name="TraktDeviceAuthPanel" Spacing="16" Visibility="Collapsed">
                             <TextBlock x:Name="TraktDeviceAuthHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="TraktDeviceAuthInstructionsText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
-                            <Border Background="{ThemeResource LayerFillColorAltBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="16,8" HorizontalAlignment="Left">
+                            <Border Background="{ThemeResource LayerFillColorAltBrush}" BorderBrush="Transparent" BorderThickness="0" CornerRadius="8" Padding="16,8" HorizontalAlignment="Left">
                                 <TextBlock x:Name="TraktUserCodeText" FlowDirection="LeftToRight" Style="{StaticResource SubtitleTextBlockStyle}" FontFamily="Consolas, Cascadia Mono, monospace" IsTextSelectionEnabled="True" />
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -665,7 +687,7 @@
                 </Border>
 
                 <!--  Subtitles (SubDL)  -->
-                <Border x:Name="SubDlCard" Style="{StaticResource CardBorderStyle}">
+                <Border x:Name="SubDlCard" Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -764,11 +786,11 @@
 
                 </StackPanel>
 
-                <StackPanel x:Name="DataSectionPanel" Spacing="24" Visibility="Collapsed">
+                <StackPanel x:Name="DataSectionPanel" Spacing="32" Visibility="Collapsed">
                 <!--  Storage & history  -->
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="StorageAdvancedHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                    <Border Style="{StaticResource BorderlessCardStyle}">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -814,7 +836,7 @@
                 <!--  Database & Safety Backups  -->
                 <StackPanel Spacing="16">
                     <TextBlock x:Name="DatabaseBackupsHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource CardBorderStyle}">
+                    <Border Style="{StaticResource BorderlessCardStyle}">
                         <StackPanel Spacing="16">
                             <!-- Create verified backup row -->
                             <Grid ColumnSpacing="16">
@@ -937,7 +959,7 @@
                         x:Name="DangerHeadingText"
                         Foreground="{ThemeResource SystemFillColorCriticalBrush}"
                         Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <Border Style="{StaticResource DangerCardBorderStyle}">
+                    <Border Style="{StaticResource BorderlessDangerCardStyle}">
                         <StackPanel Spacing="16">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -983,10 +1005,10 @@
                 </StackPanel>
                 </StackPanel>
 
-                <StackPanel x:Name="ShortcutsSectionPanel" Spacing="24" Visibility="Collapsed">
+                <StackPanel x:Name="ShortcutsSectionPanel" Spacing="32" Visibility="Collapsed">
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="ShortcutsSearchHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Border Style="{StaticResource CardBorderStyle}">
+                        <Border Style="{StaticResource BorderlessCardStyle}">
                             <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
@@ -994,7 +1016,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutQuickSearchDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + K" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1004,7 +1026,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutPageSearchDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + F" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1014,7 +1036,7 @@
 
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="ShortcutsNavigationHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Border Style="{StaticResource CardBorderStyle}">
+                        <Border Style="{StaticResource BorderlessCardStyle}">
                             <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
@@ -1022,7 +1044,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutSwitchPagesDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + 1 – 7" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1032,7 +1054,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutOpenSettingsDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + ," Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1042,7 +1064,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutGoBackDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Esc / Backspace" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1052,7 +1074,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutSwitchSeasonsDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="← / →" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1062,7 +1084,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutShowShortcutsDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + /  ·  ?" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1072,7 +1094,7 @@
 
                     <StackPanel Spacing="16">
                         <TextBlock x:Name="ShortcutsActionsHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                        <Border Style="{StaticResource CardBorderStyle}">
+                        <Border Style="{StaticResource BorderlessCardStyle}">
                             <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
@@ -1080,7 +1102,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutPlayDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + P" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1090,7 +1112,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutSelectAllDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="Ctrl + A" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1100,7 +1122,7 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="ShortcutRenameDescText" Style="{StaticResource BodyTextBlockStyle}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                    <Border Grid.Column="1" Padding="8,2" CornerRadius="4" VerticalAlignment="Center" FlowDirection="LeftToRight" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <Border Grid.Column="1" Style="{StaticResource BorderlessKeycapStyle}">
                                         <TextBlock Text="F2" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
