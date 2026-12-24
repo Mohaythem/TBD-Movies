@@ -312,8 +312,29 @@
                 BorderThickness="1,1,0,0"
                 CornerRadius="8,0,0,0">
                 <Grid>
-                    <controls:AmbientRainBackdrop x:Name="AmbientRainLayer" />
-                    <Grid x:Name="ContentHost" />
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <controls:AmbientRainBackdrop x:Name="AmbientRainLayer" Grid.RowSpan="2" />
+                    <InfoBar
+                        x:Name="UpdateAvailableInfoBar"
+                        Grid.Row="0"
+                        IsOpen="False"
+                        IsClosable="True"
+                        Severity="Informational"
+                        Margin="24,12,24,0"
+                        CornerRadius="8"
+                        Visibility="Collapsed"
+                        Closed="UpdateAvailableInfoBar_Closed">
+                        <InfoBar.ActionButton>
+                            <Button
+                                x:Name="UpdateAvailableNowButton"
+                                Click="UpdateAvailableNowButton_Click"
+                                Style="{StaticResource AccentControlButtonStyle}" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                    <Grid x:Name="ContentHost" Grid.Row="1" />
                 </Grid>
             </Border>
         </NavigationView>
@@ -468,40 +489,6 @@
                 </Grid>
             </Border>
         </Grid>
-
-        <!-- Non-intrusive In-App Update Available Banner -->
-        <InfoBar
-            x:Name="UpdateAvailableInfoBar"
-            Grid.Row="1"
-            IsOpen="False"
-            IsClosable="True"
-            Severity="Informational"
-            VerticalAlignment="Top"
-            HorizontalAlignment="Center"
-            MinWidth="320"
-            MaxWidth="640"
-            Margin="24,16,24,0"
-            Canvas.ZIndex="88"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-            BorderBrush="Transparent"
-            BorderThickness="0"
-            CornerRadius="8"
-            Visibility="Collapsed"
-            Closed="UpdateAvailableInfoBar_Closed">
-            <InfoBar.ActionButton>
-                <Button
-                    x:Name="UpdateAvailableNowButton"
-                    Click="UpdateAvailableNowButton_Click"
-                    Style="{StaticResource AccentControlButtonStyle}" />
-            </InfoBar.ActionButton>
-            <InfoBar.Content>
-                <Button
-                    x:Name="UpdateAvailableSkipButton"
-                    Margin="0,0,0,8"
-                    Click="UpdateAvailableSkipButton_Click"
-                    Style="{StaticResource TextActionButtonStyle}" />
-            </InfoBar.Content>
-        </InfoBar>
 
         <!-- Global Toast Notification -->
         <InfoBar

@@ -1395,17 +1395,17 @@ public sealed partial class MainWindow : Window
         {
             UpdateAvailableInfoBar.FlowDirection = LocalizationService.FlowDirection;
             UpdateAvailableNowButton.Content = LocalizationService.Text("UpdateNowAction");
-            UpdateAvailableSkipButton.Content = LocalizationService.Text("UpdateSkipVersionAction");
-            if (_pendingUpdateRelease is not null)
+            if (TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease is not null)
             {
-                UpdateAvailableInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", _pendingUpdateRelease.Version);
+                UpdateAvailableInfoBar.Message = LocalizationService.Format(
+                    "UpdateAvailableBanner",
+                    TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease.Version);
             }
         }
     }
 
     private static bool _startupUpdateCheckStarted;
     private CancellationTokenSource? _updateCheckCts;
-    private TBDMovies.Application.Updates.AppUpdateReleaseInfo? _pendingUpdateRelease;
 
     internal void PrepareForUpdateExit()
     {
@@ -1415,8 +1415,16 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleStartupUpdateCheck()
     {
-        if (_startupUpdateCheckStarted || _isClosed || !AppServices.IsAvailable) return;
-        _startupUpdateCheckStarted = true;
+        if (_isClosed || !AppServices.IsAvailable) return;
+
+        // If a previous MainWindow (before language switch) already discovered an update, re-show it
+        if (TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease is not null)
+        {
+            ShowUpdateAvailableBanner(TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease);
+            return;
+        }
+
+        if (_startupUpdateCheckStarted) return;
 
         var rawAuto = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AutoCheckForUpdates);
         if (string.Equals(rawAuto, "false", StringComparison.OrdinalIgnoreCase)) return;
@@ -1435,6 +1443,7 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested || _isClosed || !AppServices.IsAvailable) return;
 
+                _startupUpdateCheckStarted = true;
                 var currentVersion = TBDMovies.UI.Helpers.AppUpdateFlow.GetCurrentAppVersion();
                 var result = await TBDMovies.UI.Helpers.AppUpdateFlow.Service
                     .CheckForUpdateAsync(currentVersion, ct)
@@ -1463,17 +1472,11 @@ public sealed partial class MainWindow : Window
                     return;
                 }
 
+                TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = result.Release;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (_isClosed || UpdateAvailableInfoBar is null) return;
-                    _pendingUpdateRelease = result.Release;
-                    UpdateAvailableInfoBar.FlowDirection = LocalizationService.FlowDirection;
-                    UpdateAvailableInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", result.Release.Version);
-                    UpdateAvailableNowButton.Content = LocalizationService.Text("UpdateNowAction");
-                    UpdateAvailableSkipButton.Content = LocalizationService.Text("UpdateSkipVersionAction");
-                    UpdateAvailableInfoBar.Visibility = Visibility.Visible;
-                    UpdateAvailableInfoBar.IsOpen = true;
-                    TBDMovies.UI.Helpers.MotionHelper.AnimateToastEntrance(UpdateAvailableInfoBar);
+                    if (_isClosed) return;
+                    ShowUpdateAvailableBanner(result.Release);
                 });
             }
             catch (OperationCanceledException)
@@ -1487,35 +1490,47 @@ public sealed partial class MainWindow : Window
         }, ct);
     }
 
+    private void ShowUpdateAvailableBanner(TBDMovies.Application.Updates.AppUpdateReleaseInfo release)
+    {
+        if (_isClosed || UpdateAvailableInfoBar is null) return;
+        UpdateAvailableInfoBar.FlowDirection = LocalizationService.FlowDirection;
+        UpdateAvailableInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", release.Version);
+        UpdateAvailableNowButton.Content = LocalizationService.Text("UpdateNowAction");
+        UpdateAvailableInfoBar.Visibility = Visibility.Visible;
+        UpdateAvailableInfoBar.IsOpen = true;
+    }
+
     private async Task StartUpdateInstallDialogAsync(TBDMovies.Application.Updates.AppUpdateReleaseInfo release)
     {
         if (_isClosed || RootGrid?.XamlRoot is null) return;
+        if (UpdateAvailableInfoBar is not null)
+        {
+            UpdateAvailableInfoBar.IsOpen = false;
+            UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
+        }
+
         await TBDMovies.UI.Helpers.AppUpdateFlow.ShowUpdateDialogAsync(
             RootGrid.XamlRoot,
             release,
-            PrepareForUpdateExit);
+            PrepareForUpdateExit,
+            onSkipVersion: () =>
+            {
+                if (AppServices.IsAvailable)
+                {
+                    AppServices.SettingsStore.Set(
+                        TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion,
+                        release.Version,
+                        DateTimeOffset.UtcNow);
+                }
+                TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+            });
     }
 
     private void UpdateAvailableNowButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_pendingUpdateRelease is null) return;
-        UpdateAvailableInfoBar.IsOpen = false;
-        UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
-        _ = StartUpdateInstallDialogAsync(_pendingUpdateRelease);
-    }
-
-    private void UpdateAvailableSkipButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_pendingUpdateRelease is not null && AppServices.IsAvailable)
-        {
-            AppServices.SettingsStore.Set(
-                TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion,
-                _pendingUpdateRelease.Version,
-                DateTimeOffset.UtcNow);
-        }
-        _pendingUpdateRelease = null;
-        UpdateAvailableInfoBar.IsOpen = false;
-        UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
+        var release = TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease;
+        if (release is null) return;
+        _ = StartUpdateInstallDialogAsync(release);
     }
 
     private void UpdateAvailableInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)

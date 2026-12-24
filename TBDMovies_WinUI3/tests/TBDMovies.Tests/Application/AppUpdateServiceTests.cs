@@ -251,6 +251,44 @@ public sealed class AppUpdateServiceTests : IDisposable
     }
 
     [Fact]
+    public void IsAllowedDownloadUrl_RejectsHttpNon443UserInfoAndWrongRepos()
+    {
+        var service = new AppUpdateService();
+
+        Assert.True(service.IsAllowedDownloadUrl("https://github.com/Mohaythem/TBD-Movies/releases/download/v1.2.0/TBDMoviesSetup.exe"));
+        Assert.True(service.IsAllowedDownloadUrl("https://objects.githubusercontent.com/abc/TBDMoviesSetup.exe"));
+        Assert.True(service.IsAllowedDownloadUrl("https://release-assets.githubusercontent.com/abc/TBDMoviesSetup.exe"));
+
+        Assert.False(service.IsAllowedDownloadUrl("http://github.com/Mohaythem/TBD-Movies/releases/download/v1.2.0/TBDMoviesSetup.exe"));
+        Assert.False(service.IsAllowedDownloadUrl("https://github.com:8443/Mohaythem/TBD-Movies/releases/download/v1.2.0/TBDMoviesSetup.exe"));
+        Assert.False(service.IsAllowedDownloadUrl("https://user:pass@github.com/Mohaythem/TBD-Movies/releases/download/v1.2.0/TBDMoviesSetup.exe"));
+        Assert.False(service.IsAllowedDownloadUrl("https://github.com/OtherUser/OtherRepo/releases/download/v1.2.0/TBDMoviesSetup.exe"));
+        Assert.False(service.IsAllowedDownloadUrl("https://evil.example.com/TBDMoviesSetup.exe"));
+    }
+
+    [Fact]
+    public async Task CheckForUpdateAsync_IgnoresDraftAndPrerelease()
+    {
+        var draftJson = """{ "tag_name": "v2.0.0", "draft": true, "prerelease": false }""";
+        var draftService = new AppUpdateService(
+            metadataHandlerFactory: () => new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(draftJson, Encoding.UTF8, "application/json")
+                })));
+        Assert.Equal(UpdateCheckStatus.UpToDate, (await draftService.CheckForUpdateAsync("1.1.0")).Status);
+
+        var preJson = """{ "tag_name": "v2.0.0", "draft": false, "prerelease": true }""";
+        var preService = new AppUpdateService(
+            metadataHandlerFactory: () => new StubHttpMessageHandler((_, _) =>
+                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(preJson, Encoding.UTF8, "application/json")
+                })));
+        Assert.Equal(UpdateCheckStatus.UpToDate, (await preService.CheckForUpdateAsync("1.1.0")).Status);
+    }
+
+    [Fact]
     public void InstallerScript_AndUiFlow_MatchSilentAutoUpdateRelaunchContract()
     {
         var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
@@ -258,12 +296,15 @@ public sealed class AppUpdateServiceTests : IDisposable
         var flow = File.ReadAllText(Path.Combine(repoRoot, "src", "TBDMovies.UI", "Helpers", "AppUpdateFlow.cs"));
 
         Assert.Contains("WizardSilent and (ExpandConstant('{param:AUTOUPDATE|0}') = '1')", iss);
-        Assert.Contains("Check: IsAutoUpdate", iss);
+        Assert.Contains("Flags: nowait skipifnotsilent; Check: IsAutoUpdate", iss);
+        Assert.DoesNotContain("Flags: nowait postinstall; Check: IsAutoUpdate", iss);
 
+        Assert.Contains("using TBDMovies.Application.Diagnostics;", flow);
         Assert.Contains("App.ReleaseSingleInstanceMutexForUpdate()", flow);
         Assert.Contains("AppServices.Shutdown()", flow);
         Assert.Contains("/AUTOUPDATE=1", flow);
         Assert.Contains("UseShellExecute = false", flow);
+        Assert.Contains("dialog.Closing +=", flow);
     }
 
     private sealed class SynchronousProgress<T> : IProgress<T>

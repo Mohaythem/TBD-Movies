@@ -395,15 +395,15 @@ public sealed class AppUpdateService
             return new UpdateDownloadResult(false, ErrorCode: "invalid_digest");
         }
 
-        Directory.CreateDirectory(updatesDirectory);
         var safeVersion = parsedVersion.NormalizedNumeric;
         var finalPath = Path.Combine(updatesDirectory, $"TBDMoviesSetup-{safeVersion}.exe");
         var partPath = finalPath + ".part";
 
-        CleanupOldUpdateFilesBestEffort(updatesDirectory, keepFileName: Path.GetFileName(finalPath));
-
         try
         {
+            Directory.CreateDirectory(updatesDirectory);
+            CleanupOldUpdateFilesBestEffort(updatesDirectory, keepFileName: Path.GetFileName(finalPath));
+
             using var handler = _downloadHandlerFactory();
             using var client = new HttpClient(handler, disposeHandler: false)
             {
@@ -434,13 +434,17 @@ public sealed class AppUpdateService
             }
 
             await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            string computedSha256;
+            string? computedSha256 = null;
+            string? streamErrorCode = null;
             long received = 0;
 
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             await using (var fileStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
             {
                 var buffer = new byte[81920];
+                var lastReportTicks = 0L;
+                var lastReportedPercent = -1.0;
+
                 while (true)
                 {
                     using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -454,8 +458,8 @@ public sealed class AppUpdateService
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
-                        TryDeleteFile(partPath);
-                        return new UpdateDownloadResult(false, ErrorCode: "download_timeout");
+                        streamErrorCode = "download_timeout";
+                        break;
                     }
 
                     if (read == 0) break;
@@ -463,24 +467,47 @@ public sealed class AppUpdateService
                     received += read;
                     if (received > MaxInstallerBytes)
                     {
-                        TryDeleteFile(partPath);
-                        return new UpdateDownloadResult(false, ErrorCode: "installer_too_large");
+                        streamErrorCode = "installer_too_large";
+                        break;
                     }
 
                     sha.AppendData(buffer, 0, read);
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
 
-                    double? percent = totalBytes is > 0
-                        ? Math.Clamp((double)received * 100.0 / totalBytes.Value, 0.0, 100.0)
-                        : null;
-                    progress?.Report(new UpdateDownloadProgress(received, totalBytes, percent));
+                    if (progress is not null)
+                    {
+                        var nowTicks = Environment.TickCount64;
+                        double? percent = totalBytes is > 0
+                            ? Math.Clamp((double)received * 100.0 / totalBytes.Value, 0.0, 100.0)
+                            : null;
+                        var percentDelta = percent.HasValue && lastReportedPercent >= 0
+                            ? Math.Abs(percent.Value - lastReportedPercent)
+                            : 100.0;
+
+                        if (nowTicks - lastReportTicks >= 100 || percentDelta >= 1.0 || (totalBytes.HasValue && received >= totalBytes.Value))
+                        {
+                            lastReportTicks = nowTicks;
+                            if (percent.HasValue) lastReportedPercent = percent.Value;
+                            progress.Report(new UpdateDownloadProgress(received, totalBytes, percent));
+                        }
+                    }
                 }
 
-                await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                computedSha256 = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+                if (streamErrorCode is null)
+                {
+                    await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    computedSha256 = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+                }
             }
 
-            if (received == 0)
+            // fileStream is now closed & disposed — safe to delete partPath on Windows
+            if (streamErrorCode is not null)
+            {
+                TryDeleteFile(partPath);
+                return new UpdateDownloadResult(false, ErrorCode: streamErrorCode);
+            }
+
+            if (received == 0 || string.IsNullOrEmpty(computedSha256))
             {
                 TryDeleteFile(partPath);
                 return new UpdateDownloadResult(false, ErrorCode: "empty_download");

@@ -104,8 +104,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     internal static void ReleaseSingleInstanceMutexForUpdate()
     {
-        var mutex = _appMutex;
-        _appMutex = null;
+        var mutex = System.Threading.Interlocked.Exchange(ref _appMutex, null);
         if (mutex is null) return;
         try { mutex.ReleaseMutex(); } catch { }
         try { mutex.Dispose(); } catch { }

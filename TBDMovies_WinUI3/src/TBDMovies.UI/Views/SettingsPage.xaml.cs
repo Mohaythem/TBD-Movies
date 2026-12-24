@@ -95,6 +95,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             catch (ObjectDisposedException) { }
             updateCheckCts.Dispose();
         }
+        UpdateStatusInfoBar.IsOpen = false;
+        UpdateStatusInfoBar.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>
@@ -772,14 +774,15 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private async void CheckForUpdatesButton_Click(object sender, RoutedEventArgs e)
     {
         var previousCts = _manualUpdateCheckCts;
-        _manualUpdateCheckCts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _manualUpdateCheckCts = cts;
         if (previousCts is not null)
         {
             try { previousCts.Cancel(); }
             catch (ObjectDisposedException) { }
             previousCts.Dispose();
         }
-        var ct = _manualUpdateCheckCts.Token;
+        var ct = cts.Token;
 
         CheckForUpdatesButton.IsEnabled = false;
         _settingsFoundUpdate = null;
@@ -799,10 +802,14 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 result.Status is TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate
                     or TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable)
             {
-                AppServices.SettingsStore.Set(
-                    SettingsKeys.LastUpdateCheckUtc,
-                    TBDMovies.UI.Helpers.AppUpdateFlow.Service.FormatCheckTimestampUtc(),
-                    DateTimeOffset.UtcNow);
+                try
+                {
+                    AppServices.SettingsStore.Set(
+                        SettingsKeys.LastUpdateCheckUtc,
+                        TBDMovies.UI.Helpers.AppUpdateFlow.Service.FormatCheckTimestampUtc(),
+                        DateTimeOffset.UtcNow);
+                }
+                catch { }
             }
 
             switch (result.Status)
@@ -814,6 +821,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                     break;
                 case TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable when result.Release is not null:
                     _settingsFoundUpdate = result.Release;
+                    TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = result.Release;
                     UpdateStatusInfoBar.Severity = InfoBarSeverity.Informational;
                     UpdateStatusInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", result.Release.Version);
                     UpdateStatusActionButton.Content = LocalizationService.Text("UpdateNowAction");
@@ -833,11 +841,24 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         catch (OperationCanceledException)
         {
-            // Cancelled on page leave or re-click.
+            UpdateStatusInfoBar.IsOpen = false;
+            UpdateStatusInfoBar.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.CheckForUpdates", ex.Message);
+            UpdateStatusInfoBar.Severity = InfoBarSeverity.Warning;
+            UpdateStatusInfoBar.Message = LocalizationService.Text("UpdateCheckFailed");
+            UpdateStatusActionButton.Visibility = Visibility.Collapsed;
         }
         finally
         {
             CheckForUpdatesButton.IsEnabled = true;
+            if (ReferenceEquals(_manualUpdateCheckCts, cts))
+            {
+                _manualUpdateCheckCts = null;
+                cts.Dispose();
+            }
         }
     }
 
