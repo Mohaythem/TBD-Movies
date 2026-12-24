@@ -36,7 +36,7 @@ public sealed class RandomPickSession<T>
 
     public int RemainingCount => _remainingIndices.Count;
 
-    public int ShownCount => _candidates.Length == 0
+    public int ShownCount => _candidates.Length == 0 || CycleCount == 0
         ? 0
         : _candidates.Length - _remainingIndices.Count;
 

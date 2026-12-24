@@ -74,6 +74,10 @@ public static class SidecarSubtitlePlanner
 
         var dottedPrefix = sourceStem + ".";
         var normalizedRoots = NormalizeRoots(approvedRoots);
+        if (approvedRoots is not null && normalizedRoots.Length == 0)
+        {
+            return Array.Empty<SidecarSubtitleMove>();
+        }
         var planned = new List<SidecarSubtitleMove>();
 
         IEnumerable<string> entries;

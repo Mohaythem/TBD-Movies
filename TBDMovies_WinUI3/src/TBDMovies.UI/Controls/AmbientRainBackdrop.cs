@@ -99,6 +99,7 @@ public sealed class AmbientRainBackdrop : Grid
         try
         {
             ElementCompositionPreview.SetElementChildVisual(this, null);
+            _rootVisual.Children.RemoveAll();
             _rootVisual.Dispose();
         }
         catch
@@ -497,16 +498,17 @@ public sealed class AmbientRainBackdrop : Grid
         };
 
         var travelY = height + 220f;
-        var driftX = -76f;
+        var driftDir = lanternOnRight ? -1f : 1f;
+        var driftX = driftDir * 76f;
 
         foreach (var d in drops)
         {
             var sprite = compositor.CreateSpriteVisual();
             sprite.Size = new Vector2(d.Thickness, d.Length);
             sprite.Brush = d.Brush;
-            sprite.RotationAngleInDegrees = 6.5f;
+            sprite.RotationAngleInDegrees = lanternOnRight ? 6.5f : -6.5f;
 
-            var startX = width * d.XRatio + 28f;
+            var startX = width * d.XRatio - (driftDir * 28f);
             var offsetAnim = compositor.CreateVector3KeyFrameAnimation();
             offsetAnim.InsertKeyFrame(0.0f, new Vector3(startX, -140f, 0f));
             offsetAnim.InsertKeyFrame(1.0f, new Vector3(startX + driftX, travelY - 140f, 0f), linear);

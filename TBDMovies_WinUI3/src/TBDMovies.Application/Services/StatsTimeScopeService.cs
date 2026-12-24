@@ -206,7 +206,7 @@ public static class StatsTimeScopeService
         {
             return ev.MovieId is > 0
                 ? string.Create(CultureInfo.InvariantCulture, $"M:{ev.MovieId.Value}")
-                : string.Create(CultureInfo.InvariantCulture, $"MT:{ev.Title.Trim().ToUpperInvariant()}:{ev.Year ?? 0}");
+                : string.Create(CultureInfo.InvariantCulture, $"MT:{(ev.Title ?? string.Empty).Trim().ToUpperInvariant()}:{ev.Year ?? 0}");
         }
 
         return ev.EpisodeId is > 0

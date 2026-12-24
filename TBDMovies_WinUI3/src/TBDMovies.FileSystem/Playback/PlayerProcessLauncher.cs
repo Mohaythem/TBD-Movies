@@ -799,10 +799,12 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     private static string? ReadAppPathRegistry(string exeName)
     {
+        if (!OperatingSystem.IsWindows()) return null;
+
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exeName}");
-            var value = key?.GetValue(null) as string;
+            var value = (key?.GetValue(null) as string)?.Trim().Trim('"');
             if (!string.IsNullOrWhiteSpace(value) && File.Exists(value)) return value;
         }
         catch { }
@@ -810,7 +812,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exeName}");
-            var value = key?.GetValue(null) as string;
+            var value = (key?.GetValue(null) as string)?.Trim().Trim('"');
             if (!string.IsNullOrWhiteSpace(value) && File.Exists(value)) return value;
         }
         catch { }

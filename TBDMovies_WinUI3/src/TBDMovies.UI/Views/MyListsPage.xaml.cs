@@ -134,24 +134,27 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
+    private ScrollViewer? _activeScrollViewer;
+
     private void HookGridScrollViewer(GridView grid)
     {
         var sv = FindDescendantScrollViewer(grid);
-        if (sv is null || !_hookedScrollViewers.Add(sv)) return;
-        sv.ViewChanged += ActiveGridScrollViewer_ViewChanged;
+        if (sv is null) return;
+        if (_hookedScrollViewers.Add(sv))
+        {
+            sv.ViewChanged += ActiveGridScrollViewer_ViewChanged;
+        }
         if (grid == _currentHeaderOwner)
         {
+            _activeScrollViewer = sv;
             UpdateScrollToTopVisibility(sv.VerticalOffset);
         }
     }
 
     private void ActiveGridScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (sender is not ScrollViewer sv || _currentHeaderOwner is null) return;
-        if (FindDescendantScrollViewer(_currentHeaderOwner) == sv)
-        {
-            UpdateScrollToTopVisibility(sv.VerticalOffset);
-        }
+        if (sender is not ScrollViewer sv || !ReferenceEquals(sv, _activeScrollViewer)) return;
+        UpdateScrollToTopVisibility(sv.VerticalOffset);
     }
 
     private void AttachHeaderToGrid(GridView target)
@@ -167,10 +170,11 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             target.Footer = PageFooterPanel;
             _currentHeaderOwner = target;
         }
+        target.Visibility = Visibility.Visible;
         HookGridScrollViewer(target);
         ApplyMyListsLayout(target);
-        var sv = FindDescendantScrollViewer(target);
-        UpdateScrollToTopVisibility(sv?.VerticalOffset ?? 0.0);
+        _activeScrollViewer = FindDescendantScrollViewer(target);
+        UpdateScrollToTopVisibility(_activeScrollViewer?.VerticalOffset ?? 0.0);
     }
 
     private void UpdateScrollToTopVisibility(double verticalOffset)
@@ -218,6 +222,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 _traktLoadingVisibilityToken);
             _traktLoadingVisibilityToken = 0;
         }
+
+        foreach (var sv in _hookedScrollViewers)
+        {
+            sv.ViewChanged -= ActiveGridScrollViewer_ViewChanged;
+        }
+        _hookedScrollViewers.Clear();
+        _activeScrollViewer = null;
 
         SetSkeletonCardsAnimating(false);
         Deactivate();
@@ -620,11 +631,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
         if (isActivity)
         {
-            ListGrid.Visibility = Visibility.Collapsed;
             if (definition.Key == "continue-watching")
             {
                 AttachHeaderToGrid(ContinueGrid);
-                ContinueGrid.Visibility = Visibility.Visible;
+                ListGrid.Visibility = Visibility.Collapsed;
                 HistoryGrid.Visibility = Visibility.Collapsed;
                 var activity = BuildContinueItems();
                 var filtered = FilterActivity(activity).ToArray();
@@ -639,8 +649,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             else
             {
                 AttachHeaderToGrid(HistoryGrid);
+                ListGrid.Visibility = Visibility.Collapsed;
                 ContinueGrid.Visibility = Visibility.Collapsed;
-                HistoryGrid.Visibility = Visibility.Visible;
                 var history = BuildHistoryItems();
                 var filtered = FilterActivity(history).ToArray();
                 HistoryGrid.ItemsSource = filtered;
@@ -657,7 +667,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         AttachHeaderToGrid(ListGrid);
         ContinueGrid.Visibility = Visibility.Collapsed;
         HistoryGrid.Visibility = Visibility.Collapsed;
-        ListGrid.Visibility = Visibility.Visible;
         var items = BuildItems(definition);
         _displayedItems = new ObservableCollection<ListMediaItem>(items);
         ListGrid.ItemsSource = _displayedItems;
