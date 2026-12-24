@@ -123,12 +123,12 @@
         </Style>
 
         <ItemsPanelTemplate x:Key="StatBarItemsPanel">
-            <StackPanel Spacing="6" />
+            <StackPanel Spacing="8" />
         </ItemsPanelTemplate>
 
         <DataTemplate x:Key="StatBarRowTemplate" x:DataType="views:StatBarDisplayItem">
             <StackPanel Spacing="8">
-                <Grid ColumnSpacing="12">
+                <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -196,7 +196,7 @@
 
         <DataTemplate x:Key="StorageBucketRowTemplate" x:DataType="views:StorageBucketRow">
             <StackPanel Spacing="8">
-                <Grid ColumnSpacing="12">
+                <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -310,7 +310,7 @@
     <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
         <StackPanel Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
             <!-- Header -->
-            <Grid ColumnSpacing="16" RowSpacing="12">
+            <Grid ColumnSpacing="16" RowSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -650,7 +650,7 @@
                                 Style="{StaticResource SubtitleTextBlockStyle}"
                                 VerticalAlignment="Center" />
                         </Grid>
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
@@ -735,7 +735,7 @@
 
                         <Button x:Name="OverviewMoviesPanel" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewLocalMoviesCard_Click">
                             <StackPanel Spacing="4">
-                                <Grid ColumnSpacing="6">
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -748,7 +748,7 @@
                         </Button>
                         <Button x:Name="OverviewShowsPanel" Grid.Column="1" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewLocalShowsCard_Click">
                             <StackPanel Spacing="4">
-                                <Grid ColumnSpacing="6">
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -761,7 +761,7 @@
                         </Button>
                         <Button x:Name="OverviewFavoritesPanel" Grid.Column="2" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewFavoritesCard_Click">
                             <StackPanel Spacing="4">
-                                <Grid ColumnSpacing="6">
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -774,7 +774,7 @@
                         </Button>
                         <Button x:Name="OverviewWatchlistPanel" Grid.Column="3" Style="{StaticResource StatsOverviewTileButtonStyle}" Click="OverviewWatchlistCard_Click">
                             <StackPanel Spacing="4">
-                                <Grid ColumnSpacing="6">
+                                <Grid ColumnSpacing="8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -792,7 +792,7 @@
             <!-- Local Storage Summary Card -->
             <Border Style="{StaticResource CardBorderStyle}">
                 <StackPanel Spacing="16">
-                    <Grid ColumnSpacing="12">
+                    <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -879,7 +879,7 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <StackPanel x:Name="StorageResolutionPanel" Spacing="12">
+                        <StackPanel x:Name="StorageResolutionPanel" Spacing="16">
                             <TextBlock x:Name="StorageResolutionHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <ItemsControl
                                 x:Name="StorageResolutionRepeater"
@@ -887,7 +887,7 @@
                                 ItemTemplate="{StaticResource StorageBucketRowTemplate}" />
                         </StackPanel>
 
-                        <StackPanel x:Name="StorageDrivePanel" Grid.Column="1" Spacing="12">
+                        <StackPanel x:Name="StorageDrivePanel" Grid.Column="1" Spacing="16">
                             <TextBlock x:Name="StorageDriveHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <ItemsControl
                                 x:Name="StorageDriveRepeater"
@@ -897,14 +897,13 @@
                     </Grid>
 
                     <StackPanel x:Name="StorageLargestSection" Spacing="8" Visibility="Collapsed">
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
                         <TextBlock x:Name="StorageLargestHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <Border Style="{StaticResource ListSurfaceBorderStyle}">
                             <ItemsControl x:Name="StorageLargestRepeater">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="views:StorageLargestItemRow">
-                                        <Border Style="{StaticResource RowDividerStyle}">
-                                            <Grid ColumnSpacing="12" MinHeight="48">
+                                        <Border Padding="0,8">
+                                            <Grid ColumnSpacing="16" MinHeight="48">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />

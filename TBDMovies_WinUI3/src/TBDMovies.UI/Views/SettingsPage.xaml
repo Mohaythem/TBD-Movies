@@ -48,7 +48,7 @@
             <StackPanel Spacing="24">
                 <StackPanel x:Name="GeneralSectionPanel" Spacing="24">
                 <!--  Appearance: the section heading sits above its card, like the design source.  -->
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="16">
                     <TextBlock x:Name="AppearanceHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel Spacing="16">
@@ -74,7 +74,6 @@
                                     <ComboBoxItem x:Name="LanguageArabicItem" Tag="ar" />
                                 </ComboBox>
                             </Grid>
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -102,7 +101,7 @@
                 </StackPanel>
 
                 <!--  Media Player  -->
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="16">
                     <TextBlock x:Name="MediaPlayerHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel Spacing="16">
@@ -137,9 +136,8 @@
                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                 TextWrapping="Wrap" />
 
-                            <StackPanel x:Name="CustomPlayerPanel" Visibility="Collapsed" Spacing="12">
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
-                                <Grid ColumnSpacing="12">
+                            <StackPanel x:Name="CustomPlayerPanel" Visibility="Collapsed" Spacing="16">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -167,8 +165,6 @@
                                     Style="{StaticResource SecondaryCaptionTextStyle}"
                                     TextWrapping="Wrap" />
                             </StackPanel>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -207,8 +203,6 @@
                                 </InfoBar.Content>
                             </InfoBar>
 
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -231,8 +225,6 @@
                                     AutomationProperties.LabeledBy="{x:Bind AutoPlayNextEpisodeLabelText, Mode=OneTime}"
                                     Toggled="AutoPlayNextEpisodeToggle_Toggled" />
                             </Grid>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -264,7 +256,7 @@
 
                 <StackPanel x:Name="LibrarySectionPanel" Spacing="24" Visibility="Collapsed">
                 <!--  Library folders  -->
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="16">
                     <TextBlock x:Name="LibraryHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel Spacing="16">
@@ -300,8 +292,8 @@
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="local:MediaFolderDisplayRow">
-                                        <Border Style="{StaticResource RowDividerStyle}" Padding="0,8">
-                                            <Grid ColumnSpacing="12" MinHeight="48">
+                                        <Border Padding="0,8">
+                                            <Grid ColumnSpacing="16" MinHeight="48">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -395,8 +387,6 @@
                                 </ItemsRepeater.ItemTemplate>
                             </ItemsRepeater>
 
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -424,9 +414,7 @@
                                 Severity="Informational"
                                 Visibility="Collapsed" />
 
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -450,7 +438,7 @@
                                         Toggled="InboundAutoScanToggle_Toggled" />
                                 </Grid>
 
-                                <Grid ColumnSpacing="12">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -479,7 +467,7 @@
                                         Style="{StaticResource SubtleControlButtonStyle}" />
                                 </Grid>
 
-                                <Grid ColumnSpacing="12">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -506,7 +494,7 @@
                 <!--  TMDB  -->
                 <Border x:Name="TmdbCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -537,8 +525,6 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
 
                         <TextBlock
                             x:Name="TmdbStatusHelpText"
@@ -588,7 +574,7 @@
                 <!--  Trakt  -->
                 <Border x:Name="TraktCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -621,15 +607,11 @@
                             </Border>
                         </Grid>
 
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
-
                         <StackPanel Spacing="4">
                             <TextBlock x:Name="TraktAccountInfoText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
                             <TextBlock x:Name="TraktSyncInfoText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
                             <TextBlock x:Name="TraktErrorText" Style="{StaticResource SecondaryCaptionTextStyle}" Foreground="{ThemeResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
-
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
 
                         <!-- Registration parameters stay hidden after saving. They are shown only for first-time setup or explicit edit. -->
                         <StackPanel x:Name="TraktConfigSummaryPanel" Spacing="8" Visibility="Collapsed">
@@ -638,7 +620,7 @@
                             <Button x:Name="TraktEditConfigButton" Click="TraktEditConfigButton_Click" Style="{StaticResource SubtleControlButtonStyle}" HorizontalAlignment="Left" />
                         </StackPanel>
 
-                        <StackPanel x:Name="TraktConfigInputPanel" Spacing="12">
+                        <StackPanel x:Name="TraktConfigInputPanel" Spacing="16">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="TraktClientIdLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock x:Name="TraktClientIdHelpText" Style="{StaticResource SecondaryCaptionTextStyle}" TextWrapping="Wrap" />
@@ -658,8 +640,7 @@
                         </StackPanel>
 
                         <!-- Device Code Authorization Panel (Active during device flow) -->
-                        <StackPanel x:Name="TraktDeviceAuthPanel" Spacing="12" Visibility="Collapsed">
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
+                        <StackPanel x:Name="TraktDeviceAuthPanel" Spacing="16" Visibility="Collapsed">
                             <TextBlock x:Name="TraktDeviceAuthHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock x:Name="TraktDeviceAuthInstructionsText" Style="{StaticResource SecondaryBodyTextStyle}" TextWrapping="Wrap" />
                             <Border Background="{ThemeResource LayerFillColorAltBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{ThemeResource ControlCornerRadius}" Padding="16,8" HorizontalAlignment="Left">
@@ -686,7 +667,7 @@
                 <!--  Subtitles (SubDL)  -->
                 <Border x:Name="SubDlCard" Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -717,8 +698,6 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
 
                         <StackPanel Spacing="4">
                             <TextBlock x:Name="SubDlApiKeyLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -757,8 +736,6 @@
                             </Button>
                         </controls:WrapPanel>
 
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
-
                         <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -789,7 +766,7 @@
 
                 <StackPanel x:Name="DataSectionPanel" Spacing="24" Visibility="Collapsed">
                 <!--  Storage & history  -->
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="16">
                     <TextBlock x:Name="StorageAdvancedHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel Spacing="16">
@@ -810,8 +787,6 @@
                                 </StackPanel>
                                 <Button x:Name="OpenDataFolderButton" Grid.Column="1" VerticalAlignment="Center" Click="OpenDataFolderButton_Click" Style="{StaticResource SubtleControlButtonStyle}" />
                             </Grid>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -837,7 +812,7 @@
                 </StackPanel>
 
                 <!--  Database & Safety Backups  -->
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="16">
                     <TextBlock x:Name="DatabaseBackupsHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel Spacing="16">
@@ -883,8 +858,6 @@
                                 </InfoBar.ActionButton>
                             </InfoBar>
 
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
                             <!-- Restore backup row -->
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
@@ -915,8 +888,6 @@
                                     </Button.Flyout>
                                 </Button>
                             </Grid>
-
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
 
                             <!-- Export library list row -->
                             <Grid ColumnSpacing="16">
@@ -961,7 +932,7 @@
                 </StackPanel>
 
                 <!--  Danger zone  -->
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="16">
                     <TextBlock
                         x:Name="DangerHeadingText"
                         Foreground="{ThemeResource SystemFillColorCriticalBrush}"
@@ -988,8 +959,6 @@
                                     Style="{StaticResource DangerControlButtonStyle}" />
                             </Grid>
 
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -1015,10 +984,10 @@
                 </StackPanel>
 
                 <StackPanel x:Name="ShortcutsSectionPanel" Spacing="24" Visibility="Collapsed">
-                    <StackPanel Spacing="12">
+                    <StackPanel Spacing="16">
                         <TextBlock x:Name="ShortcutsSearchHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <Border Style="{StaticResource CardBorderStyle}">
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1029,7 +998,6 @@
                                         <TextBlock Text="Ctrl + K" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1044,10 +1012,10 @@
                         </Border>
                     </StackPanel>
 
-                    <StackPanel Spacing="12">
+                    <StackPanel Spacing="16">
                         <TextBlock x:Name="ShortcutsNavigationHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <Border Style="{StaticResource CardBorderStyle}">
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1058,7 +1026,6 @@
                                         <TextBlock Text="Ctrl + 1 – 7" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1069,7 +1036,6 @@
                                         <TextBlock Text="Ctrl + ," Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1080,7 +1046,6 @@
                                         <TextBlock Text="Esc / Backspace" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1091,7 +1056,6 @@
                                         <TextBlock Text="← / →" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1106,10 +1070,10 @@
                         </Border>
                     </StackPanel>
 
-                    <StackPanel Spacing="12">
+                    <StackPanel Spacing="16">
                         <TextBlock x:Name="ShortcutsActionsHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
                         <Border Style="{StaticResource CardBorderStyle}">
-                            <StackPanel Spacing="12">
+                            <StackPanel Spacing="16">
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1120,7 +1084,6 @@
                                         <TextBlock Text="Ctrl + P" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -1131,7 +1094,6 @@
                                         <TextBlock Text="Ctrl + A" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
-                                <Border Style="{StaticResource HairlineDividerStyle}" />
                                 <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
