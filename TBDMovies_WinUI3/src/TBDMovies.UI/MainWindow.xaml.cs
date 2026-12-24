@@ -1131,6 +1131,7 @@ public sealed partial class MainWindow : Window
 
             page.Visibility = Visibility.Visible;
             _currentPage = page;
+            TBDMovies.UI.Helpers.MotionHelper.AnimatePageEntrance(page);
         }
 
         var selected = destination switch
@@ -1624,6 +1625,7 @@ public sealed partial class MainWindow : Window
         PopulateQuickSearchResults(string.Empty);
         QuickSearchOverlay.Visibility = Visibility.Visible;
         IsQuickSearchVisible = true;
+        TBDMovies.UI.Helpers.MotionHelper.AnimateModalEntrance(QuickSearchCard, QuickSearchBackdrop);
         DispatcherQueue?.TryEnqueue(() =>
         {
             if (QuickSearchOverlay.Visibility == Visibility.Visible)
@@ -2746,6 +2748,7 @@ public sealed partial class MainWindow : Window
 
             GlobalStatusInfoBar.Visibility = Visibility.Visible;
             GlobalStatusInfoBar.IsOpen = true;
+            TBDMovies.UI.Helpers.MotionHelper.AnimateToastEntrance(GlobalStatusInfoBar);
 
             _globalToastTimer?.Stop();
             _globalToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(hasAction ? 5.5 : 3.5) };

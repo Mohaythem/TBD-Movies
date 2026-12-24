@@ -1899,8 +1899,11 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         LocalizationService.Text("NoLocalFileHelp"),
         InfoBarSeverity.Warning);
 
-    private void FavoriteButton_Click(object sender, RoutedEventArgs e) =>
+    private void FavoriteButton_Click(object sender, RoutedEventArgs e)
+    {
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePulse(FavoriteButton);
         WritePreference(_preference == "liked" ? null : "liked");
+    }
 
     private void HeroRateButton_Click(object sender, RoutedEventArgs e)
     {
@@ -2024,6 +2027,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         {
             return;
         }
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePulse(WatchlistButton);
 
         try
         {
@@ -2154,6 +2158,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private void MarkWatchedSplitButton_Click(SplitButton sender, SplitButtonClickEventArgs args)
     {
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePulse(MarkWatchedSplitButton);
         AddWatch(DateTimeOffset.Now);
     }
 

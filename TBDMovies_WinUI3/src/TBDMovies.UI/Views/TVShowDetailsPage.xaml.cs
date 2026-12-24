@@ -1219,8 +1219,17 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         }
     }
 
-    private void ShowFavoriteButton_Click(object sender, RoutedEventArgs e) => ToggleShowPersonal(favorite: true);
-    private void ShowWatchLaterButton_Click(object sender, RoutedEventArgs e) => ToggleShowPersonal(favorite: false);
+    private void ShowFavoriteButton_Click(object sender, RoutedEventArgs e)
+    {
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePulse(ShowFavoriteButton);
+        ToggleShowPersonal(favorite: true);
+    }
+
+    private void ShowWatchLaterButton_Click(object sender, RoutedEventArgs e)
+    {
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePulse(ShowWatchLaterButton);
+        ToggleShowPersonal(favorite: false);
+    }
 
     private void ToggleShowPersonal(bool favorite)
     {
@@ -2452,11 +2461,18 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         var target = _seasons.FirstOrDefault(s => s.Number == seasonNumber) ?? _seasons.FirstOrDefault();
         if (target is null) return;
 
+        var previousSeasonNumber = _activeSeasonNumber;
         var seasonChanged = _activeSeasonNumber != target.Number;
         _activeSeasonNumber = target.Number;
         if (seasonChanged)
         {
             _activeSeasonFilter = TvSeasonEpisodeFilter.All;
+            if (animate && previousSeasonNumber >= 0)
+            {
+                var rawDir = target.Number >= previousSeasonNumber ? 1 : -1;
+                var dir = LocalizationService.FlowDirection == FlowDirection.RightToLeft ? -rawDir : rawDir;
+                TBDMovies.UI.Helpers.MotionHelper.AnimateDirectionalSlideIn(EpisodesRepeater, dir);
+            }
         }
 
         if (_show.Id > 0)

@@ -2388,17 +2388,25 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void Card_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: LibraryCardItem item })
+        if (sender is FrameworkElement fe)
         {
-            item.IsHovered = true;
+            TBDMovies.UI.Helpers.MotionHelper.AnimateHoverEnter(fe);
+            if (fe.DataContext is LibraryCardItem item)
+            {
+                item.IsHovered = true;
+            }
         }
     }
 
     private void Card_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: LibraryCardItem item })
+        if (sender is FrameworkElement fe)
         {
-            item.IsHovered = false;
+            TBDMovies.UI.Helpers.MotionHelper.AnimateHoverExit(fe);
+            if (fe.DataContext is LibraryCardItem item)
+            {
+                item.IsHovered = false;
+            }
         }
     }
 

@@ -428,6 +428,12 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             : LocalizationService.Text("StatsStorageNoDuplicates");
 
         RenderStorageAnalysisDetails();
+
+        if (TopGenresList.Visibility == Visibility.Visible) TBDMovies.UI.Helpers.MotionHelper.AnimateBarFill(TopGenresList);
+        if (MonthlyActivityList.Visibility == Visibility.Visible) TBDMovies.UI.Helpers.MotionHelper.AnimateBarFill(MonthlyActivityList);
+        if (DecadeBreakdownList.Visibility == Visibility.Visible) TBDMovies.UI.Helpers.MotionHelper.AnimateBarFill(DecadeBreakdownList);
+        if (RatingDistributionList.Visibility == Visibility.Visible) TBDMovies.UI.Helpers.MotionHelper.AnimateBarFill(RatingDistributionList);
+        if (CollectionsProgressList.Visibility == Visibility.Visible) TBDMovies.UI.Helpers.MotionHelper.AnimateBarFill(CollectionsProgressList);
     }
 
     private void RenderStorageAnalysisDetails()
