@@ -108,6 +108,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         };
         OverviewText.IsTextTrimmedChanged += (_, _) => UpdateOverviewToggle();
         HistoryRepeater.ItemsSource = _history;
+        CollectionPartsRepeater.ElementPrepared += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.Element);
         WatchedDatePicker.MaxDate = DateTimeOffset.Now;
         WatchedDatePicker.Loaded += (_, _) =>
         {
@@ -238,6 +239,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 AppServices.Personal.ListWatchEvents(movieId)) with
             { DateAdded = item.DateAdded, HasPendingMetadata = item.HasPendingMetadata, ExternalId = item.ExternalId });
             SetMovie(details);
+            TBDMovies.UI.Helpers.MotionHelper.TryStartConnectedPoster("poster-to-details", PosterSurface);
             IsLoadedSuccessfully = true;
             if (details.HasPendingMetadata && !details.HasLocalFile && !string.IsNullOrWhiteSpace(details.ExternalId))
             {
@@ -1941,6 +1943,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (_movie.Id <= 0 || !AppServices.IsAvailable) return;
         _userRating = rating;
         AppServices.SetPersonalRating("MOVIE", _movie.Id, rating);
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePulse(HeroRateButton);
         UpdateHeroRateButtonVisuals();
 
         var tmdbId = (int.TryParse(_movie.ExternalId, out var parsed) && parsed > 0 ? (int?)parsed : null) ?? AppServices.GetMovieTmdbId(_movie.Id);

@@ -1285,6 +1285,8 @@ public static class LocalizationService
         ["DetectPlayersNoneMessage"] = "Install VLC, MPC-HC, or mpv, or configure a custom player below.",
         ["AutoPlayNextEpisodeLabel"] = "Auto-play next episode",
         ["AutoPlayNextEpisodeHelp"] = "Start a 5-second countdown to play the next local episode after finishing an episode.",
+        ["AmbientRainBackdropLabel"] = "Kyoto Rain ambient backdrop",
+        ["AmbientRainBackdropHelp"] = "Subtle GPU-animated rain, warm lantern glow, and drifting petals along the outer margins.",
 
         // Wave 2: TV Show Catch-Up & Contextual Season Filter
         ["MarkWatchedUpToHere"] = "Mark watched up to here",
@@ -2629,6 +2631,8 @@ public static class LocalizationService
         ["DetectPlayersNoneMessage"] = "ثبّت VLC أو MPC-HC أو mpv، أو قم بإعداد مشغل مخصص أدناه.",
         ["AutoPlayNextEpisodeLabel"] = "تشغيل الحلقة التالية تلقائياً",
         ["AutoPlayNextEpisodeHelp"] = "ابدأ عدّاً تنازلياً لمدة 5 ثوانٍ لتشغيل الحلقة المحلية التالية بعد إنهاء الحلقة.",
+        ["AmbientRainBackdropLabel"] = "خلفية مطر كيوتو الهادئة",
+        ["AmbientRainBackdropHelp"] = "مطر خفيف وتوهج فوانيس دافئ وبتلات بطيئة على كارت الشاشة في الأطراف فقط.",
 
         // Wave 2: TV Show Catch-Up & Contextual Season Filter
         ["MarkWatchedUpToHere"] = "تعليم كمشاهَد حتى هنا",

@@ -337,6 +337,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         _upNextSeasonNumber = seasonNumber;
         UpdateUpNextStripText();
         UpNextStripBorder.Visibility = Visibility.Visible;
+        TBDMovies.UI.Helpers.MotionHelper.AnimatePageEntrance(UpNextStripBorder);
 
         if (AppServices.IsAvailable && AppServices.PlaybackTracking.IsAutoPlayNextEpisodeEnabled())
         {
@@ -486,6 +487,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         {
             var details = AppServices.LocalizeShow(TvProjection.ToDetails(AppServices.Tv.GetShowDetails(showId)));
             SetShow(details);
+            TBDMovies.UI.Helpers.MotionHelper.TryStartConnectedPoster("poster-to-details", PosterSurface);
             _skipNextActivateRefresh = true;
             BeginSeasonEnrichment(showId);
             IsLoadedSuccessfully = true;

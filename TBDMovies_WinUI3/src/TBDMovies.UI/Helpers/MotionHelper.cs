@@ -16,6 +16,11 @@ public static class MotionHelper
 {
     private static readonly UISettings UiSettings = new();
 
+    public static event EventHandler<bool>? AmbientRainBackdropChanged;
+
+    public static void NotifyAmbientRainChanged(bool enabled) =>
+        AmbientRainBackdropChanged?.Invoke(null, enabled);
+
     private static readonly DependencyProperty IsHoverLiftAttachedProperty =
         DependencyProperty.RegisterAttached(
             "IsHoverLiftAttached",
@@ -34,7 +39,159 @@ public static class MotionHelper
         element.SetValue(IsHoverLiftAttachedProperty, true);
         element.PointerEntered += (s, _) => AnimateHoverEnter(s as UIElement);
         element.PointerExited += (s, _) => AnimateHoverExit(s as UIElement);
+        element.PointerPressed += (s, _) => AnimatePress(s as UIElement);
+        element.PointerReleased += (s, _) => AnimateHoverEnter(s as UIElement);
         element.PointerCaptureLost += (s, _) => AnimateHoverExit(s as UIElement);
+    }
+
+    /// <summary>
+    /// Subtle tactile press-down feedback (0.98x scale) on card click.
+    /// </summary>
+    public static void AnimatePress(UIElement? element, float pressedScale = 0.98f)
+    {
+        if (element is null || !IsMotionEnabled) return;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            var compositor = visual.Compositor;
+            UpdateCenterPoint(element, visual);
+
+            var ease = CreateFluentEaseOut(compositor);
+            var duration = TimeSpan.FromMilliseconds(90);
+
+            var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnim.InsertKeyFrame(1f, new Vector3(pressedScale, pressedScale, 1f), ease);
+            scaleAnim.Duration = duration;
+
+            var translateAnim = compositor.CreateVector3KeyFrameAnimation();
+            translateAnim.InsertKeyFrame(1f, Vector3.Zero, ease);
+            translateAnim.Duration = duration;
+
+            visual.StartAnimation("Scale", scaleAnim);
+            visual.StartAnimation("Translation", translateAnim);
+        }
+        catch
+        {
+            // Best-effort only.
+        }
+    }
+
+    /// <summary>
+    /// Staggered cascade entrance for cards/sections (35ms stagger, capped at 7 elements).
+    /// </summary>
+    public static void AnimateStaggeredEntrance(params UIElement?[] elements)
+    {
+        if (elements is null || elements.Length == 0 || !IsMotionEnabled) return;
+        var index = 0;
+        foreach (var element in elements)
+        {
+            if (element is null || element.Visibility != Visibility.Visible) continue;
+            if (index >= 7) break;
+            try
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+                var visual = ElementCompositionPreview.GetElementVisual(element);
+                var compositor = visual.Compositor;
+                var ease = CreateFluentEaseOut(compositor);
+                var delay = TimeSpan.FromMilliseconds(index * 35);
+
+                var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+                opacityAnim.InsertKeyFrame(0f, 0f);
+                opacityAnim.InsertKeyFrame(1f, 1f, ease);
+                opacityAnim.Duration = TimeSpan.FromMilliseconds(180);
+                opacityAnim.DelayTime = delay;
+                opacityAnim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+
+                var slideAnim = compositor.CreateVector3KeyFrameAnimation();
+                slideAnim.InsertKeyFrame(0f, new Vector3(0f, 12f, 0f));
+                slideAnim.InsertKeyFrame(1f, Vector3.Zero, ease);
+                slideAnim.Duration = TimeSpan.FromMilliseconds(220);
+                slideAnim.DelayTime = delay;
+                slideAnim.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+
+                visual.StartAnimation("Opacity", opacityAnim);
+                visual.StartAnimation("Translation", slideAnim);
+            }
+            catch
+            {
+                // Best-effort only.
+            }
+            index++;
+        }
+    }
+
+    /// <summary>
+    /// Smooth directional slide + fade when switching tabs inside Settings, Check Library, or My Lists.
+    /// </summary>
+    public static void AnimateTabSlide(UIElement? element, int direction = 1)
+    {
+        if (element is null || !IsMotionEnabled) return;
+        try
+        {
+            ElementCompositionPreview.SetIsTranslationEnabled(element, true);
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            var compositor = visual.Compositor;
+            var ease = CreateFluentEaseOut(compositor);
+            var startX = direction >= 0 ? 18f : -18f;
+
+            var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+            opacityAnim.InsertKeyFrame(0f, 0f);
+            opacityAnim.InsertKeyFrame(1f, 1f, ease);
+            opacityAnim.Duration = TimeSpan.FromMilliseconds(160);
+
+            var slideAnim = compositor.CreateVector3KeyFrameAnimation();
+            slideAnim.InsertKeyFrame(0f, new Vector3(startX, 0f, 0f));
+            slideAnim.InsertKeyFrame(1f, Vector3.Zero, ease);
+            slideAnim.Duration = TimeSpan.FromMilliseconds(195);
+
+            visual.StartAnimation("Opacity", opacityAnim);
+            visual.StartAnimation("Translation", slideAnim);
+        }
+        catch
+        {
+            // Best-effort only.
+        }
+    }
+
+    /// <summary>
+    /// Prepares a native WinUI 3 ConnectedAnimation for a poster flying into Details.
+    /// </summary>
+    public static void PrepareConnectedPoster(string key, UIElement? sourceElement)
+    {
+        if (string.IsNullOrWhiteSpace(key) || sourceElement is null || !IsMotionEnabled) return;
+        try
+        {
+            var service = Microsoft.UI.Xaml.Media.Animation.ConnectedAnimationService.GetForCurrentView();
+            service.DefaultDuration = TimeSpan.FromMilliseconds(260);
+            service.PrepareToAnimate(key, sourceElement);
+        }
+        catch
+        {
+            // Best-effort only.
+        }
+    }
+
+    /// <summary>
+    /// Starts a previously prepared ConnectedAnimation on the destination Details poster.
+    /// </summary>
+    public static void TryStartConnectedPoster(string key, UIElement? destinationElement)
+    {
+        if (string.IsNullOrWhiteSpace(key) || destinationElement is null || !IsMotionEnabled) return;
+        try
+        {
+            var service = Microsoft.UI.Xaml.Media.Animation.ConnectedAnimationService.GetForCurrentView();
+            var anim = service.GetAnimation(key);
+            if (anim is not null)
+            {
+                anim.Configuration = new Microsoft.UI.Xaml.Media.Animation.DirectConnectedAnimationConfiguration();
+                anim.TryStart(destinationElement);
+            }
+        }
+        catch
+        {
+            // Best-effort only.
+        }
     }
 
     public static bool IsMotionEnabled

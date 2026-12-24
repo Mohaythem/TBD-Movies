@@ -65,6 +65,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     public MyListsPage()
     {
         this.InitializeComponent();
+        ListGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        ContinueGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        HistoryGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
         _isReady = true;
         Invalidate();
         ApplyLocalization();

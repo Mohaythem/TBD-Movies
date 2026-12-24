@@ -81,6 +81,8 @@ public sealed partial class MainWindow : Window
 
         AppToastService.Register(ShowGlobalToast);
         AppToastService.RegisterNavigator(NavigateFromService);
+        TBDMovies.UI.Helpers.MotionHelper.AmbientRainBackdropChanged += OnAmbientRainBackdropChanged;
+        ApplyAmbientRainBackdropPreference();
         var settingsShortcut = new KeyboardAccelerator
         {
             Key = (Windows.System.VirtualKey)0xBC, // VK_OEM_COMMA
@@ -344,6 +346,7 @@ public sealed partial class MainWindow : Window
         Activated -= OnWindowActivated;
         AppToastService.Unregister(ShowGlobalToast);
         AppToastService.UnregisterNavigator(NavigateFromService);
+        TBDMovies.UI.Helpers.MotionHelper.AmbientRainBackdropChanged -= OnAmbientRainBackdropChanged;
         UnwirePlaybackTracking();
         if (!_suppressShutdownOnClose)
         {
@@ -1065,6 +1068,26 @@ public sealed partial class MainWindow : Window
             default:
                 return false;
         }
+    }
+
+    private void OnAmbientRainBackdropChanged(object? sender, bool enabled)
+    {
+        if (AmbientRainLayer is not null)
+        {
+            AmbientRainLayer.IsActive = enabled;
+        }
+    }
+
+    private void ApplyAmbientRainBackdropPreference()
+    {
+        if (AmbientRainLayer is null) return;
+        var enabled = true;
+        if (AppServices.IsAvailable)
+        {
+            var raw = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AmbientRainBackdrop);
+            enabled = !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
+        }
+        AmbientRainLayer.IsActive = enabled;
     }
 
     private void Navigate(string destination)

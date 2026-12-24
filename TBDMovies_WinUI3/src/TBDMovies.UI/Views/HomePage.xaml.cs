@@ -48,6 +48,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         this.InitializeComponent();
         RecentGrid.ItemContainerTransitions = [];
         WatchlistGrid.ItemContainerTransitions = [];
+        RecentGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        WatchlistGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
         this.SizeChanged += HomePage_SizeChanged;
         ContinueRowGrid.SizeChanged += HomePage_SizeChanged;
         UpcomingRowGrid.SizeChanged += HomePage_SizeChanged;
@@ -153,6 +155,13 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
                 {
                     RefreshActivityShelvesOnly();
                 }
+                TBDMovies.UI.Helpers.MotionHelper.AnimateStaggeredEntrance(
+                    ContinueSection,
+                    WatchlistSection,
+                    CompactStripCard,
+                    UpcomingSection,
+                    HistorySection,
+                    RecentSection);
                 return;
             }
 

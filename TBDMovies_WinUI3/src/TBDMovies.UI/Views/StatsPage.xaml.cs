@@ -78,6 +78,11 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         PopulateScopeSelector();
         _lastLoadedSnapshot = currentSnapshot;
         RenderStats();
+        TBDMovies.UI.Helpers.MotionHelper.AnimateStaggeredEntrance(
+            StreaksGrid,
+            GenresMonthlyGrid,
+            DecadesRatingsGrid,
+            RewatchesCollectionsGrid);
     }
 
     private void LoadScopedInputs()

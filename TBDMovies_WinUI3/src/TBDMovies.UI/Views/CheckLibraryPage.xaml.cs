@@ -293,11 +293,35 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         UpdateSectionTabVisibility(tag);
     }
 
+    private int _activeCheckTabIndex;
+
     private void UpdateSectionTabVisibility(string activeTag)
     {
+        var newIndex = activeTag switch
+        {
+            "missing" => 1,
+            "cleanup" => 2,
+            _ => 0,
+        };
+        var direction = newIndex >= _activeCheckTabIndex ? 1 : -1;
+        if (LocalizationService.FlowDirection == FlowDirection.RightToLeft) direction = -direction;
+        var tabChanged = newIndex != _activeCheckTabIndex;
+        _activeCheckTabIndex = newIndex;
+
         HealthCheckTabPanel.Visibility = activeTag == "health" ? Visibility.Visible : Visibility.Collapsed;
         MissingEpisodesTabPanel.Visibility = activeTag == "missing" ? Visibility.Visible : Visibility.Collapsed;
         SmartCleanupTabPanel.Visibility = activeTag == "cleanup" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tabChanged)
+        {
+            UIElement activePanel = activeTag switch
+            {
+                "missing" => MissingEpisodesTabPanel,
+                "cleanup" => SmartCleanupTabPanel,
+                _ => HealthCheckTabPanel,
+            };
+            TBDMovies.UI.Helpers.MotionHelper.AnimateTabSlide(activePanel, direction);
+        }
     }
 
     private void OperationsLogButton_Click(object sender, RoutedEventArgs e)

@@ -16,6 +16,7 @@ public static class SettingsKeys
     public const string PlaybackPlayerCustomPath = "playback_player_custom_path";
     public const string PlaybackPlayerCustomArgs = "playback_player_custom_args";
     public const string AutoPlayNextEpisode = "playback_auto_play_next_episode";
+    public const string AmbientRainBackdrop = "ui_ambient_rain_backdrop";
 
     public const string TraktApiConfig = "trakt_api_config";
 

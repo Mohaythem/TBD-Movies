@@ -185,6 +185,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         DetectPlayersButton.Content = LocalizationService.Text("DetectInstalledPlayersAction");
         AutoPlayNextEpisodeLabelText.Text = LocalizationService.Text("AutoPlayNextEpisodeLabel");
         AutoPlayNextEpisodeHelpText.Text = LocalizationService.Text("AutoPlayNextEpisodeHelp");
+        AmbientRainBackdropLabelText.Text = LocalizationService.Text("AmbientRainBackdropLabel");
+        AmbientRainBackdropHelpText.Text = LocalizationService.Text("AmbientRainBackdropHelp");
 
         LibraryHeadingText.Text = LocalizationService.Text("LibrarySection");
         MediaFoldersLabelText.Text = LocalizationService.Text("MediaFolders");
@@ -281,14 +283,42 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
     }
 
+    private int _activeSettingsTabIndex;
+
     private void UpdateTabVisibility(string activeTag)
     {
+        var newIndex = activeTag switch
+        {
+            "library" => 1,
+            "integrations" => 2,
+            "data" => 3,
+            "shortcuts" => 4,
+            _ => 0,
+        };
+        var direction = newIndex >= _activeSettingsTabIndex ? 1 : -1;
+        if (LocalizationService.FlowDirection == FlowDirection.RightToLeft) direction = -direction;
+        var tabChanged = newIndex != _activeSettingsTabIndex;
+        _activeSettingsTabIndex = newIndex;
+
         GeneralSectionPanel.Visibility = activeTag == "general" ? Visibility.Visible : Visibility.Collapsed;
         LibrarySectionPanel.Visibility = activeTag == "library" ? Visibility.Visible : Visibility.Collapsed;
         IntegrationsSectionPanel.Visibility = activeTag == "integrations" ? Visibility.Visible : Visibility.Collapsed;
         DataSectionPanel.Visibility = activeTag == "data" ? Visibility.Visible : Visibility.Collapsed;
         ShortcutsSectionPanel.Visibility = activeTag == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
         Root.ChangeView(null, 0, null, disableAnimation: true);
+
+        if (tabChanged)
+        {
+            UIElement activePanel = activeTag switch
+            {
+                "library" => LibrarySectionPanel,
+                "integrations" => IntegrationsSectionPanel,
+                "data" => DataSectionPanel,
+                "shortcuts" => ShortcutsSectionPanel,
+                _ => GeneralSectionPanel,
+            };
+            TBDMovies.UI.Helpers.MotionHelper.AnimateTabSlide(activePanel, direction);
+        }
     }
 
     public void OpenSectionTab(string tabTag)
@@ -342,6 +372,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             if (AutoPlayNextEpisodeToggle is not null)
             {
                 AutoPlayNextEpisodeToggle.IsOn = AppServices.PlaybackTracking.IsAutoPlayNextEpisodeEnabled();
+            }
+            if (AmbientRainBackdropToggle is not null)
+            {
+                var rawRain = AppServices.SettingsStore.Get(SettingsKeys.AmbientRainBackdrop);
+                AmbientRainBackdropToggle.IsOn = !string.Equals(rawRain, "false", StringComparison.OrdinalIgnoreCase);
             }
             var preferredSubLang = AppServices.Settings.CurrentPreferredSubtitleLanguage();
             PreferredSubtitleLanguageSelector.SelectedIndex = preferredSubLang switch
@@ -682,6 +717,14 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
         AppServices.PlaybackTracking.SetAutoPlayNextEpisodeEnabled(AutoPlayNextEpisodeToggle.IsOn);
+    }
+
+    private void AmbientRainBackdropToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
+        var enabled = AmbientRainBackdropToggle.IsOn;
+        AppServices.SettingsStore.Set(SettingsKeys.AmbientRainBackdrop, enabled ? "true" : "false", DateTimeOffset.UtcNow);
+        TBDMovies.UI.Helpers.MotionHelper.NotifyAmbientRainChanged(enabled);
     }
 
     private void DetectPlayersInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)

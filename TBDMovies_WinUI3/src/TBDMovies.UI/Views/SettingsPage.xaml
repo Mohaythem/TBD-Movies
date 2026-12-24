@@ -231,6 +231,31 @@
                                     AutomationProperties.LabeledBy="{x:Bind AutoPlayNextEpisodeLabelText, Mode=OneTime}"
                                     Toggled="AutoPlayNextEpisodeToggle_Toggled" />
                             </Grid>
+
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="AmbientRainBackdropLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="AmbientRainBackdropHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="AmbientRainBackdropToggle"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    MinWidth="0"
+                                    OnContent=""
+                                    OffContent=""
+                                    AutomationProperties.LabeledBy="{x:Bind AmbientRainBackdropLabelText, Mode=OneTime}"
+                                    Toggled="AmbientRainBackdropToggle_Toggled" />
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>

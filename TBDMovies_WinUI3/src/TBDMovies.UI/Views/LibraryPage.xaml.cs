@@ -1862,6 +1862,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 return;
             }
 
+            if (MoviesGrid.ContainerFromItem(item) is UIElement cardContainer)
+            {
+                TBDMovies.UI.Helpers.MotionHelper.PrepareConnectedPoster("poster-to-details", cardContainer);
+            }
+
             if (item.Show is { } show)
             {
                 ShowSelected?.Invoke(this, show);

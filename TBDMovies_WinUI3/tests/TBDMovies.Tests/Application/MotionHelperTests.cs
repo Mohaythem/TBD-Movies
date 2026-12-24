@@ -52,5 +52,17 @@ public sealed class MotionHelperTests
         Assert.Contains("MotionHelper.AnimateDirectionalSlideIn(EpisodesRepeater", tvDetails);
 
         Assert.Contains("MotionHelper.AnimateBarFill(TopGenresList)", statsPage);
+        Assert.Contains("MotionHelper.AnimateStaggeredEntrance(", statsPage);
+
+        var rainBackdrop = File.ReadAllText(Path.Combine(UiRoot, "Controls", "AmbientRainBackdrop.cs"));
+        Assert.Contains("MotionHelper.IsMotionEnabled", rainBackdrop);
+        Assert.Contains("SetElementChildVisual", rainBackdrop);
+
+        var mainWindowXaml = File.ReadAllText(Path.Combine(UiRoot, "MainWindow.xaml"));
+        Assert.Contains("AmbientRainBackdrop", mainWindowXaml);
+
+        var settingsPage = File.ReadAllText(Path.Combine(UiRoot, "Views", "SettingsPage.xaml.cs"));
+        Assert.Contains("AmbientRainBackdropToggle", settingsPage);
+        Assert.Contains("MotionHelper.AnimateTabSlide", settingsPage);
     }
 }
