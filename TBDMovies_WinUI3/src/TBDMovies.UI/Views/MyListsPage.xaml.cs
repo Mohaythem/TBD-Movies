@@ -62,9 +62,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private bool _sortDescending = true;
     private long _traktLoadingVisibilityToken;
 
+    private GridView? _currentHeaderOwner;
+    private readonly HashSet<ScrollViewer> _hookedScrollViewers = new();
+
     public MyListsPage()
     {
         this.InitializeComponent();
+        _currentHeaderOwner = ListGrid;
         ListGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
         ContinueGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
         HistoryGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
@@ -73,6 +77,76 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         ApplyLocalization();
         Loaded += OnMyListsPageLoaded;
         Unloaded += OnMyListsPageUnloaded;
+    }
+
+    private void MyListsGrid_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is GridView grid)
+        {
+            HookGridScrollViewer(grid);
+        }
+    }
+
+    private void HookGridScrollViewer(GridView grid)
+    {
+        var sv = FindDescendantScrollViewer(grid);
+        if (sv is null || !_hookedScrollViewers.Add(sv)) return;
+        sv.ViewChanged += ActiveGridScrollViewer_ViewChanged;
+        if (grid == _currentHeaderOwner)
+        {
+            UpdateScrollToTopVisibility(sv.VerticalOffset);
+        }
+    }
+
+    private void ActiveGridScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is not ScrollViewer sv || _currentHeaderOwner is null) return;
+        if (FindDescendantScrollViewer(_currentHeaderOwner) == sv)
+        {
+            UpdateScrollToTopVisibility(sv.VerticalOffset);
+        }
+    }
+
+    private void AttachHeaderToGrid(GridView target)
+    {
+        if (_currentHeaderOwner != target)
+        {
+            if (_currentHeaderOwner is not null)
+            {
+                _currentHeaderOwner.Header = null;
+                _currentHeaderOwner.Footer = null;
+            }
+            target.Header = PageHeaderPanel;
+            target.Footer = PageFooterPanel;
+            _currentHeaderOwner = target;
+        }
+        HookGridScrollViewer(target);
+        var sv = FindDescendantScrollViewer(target);
+        UpdateScrollToTopVisibility(sv?.VerticalOffset ?? 0.0);
+    }
+
+    private void UpdateScrollToTopVisibility(double verticalOffset)
+    {
+        var target = verticalOffset > 320.0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ScrollToTopButton.Visibility != target)
+        {
+            ScrollToTopButton.Visibility = target;
+        }
+    }
+
+    private void ScrollActiveGridToTop()
+    {
+        if (_currentHeaderOwner is null) return;
+        FindDescendantScrollViewer(_currentHeaderOwner)?.ChangeView(
+            horizontalOffset: null,
+            verticalOffset: 0.0,
+            zoomFactor: null,
+            disableAnimation: false);
+    }
+
+    private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)
+    {
+        ScrollActiveGridToTop();
     }
 
     private void OnMyListsPageLoaded(object sender, RoutedEventArgs e)
@@ -331,6 +405,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         var randomLabel = LocalizationService.Text("PickRandomUnwatched");
         ToolTipService.SetToolTip(RandomPickerButton, randomLabel);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomLabel);
+        var backToTopLabel = LocalizationService.Text("BackToTop");
+        ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         SortOrderItem.Text = LocalizationService.Text("SortListOrder");
         SortTitleItem.Text = LocalizationService.Text("Title");
         SortYearItem.Text = LocalizationService.Text("Year");
@@ -483,7 +560,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
         if (!_isActivated)
         {
-            ListGrid.Visibility = Visibility.Collapsed;
+            AttachHeaderToGrid(ListGrid);
+            ListGrid.ItemsSource = Array.Empty<ListMediaItem>();
+            ListGrid.Visibility = Visibility.Visible;
             ContinueGrid.Visibility = Visibility.Collapsed;
             HistoryGrid.Visibility = Visibility.Collapsed;
             EmptyState.Visibility = Visibility.Collapsed;
@@ -494,15 +573,15 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         if (isActivity)
         {
             ListGrid.Visibility = Visibility.Collapsed;
-            ContinueGrid.Visibility = definition.Key == "continue-watching" ? Visibility.Visible : Visibility.Collapsed;
-            HistoryGrid.Visibility = definition.Key == "recently-watched" ? Visibility.Visible : Visibility.Collapsed;
             if (definition.Key == "continue-watching")
             {
+                AttachHeaderToGrid(ContinueGrid);
+                ContinueGrid.Visibility = Visibility.Visible;
+                HistoryGrid.Visibility = Visibility.Collapsed;
                 var activity = BuildContinueItems();
                 var filtered = FilterActivity(activity).ToArray();
                 ContinueGrid.ItemsSource = filtered;
                 var filteredCount = filtered.Length;
-                ContinueGrid.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 ListCountText.Text = FormatCount(filteredCount);
                 ListCountText.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -511,11 +590,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             }
             else
             {
+                AttachHeaderToGrid(HistoryGrid);
+                ContinueGrid.Visibility = Visibility.Collapsed;
+                HistoryGrid.Visibility = Visibility.Visible;
                 var history = BuildHistoryItems();
                 var filtered = FilterActivity(history).ToArray();
                 HistoryGrid.ItemsSource = filtered;
                 var filteredCount = filtered.Length;
-                HistoryGrid.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 ListCountText.Text = FormatCount(filteredCount);
                 ListCountText.Visibility = filteredCount == 0 ? Visibility.Collapsed : Visibility.Visible;
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -525,8 +606,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
+        AttachHeaderToGrid(ListGrid);
         ContinueGrid.Visibility = Visibility.Collapsed;
         HistoryGrid.Visibility = Visibility.Collapsed;
+        ListGrid.Visibility = Visibility.Visible;
         var items = BuildItems(definition);
         _displayedItems = new ObservableCollection<ListMediaItem>(items);
         ListGrid.ItemsSource = _displayedItems;
@@ -534,7 +617,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         ListCountText.Visibility = items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         var isEmpty = items.Count == 0;
-        ListGrid.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
         if (!isEmpty)
@@ -1385,7 +1467,6 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     DispatcherQueue?.TryEnqueue(() =>
                     {
                         if (!_isActivated || !IsLoaded || _displayedItems.Count > 0) return;
-                        ListGrid.Visibility = Visibility.Collapsed;
                         EmptyState.Visibility = Visibility.Visible;
 
                         var isCustom = _selectedKey.StartsWith("custom:", StringComparison.Ordinal);

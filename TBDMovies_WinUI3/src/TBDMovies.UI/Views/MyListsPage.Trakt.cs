@@ -7,7 +7,11 @@ namespace TBDMovies.UI.Views;
 
 public sealed partial class MyListsPage
 {
-    public void FocusSearchBox() => SearchBox?.Focus(FocusState.Programmatic);
+    public void FocusSearchBox()
+    {
+        ScrollActiveGridToTop();
+        SearchBox?.Focus(FocusState.Programmatic);
+    }
 
     private DispatcherQueueTimer? _syncRefreshDebounceTimer;
 

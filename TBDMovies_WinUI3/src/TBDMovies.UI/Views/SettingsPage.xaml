@@ -42,7 +42,7 @@
             <StackPanel Spacing="16">
                 <StackPanel Spacing="4">
                     <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock x:Name="AppVersionText" Style="{StaticResource SecondaryCaptionTextStyle}" FlowDirection="LeftToRight" TextWrapping="Wrap" />
+                    <TextBlock x:Name="AppVersionText" HorizontalAlignment="Left" Style="{StaticResource SecondaryCaptionTextStyle}" FlowDirection="LeftToRight" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <SelectorBar x:Name="SettingsTabs" SelectionChanged="SettingsTabs_SelectionChanged">

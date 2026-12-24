@@ -281,21 +281,110 @@
     </Page.Resources>
 
     <!--
-        The library grid must own its own scroll so its ItemsWrapGrid virtualizes. A GridView nested in a
-        page ScrollViewer is given unbounded height and realizes every item (all 10K cards at once), which
-        was a primary cause of the large-library hang. The header and tabs sit in a fixed Auto row; the
-        grids fill the * row and scroll internally.
+        The library grid owns its own scroll so its ItemsWrapGrid virtualizes. Moving the page header
+        into MoviesGrid.Header lets the header scroll smoothly with the catalog (matching Home & Stats)
+        without breaking virtualization, while SelectionCommandBar stays pinned above during multi-select.
     -->
-    <Grid Background="Transparent" RowSpacing="16">
+    <Grid Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel
+        <!-- Selection Command Bar (Independent pinned row, only visible during multi-select) -->
+        <Border
+            x:Name="SelectionCommandBar"
             Grid.Row="0"
-            Padding="24,24,24,0"
-            Spacing="16">
+            Visibility="Collapsed"
+            HorizontalAlignment="Stretch"
+            Margin="24,16,24,0"
+            Padding="16,8"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Canvas.ZIndex="100">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button
+                    x:Name="ClearSelectionButton"
+                    Click="ClearSelectionButton_Click"
+                    Style="{StaticResource SubtleControlButtonStyle}"
+                    Padding="8,4">
+                    <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE711;" />
+                </Button>
+
+                <TextBlock
+                    x:Name="SelectedCountText"
+                    Grid.Column="1"
+                    VerticalAlignment="Center"
+                    TextTrimming="CharacterEllipsis"
+                    Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                <StackPanel
+                    Grid.Column="2"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <Button
+                        x:Name="SelectAllButton"
+                        Click="SelectAllButton_Click"
+                        Style="{StaticResource SubtleControlButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE8B3;" />
+                            <TextBlock x:Name="SelectAllButtonText" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button
+                        x:Name="BatchMarkWatchedButton"
+                        Click="BatchMarkWatchedButton_Click"
+                        Style="{StaticResource SubtleControlButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE73E;" />
+                            <TextBlock x:Name="BatchMarkWatchedButtonText" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button
+                        x:Name="AddToListButton"
+                        Style="{StaticResource AccentButtonStyle}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE710;" />
+                            <TextBlock x:Name="AddToListButtonText" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" />
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Virtualized Grid (Header + Items + Footer scroll together) -->
+        <Grid Grid.Row="1">
+            <GridView
+                x:Name="MoviesGrid"
+                Padding="24,24,24,32"
+                HorizontalAlignment="Stretch"
+                ScrollViewer.VerticalScrollBarVisibility="Auto"
+                ScrollViewer.VerticalScrollMode="Enabled"
+                ItemClick="MoviesGrid_ItemClick"
+                ContextRequested="LibraryGrid_ContextRequested"
+                PreviewKeyDown="Grid_PreviewKeyDown"
+                ItemTemplate="{StaticResource LibraryMovieCardTemplate}"
+                Style="{StaticResource MediaGridViewStyle}"
+                ItemsPanel="{StaticResource LibraryMoviePosterItemsPanel}"
+                Loaded="LibraryGrid_Loaded"
+                SizeChanged="LibraryGrid_SizeChanged">
+                <GridView.Header>
+                    <StackPanel
+                        Padding="0,0,0,16"
+                        Spacing="16">
             <!--
                 Page header command bar: the title and result count on the leading edge, and one
                 aligned command group (Search, Sort, Filter) on the trailing edge, so the controls read
@@ -847,160 +936,91 @@
                     Style="{StaticResource SecondaryBodyTextStyle}" />
             </StackPanel>
 
-            <controls:EmptyStateCard
-                x:Name="ErrorState"
-                ActionClick="ErrorRetry_Click"
-                Glyph="&#xEA39;"
-                IsActionVisible="True"
-                Visibility="Collapsed" />
-        </StackPanel>
-
-        <Grid Grid.Row="1">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
-
-            <!-- Selection Command Bar (Independent row, pushes grid down cleanly) -->
-            <Border
-                x:Name="SelectionCommandBar"
-                Grid.Row="0"
-                Visibility="Collapsed"
-                HorizontalAlignment="Stretch"
-                Margin="24,0,24,12"
-                Padding="16,8"
-                Background="{ThemeResource LayerFillColorDefaultBrush}"
-                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                CornerRadius="8"
-                Canvas.ZIndex="100">
-                <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <Button
-                        x:Name="ClearSelectionButton"
-                        Click="ClearSelectionButton_Click"
-                        Style="{StaticResource SubtleControlButtonStyle}"
-                        Padding="8,4">
-                        <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE711;" />
-                    </Button>
-
-                    <TextBlock
-                        x:Name="SelectedCountText"
-                        Grid.Column="1"
-                        VerticalAlignment="Center"
-                        TextTrimming="CharacterEllipsis"
-                        Style="{StaticResource BodyStrongTextBlockStyle}" />
-
-                    <StackPanel
-                        Grid.Column="2"
-                        Orientation="Horizontal"
-                        Spacing="8">
-                        <Button
-                            x:Name="SelectAllButton"
-                            Click="SelectAllButton_Click"
-                            Style="{StaticResource SubtleControlButtonStyle}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE8B3;" />
-                                <TextBlock x:Name="SelectAllButtonText" />
-                            </StackPanel>
-                        </Button>
-
-                        <Button
-                            x:Name="BatchMarkWatchedButton"
-                            Click="BatchMarkWatchedButton_Click"
-                            Style="{StaticResource SubtleControlButtonStyle}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE73E;" />
-                                <TextBlock x:Name="BatchMarkWatchedButtonText" />
-                            </StackPanel>
-                        </Button>
-
-                        <Button
-                            x:Name="AddToListButton"
-                            Style="{StaticResource AccentButtonStyle}">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" FontSize="14" Glyph="&#xE710;" />
-                                <TextBlock x:Name="AddToListButtonText" />
-                            </StackPanel>
-                            <Button.Flyout>
-                                <MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" />
-                            </Button.Flyout>
-                        </Button>
+                        <controls:EmptyStateCard
+                            x:Name="ErrorState"
+                            ActionClick="ErrorRetry_Click"
+                            Glyph="&#xEA39;"
+                            IsActionVisible="True"
+                            Visibility="Collapsed" />
                     </StackPanel>
-                </Grid>
-            </Border>
+                </GridView.Header>
 
-            <!-- Main Content Area -->
-            <Grid Grid.Row="1">
-                <Border
-                    x:Name="LoadingSkeletonOverlay"
-                    Padding="24,8,24,32"
-                    IsHitTestVisible="False"
-                    Visibility="Collapsed">
-                    <controls:WrapPanel
-                        x:Name="LoadingSkeletonPanel"
-                        Orientation="Horizontal"
-                        ColumnSpacing="12"
-                        RowSpacing="16">
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                        <controls:SkeletonCard IsAnimating="False" />
-                    </controls:WrapPanel>
-                </Border>
+                <GridView.Footer>
+                    <StackPanel>
+                        <Border
+                            x:Name="LoadingSkeletonOverlay"
+                            Padding="0,8,0,32"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed">
+                            <controls:WrapPanel
+                                x:Name="LoadingSkeletonPanel"
+                                Orientation="Horizontal"
+                                ColumnSpacing="12"
+                                RowSpacing="16">
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                                <controls:SkeletonCard IsAnimating="False" />
+                            </controls:WrapPanel>
+                        </Border>
 
-                <controls:EmptyStateCard
-                    x:Name="EmptyState"
-                    Margin="24,24,24,32"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
-                    IsFrameless="True"
-                    ActionClick="EmptyStateAction_Click"
-                    Glyph="&#xE721;"
+                        <controls:EmptyStateCard
+                            x:Name="EmptyState"
+                            Margin="0,24,0,32"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch"
+                            IsFrameless="True"
+                            ActionClick="EmptyStateAction_Click"
+                            Glyph="&#xE721;"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                </GridView.Footer>
+            </GridView>
+
+            <!-- Marquee Selection Canvas -->
+            <Canvas
+                x:Name="SelectionCanvas"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch"
+                IsHitTestVisible="False"
+                Canvas.ZIndex="50">
+                <Rectangle
+                    x:Name="SelectionRectangle"
+                    Fill="{ThemeResource FigmaAccentSelectedSurfaceBrush}"
+                    Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                    StrokeThickness="1"
                     Visibility="Collapsed" />
+            </Canvas>
 
-                <GridView
-                    x:Name="MoviesGrid"
-                    Padding="24,8,24,32"
-                    HorizontalAlignment="Stretch"
-                    ScrollViewer.VerticalScrollBarVisibility="Auto"
-                    ScrollViewer.VerticalScrollMode="Enabled"
-                    ItemClick="MoviesGrid_ItemClick"
-                    ContextRequested="LibraryGrid_ContextRequested"
-                    PreviewKeyDown="Grid_PreviewKeyDown"
-                    ItemTemplate="{StaticResource LibraryMovieCardTemplate}"
-                    Style="{StaticResource MediaGridViewStyle}"
-                    ItemsPanel="{StaticResource LibraryMoviePosterItemsPanel}"
-                    Loaded="LibraryGrid_Loaded"
-                    SizeChanged="LibraryGrid_SizeChanged">
-                </GridView>
-
-                <!-- Marquee Selection Canvas -->
-                <Canvas
-                    x:Name="SelectionCanvas"
-                    HorizontalAlignment="Stretch"
-                    VerticalAlignment="Stretch"
-                    IsHitTestVisible="False"
-                    Canvas.ZIndex="50">
-                    <Rectangle
-                        x:Name="SelectionRectangle"
-                        Fill="{ThemeResource FigmaAccentSelectedSurfaceBrush}"
-                        Stroke="{ThemeResource AccentFillColorDefaultBrush}"
-                        StrokeThickness="1"
-                        Visibility="Collapsed" />
-                </Canvas>
-            </Grid>
+            <!-- Floating Back-to-Top Button (appears smoothly after scrolling down) -->
+            <Button
+                x:Name="ScrollToTopButton"
+                Click="ScrollToTopButton_Click"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="24"
+                Width="40"
+                Height="40"
+                MinWidth="40"
+                MinHeight="40"
+                Padding="0"
+                CornerRadius="20"
+                HorizontalContentAlignment="Center"
+                VerticalContentAlignment="Center"
+                Style="{StaticResource SubtleControlButtonStyle}"
+                Canvas.ZIndex="90"
+                Visibility="Collapsed">
+                <FontIcon
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    FontSize="14"
+                    Glyph="&#xE74A;" />
+            </Button>
         </Grid>
     </Grid>
 </Page>

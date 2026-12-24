@@ -135,7 +135,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (_state == LibraryViewState.Error)
         {
             ErrorState.Visibility = Visibility.Visible;
-            MoviesGrid.Visibility = Visibility.Collapsed;
+            MoviesGrid.ItemsSource = Array.Empty<LibraryCardItem>();
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
             return;
@@ -146,7 +146,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             : $"{LocalizationService.Number(count)} {LocalizationService.Text(count == 1 ? "ItemSingular" : "Items")}";
 
         var isEmpty = count == 0;
-        MoviesGrid.Visibility = !isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        MoviesGrid.Visibility = Visibility.Visible;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
         if (isEmpty)
@@ -468,6 +468,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         UpdateSortSelectionUI();
         ViewModeSelector.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty,
             LocalizationService.Text("LibraryViewModeLabel"));
+        var backToTopLabel = LocalizationService.Text("BackToTop");
+        ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         var gridLabel = LocalizationService.Text("LibraryViewGrid");
         var compactLabel = LocalizationService.Text("LibraryViewCompact");
         GridViewModeItem.Text = string.Empty;
@@ -666,12 +669,48 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         });
     }
 
+    private bool _scrollViewerHooked;
+
     private void LibraryGrid_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is GridView grid)
         {
             ApplyLibraryLayout(grid);
+            EnsureGridScrollViewerHooked();
         }
+    }
+
+    private void EnsureGridScrollViewerHooked()
+    {
+        if (_scrollViewerHooked) return;
+        var sv = GetGridScrollViewer();
+        if (sv is null) return;
+        sv.ViewChanged += GridScrollViewer_ViewChanged;
+        _scrollViewerHooked = true;
+        UpdateScrollToTopVisibility(sv.VerticalOffset);
+    }
+
+    private void GridScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (sender is ScrollViewer sv)
+        {
+            UpdateScrollToTopVisibility(sv.VerticalOffset);
+        }
+    }
+
+    private void UpdateScrollToTopVisibility(double verticalOffset)
+    {
+        var shouldShow = verticalOffset > 320.0;
+        var target = shouldShow ? Visibility.Visible : Visibility.Collapsed;
+        if (ScrollToTopButton.Visibility != target)
+        {
+            ScrollToTopButton.Visibility = target;
+        }
+    }
+
+    private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)
+    {
+        GetGridScrollViewer()?.ChangeView(horizontalOffset: null, verticalOffset: 0.0, zoomFactor: null, disableAnimation: false);
     }
 
     private void LibraryGrid_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -899,7 +938,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         if (_state != LibraryViewState.Ready)
         {
-            MoviesGrid.Visibility = Visibility.Collapsed;
+            MoviesGrid.ItemsSource = Array.Empty<LibraryCardItem>();
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
             return;
@@ -912,7 +951,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (_state == LibraryViewState.Error)
         {
             ErrorState.Visibility = Visibility.Visible;
-            MoviesGrid.Visibility = Visibility.Collapsed;
+            MoviesGrid.ItemsSource = Array.Empty<LibraryCardItem>();
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
             return;
@@ -923,7 +962,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             : $"{LocalizationService.Number(count)} {LocalizationService.Text(count == 1 ? "ItemSingular" : "Items")}";
 
         var isEmpty = count == 0;
-        MoviesGrid.Visibility = !isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        MoviesGrid.Visibility = Visibility.Visible;
         EmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
         if (!isEmpty)
@@ -2983,7 +3022,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         Deactivate();
     }
 
-    public void FocusSearchBox() => SearchBox?.Focus(FocusState.Programmatic);
+    public void FocusSearchBox()
+    {
+        GetGridScrollViewer()?.ChangeView(horizontalOffset: null, verticalOffset: 0.0, zoomFactor: null, disableAnimation: false);
+        SearchBox?.Focus(FocusState.Programmatic);
+    }
 
     private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {

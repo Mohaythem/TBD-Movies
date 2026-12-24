@@ -99,20 +99,27 @@
     </Page.Resources>
 
     <!--
-        The card grid owns its own scroll so its ItemsWrapGrid virtualizes; nesting a GridView in the page
-        ScrollViewer realizes every card at once. Header, tabs and the active-list action row sit in a
-        fixed Auto row; the grid fills the * row and scrolls internally.
+        Each card grid owns its own scroll so its ItemsWrapGrid virtualizes. Moving PageHeaderPanel
+        and PageFooterPanel into the active GridView's Header/Footer lets the top bar scroll smoothly
+        with the cards (matching Home, Stats, and Library) without breaking virtualization.
     -->
     <Grid Background="Transparent">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <StackPanel
-            Grid.Row="0"
-            Padding="24,24,24,12"
-            Spacing="16">
+        <GridView
+            x:Name="ListGrid"
+            Padding="24,24,24,32"
+            HorizontalAlignment="Stretch"
+            ScrollViewer.VerticalScrollBarVisibility="Auto"
+            ScrollViewer.VerticalScrollMode="Enabled"
+            ItemClick="ListGrid_ItemClick"
+            ItemTemplate="{StaticResource AdaptiveListCardTemplate}"
+            ContextRequested="MediaGrid_ContextRequested"
+            Loaded="MyListsGrid_Loaded"
+            Style="{StaticResource MediaGridViewStyle}">
+            <GridView.Header>
+                <StackPanel
+                    x:Name="PageHeaderPanel"
+                    Padding="0,0,0,16"
+                    Spacing="16">
             <!--
                 Page header: title on leading edge, Trakt sync capsule & SearchBox on trailing edge.
             -->
@@ -418,45 +425,61 @@
                 </StackPanel>
             </Grid>
         </StackPanel>
+            </GridView.Header>
+            <GridView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid x:Name="ListItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="{StaticResource MediaCardItemHeight}" Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+            </GridView.ItemsPanel>
+            <GridView.Footer>
+                <StackPanel x:Name="PageFooterPanel">
+                    <controls:EmptyStateCard
+                        x:Name="EmptyState"
+                        Margin="0,24,0,32"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        IsFrameless="True"
+                        ActionClick="EmptyStateAction_Click"
+                        Glyph="&#xE728;"
+                        Visibility="Collapsed" />
 
-        <Grid Grid.Row="1">
-            <controls:EmptyStateCard
-                x:Name="EmptyState"
-                Margin="24,24,24,32"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
-                IsFrameless="True"
-                ActionClick="EmptyStateAction_Click"
-                Glyph="&#xE728;"
-                Visibility="Collapsed" />
+                    <Border
+                        x:Name="LoadingSkeletonOverlay"
+                        Padding="0,12,0,32"
+                        IsHitTestVisible="False"
+                        Visibility="Collapsed">
+                        <controls:WrapPanel
+                            x:Name="LoadingSkeletonPanel"
+                            Orientation="Horizontal"
+                            ColumnSpacing="12"
+                            RowSpacing="16">
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                            <controls:SkeletonCard IsAnimating="False" />
+                        </controls:WrapPanel>
+                    </Border>
+                </StackPanel>
+            </GridView.Footer>
+        </GridView>
 
-            <GridView
-                x:Name="ListGrid"
-                Padding="24,12,24,32"
-                HorizontalAlignment="Stretch"
-                ScrollViewer.VerticalScrollBarVisibility="Auto"
-                ScrollViewer.VerticalScrollMode="Enabled"
-                ItemClick="ListGrid_ItemClick"
-                ItemTemplate="{StaticResource AdaptiveListCardTemplate}"
-                ContextRequested="MediaGrid_ContextRequested"
-                Style="{StaticResource MediaGridViewStyle}">
-                <GridView.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <ItemsWrapGrid x:Name="ListItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="{StaticResource MediaCardItemHeight}" Orientation="Horizontal" />
-                    </ItemsPanelTemplate>
-                </GridView.ItemsPanel>
-            </GridView>
-
-            <GridView
-                x:Name="ContinueGrid"
-                Padding="24,12,24,32"
-                HorizontalAlignment="Stretch"
-                ItemClick="ActivityGrid_ItemClick"
-                ContextRequested="MediaGrid_ContextRequested"
-                Style="{StaticResource MediaGridViewStyle}"
-                Visibility="Collapsed"
-                ScrollViewer.VerticalScrollBarVisibility="Auto"
-                ScrollViewer.VerticalScrollMode="Enabled">
+        <GridView
+            x:Name="ContinueGrid"
+            Padding="24,24,24,32"
+            HorizontalAlignment="Stretch"
+            ItemClick="ActivityGrid_ItemClick"
+            ContextRequested="MediaGrid_ContextRequested"
+            Loaded="MyListsGrid_Loaded"
+            Style="{StaticResource MediaGridViewStyle}"
+            Visibility="Collapsed"
+            ScrollViewer.VerticalScrollBarVisibility="Auto"
+            ScrollViewer.VerticalScrollMode="Enabled">
                 <GridView.ItemsPanel>
                     <ItemsPanelTemplate>
                         <ItemsWrapGrid x:Name="ContinueWatchingItemsPanel" ItemWidth="{StaticResource MediaCardItemWidth}" ItemHeight="{StaticResource MediaCardItemHeight}" Orientation="Horizontal" />
@@ -539,10 +562,11 @@
 
             <GridView
                 x:Name="HistoryGrid"
-                Padding="24,12,24,32"
+                Padding="24,24,24,32"
                 HorizontalAlignment="Stretch"
                 ItemClick="ActivityGrid_ItemClick"
                 ContextRequested="MediaGrid_ContextRequested"
+                Loaded="MyListsGrid_Loaded"
                 Style="{StaticResource MediaGridViewStyle}"
                 Visibility="Collapsed"
                 ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -620,29 +644,6 @@
                 </GridView.ItemTemplate>
             </GridView>
 
-            <Border
-                x:Name="LoadingSkeletonOverlay"
-                Padding="24,12,24,32"
-                IsHitTestVisible="False"
-                Visibility="Collapsed">
-                <controls:WrapPanel
-                    x:Name="LoadingSkeletonPanel"
-                    Orientation="Horizontal"
-                    ColumnSpacing="12"
-                    RowSpacing="16">
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                    <controls:SkeletonCard IsAnimating="False" />
-                </controls:WrapPanel>
-            </Border>
-
             <!-- Retained as hidden state driver for MyListsPage.Trakt.cs loading toggles -->
             <ProgressRing
                 x:Name="TraktLoadingRing"
@@ -654,6 +655,29 @@
                 IsHitTestVisible="False"
                 IsActive="False"
                 Visibility="Collapsed" />
-        </Grid>
+
+            <!-- Floating Back-to-Top Button (appears smoothly after scrolling down) -->
+            <Button
+                x:Name="ScrollToTopButton"
+                Click="ScrollToTopButton_Click"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Margin="24"
+                Width="40"
+                Height="40"
+                MinWidth="40"
+                MinHeight="40"
+                Padding="0"
+                CornerRadius="20"
+                HorizontalContentAlignment="Center"
+                VerticalContentAlignment="Center"
+                Style="{StaticResource SubtleControlButtonStyle}"
+                Canvas.ZIndex="90"
+                Visibility="Collapsed">
+                <FontIcon
+                    FontFamily="{StaticResource SymbolThemeFontFamily}"
+                    FontSize="14"
+                    Glyph="&#xE74A;" />
+            </Button>
     </Grid>
 </Page>
