@@ -336,7 +336,15 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (LibraryNavigationSortPolicy.ShouldBubbleToTop(opened, _sort, _sortDescending))
         {
             if (MoviesGrid.Items.Count > 0)
-                MoviesGrid.ScrollIntoView(MoviesGrid.Items[0], ScrollIntoViewAlignment.Leading);
+            {
+                // Scroll the grid's ScrollViewer to 0.0 (not ScrollIntoView(Items[0], Leading))
+                // so MoviesGrid.Header stays visible in place while the opened card bubbles to index 0.
+                GetGridScrollViewer()?.ChangeView(
+                    horizontalOffset: null,
+                    verticalOffset: 0.0,
+                    zoomFactor: null,
+                    disableAnimation: true);
+            }
         }
         _recentMovieOpened = false;
         _recentShowOpened = false;
@@ -663,7 +671,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 ApplyLibraryLayout(MoviesGrid);
                 if (anchor is not null)
                 {
-                    grid.ScrollIntoView(anchor, ScrollIntoViewAlignment.Leading);
+                    if (ReferenceEquals(anchor, grid.Items.Count > 0 ? grid.Items[0] : null))
+                    {
+                        GetGridScrollViewer()?.ChangeView(null, 0.0, null, disableAnimation: true);
+                    }
+                    else
+                    {
+                        grid.ScrollIntoView(anchor, ScrollIntoViewAlignment.Leading);
+                    }
                 }
             }
         });
