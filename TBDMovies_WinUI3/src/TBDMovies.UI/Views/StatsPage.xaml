@@ -324,7 +324,7 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
-    <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}">
+    <ScrollViewer x:Name="RootScroll" Style="{StaticResource PageScrollViewerStyle}" ViewChanged="RootScroll_ViewChanged">
         <StackPanel Spacing="24" Padding="0,0,0,32" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
             <!-- Header -->
             <Grid ColumnSpacing="16" RowSpacing="16">
@@ -963,5 +963,28 @@
             </Border>
         </StackPanel>
     </ScrollViewer>
+
+    <Button
+        x:Name="ScrollToTopButton"
+        Canvas.ZIndex="90"
+        Width="40"
+        Height="40"
+        MinWidth="40"
+        MinHeight="40"
+        Margin="24"
+        Padding="0"
+        HorizontalAlignment="Right"
+        VerticalAlignment="Bottom"
+        HorizontalContentAlignment="Center"
+        VerticalContentAlignment="Center"
+        Click="ScrollToTopButton_Click"
+        CornerRadius="20"
+        Style="{StaticResource SubtleControlButtonStyle}"
+        Visibility="Collapsed">
+        <FontIcon
+            FontFamily="{StaticResource SymbolThemeFontFamily}"
+            FontSize="14"
+            Glyph="&#xE74A;" />
+    </Button>
     </Grid>
 </Page>

@@ -270,7 +270,24 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         MissingEpisodeGapsHeadingText.Text = LocalizationService.Text("MissingEpisodeGapsHeading");
         MissingEpisodeGapsHelpText.Text = LocalizationService.Text("MissingEpisodeGapsHelp");
         MissingEpisodeGapsEmptyText.Text = LocalizationService.Text("MissingEpisodeGapsEmpty");
+        var backToTopLabel = LocalizationService.Text("BackToTop");
+        ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         Refresh();
+    }
+
+    private void Root_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        var target = Root.VerticalOffset > 320.0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ScrollToTopButton.Visibility != target)
+        {
+            ScrollToTopButton.Visibility = target;
+        }
+    }
+
+    private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)
+    {
+        Root.ChangeView(horizontalOffset: null, verticalOffset: 0.0, zoomFactor: null, disableAnimation: false);
     }
 
     private void CheckSectionSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)

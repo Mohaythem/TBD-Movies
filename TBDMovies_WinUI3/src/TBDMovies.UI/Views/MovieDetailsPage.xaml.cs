@@ -239,7 +239,6 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 AppServices.Personal.ListWatchEvents(movieId)) with
             { DateAdded = item.DateAdded, HasPendingMetadata = item.HasPendingMetadata, ExternalId = item.ExternalId });
             SetMovie(details);
-            TBDMovies.UI.Helpers.MotionHelper.TryStartConnectedPoster("poster-to-details", PosterSurface);
             IsLoadedSuccessfully = true;
             if (details.HasPendingMetadata && !details.HasLocalFile && !string.IsNullOrWhiteSpace(details.ExternalId))
             {

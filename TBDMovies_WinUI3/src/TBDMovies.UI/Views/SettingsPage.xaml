@@ -321,6 +321,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock
+                                                    HorizontalAlignment="Left"
                                                     VerticalAlignment="Center"
                                                     FlowDirection="LeftToRight"
                                                     IsTextSelectionEnabled="True"
@@ -470,6 +471,7 @@
                                         <TextBlock x:Name="InboundFolderLabelText" Style="{StaticResource SecondaryCaptionTextStyle}" />
                                         <TextBlock
                                             x:Name="InboundFolderPathText"
+                                            HorizontalAlignment="Left"
                                             FlowDirection="LeftToRight"
                                             IsTextSelectionEnabled="True"
                                             Style="{StaticResource SecondaryBodyTextStyle}"
@@ -801,6 +803,7 @@
                                     <TextBlock x:Name="DataFolderLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                     <TextBlock
                                         x:Name="DataFolderPathText"
+                                        HorizontalAlignment="Left"
                                         FlowDirection="LeftToRight"
                                         Style="{StaticResource TertiaryCaptionTextStyle}"
                                         TextTrimming="CharacterEllipsis"

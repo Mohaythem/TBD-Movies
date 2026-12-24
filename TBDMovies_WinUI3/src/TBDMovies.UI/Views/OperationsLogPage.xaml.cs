@@ -75,7 +75,24 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
         EmptyState.Message = LocalizationService.Text("NoEntriesHelp");
         EmptyState.ActionText = string.Empty;
         EmptyState.IsActionVisible = false;
+        var backToTopLabel = LocalizationService.Text("BackToTop");
+        ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         Refresh();
+    }
+
+    private void Root_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
+    {
+        var target = Root.VerticalOffset > 320.0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ScrollToTopButton.Visibility != target)
+        {
+            ScrollToTopButton.Visibility = target;
+        }
+    }
+
+    private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)
+    {
+        Root.ChangeView(horizontalOffset: null, verticalOffset: 0.0, zoomFactor: null, disableAnimation: false);
     }
 
     private void Refresh()

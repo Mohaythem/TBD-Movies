@@ -8,6 +8,14 @@
 
     <Page.Resources>
         <ResourceDictionary>
+            <Style x:Key="BorderlessCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="16" />
+            </Style>
+
             <Style x:Key="HomeHeroButtonStyle" TargetType="Button" BasedOn="{StaticResource CardActionButtonStyle}">
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="BorderThickness" Value="1" />
@@ -244,8 +252,8 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Spacing="32">
-                <StackPanel Spacing="12">
-                    <Grid ColumnSpacing="12">
+                <StackPanel Spacing="16">
+                    <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -278,8 +286,8 @@
 
                 <!-- State 1: Empty Library Calm Welcome & Capability Highlights -->
                 <StackPanel x:Name="OnboardingCard" Spacing="24" MaxWidth="780" HorizontalAlignment="Center" Visibility="Collapsed">
-                    <Border Style="{StaticResource CardBorderStyle}" Padding="36,32">
-                        <StackPanel Spacing="12" HorizontalAlignment="Center">
+                    <Border Style="{StaticResource BorderlessCardStyle}" Padding="32">
+                        <StackPanel Spacing="16" HorizontalAlignment="Center">
                             <Border Width="56" Height="56" CornerRadius="28"
                                     HorizontalAlignment="Center"
                                     Background="{ThemeResource BadgeAccentBackgroundBrush}"
@@ -302,7 +310,7 @@
                                        TextWrapping="Wrap"
                                        MaxWidth="520"
                                        HorizontalAlignment="Center" />
-                            <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,8,0,0" HorizontalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0" HorizontalAlignment="Center">
                                 <Button x:Name="OnboardingAddMediaButton"
                                         Click="OnboardingAddMedia_Click"
                                         Style="{StaticResource AccentControlButtonStyle}" />
@@ -318,8 +326,8 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}" Padding="20">
-                            <StackPanel Spacing="10">
+                        <Border Grid.Column="0" Style="{StaticResource BorderlessCardStyle}">
+                            <StackPanel Spacing="8">
                                 <Border Width="36" Height="36" CornerRadius="18"
                                         HorizontalAlignment="Left"
                                         Background="{ThemeResource BadgeAccentBackgroundBrush}"
@@ -340,8 +348,8 @@
                                            TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}" Padding="20">
-                            <StackPanel Spacing="10">
+                        <Border Grid.Column="1" Style="{StaticResource BorderlessCardStyle}">
+                            <StackPanel Spacing="8">
                                 <Border Width="36" Height="36" CornerRadius="18"
                                         HorizontalAlignment="Left"
                                         Background="{ThemeResource BadgeAccentBackgroundBrush}"
@@ -362,8 +370,8 @@
                                            TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-                        <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}" Padding="20">
-                            <StackPanel Spacing="10">
+                        <Border Grid.Column="2" Style="{StaticResource BorderlessCardStyle}">
+                            <StackPanel Spacing="8">
                                 <Border Width="36" Height="36" CornerRadius="18"
                                         HorizontalAlignment="Left"
                                         Background="{ThemeResource BadgeAccentBackgroundBrush}"
@@ -388,7 +396,7 @@
                 </StackPanel>
 
                 <!-- State 2: Continue Watching Shelf -->
-                <StackPanel x:Name="ContinueSection" Spacing="12" Visibility="Collapsed">
+                <StackPanel x:Name="ContinueSection" Spacing="16" Visibility="Collapsed">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -403,15 +411,15 @@
                             HorizontalAlignment="Left"
                             ItemTemplate="{StaticResource ContinueWatchingTemplate}">
                             <ItemsRepeater.Layout>
-                                <StackLayout Orientation="Horizontal" Spacing="12" />
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
                             </ItemsRepeater.Layout>
                         </ItemsRepeater>
                     </Grid>
                 </StackPanel>
 
                 <!-- State 3: Promoted Watchlist Shelf -->
-                <StackPanel x:Name="WatchlistSection" Spacing="12" Visibility="Collapsed">
-                    <Grid ColumnSpacing="12">
+                <StackPanel x:Name="WatchlistSection" Spacing="16" Visibility="Collapsed">
+                    <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -454,10 +462,9 @@
                 <Border
                     x:Name="CompactStripCard"
                     MinHeight="48"
-                    Padding="16,12"
-                    Style="{StaticResource CardBorderStyle}"
+                    Style="{StaticResource BorderlessCardStyle}"
                     Visibility="Collapsed">
-                    <Grid ColumnSpacing="12">
+                    <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -485,7 +492,7 @@
                 </Border>
 
                 <!-- Upcoming Episodes Shelf -->
-                <StackPanel x:Name="UpcomingSection" Spacing="12" Visibility="Collapsed">
+                <StackPanel x:Name="UpcomingSection" Spacing="16" Visibility="Collapsed">
                     <TextBlock x:Name="UpcomingHeadingText" VerticalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <Grid x:Name="UpcomingRowGrid" Height="196">
                         <ItemsRepeater
@@ -493,14 +500,14 @@
                             HorizontalAlignment="Left"
                             ItemTemplate="{StaticResource UpcomingEpisodeTemplate}">
                             <ItemsRepeater.Layout>
-                                <StackLayout Orientation="Horizontal" Spacing="12" />
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
                             </ItemsRepeater.Layout>
                         </ItemsRepeater>
                     </Grid>
                 </StackPanel>
 
                 <!-- Watch History Shelf -->
-                <StackPanel x:Name="HistorySection" Spacing="12" Visibility="Collapsed">
+                <StackPanel x:Name="HistorySection" Spacing="16" Visibility="Collapsed">
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -515,14 +522,14 @@
                             HorizontalAlignment="Left"
                             ItemTemplate="{StaticResource WatchHistoryTemplate}">
                             <ItemsRepeater.Layout>
-                                <StackLayout Orientation="Horizontal" Spacing="12" />
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
                             </ItemsRepeater.Layout>
                         </ItemsRepeater>
                     </Grid>
                 </StackPanel>
 
-                <StackPanel x:Name="RecentSection" Spacing="12" Visibility="Collapsed">
-                    <Grid ColumnSpacing="12">
+                <StackPanel x:Name="RecentSection" Spacing="16" Visibility="Collapsed">
+                    <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

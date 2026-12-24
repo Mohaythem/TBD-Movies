@@ -207,6 +207,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         ApplyInteractiveCue(OverviewShowsPanel, LocalizationService.Text("StatsFilterLocalShowsTooltip"));
         ApplyInteractiveCue(OverviewFavoritesPanel, LocalizationService.Text("StatsFilterFavoritesTooltip"));
         ApplyInteractiveCue(OverviewWatchlistPanel, LocalizationService.Text("StatsFilterWatchlistTooltip"));
+        ApplyInteractiveCue(ScrollToTopButton, LocalizationService.Text("BackToTop"));
 
         PopulateScopeSelector();
         RenderStats();
@@ -617,6 +618,23 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         {
             LibraryFilterRequested?.Invoke(this, filter);
         }
+    }
+
+    private void RootScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+    {
+        if (ScrollToTopButton is null || RootScroll is null)
+        {
+            return;
+        }
+
+        ScrollToTopButton.Visibility = RootScroll.VerticalOffset > 320.0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)
+    {
+        RootScroll?.ChangeView(null, 0.0, null, disableAnimation: false);
     }
 
     private void StorageLargestOpenDetails_Click(object sender, RoutedEventArgs e)

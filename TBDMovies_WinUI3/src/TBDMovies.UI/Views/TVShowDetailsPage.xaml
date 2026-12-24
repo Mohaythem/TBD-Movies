@@ -138,7 +138,7 @@
         <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
         <Grid x:Name="PageContent">
             <StackPanel Spacing="16">
-                <Border BorderBrush="{ThemeResource ControlStrokeColorSecondaryBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,16">
+                <Border BorderBrush="Transparent" BorderThickness="0" Padding="0,0,0,16">
                     <Grid x:Name="HeroGrid" ColumnSpacing="32" RowSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="HeroPosterColumn" Width="260" />
@@ -270,7 +270,7 @@
                                         <DropDownButton.Flyout><MenuFlyout x:Name="AddToListFlyout" Opening="AddToListFlyout_Opening" Placement="BottomEdgeAlignedLeft" /></DropDownButton.Flyout>
                                     </DropDownButton>
                                     <Button x:Name="HeroRateButton" HorizontalAlignment="Left" Click="HeroRateButton_Click" Style="{StaticResource TvDetailsButtonStyle}" MinHeight="40" VerticalAlignment="Center" Visibility="Collapsed">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
                                             <FontIcon x:Name="HeroRateGlyph" FontSize="14" Glyph="&#xE734;" VerticalAlignment="Center" />
                                             <TextBlock x:Name="HeroRateText" VerticalAlignment="Center" />
                                         </StackPanel>
@@ -321,12 +321,12 @@
                 </Border>
                 <Border x:Name="ContinueWatchingCard"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
+                        BorderBrush="Transparent"
+                        BorderThickness="0"
                         CornerRadius="8"
-                        Padding="20,16"
+                        Padding="16"
                         Visibility="Collapsed">
-                    <Grid x:Name="ContinueWatchingGrid" ColumnSpacing="24" RowSpacing="12">
+                    <Grid x:Name="ContinueWatchingGrid" ColumnSpacing="24" RowSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -335,11 +335,11 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
-                        <StackPanel Grid.Column="0" Grid.Row="0" Spacing="6" VerticalAlignment="Center">
+                        <StackPanel Grid.Column="0" Grid.Row="0" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="ContinueWatchingCardTitleText" Style="{StaticResource SharedDetailsCaptionStyle}" FontWeight="SemiBold" />
                             <TextBlock x:Name="PlayNextEpisodeText" Style="{StaticResource BodyStrongTextBlockStyle}" FontSize="15" TextWrapping="Wrap" Visibility="Collapsed" />
-                            <StackPanel x:Name="ShowWatchedProgressPanel" Spacing="6" Visibility="Collapsed">
-                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="12" VerticalAlignment="Center">
+                            <StackPanel x:Name="ShowWatchedProgressPanel" Spacing="8" Visibility="Collapsed">
+                                <controls:WrapPanel Orientation="Horizontal" RowSpacing="4" ColumnSpacing="8" VerticalAlignment="Center">
                                     <TextBlock x:Name="ShowWatchedProgressText" Style="{StaticResource SharedDetailsCaptionStyle}" FontWeight="SemiBold" Foreground="{ThemeResource FigmaTextPrimaryBrush}" VerticalAlignment="Center" />
                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                         <TextBlock x:Name="ProgressValueText" Style="{StaticResource SharedDetailsCaptionStyle}" VerticalAlignment="Center" />
@@ -367,10 +367,10 @@
                 </Border>
                 <Border x:Name="CloudOnlyBanner"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
+                        BorderBrush="Transparent"
+                        BorderThickness="0"
                         CornerRadius="8"
-                        Padding="16,12"
+                        Padding="16,8"
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE753;" FontSize="16" Foreground="{ThemeResource FigmaTextSecondaryBrush}" VerticalAlignment="Center" />
@@ -378,7 +378,7 @@
                     </StackPanel>
                 </Border>
                 <StackPanel x:Name="SeasonsSection" Spacing="24">
-                    <Grid x:Name="SeasonHeaderGrid" ColumnSpacing="12" RowSpacing="8">
+                    <Grid x:Name="SeasonHeaderGrid" ColumnSpacing="16" RowSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -402,8 +402,8 @@
                             <Border
                                 x:Name="SeasonFilterPillBar"
                                 Background="{ThemeResource FigmaSurfaceControlBrush}"
-                                BorderBrush="{ThemeResource FigmaBorderDefaultBrush}"
-                                BorderThickness="1"
+                                BorderBrush="Transparent"
+                                BorderThickness="0"
                                 CornerRadius="{ThemeResource ControlCornerRadius}"
                                 Padding="2"
                                 VerticalAlignment="Center"
@@ -413,21 +413,21 @@
                                         x:Name="SeasonFilterAllButton"
                                         Click="SeasonFilterAllButton_Click"
                                         Style="{StaticResource TvDetailsSelectedButtonStyle}"
-                                        Padding="10,4"
+                                        Padding="8,4"
                                         MinHeight="30"
                                         FontSize="12" />
                                     <Button
                                         x:Name="SeasonFilterUnwatchedButton"
                                         Click="SeasonFilterUnwatchedButton_Click"
                                         Style="{StaticResource TvDetailsButtonStyle}"
-                                        Padding="10,4"
+                                        Padding="8,4"
                                         MinHeight="30"
                                         FontSize="12" />
                                     <Button
                                         x:Name="SeasonFilterMissingButton"
                                         Click="SeasonFilterMissingButton_Click"
                                         Style="{StaticResource TvDetailsButtonStyle}"
-                                        Padding="10,4"
+                                        Padding="8,4"
                                         MinHeight="30"
                                         FontSize="12" />
                                 </StackPanel>
@@ -492,10 +492,10 @@
                     <Border
                         x:Name="UpNextStripBorder"
                         Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
+                        BorderBrush="Transparent"
+                        BorderThickness="0"
                         CornerRadius="8"
-                        Padding="16,12"
+                        Padding="16"
                         Visibility="Collapsed">
                         <Grid ColumnSpacing="16" RowSpacing="8">
                             <Grid.ColumnDefinitions>
@@ -548,12 +548,12 @@
                                 <Border
                                     MinHeight="120"
                                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
+                                    BorderBrush="Transparent"
+                                    BorderThickness="0"
                                     CornerRadius="8"
                                     Opacity="{x:Bind RowOpacity}"
-                                    Padding="16,16">
-                                    <Grid ColumnSpacing="16" RowSpacing="12" SizeChanged="EpisodeRowGrid_SizeChanged">
+                                    Padding="16">
+                                    <Grid ColumnSpacing="16" RowSpacing="8" SizeChanged="EpisodeRowGrid_SizeChanged">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
@@ -583,8 +583,8 @@
                                                 Height="108"
                                                 CornerRadius="{ThemeResource ControlCornerRadius}"
                                                 Background="{ThemeResource FigmaSurfaceControlBrush}"
-                                                BorderBrush="{ThemeResource FigmaBorderDefaultBrush}"
-                                                BorderThickness="1">
+                                                BorderBrush="Transparent"
+                                                BorderThickness="0">
                                                 <Grid>
                                                     <StackPanel
                                                         VerticalAlignment="Center"
@@ -805,8 +805,8 @@
                         </ItemsRepeater.ItemTemplate>
                     </ItemsRepeater>
                 </StackPanel>
-                <Border x:Name="MetadataFooter" BorderBrush="{ThemeResource FigmaBorderDefaultBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0">
-                    <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="12">
+                <Border x:Name="MetadataFooter" BorderBrush="Transparent" BorderThickness="0" Padding="0,16,0,0">
+                    <controls:WrapPanel Orientation="Horizontal" RowSpacing="8" ColumnSpacing="16">
                         <TextBlock x:Name="MetadataStatusText" Style="{StaticResource SharedDetailsStatusStyle}" TextWrapping="Wrap" />
                         <TextBlock x:Name="MatchedIdentityText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />
                         <TextBlock x:Name="DateAddedText" Style="{StaticResource SharedDetailsCaptionStyle}" TextWrapping="Wrap" />

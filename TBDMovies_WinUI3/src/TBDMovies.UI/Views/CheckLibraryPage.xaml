@@ -7,8 +7,39 @@
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
+    <Page.Resources>
+        <Style x:Key="BorderlessCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style x:Key="BorderlessListSurfaceStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+        <Style x:Key="BorderlessNestedListSurfaceStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+        <Style x:Key="BorderlessRowStyle" TargetType="Border">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+    </Page.Resources>
+
     <Grid>
-        <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
+        <ScrollViewer x:Name="Root" ViewChanged="Root_ViewChanged" Style="{StaticResource PageScrollViewerStyle}">
         <Grid>
             <StackPanel Spacing="24" MaxWidth="{StaticResource PageContentMaxWidth}" HorizontalAlignment="Stretch">
                 <Grid ColumnSpacing="16">
@@ -16,7 +47,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="6">
+                    <StackPanel Spacing="8">
                         <TextBlock x:Name="PageTitleText" Style="{StaticResource TitleTextBlockStyle}" />
                         <TextBlock
                             x:Name="DescriptionText"
@@ -38,9 +69,9 @@
                 </SelectorBar>
 
                 <StackPanel x:Name="HealthCheckTabPanel" Spacing="24">
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -89,8 +120,7 @@
                             <ProgressBar x:Name="CheckProgressBar" Height="4" />
                         </StackPanel>
 
-                        <StackPanel x:Name="CheckSummaryPanel" Spacing="12" Visibility="Collapsed">
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
+                        <StackPanel x:Name="CheckSummaryPanel" Margin="0,8,0,0" Spacing="16" Visibility="Collapsed">
                             <StackPanel Spacing="4">
                                 <TextBlock x:Name="SummaryHeadingText" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock
@@ -130,7 +160,7 @@
                             Style="{StaticResource SubtleControlButtonStyle}" />
                     </InfoBar.ActionButton>
                     <InfoBar.Content>
-                        <TextBlock x:Name="CrashTempPaths" FlowDirection="LeftToRight" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                        <TextBlock x:Name="CrashTempPaths" FlowDirection="LeftToRight" HorizontalAlignment="Left" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                     </InfoBar.Content>
                 </InfoBar>
 
@@ -139,17 +169,18 @@
                         <StackPanel Spacing="8" Margin="0,0,0,8">
                             <ItemsRepeater x:Name="OfflineDriveRootsRepeater" Visibility="Collapsed">
                                 <ItemsRepeater.Layout>
-                                    <StackLayout Spacing="6" />
+                                    <StackLayout Spacing="8" />
                                 </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="local:OfflineDriveRootRow">
-                                        <Grid ColumnSpacing="12">
+                                        <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock
                                                 VerticalAlignment="Center"
+                                                HorizontalAlignment="Left"
                                                 FlowDirection="LeftToRight"
                                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                                 Text="{x:Bind RootPath, Mode=OneTime}"
@@ -173,8 +204,8 @@
 
                 <InfoBar x:Name="RemapResultInfo" IsOpen="False" IsClosable="True" Severity="Success" />
 
-                <StackPanel x:Name="IssuesSection" Spacing="12" Visibility="Collapsed">
-                    <Grid ColumnSpacing="12">
+                <StackPanel x:Name="IssuesSection" Spacing="16" Visibility="Collapsed">
+                    <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -192,12 +223,15 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-                    <Border x:Name="IssuesSurface" Style="{StaticResource ListSurfaceBorderStyle}">
+                    <Border x:Name="IssuesSurface" Style="{StaticResource BorderlessListSurfaceStyle}">
                         <ItemsRepeater x:Name="IssuesRepeater">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Spacing="4" />
+                            </ItemsRepeater.Layout>
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate x:DataType="models:LibraryIssueDisplayRecord">
-                                    <Border Style="{StaticResource RowDividerStyle}">
-                                        <Grid ColumnSpacing="12" MinHeight="48">
+                                    <Border Style="{StaticResource BorderlessRowStyle}">
+                                        <Grid ColumnSpacing="16" MinHeight="48">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -260,13 +294,13 @@
                     </Border>
                     <ItemsRepeater x:Name="TvShowRelinkRepeater">
                         <ItemsRepeater.Layout>
-                            <StackLayout Spacing="12" />
+                            <StackLayout Spacing="16" />
                         </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="models:TvShowRelinkGroupRecord">
-                                <Border Style="{StaticResource ListSurfaceBorderStyle}">
-                                    <StackPanel Spacing="0">
-                                        <Grid ColumnSpacing="8" Padding="0,0,12,0" MinHeight="48">
+                                <Border Style="{StaticResource BorderlessListSurfaceStyle}">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnSpacing="8" Padding="0,0,8,0" MinHeight="48">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
@@ -277,12 +311,12 @@
                                                 Background="Transparent"
                                                 BorderBrush="Transparent"
                                                 BorderThickness="0"
-                                                Padding="12,8"
+                                                Padding="8"
                                                 Click="ShowGroupToggle_Click"
                                                 Tag="{x:Bind}"
                                                 AutomationProperties.Name="{x:Bind ExpandLabel, Mode=OneWay}"
                                                 ToolTipService.ToolTip="{x:Bind ExpandLabel, Mode=OneWay}">
-                                                <Grid ColumnSpacing="12">
+                                                <Grid ColumnSpacing="16">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
@@ -328,19 +362,16 @@
                                                 </StackPanel>
                                             </Button>
                                         </Grid>
-                                        <Border
-                                            Style="{StaticResource HairlineDividerStyle}"
-                                            Visibility="{x:Bind ExpandedVisibility, Mode=OneWay}" />
                                         <ItemsRepeater
                                             ItemsSource="{x:Bind Episodes, Mode=OneTime}"
                                             Visibility="{x:Bind ExpandedVisibility, Mode=OneWay}">
                                             <ItemsRepeater.Layout>
-                                                <StackLayout Spacing="0" />
+                                                <StackLayout Spacing="4" />
                                             </ItemsRepeater.Layout>
                                             <ItemsRepeater.ItemTemplate>
                                                 <DataTemplate x:DataType="models:TvEpisodeRelinkRow">
-                                                    <Border Style="{StaticResource RowDividerStyle}" Padding="32,8,12,8">
-                                                        <Grid ColumnSpacing="12" MinHeight="48">
+                                                    <Border Style="{StaticResource BorderlessRowStyle}" Padding="32,8,8,8">
+                                                        <Grid ColumnSpacing="16" MinHeight="48">
                                                             <Grid.ColumnDefinitions>
                                                                 <ColumnDefinition Width="Auto" />
                                                                 <ColumnDefinition Width="*" />
@@ -393,9 +424,9 @@
                 </StackPanel>
 
                 <StackPanel x:Name="MissingEpisodesTabPanel" Spacing="24" Visibility="Collapsed">
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -437,13 +468,16 @@
 
                         <Border
                             x:Name="MissingEpisodeGapsSurface"
-                            Style="{StaticResource ListSurfaceBorderStyle}"
+                            Style="{StaticResource BorderlessNestedListSurfaceStyle}"
                             Visibility="Collapsed">
                             <ItemsRepeater x:Name="MissingEpisodeGapsRepeater">
+                                <ItemsRepeater.Layout>
+                                    <StackLayout Spacing="4" />
+                                </ItemsRepeater.Layout>
                                 <ItemsRepeater.ItemTemplate>
                                     <DataTemplate x:DataType="local:MissingEpisodeGapRow">
-                                        <Border Style="{StaticResource RowDividerStyle}">
-                                            <Grid ColumnSpacing="12" MinHeight="48">
+                                        <Border Style="{StaticResource BorderlessRowStyle}">
+                                            <Grid ColumnSpacing="16" MinHeight="48">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -476,9 +510,9 @@
                 </StackPanel>
 
                 <StackPanel x:Name="SmartCleanupTabPanel" Spacing="24" Visibility="Collapsed">
-                <Border Style="{StaticResource CardBorderStyle}">
+                <Border Style="{StaticResource BorderlessCardStyle}">
                     <StackPanel Spacing="16">
-                        <Grid ColumnSpacing="12">
+                        <Grid ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -526,11 +560,9 @@
                             IsIndeterminate="True"
                             Visibility="Collapsed" />
 
-                        <StackPanel x:Name="SmartCleanupResultsPanel" Spacing="16" Visibility="Collapsed">
-                            <Border Style="{StaticResource HairlineDividerStyle}" />
-
+                        <StackPanel x:Name="SmartCleanupResultsPanel" Margin="0,8,0,0" Spacing="24" Visibility="Collapsed">
                             <StackPanel x:Name="OrphanedSubtitlesSection" Spacing="8" Visibility="Collapsed">
-                                <Grid ColumnSpacing="12">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -552,13 +584,16 @@
                                     Visibility="Collapsed" />
                                 <Border
                                     x:Name="OrphanedSubtitlesSurface"
-                                    Style="{StaticResource ListSurfaceBorderStyle}"
+                                    Style="{StaticResource BorderlessNestedListSurfaceStyle}"
                                     Visibility="Collapsed">
                                     <ItemsRepeater x:Name="OrphanedSubtitlesRepeater">
+                                        <ItemsRepeater.Layout>
+                                            <StackLayout Spacing="4" />
+                                        </ItemsRepeater.Layout>
                                         <ItemsRepeater.ItemTemplate>
                                             <DataTemplate x:DataType="local:OrphanedSubtitleRow">
-                                                <Border Style="{StaticResource RowDividerStyle}">
-                                                    <Grid ColumnSpacing="12" MinHeight="48">
+                                                <Border Style="{StaticResource BorderlessRowStyle}">
+                                                    <Grid ColumnSpacing="16" MinHeight="48">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
@@ -566,11 +601,13 @@
                                                         <StackPanel VerticalAlignment="Center" Spacing="2">
                                                             <TextBlock
                                                                 FlowDirection="LeftToRight"
+                                                                HorizontalAlignment="Left"
                                                                 Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                 Text="{x:Bind FileName, Mode=OneTime}"
                                                                 TextTrimming="CharacterEllipsis" />
                                                             <TextBlock
                                                                 FlowDirection="LeftToRight"
+                                                                HorizontalAlignment="Left"
                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                                 Text="{x:Bind ParentDirectory, Mode=OneTime}"
                                                                 ToolTipService.ToolTip="{x:Bind FilePath, Mode=OneTime}"
@@ -592,7 +629,7 @@
                             </StackPanel>
 
                             <StackPanel x:Name="DuplicateMediaSection" Spacing="8">
-                                <Grid ColumnSpacing="12">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -614,13 +651,13 @@
                                     Visibility="Collapsed" />
                                 <ItemsRepeater x:Name="DuplicateMediaRepeater" Visibility="Collapsed">
                                     <ItemsRepeater.Layout>
-                                        <StackLayout Spacing="12" />
+                                        <StackLayout Spacing="16" />
                                     </ItemsRepeater.Layout>
                                     <ItemsRepeater.ItemTemplate>
                                         <DataTemplate x:DataType="local:DuplicateGroupRow">
-                                            <Border Style="{StaticResource ListSurfaceBorderStyle}">
-                                                <StackPanel Spacing="0">
-                                                    <Grid ColumnSpacing="12" Padding="12,8" MinHeight="48">
+                                            <Border Style="{StaticResource BorderlessNestedListSurfaceStyle}">
+                                                <StackPanel Spacing="4">
+                                                    <Grid ColumnSpacing="16" Padding="8" MinHeight="48">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
                                                             <ColumnDefinition Width="Auto" />
@@ -645,15 +682,14 @@
                                                             Visibility="{x:Bind OpenDetailsVisibility, Mode=OneTime}"
                                                             Style="{StaticResource SubtleControlButtonStyle}" />
                                                     </Grid>
-                                                    <Border Style="{StaticResource HairlineDividerStyle}" />
                                                     <ItemsRepeater ItemsSource="{x:Bind Files, Mode=OneTime}">
                                                         <ItemsRepeater.Layout>
-                                                            <StackLayout Spacing="0" />
+                                                            <StackLayout Spacing="4" />
                                                         </ItemsRepeater.Layout>
                                                         <ItemsRepeater.ItemTemplate>
                                                             <DataTemplate x:DataType="local:DuplicateFileRow">
-                                                                <Border Style="{StaticResource RowDividerStyle}" Padding="16,8,12,8">
-                                                                    <Grid ColumnSpacing="12" MinHeight="48">
+                                                                <Border Style="{StaticResource BorderlessRowStyle}" Padding="16,8,8,8">
+                                                                    <Grid ColumnSpacing="16" MinHeight="48">
                                                                         <Grid.ColumnDefinitions>
                                                                             <ColumnDefinition Width="*" />
                                                                             <ColumnDefinition Width="Auto" />
@@ -666,6 +702,7 @@
                                                                                 </Grid.ColumnDefinitions>
                                                                                 <TextBlock
                                                                                     FlowDirection="LeftToRight"
+                                                                                    HorizontalAlignment="Left"
                                                                                     Style="{StaticResource BodyStrongTextBlockStyle}"
                                                                                     Text="{x:Bind FileName, Mode=OneTime}"
                                                                                     TextTrimming="CharacterEllipsis"
@@ -685,6 +722,7 @@
                                                                                 TextTrimming="CharacterEllipsis" />
                                                                             <TextBlock
                                                                                 FlowDirection="LeftToRight"
+                                                                                HorizontalAlignment="Left"
                                                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                                                 Text="{x:Bind ParentDirectory, Mode=OneTime}"
                                                                                 ToolTipService.ToolTip="{x:Bind FilePath, Mode=OneTime}"
@@ -725,5 +763,29 @@
             </StackPanel>
         </Grid>
     </ScrollViewer>
+
+        <!-- Floating Back-to-Top Button -->
+        <Button
+            x:Name="ScrollToTopButton"
+            Click="ScrollToTopButton_Click"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="24"
+            Width="40"
+            Height="40"
+            MinWidth="40"
+            MinHeight="40"
+            Padding="0"
+            CornerRadius="20"
+            HorizontalContentAlignment="Center"
+            VerticalContentAlignment="Center"
+            Style="{StaticResource SubtleControlButtonStyle}"
+            Canvas.ZIndex="90"
+            Visibility="Collapsed">
+            <FontIcon
+                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                FontSize="14"
+                Glyph="&#xE74A;" />
+        </Button>
     </Grid>
 </Page>

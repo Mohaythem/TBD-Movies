@@ -6,13 +6,38 @@
     xmlns:models="using:TBDMovies.UI.Models"
     Background="Transparent">
 
-    <ScrollViewer x:Name="Root" Style="{StaticResource PageScrollViewerStyle}">
+    <Page.Resources>
+        <Style x:Key="BorderlessCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style x:Key="BorderlessListSurfaceStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+        <Style x:Key="BorderlessRowStyle" TargetType="Border">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="8" />
+        </Style>
+    </Page.Resources>
+
+    <Grid>
+        <ScrollViewer x:Name="Root" ViewChanged="Root_ViewChanged" Style="{StaticResource PageScrollViewerStyle}">
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MaxWidth="{StaticResource PageContentMaxWidth}" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Spacing="20">
+            <StackPanel Spacing="24">
                 <Button
                     x:Name="BackButton"
                     HorizontalAlignment="Left"
@@ -28,7 +53,7 @@
                     </StackPanel>
                 </Button>
 
-                <Grid ColumnSpacing="12">
+                <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -121,12 +146,15 @@
                     Glyph="&#xE9D9;"
                     Visibility="Collapsed" />
 
-                <Border x:Name="LogSurface" Style="{StaticResource ListSurfaceBorderStyle}">
+                <Border x:Name="LogSurface" Style="{StaticResource BorderlessListSurfaceStyle}">
                     <ItemsRepeater x:Name="OperationsRepeater">
+                        <ItemsRepeater.Layout>
+                            <StackLayout Spacing="4" />
+                        </ItemsRepeater.Layout>
                         <ItemsRepeater.ItemTemplate>
                             <DataTemplate x:DataType="models:OperationLogRecord">
-                                <Border Style="{StaticResource RowDividerStyle}">
-                                    <Grid ColumnSpacing="12" MinHeight="48">
+                                <Border Style="{StaticResource BorderlessRowStyle}">
+                                    <Grid ColumnSpacing="16" MinHeight="48">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="24" />
                                             <ColumnDefinition Width="*" />
@@ -178,6 +206,7 @@
                                             </Grid>
                                             <TextBlock
                                                 FlowDirection="LeftToRight"
+                                                HorizontalAlignment="Left"
                                                 Style="{StaticResource TertiaryCaptionTextStyle}"
                                                 Text="{x:Bind Detail}"
                                                 TextTrimming="CharacterEllipsis"
@@ -202,8 +231,8 @@
                                             ToolTipService.ToolTip="{x:Bind UndoToolTip}"
                                             Style="{StaticResource SubtleControlButtonStyle}"
                                             VerticalAlignment="Center"
-                                            Padding="10,6">
-                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            Padding="16,8">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                 <FontIcon
                                                     FontFamily="{StaticResource SymbolThemeFontFamily}"
                                                     FontSize="14"
@@ -222,5 +251,30 @@
                 </Border>
             </StackPanel>
         </Grid>
-    </ScrollViewer>
+        </ScrollViewer>
+
+        <!-- Floating Back-to-Top Button -->
+        <Button
+            x:Name="ScrollToTopButton"
+            Click="ScrollToTopButton_Click"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="24"
+            Width="40"
+            Height="40"
+            MinWidth="40"
+            MinHeight="40"
+            Padding="0"
+            CornerRadius="20"
+            HorizontalContentAlignment="Center"
+            VerticalContentAlignment="Center"
+            Style="{StaticResource SubtleControlButtonStyle}"
+            Canvas.ZIndex="90"
+            Visibility="Collapsed">
+            <FontIcon
+                FontFamily="{StaticResource SymbolThemeFontFamily}"
+                FontSize="14"
+                Glyph="&#xE74A;" />
+        </Button>
+    </Grid>
 </Page>
