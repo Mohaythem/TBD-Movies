@@ -340,13 +340,17 @@ public sealed class AmbientRainBackdrop : Grid
         topCap.Offset = new Vector2(cx - 10f, 24f);
         topCap.Size = new Vector2(20f, 5f);
         topCap.CornerRadius = new Vector2(2f, 2f);
-        shapeVisual.Shapes.Add(new CompositionSpriteShape(topCap) { FillBrush = capBrush });
+        var topCapShape = compositor.CreateSpriteShape(topCap);
+        topCapShape.FillBrush = capBrush;
+        shapeVisual.Shapes.Add(topCapShape);
 
         var botCap = compositor.CreateRoundedRectangleGeometry();
         botCap.Offset = new Vector2(cx - 9f, 71f);
         botCap.Size = new Vector2(18f, 5f);
         botCap.CornerRadius = new Vector2(2f, 2f);
-        shapeVisual.Shapes.Add(new CompositionSpriteShape(botCap) { FillBrush = capBrush });
+        var botCapShape = compositor.CreateSpriteShape(botCap);
+        botCapShape.FillBrush = capBrush;
+        shapeVisual.Shapes.Add(botCapShape);
 
         // Bottom tassel
         var tassel = compositor.CreateLineGeometry();
