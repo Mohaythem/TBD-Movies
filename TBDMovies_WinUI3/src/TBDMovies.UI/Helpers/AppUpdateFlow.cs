@@ -149,7 +149,7 @@ internal static class AppUpdateFlow
                 panel.Children.Add(skipButton);
             }
 
-            dialog.SecondaryButtonClick += (_, _) =>
+            dialog.SecondaryButtonClick += (s, args) =>
             {
                 if (hasInstaller)
                 {
@@ -176,7 +176,7 @@ internal static class AppUpdateFlow
                 try { downloadCts.Cancel(); } catch { }
             };
 
-            dialog.PrimaryButtonClick += (_, args) =>
+            dialog.PrimaryButtonClick += (s, args) =>
             {
                 if (!hasInstaller)
                 {
