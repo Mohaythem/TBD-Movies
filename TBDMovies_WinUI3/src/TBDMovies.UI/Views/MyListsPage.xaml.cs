@@ -84,6 +84,53 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         if (sender is GridView grid)
         {
             HookGridScrollViewer(grid);
+            ApplyMyListsLayout(grid);
+        }
+    }
+
+    private void MyListsGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is GridView grid)
+        {
+            ApplyMyListsLayout(grid);
+        }
+    }
+
+    private void MyListsPanel_EffectiveViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args)
+    {
+        if (_currentHeaderOwner is not null && double.IsFinite(args.EffectiveViewport.Width) && args.EffectiveViewport.Width > 0)
+        {
+            ApplyMyListsLayout(_currentHeaderOwner, args.EffectiveViewport.Width);
+        }
+    }
+
+    private void ApplyMyListsLayout(GridView grid, double viewportWidth = double.NaN)
+    {
+        if (grid.Visibility != Visibility.Visible || grid.ActualWidth <= 0
+            || grid.ItemsPanelRoot is not ItemsWrapGrid panel)
+        {
+            return;
+        }
+
+        var available = grid.ActualWidth - grid.Padding.Left - grid.Padding.Right;
+        if (double.IsFinite(viewportWidth) && viewportWidth > 0)
+        {
+            available = Math.Min(available, viewportWidth);
+        }
+
+        var metrics = LibraryPosterLayout.Calculate(available);
+        var cellWidth = metrics.CellWidth;
+        var cellHeight = ReferenceEquals(grid, HistoryGrid)
+            ? metrics.ShowCellHeight + 20.0
+            : metrics.ShowCellHeight;
+
+        if (!double.IsFinite(panel.ItemWidth) || Math.Abs(panel.ItemWidth - cellWidth) > 0.5)
+        {
+            panel.ItemWidth = cellWidth;
+        }
+        if (!double.IsFinite(panel.ItemHeight) || Math.Abs(panel.ItemHeight - cellHeight) > 0.5)
+        {
+            panel.ItemHeight = cellHeight;
         }
     }
 
@@ -121,6 +168,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             _currentHeaderOwner = target;
         }
         HookGridScrollViewer(target);
+        ApplyMyListsLayout(target);
         var sv = FindDescendantScrollViewer(target);
         UpdateScrollToTopVisibility(sv?.VerticalOffset ?? 0.0);
     }

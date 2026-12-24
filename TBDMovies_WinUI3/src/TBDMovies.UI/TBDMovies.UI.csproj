@@ -34,9 +34,9 @@
     <AssemblyTitle>TBD Movies</AssemblyTitle>
     <Company>TBD Movies</Company>
     <Authors>TBD Movies</Authors>
-    <Version>1.1.0.14</Version>
-    <AssemblyVersion>1.1.0.14</AssemblyVersion>
-    <FileVersion>1.1.0.14</FileVersion>
+    <Version>1.1.0.15</Version>
+    <AssemblyVersion>1.1.0.15</AssemblyVersion>
+    <FileVersion>1.1.0.15</FileVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Copyright>Copyright © TBD Movies</Copyright>
   </PropertyGroup>
