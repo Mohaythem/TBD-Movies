@@ -342,6 +342,13 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        var updateCts = _updateCheckCts;
+        _updateCheckCts = null;
+        if (updateCts is not null)
+        {
+            try { updateCts.Cancel(); } catch { }
+            updateCts.Dispose();
+        }
         Closed -= OnWindowClosed;
         Activated -= OnWindowActivated;
         AppToastService.Unregister(ShowGlobalToast);
@@ -422,6 +429,9 @@ public sealed partial class MainWindow : Window
 
             // 6. Record segmented precision telemetry
             StartupTelemetry.Complete(servicesSw.ElapsedMilliseconds, homeSw.ElapsedMilliseconds);
+
+            // 7. Quietly check GitHub Releases for updates once per session (5s delayed, 24h throttled)
+            ScheduleStartupUpdateCheck();
         }
         catch (Exception ex)
         {
@@ -599,6 +609,7 @@ public sealed partial class MainWindow : Window
             _settingsPage = new SettingsPage();
             _settingsPage.OperationsLogRequested += (_, _) => Navigate("operations");
             _settingsPage.ScanFolderRequested += (_, path) => _ = ScanMediaFolderAsync(path);
+            _settingsPage.UpdateInstallRequested += (_, release) => _ = StartUpdateInstallDialogAsync(release);
             _settingsPage.LibraryDataChanged += (_, _) =>
             {
                 InvalidateQuickSearchCache();
@@ -1380,6 +1391,136 @@ public sealed partial class MainWindow : Window
         SetNavigationItemText(AddMediaNavItem, AddMediaNavLabel, "AddMedia");
         SetNavigationItemText(CheckLibraryNavItem, CheckLibraryNavLabel, "CheckLibrary");
         SetNavigationItemText(SettingsNavItem, SettingsNavLabel, "Settings");
+        if (UpdateAvailableInfoBar is not null)
+        {
+            UpdateAvailableInfoBar.FlowDirection = LocalizationService.FlowDirection;
+            UpdateAvailableNowButton.Content = LocalizationService.Text("UpdateNowAction");
+            UpdateAvailableSkipButton.Content = LocalizationService.Text("UpdateSkipVersionAction");
+            if (_pendingUpdateRelease is not null)
+            {
+                UpdateAvailableInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", _pendingUpdateRelease.Version);
+            }
+        }
+    }
+
+    private static bool _startupUpdateCheckStarted;
+    private CancellationTokenSource? _updateCheckCts;
+    private TBDMovies.Application.Updates.AppUpdateReleaseInfo? _pendingUpdateRelease;
+
+    internal void PrepareForUpdateExit()
+    {
+        try { SaveWindowBounds(); } catch { }
+        _suppressShutdownOnClose = true;
+    }
+
+    private void ScheduleStartupUpdateCheck()
+    {
+        if (_startupUpdateCheckStarted || _isClosed || !AppServices.IsAvailable) return;
+        _startupUpdateCheckStarted = true;
+
+        var rawAuto = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AutoCheckForUpdates);
+        if (string.Equals(rawAuto, "false", StringComparison.OrdinalIgnoreCase)) return;
+
+        var lastCheck = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.LastUpdateCheckUtc);
+        if (!TBDMovies.UI.Helpers.AppUpdateFlow.Service.IsAutoCheckDue(lastCheck)) return;
+
+        var cts = new CancellationTokenSource();
+        _updateCheckCts = cts;
+        var ct = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested || _isClosed || !AppServices.IsAvailable) return;
+
+                var currentVersion = TBDMovies.UI.Helpers.AppUpdateFlow.GetCurrentAppVersion();
+                var result = await TBDMovies.UI.Helpers.AppUpdateFlow.Service
+                    .CheckForUpdateAsync(currentVersion, ct)
+                    .ConfigureAwait(false);
+
+                if (ct.IsCancellationRequested || _isClosed || !AppServices.IsAvailable) return;
+
+                if (result.Status is TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate
+                    or TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable)
+                {
+                    AppServices.SettingsStore.Set(
+                        TBDMovies.Application.Configuration.SettingsKeys.LastUpdateCheckUtc,
+                        TBDMovies.UI.Helpers.AppUpdateFlow.Service.FormatCheckTimestampUtc(),
+                        DateTimeOffset.UtcNow);
+                }
+
+                if (result.Status != TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable ||
+                    result.Release is null)
+                {
+                    return;
+                }
+
+                var skipped = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion);
+                if (TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(result.Release.Version, skipped))
+                {
+                    return;
+                }
+
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isClosed || UpdateAvailableInfoBar is null) return;
+                    _pendingUpdateRelease = result.Release;
+                    UpdateAvailableInfoBar.FlowDirection = LocalizationService.FlowDirection;
+                    UpdateAvailableInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", result.Release.Version);
+                    UpdateAvailableNowButton.Content = LocalizationService.Text("UpdateNowAction");
+                    UpdateAvailableSkipButton.Content = LocalizationService.Text("UpdateSkipVersionAction");
+                    UpdateAvailableInfoBar.Visibility = Visibility.Visible;
+                    UpdateAvailableInfoBar.IsOpen = true;
+                    TBDMovies.UI.Helpers.MotionHelper.AnimateToastEntrance(UpdateAvailableInfoBar);
+                });
+            }
+            catch (OperationCanceledException)
+            {
+                // Window closed before startup update check ran.
+            }
+            catch (Exception ex)
+            {
+                AppDiagnosticsLog.Record("MainWindow.StartupUpdateCheck", ex.Message);
+            }
+        }, ct);
+    }
+
+    private async Task StartUpdateInstallDialogAsync(TBDMovies.Application.Updates.AppUpdateReleaseInfo release)
+    {
+        if (_isClosed || RootGrid?.XamlRoot is null) return;
+        await TBDMovies.UI.Helpers.AppUpdateFlow.ShowUpdateDialogAsync(
+            RootGrid.XamlRoot,
+            release,
+            PrepareForUpdateExit);
+    }
+
+    private void UpdateAvailableNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdateRelease is null) return;
+        UpdateAvailableInfoBar.IsOpen = false;
+        UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
+        _ = StartUpdateInstallDialogAsync(_pendingUpdateRelease);
+    }
+
+    private void UpdateAvailableSkipButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdateRelease is not null && AppServices.IsAvailable)
+        {
+            AppServices.SettingsStore.Set(
+                TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion,
+                _pendingUpdateRelease.Version,
+                DateTimeOffset.UtcNow);
+        }
+        _pendingUpdateRelease = null;
+        UpdateAvailableInfoBar.IsOpen = false;
+        UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateAvailableInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)

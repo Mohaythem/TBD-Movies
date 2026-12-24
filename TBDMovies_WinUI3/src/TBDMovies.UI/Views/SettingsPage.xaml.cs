@@ -87,6 +87,14 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         DetectPlayersInfoBar.IsOpen = false;
         DetectPlayersInfoBar.Visibility = Visibility.Collapsed;
+        var updateCheckCts = _manualUpdateCheckCts;
+        _manualUpdateCheckCts = null;
+        if (updateCheckCts is not null)
+        {
+            try { updateCheckCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            updateCheckCts.Dispose();
+        }
     }
 
     /// <summary>
@@ -117,6 +125,10 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     }
 
     public event EventHandler? OperationsLogRequested;
+    public event EventHandler<TBDMovies.Application.Updates.AppUpdateReleaseInfo>? UpdateInstallRequested;
+
+    private CancellationTokenSource? _manualUpdateCheckCts;
+    private TBDMovies.Application.Updates.AppUpdateReleaseInfo? _settingsFoundUpdate;
 
     /// <summary>Raised when the user clicks "Scan now" on a configured media folder row.</summary>
     public event EventHandler<string>? ScanFolderRequested;
@@ -187,6 +199,13 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         AutoPlayNextEpisodeHelpText.Text = LocalizationService.Text("AutoPlayNextEpisodeHelp");
         AmbientRainBackdropLabelText.Text = LocalizationService.Text("AmbientRainBackdropLabel");
         AmbientRainBackdropHelpText.Text = LocalizationService.Text("AmbientRainBackdropHelp");
+        UpdatesHeadingText.Text = LocalizationService.Text("UpdatesHeading");
+        AutoCheckUpdatesLabelText.Text = LocalizationService.Text("AutoCheckUpdatesLabel");
+        AutoCheckUpdatesHelpText.Text = LocalizationService.Text("AutoCheckUpdatesHelp");
+        CheckForUpdatesLabelText.Text = LocalizationService.Text("CheckForUpdatesLabel");
+        CheckForUpdatesHelpText.Text = LocalizationService.Text("CheckForUpdatesHelp");
+        CheckForUpdatesButton.Content = LocalizationService.Text("CheckForUpdatesAction");
+        UpdateStatusActionButton.Content = LocalizationService.Text("UpdateNowAction");
 
         LibraryHeadingText.Text = LocalizationService.Text("LibrarySection");
         MediaFoldersLabelText.Text = LocalizationService.Text("MediaFolders");
@@ -377,6 +396,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             {
                 var rawRain = AppServices.SettingsStore.Get(SettingsKeys.AmbientRainBackdrop);
                 AmbientRainBackdropToggle.IsOn = !string.Equals(rawRain, "false", StringComparison.OrdinalIgnoreCase);
+            }
+            if (AutoCheckUpdatesToggle is not null)
+            {
+                var rawAutoUpdate = AppServices.SettingsStore.Get(SettingsKeys.AutoCheckForUpdates);
+                AutoCheckUpdatesToggle.IsOn = !string.Equals(rawAutoUpdate, "false", StringComparison.OrdinalIgnoreCase);
             }
             var preferredSubLang = AppServices.Settings.CurrentPreferredSubtitleLanguage();
             PreferredSubtitleLanguageSelector.SelectedIndex = preferredSubLang switch
@@ -725,6 +749,96 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         var enabled = AmbientRainBackdropToggle.IsOn;
         AppServices.SettingsStore.Set(SettingsKeys.AmbientRainBackdrop, enabled ? "true" : "false", DateTimeOffset.UtcNow);
         TBDMovies.UI.Helpers.MotionHelper.NotifyAmbientRainChanged(enabled);
+    }
+
+    private void AutoCheckUpdatesToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
+        var enabled = AutoCheckUpdatesToggle.IsOn;
+        AppServices.SettingsStore.Set(SettingsKeys.AutoCheckForUpdates, enabled ? "true" : "false", DateTimeOffset.UtcNow);
+    }
+
+    private void UpdateStatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        sender.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateStatusActionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settingsFoundUpdate is null) return;
+        UpdateInstallRequested?.Invoke(this, _settingsFoundUpdate);
+    }
+
+    private async void CheckForUpdatesButton_Click(object sender, RoutedEventArgs e)
+    {
+        var previousCts = _manualUpdateCheckCts;
+        _manualUpdateCheckCts = new CancellationTokenSource();
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            previousCts.Dispose();
+        }
+        var ct = _manualUpdateCheckCts.Token;
+
+        CheckForUpdatesButton.IsEnabled = false;
+        _settingsFoundUpdate = null;
+        UpdateStatusActionButton.Visibility = Visibility.Collapsed;
+        UpdateStatusInfoBar.Severity = InfoBarSeverity.Informational;
+        UpdateStatusInfoBar.Message = LocalizationService.Text("CheckingForUpdates");
+        UpdateStatusInfoBar.Visibility = Visibility.Visible;
+        UpdateStatusInfoBar.IsOpen = true;
+
+        try
+        {
+            var currentVersion = TBDMovies.UI.Helpers.AppUpdateFlow.GetCurrentAppVersion();
+            var result = await TBDMovies.UI.Helpers.AppUpdateFlow.Service.CheckForUpdateAsync(currentVersion, ct);
+            if (ct.IsCancellationRequested) return;
+
+            if (AppServices.IsAvailable &&
+                result.Status is TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate
+                    or TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable)
+            {
+                AppServices.SettingsStore.Set(
+                    SettingsKeys.LastUpdateCheckUtc,
+                    TBDMovies.UI.Helpers.AppUpdateFlow.Service.FormatCheckTimestampUtc(),
+                    DateTimeOffset.UtcNow);
+            }
+
+            switch (result.Status)
+            {
+                case TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate:
+                    UpdateStatusInfoBar.Severity = InfoBarSeverity.Success;
+                    UpdateStatusInfoBar.Message = LocalizationService.Format("UpdateUpToDate", currentVersion);
+                    UpdateStatusActionButton.Visibility = Visibility.Collapsed;
+                    break;
+                case TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable when result.Release is not null:
+                    _settingsFoundUpdate = result.Release;
+                    UpdateStatusInfoBar.Severity = InfoBarSeverity.Informational;
+                    UpdateStatusInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", result.Release.Version);
+                    UpdateStatusActionButton.Content = LocalizationService.Text("UpdateNowAction");
+                    UpdateStatusActionButton.Visibility = Visibility.Visible;
+                    break;
+                case TBDMovies.Application.Updates.UpdateCheckStatus.RateLimited:
+                    UpdateStatusInfoBar.Severity = InfoBarSeverity.Warning;
+                    UpdateStatusInfoBar.Message = LocalizationService.Text("UpdateRateLimited");
+                    UpdateStatusActionButton.Visibility = Visibility.Collapsed;
+                    break;
+                default:
+                    UpdateStatusInfoBar.Severity = InfoBarSeverity.Warning;
+                    UpdateStatusInfoBar.Message = LocalizationService.Text("UpdateCheckFailed");
+                    UpdateStatusActionButton.Visibility = Visibility.Collapsed;
+                    break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled on page leave or re-click.
+        }
+        finally
+        {
+            CheckForUpdatesButton.IsEnabled = true;
+        }
     }
 
     private void DetectPlayersInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)

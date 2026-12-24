@@ -274,6 +274,73 @@
                     </Border>
                 </StackPanel>
 
+                <!--  App Updates  -->
+                <StackPanel Spacing="16">
+                    <TextBlock x:Name="UpdatesHeadingText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <Border Style="{StaticResource BorderlessCardStyle}">
+                        <StackPanel Spacing="16">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="AutoCheckUpdatesLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="AutoCheckUpdatesHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch
+                                    x:Name="AutoCheckUpdatesToggle"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    MinWidth="0"
+                                    OnContent=""
+                                    OffContent=""
+                                    AutomationProperties.LabeledBy="{x:Bind AutoCheckUpdatesLabelText, Mode=OneTime}"
+                                    Toggled="AutoCheckUpdatesToggle_Toggled" />
+                            </Grid>
+
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock x:Name="CheckForUpdatesLabelText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                    <TextBlock
+                                        x:Name="CheckForUpdatesHelpText"
+                                        Style="{StaticResource SecondaryCaptionTextStyle}"
+                                        TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button
+                                    x:Name="CheckForUpdatesButton"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Click="CheckForUpdatesButton_Click"
+                                    Style="{StaticResource SubtleControlButtonStyle}" />
+                            </Grid>
+
+                            <InfoBar
+                                x:Name="UpdateStatusInfoBar"
+                                Closed="UpdateStatusInfoBar_Closed"
+                                IsClosable="True"
+                                IsOpen="False"
+                                Severity="Informational"
+                                Visibility="Collapsed">
+                                <InfoBar.ActionButton>
+                                    <Button
+                                        x:Name="UpdateStatusActionButton"
+                                        Click="UpdateStatusActionButton_Click"
+                                        Style="{StaticResource AccentControlButtonStyle}"
+                                        Visibility="Collapsed" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
                 </StackPanel>
 
                 <StackPanel x:Name="LibrarySectionPanel" Spacing="32" Visibility="Collapsed">

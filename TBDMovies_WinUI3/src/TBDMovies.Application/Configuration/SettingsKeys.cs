@@ -18,6 +18,10 @@ public static class SettingsKeys
     public const string AutoPlayNextEpisode = "playback_auto_play_next_episode";
     public const string AmbientRainBackdrop = "ui_ambient_rain_backdrop";
 
+    public const string AutoCheckForUpdates = "app_auto_check_updates";
+    public const string LastUpdateCheckUtc = "app_last_update_check_utc";
+    public const string SkippedUpdateVersion = "app_skipped_update_version";
+
     public const string TraktApiConfig = "trakt_api_config";
 
     public const string SecurityVacuumPending = "security_vacuum_pending";

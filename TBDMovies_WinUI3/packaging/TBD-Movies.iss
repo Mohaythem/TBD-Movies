@@ -9,10 +9,10 @@
 ; uninstall leave user data and media untouched.
 ;
 ; Build:  ISCC.exe packaging\TBD-Movies.iss
-; Output: artifacts\release\1.1.0.1\TBDMoviesSetup.exe
+; Output: artifacts\release\1.1.0.2\TBDMoviesSetup.exe
 
 #define MyAppName "TBD Movies"
-#define MyAppVersion "1.1.0.1"
+#define MyAppVersion "1.1.0.2"
 #define MyAppPublisher "TBD Movies"
 #define MyAppExeName "TBD-Movies.exe"
 ; Payload = the self-contained Release BUILD output for win-x64. We package the build output, not the
@@ -32,7 +32,7 @@
 AppId={{1A127282-7849-4212-A5F1-A8FD87661B8D}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-VersionInfoVersion=1.1.0.1
+VersionInfoVersion=1.1.0.2
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
@@ -88,4 +88,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait postinstall; Check: IsAutoUpdate
+
+[Code]
+function IsAutoUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:AUTOUPDATE|0}') = '1');
+end;
 

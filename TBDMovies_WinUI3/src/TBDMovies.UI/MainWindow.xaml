@@ -469,6 +469,39 @@
             </Border>
         </Grid>
 
+        <!-- Non-intrusive In-App Update Available Banner -->
+        <InfoBar
+            x:Name="UpdateAvailableInfoBar"
+            Grid.Row="1"
+            IsOpen="False"
+            IsClosable="True"
+            Severity="Informational"
+            VerticalAlignment="Top"
+            HorizontalAlignment="Center"
+            MinWidth="320"
+            MaxWidth="640"
+            Margin="24,16,24,0"
+            Canvas.ZIndex="88"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="Transparent"
+            BorderThickness="0"
+            CornerRadius="8"
+            Visibility="Collapsed"
+            Closed="UpdateAvailableInfoBar_Closed">
+            <InfoBar.ActionButton>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="UpdateAvailableNowButton"
+                        Click="UpdateAvailableNowButton_Click"
+                        Style="{StaticResource AccentControlButtonStyle}" />
+                    <Button
+                        x:Name="UpdateAvailableSkipButton"
+                        Click="UpdateAvailableSkipButton_Click"
+                        Style="{StaticResource SubtleControlButtonStyle}" />
+                </StackPanel>
+            </InfoBar.ActionButton>
+        </InfoBar>
+
         <!-- Global Toast Notification -->
         <InfoBar
             x:Name="GlobalStatusInfoBar"

@@ -102,6 +102,16 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
     }
 
+    internal static void ReleaseSingleInstanceMutexForUpdate()
+    {
+        if (Microsoft.UI.Xaml.Application.Current is not App app) return;
+        var mutex = app._appMutex;
+        app._appMutex = null;
+        if (mutex is null) return;
+        try { mutex.ReleaseMutex(); } catch { }
+        try { mutex.Dispose(); } catch { }
+    }
+
     internal async void RestartShellWindow()
     {
         try
