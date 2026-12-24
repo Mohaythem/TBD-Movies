@@ -163,7 +163,7 @@ public static class MotionHelper
         try
         {
             var service = Microsoft.UI.Xaml.Media.Animation.ConnectedAnimationService.GetForCurrentView();
-            service.DefaultDuration = TimeSpan.FromMilliseconds(260);
+            service.DefaultDuration = TimeSpan.FromMilliseconds(420);
             service.PrepareToAnimate(key, sourceElement);
         }
         catch
@@ -184,7 +184,10 @@ public static class MotionHelper
             var anim = service.GetAnimation(key);
             if (anim is not null)
             {
-                anim.Configuration = new Microsoft.UI.Xaml.Media.Animation.DirectConnectedAnimationConfiguration();
+                anim.Configuration = new Microsoft.UI.Xaml.Media.Animation.GravityConnectedAnimationConfiguration
+                {
+                    IsShadowEnabled = true,
+                };
                 anim.TryStart(destinationElement);
             }
         }

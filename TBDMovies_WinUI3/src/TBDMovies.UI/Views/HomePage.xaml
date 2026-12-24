@@ -427,9 +427,10 @@
                             Click="WatchlistSeeAllButton_Click"
                             Style="{StaticResource TextBlockButtonStyle}" />
                     </Grid>
-                    <Grid x:Name="WatchlistRowGrid" Height="{StaticResource MediaCardItemHeight}">
+                    <Grid x:Name="WatchlistRowGrid" MinHeight="{StaticResource MediaCardItemHeight}">
                         <GridView
                             x:Name="WatchlistGrid"
+                            Padding="4,10,4,4"
                             ItemClick="WatchlistGrid_ItemClick"
                             ItemTemplate="{StaticResource ListMovieCardTemplate}"
                             Style="{StaticResource MediaGridViewStyle}">
@@ -537,9 +538,10 @@
                             Click="SeeAllButton_Click"
                             Style="{StaticResource TextBlockButtonStyle}" />
                     </Grid>
-                    <Grid x:Name="RecentRowGrid" Height="{StaticResource MediaCardItemHeight}">
+                    <Grid x:Name="RecentRowGrid" MinHeight="{StaticResource MediaCardItemHeight}">
                         <GridView
                             x:Name="RecentGrid"
+                            Padding="4,10,4,4"
                             ItemClick="RecentGrid_ItemClick"
                             ItemTemplate="{StaticResource ListMovieCardTemplate}"
                             Style="{StaticResource MediaGridViewStyle}">
