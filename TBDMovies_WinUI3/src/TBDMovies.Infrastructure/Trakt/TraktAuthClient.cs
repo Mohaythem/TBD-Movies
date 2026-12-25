@@ -23,11 +23,25 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
+    // Same discipline as TraktDataClient (30s total / 8s connect). Without it the owned
+    // client kept the 100s HttpClient default: one hung poll blocked device auth ~100s past
+    // its deadline and a hung refresh wedged every coalesced GetAccessTokenAsync waiter.
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
     public TraktAuthClient(HttpClient? httpClient = null)
     {
         if (httpClient is null)
         {
-            _httpClient = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
+            _httpClient = new HttpClient(
+                new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    ConnectTimeout = TimeSpan.FromSeconds(8)
+                },
+                disposeHandler: true)
+            {
+                Timeout = RequestTimeout
+            };
             _ownsHttpClient = true;
         }
         else
@@ -35,6 +49,20 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
             _httpClient = httpClient;
             _ownsHttpClient = false;
         }
+    }
+
+    /// <summary>
+    /// Bounds headers+body by the shorter of the built-in cap and any shorter
+    /// timeout injected via HttpClient.Timeout (ResponseHeadersRead means
+    /// HttpClient.Timeout alone no longer bounds the body). An infinite
+    /// HttpClient.Timeout falls back to the built-in cap.
+    /// </summary>
+    private TimeSpan EffectiveRequestTimeout()
+    {
+        var injected = _httpClient.Timeout;
+        return injected == Timeout.InfiniteTimeSpan || injected > RequestTimeout
+            ? RequestTimeout
+            : injected;
     }
 
     private const int MaxAuthResponseBytes = 64 * 1024;
@@ -81,7 +109,7 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         // ResponseHeadersRead permits a bounded failure-body read. Keep the existing HTTP timeout
         // covering both headers and content, including successful device-code responses.
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        requestCts.CancelAfter(_httpClient.Timeout);
+        requestCts.CancelAfter(EffectiveRequestTimeout());
         var requestToken = requestCts.Token;
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
         if (!response.IsSuccessStatusCode)
@@ -212,7 +240,7 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         // ResponseHeadersRead: HttpClient.Timeout no longer bounds the body read,
         // so mirror GenerateDeviceCodeAsync and bound headers+body explicitly.
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        requestCts.CancelAfter(_httpClient.Timeout);
+        requestCts.CancelAfter(EffectiveRequestTimeout());
         var requestToken = requestCts.Token;
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
         var statusCode = (int)response.StatusCode;
@@ -256,7 +284,7 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         // The shared refresh caller passes CancellationToken.None, so bound
         // headers+body here or a slow-drip body wedges every coalesced caller.
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        requestCts.CancelAfter(_httpClient.Timeout);
+        requestCts.CancelAfter(EffectiveRequestTimeout());
         var requestToken = requestCts.Token;
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
         var statusCode = (int)response.StatusCode;
@@ -423,10 +451,25 @@ public sealed class TraktAuthClient : ITraktAuthClient, IDisposable
         request.Headers.Add("trakt-api-key", clientId.Trim());
         request.Headers.Add("trakt-api-version", "2");
 
-        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        // Revoke previously had no timeout CTS at all and never read the body, so a hung
+        // endpoint blocked disconnect indefinitely. Bound headers+body and drain bounded.
+        using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestCts.CancelAfter(EffectiveRequestTimeout());
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestCts.Token);
         if (!response.IsSuccessStatusCode)
         {
             throw new TraktAuthException($"Trakt token revocation failed with HTTP status {(int)response.StatusCode}.");
+        }
+
+        try
+        {
+            await ReadBoundedStringAsync(response, requestCts.Token);
+        }
+        catch (Exception ex) when (ex is TraktAuthException ||
+                                   (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // The 2xx headers already confirmed revocation; a slow/oversized body must not
+            // turn that into a reported failure. Caller cancellation still propagates.
         }
     }
 

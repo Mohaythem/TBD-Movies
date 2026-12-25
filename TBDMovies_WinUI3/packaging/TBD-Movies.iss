@@ -9,10 +9,10 @@
 ; uninstall leave user data and media untouched.
 ;
 ; Build:  ISCC.exe packaging\TBD-Movies.iss
-; Output: artifacts\release\1.1.0.2\TBDMoviesSetup.exe
+; Output: artifacts\release\1.1.0.3\TBDMoviesSetup.exe
 
 #define MyAppName "TBD Movies"
-#define MyAppVersion "1.1.0.2"
+#define MyAppVersion "1.1.0.3"
 #define MyAppPublisher "TBD Movies"
 #define MyAppExeName "TBD-Movies.exe"
 ; Payload = the self-contained Release BUILD output for win-x64. We package the build output, not the
@@ -32,11 +32,13 @@
 AppId={{1A127282-7849-4212-A5F1-A8FD87661B8D}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-VersionInfoVersion=1.1.0.2
+VersionInfoVersion=1.1.0.3
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={localappdata}\Programs\{#MyAppName}
-UsePreviousAppDir=no
+; Upgrades must land where the previous install is; forcing the default dir would install a
+; second copy and orphan a non-default/portable install that keeps re-offering the update.
+UsePreviousAppDir=yes
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 DirExistsWarning=no
@@ -47,6 +49,12 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName} {#MyAppVersion}
 SetupIconFile={#IconFile}
 AppMutex=TBDMovies_SingleInstance_Mutex,Global\TBDMovies_SingleInstance_Mutex
+; Only one Setup instance at a time: an auto-update and a manually launched installer
+; must never replace the same {app} files concurrently.
+SetupMutex=TBDMovies_Setup_Mutex
+; WinUI 3 / Windows App SDK payload floor; refuse (incl. silent auto-update) below it
+; instead of installing an app that silently cannot start.
+MinVersion=10.0.17763
 OutputDir=..\artifacts\release\{#MyAppVersion}
 OutputBaseFilename=TBDMoviesSetup
 Compression=lzma2/max
@@ -65,7 +73,9 @@ SignedUninstaller=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+; unchecked: a silent first-time install via the updater must not create a desktop
+; icon the user never asked for. Upgrades keep the previous task selection.
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [InstallDelete]
 Type: files; Name: "{autodesktop}\TBD-Movies.lnk"

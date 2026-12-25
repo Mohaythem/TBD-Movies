@@ -110,6 +110,39 @@ public partial class App : Microsoft.UI.Xaml.Application
         try { mutex.Dispose(); } catch { }
     }
 
+    /// <summary>
+    /// Best-effort reacquire after a failed update-installer launch left this process alive:
+    /// the mutex was released for Inno Setup's AppMutex check, and a still-running app should
+    /// keep advertising itself so a manual installer/app launch sees the running instance.
+    /// </summary>
+    internal static bool TryReacquireSingleInstanceMutex(out bool ownedByAnotherInstance)
+    {
+        ownedByAnotherInstance = false;
+        if (System.Threading.Volatile.Read(ref _appMutex) is not null) return true;
+        try
+        {
+            var mutex = new System.Threading.Mutex(true, "TBDMovies_SingleInstance_Mutex", out var createdNew);
+            if (!createdNew)
+            {
+                // Another instance started while the mutex was released and owns it now;
+                // this degraded process must not pretend it reacquired ownership.
+                try { mutex.Dispose(); } catch { }
+                ownedByAnotherInstance = true;
+                return false;
+            }
+            if (System.Threading.Interlocked.CompareExchange(ref _appMutex, mutex, null) is not null)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+                try { mutex.Dispose(); } catch { }
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal async void RestartShellWindow()
     {
         try

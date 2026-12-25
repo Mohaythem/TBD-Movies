@@ -76,19 +76,27 @@ public static class StatsTimeScopeService
         string ItemKey,
         bool IsRewatch);
 
+    /// <param name="timeZone">
+    /// Zone for year/month bucketing. Events are stored as UTC instants but Year-in-Review
+    /// and monthly activity are local-calendar concepts (matching the diary/UI headers), so
+    /// each event is converted to this zone before bucketing. Defaults to the local zone;
+    /// injectable for tests. Stored data is never modified.
+    /// </param>
     public static ScopedStatsSummary Compute(
         IReadOnlyList<WatchHistoryItem>? watchEvents,
         IReadOnlyList<MovieListItem>? movies,
         StatsTimeScope scope,
         DateTimeOffset? now = null,
-        IReadOnlyDictionary<int, int>? episodeRuntimeMinutes = null)
+        IReadOnlyDictionary<int, int>? episodeRuntimeMinutes = null,
+        TimeZoneInfo? timeZone = null)
     {
         var events = watchEvents ?? Array.Empty<WatchHistoryItem>();
         var movieList = movies ?? Array.Empty<MovieListItem>();
         var referenceNow = now ?? DateTimeOffset.UtcNow;
+        var zone = timeZone ?? TimeZoneInfo.Local;
 
         var availableYears = events
-            .Select(e => e.WatchedAt.Year)
+            .Select(e => TimeZoneInfo.ConvertTime(e.WatchedAt, zone).Year)
             .Distinct()
             .OrderByDescending(y => y)
             .ToArray();
@@ -118,7 +126,7 @@ public static class StatsTimeScopeService
 
         var cutoff30Days = referenceNow.AddDays(-30);
         var scopedEvents = annotated
-            .Where(a => MatchesScope(a.Event, scope, cutoff30Days))
+            .Where(a => MatchesScope(a.Event, scope, cutoff30Days, referenceNow, zone))
             .ToArray();
 
         var movieById = new Dictionary<int, MovieListItem>(movieList.Count);
@@ -170,7 +178,7 @@ public static class StatsTimeScopeService
             }
         }
 
-        var monthlyActivity = BuildMonthlyActivity(scopedEvents, scope, referenceNow);
+        var monthlyActivity = BuildMonthlyActivity(scopedEvents, scope, referenceNow, zone);
         var topGenres = BuildTopGenres(scopedMovieIds, movieById);
         var decadeBreakdown = BuildDecadeBreakdown(scopedEvents, scopedMovieIds, movieById);
         var collectionsProgress = BuildCollectionsProgress(movieList, allWatchedMovieIds);
@@ -191,12 +199,19 @@ public static class StatsTimeScopeService
             CollectionsProgress: collectionsProgress);
     }
 
-    private static bool MatchesScope(WatchHistoryItem ev, StatsTimeScope scope, DateTimeOffset cutoff30Days) =>
+    private static bool MatchesScope(
+        WatchHistoryItem ev,
+        StatsTimeScope scope,
+        DateTimeOffset cutoff30Days,
+        DateTimeOffset referenceNow,
+        TimeZoneInfo zone) =>
         scope.Kind switch
         {
             StatsTimeScopeKind.AllTime => true,
-            StatsTimeScopeKind.Last30Days => ev.WatchedAt >= cutoff30Days,
-            StatsTimeScopeKind.Year => scope.SelectedYear.HasValue && ev.WatchedAt.Year == scope.SelectedYear.Value,
+            // Upper bound too: a future-dated event is not "last 30 days" activity.
+            StatsTimeScopeKind.Last30Days => ev.WatchedAt >= cutoff30Days && ev.WatchedAt <= referenceNow,
+            StatsTimeScopeKind.Year => scope.SelectedYear.HasValue
+                && TimeZoneInfo.ConvertTime(ev.WatchedAt, zone).Year == scope.SelectedYear.Value,
             _ => true
         };
 
@@ -213,18 +228,20 @@ public static class StatsTimeScopeService
             ? string.Create(CultureInfo.InvariantCulture, $"E:{ev.EpisodeId.Value}")
             : string.Create(
                 CultureInfo.InvariantCulture,
-                $"ET:{ev.ShowId ?? 0}:{ev.SeasonNumber ?? 0}:{ev.EpisodeNumber ?? 0}:{ev.Title.Trim().ToUpperInvariant()}");
+                $"ET:{ev.ShowId ?? 0}:{ev.SeasonNumber ?? 0}:{ev.EpisodeNumber ?? 0}:{(ev.Title ?? string.Empty).Trim().ToUpperInvariant()}");
     }
 
     private static MonthlyWatchStatItem[] BuildMonthlyActivity(
         AnnotatedWatchEvent[] scopedEvents,
         StatsTimeScope scope,
-        DateTimeOffset referenceNow)
+        DateTimeOffset referenceNow,
+        TimeZoneInfo zone)
     {
         var counts = new Dictionary<(int Year, int Month), int>();
         foreach (var item in scopedEvents)
         {
-            var key = (item.Event.WatchedAt.Year, item.Event.WatchedAt.Month);
+            var local = TimeZoneInfo.ConvertTime(item.Event.WatchedAt, zone);
+            var key = (local.Year, local.Month);
             counts[key] = counts.TryGetValue(key, out var existing) ? existing + 1 : 1;
         }
 
@@ -239,7 +256,8 @@ public static class StatsTimeScopeService
         }
         else
         {
-            var startMonth = new DateTime(referenceNow.Year, referenceNow.Month, 1).AddMonths(-11);
+            var localNow = TimeZoneInfo.ConvertTime(referenceNow, zone);
+            var startMonth = new DateTime(localNow.Year, localNow.Month, 1).AddMonths(-11);
             for (int i = 0; i < 12; i++)
             {
                 var dt = startMonth.AddMonths(i);

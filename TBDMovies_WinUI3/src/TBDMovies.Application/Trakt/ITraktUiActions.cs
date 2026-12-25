@@ -106,6 +106,15 @@ public interface ITraktUiActions
     Task<bool> PushMovieWatchedAsync(int tmdbId, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default);
 
     /// <summary>
+    /// Moves one movie play on Trakt from <paramref name="previousWatchedAt"/> to
+    /// <paramref name="newWatchedAt"/>: timestamped history/remove of the old play,
+    /// then history add of the new one. Pushing only the new date would duplicate
+    /// the play. Offline, nothing is queued (the pending queue cannot represent a
+    /// timestamped remove) and false is returned.
+    /// </summary>
+    Task<bool> PushMovieWatchDateEditAsync(int tmdbId, DateTimeOffset previousWatchedAt, DateTimeOffset newWatchedAt, CancellationToken ct = default) => Task.FromResult(false);
+
+    /// <summary>
     /// Pushes episode watched/unwatched status to Trakt history.
     /// </summary>
     Task<bool> PushEpisodeWatchedAsync(int showTmdbId, int seasonNumber, int episodeNumber, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default);

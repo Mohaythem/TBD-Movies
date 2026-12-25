@@ -431,9 +431,13 @@ public sealed class Phase4ClientsAndSecurityTests : IDisposable
         var ex2 = await Assert.ThrowsAsync<TraktClientException>(() => client.GetAccountAsync("cid", "tok"));
         Assert.Equal(TraktFailureKind.InvalidResponse, ex2.FailureKind);
 
+        // Mistyped counts ("movies":null, "shows":"1", "deleted":null,
+        // "existing":[]) are no longer silently skipped: the write accounts
+        // for nothing recognizable and must report failure so the pending
+        // action is kept instead of dropped as success.
         var favResult = await client.AddFavoriteAsync(155, TraktMediaKind.Movie, "tok", "cid");
-        Assert.True(favResult.Success);
-        Assert.Equal(2, favResult.AddedOrRemovedCount);
+        Assert.False(favResult.Success);
+        Assert.Equal(0, favResult.AddedOrRemovedCount);
     }
 
     [Fact]

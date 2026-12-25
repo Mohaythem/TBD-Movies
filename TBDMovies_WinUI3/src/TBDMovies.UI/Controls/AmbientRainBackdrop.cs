@@ -96,20 +96,26 @@ public sealed class AmbientRainBackdrop : Grid
     private void TearDownVisuals()
     {
         if (_rootVisual is null) return;
+        var rootVisual = _rootVisual;
+        _rootVisual = null;
+        _lastBuiltSize = Vector2.Zero;
         try
         {
             ElementCompositionPreview.SetElementChildVisual(this, null);
-            _rootVisual.Children.RemoveAll();
-            _rootVisual.Dispose();
+            rootVisual.Children.RemoveAll();
         }
         catch
         {
             // Best-effort cleanup during window shutdown.
         }
-        finally
+        try
         {
-            _rootVisual = null;
-            _lastBuiltSize = Vector2.Zero;
+            // Separate try: a RemoveAll failure must not skip Dispose.
+            rootVisual.Dispose();
+        }
+        catch
+        {
+            // Best-effort cleanup during window shutdown.
         }
     }
 

@@ -140,32 +140,43 @@ public sealed record UpdateDownloadResult(
 /// <summary>
 /// Pure .NET 10 GitHub Releases update checker and verified streaming installer downloader.
 /// Enforces HTTPS-only host allowlisting across manual redirects, bounded response sizes,
-/// fail-closed SHA-256 verification when a digest is advertised, and culture-invariant timestamps.
+/// fail-closed SHA-256 verification (a missing digest is an error, never an unverified
+/// download), an installer asset/URL bound to the exact release tag, and culture-invariant
+/// timestamps.
 /// </summary>
 public sealed class AppUpdateService
 {
     public const string DefaultOwner = "Mohaythem";
     public const string DefaultRepo = "TBD-Movies";
+    public const string InstallerAssetName = "TBDMoviesSetup.exe";
     public const int MaxMetadataBytes = 512 * 1024;
     public const long MaxInstallerBytes = 250L * 1024 * 1024;
     public const int MaxReleaseNotesChars = 16 * 1024;
+    public const int MaxReleaseTitleChars = 256;
     public const int MaxRedirects = 5;
+    public const int MaxMetadataRedirects = 3;
     public static readonly TimeSpan AutoCheckThrottleInterval = TimeSpan.FromHours(24);
     public static readonly TimeSpan MetadataTimeout = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan DownloadReadStallTimeout = TimeSpan.FromSeconds(45);
+    public static readonly TimeSpan DownloadHeaderTimeout = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan OverallDownloadTimeout = TimeSpan.FromMinutes(30);
 
     private readonly Func<HttpMessageHandler> _metadataHandlerFactory;
     private readonly Func<HttpMessageHandler> _downloadHandlerFactory;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly string _owner;
     private readonly string _repo;
+    private readonly TimeSpan _downloadHeaderTimeout;
+    private readonly TimeSpan _overallDownloadTimeout;
 
     public AppUpdateService(
         Func<HttpMessageHandler>? metadataHandlerFactory = null,
         Func<HttpMessageHandler>? downloadHandlerFactory = null,
         Func<DateTimeOffset>? utcNow = null,
         string owner = DefaultOwner,
-        string repo = DefaultRepo)
+        string repo = DefaultRepo,
+        TimeSpan? downloadHeaderTimeout = null,
+        TimeSpan? overallDownloadTimeout = null)
     {
         _metadataHandlerFactory = metadataHandlerFactory ?? (() => new SocketsHttpHandler
         {
@@ -182,6 +193,8 @@ public sealed class AppUpdateService
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _owner = owner;
         _repo = repo;
+        _downloadHeaderTimeout = downloadHeaderTimeout ?? DownloadHeaderTimeout;
+        _overallDownloadTimeout = overallDownloadTimeout ?? OverallDownloadTimeout;
     }
 
     public bool IsAutoCheckDue(string? lastCheckIsoUtc)
@@ -196,7 +209,11 @@ public sealed class AppUpdateService
             return true;
         }
 
-        return _utcNow() - lastCheck >= AutoCheckThrottleInterval;
+        var now = _utcNow();
+        // A timestamp in the future (clock moved forward then corrected, DB edit)
+        // must not suppress auto-check until 24 h after that future date.
+        if (lastCheck > now) return true;
+        return now - lastCheck >= AutoCheckThrottleInterval;
     }
 
     public string FormatCheckTimestampUtc() =>
@@ -219,44 +236,76 @@ public sealed class AppUpdateService
             using var handler = _metadataHandlerFactory();
             using var client = new HttpClient(handler, disposeHandler: false)
             {
-                Timeout = MetadataTimeout,
+                Timeout = Timeout.InfiniteTimeSpan,
             };
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, apiUri);
-            request.Headers.UserAgent.ParseAdd($"TBD-Movies/{AppVersionComparer.NormalizeNumeric(currentVersion) ?? "1.0.0"}");
-            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            // One overall deadline across the whole redirect chain, distinct from
+            // user cancellation (which propagates).
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(MetadataTimeout);
+            var token = timeoutCts.Token;
 
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            var currentUri = apiUri;
+            for (var hop = 0; ; hop++)
             {
-                return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
-            }
+                using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
+                request.Headers.UserAgent.ParseAdd($"TBD-Movies/{AppVersionComparer.NormalizeNumeric(currentVersion) ?? "1.0.0"}");
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
-            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-            {
-                return new UpdateCheckResult(UpdateCheckStatus.RateLimited, ErrorCode: "rate_limited");
-            }
+                using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+                    .ConfigureAwait(false);
 
-            if (!response.IsSuccessStatusCode)
-            {
-                return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: $"http_{(int)response.StatusCode}");
-            }
+                if (IsRedirectStatus(response.StatusCode))
+                {
+                    // A renamed/transferred repo answers 301 forever; follow it,
+                    // but only to validated GitHub hosts.
+                    var location = response.Headers.Location;
+                    if (location is null || hop >= MaxMetadataRedirects)
+                    {
+                        return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: $"http_{(int)response.StatusCode}");
+                    }
 
-            if (response.Content.Headers.ContentLength is > MaxMetadataBytes)
-            {
-                return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "metadata_too_large");
-            }
+                    var nextUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
+                    if (!IsAllowedMetadataUrl(nextUri))
+                    {
+                        return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "disallowed_redirect");
+                    }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var jsonBytes = await ReadBoundedBytesAsync(stream, MaxMetadataBytes, cancellationToken).ConfigureAwait(false);
-            if (jsonBytes is null)
-            {
-                return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "metadata_too_large");
-            }
+                    currentUri = nextUri;
+                    continue;
+                }
 
-            return ParseReleaseJson(jsonBytes, currentVersion);
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    // Repo private/renamed or no stable release: that is a failure,
+                    // not proof the user is up to date.
+                    return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "no_releases");
+                }
+
+                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                {
+                    return new UpdateCheckResult(UpdateCheckStatus.RateLimited, ErrorCode: "rate_limited");
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: $"http_{(int)response.StatusCode}");
+                }
+
+                if (response.Content.Headers.ContentLength is > MaxMetadataBytes)
+                {
+                    return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "metadata_too_large");
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                var jsonBytes = await ReadBoundedBytesAsync(stream, MaxMetadataBytes, token).ConfigureAwait(false);
+                if (jsonBytes is null)
+                {
+                    return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "metadata_too_large");
+                }
+
+                return ParseReleaseJson(jsonBytes, currentVersion);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -279,8 +328,15 @@ public sealed class AppUpdateService
                 return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "invalid_json");
             }
 
-            if ((root.TryGetProperty("draft", out var draftProp) && draftProp.ValueKind == JsonValueKind.True) ||
-                (root.TryGetProperty("prerelease", out var preProp) && preProp.ValueKind == JsonValueKind.True))
+            // Non-boolean draft/prerelease is malformed metadata: fail closed
+            // instead of silently treating it as a stable release.
+            if (!TryReadOptionalBool(root, "draft", out var isDraft) ||
+                !TryReadOptionalBool(root, "prerelease", out var isPrerelease))
+            {
+                return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "invalid_json");
+            }
+
+            if (isDraft || isPrerelease)
             {
                 return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
             }
@@ -302,11 +358,15 @@ public sealed class AppUpdateService
             {
                 releaseTitle = $"TBD Movies v{normalizedVersion}";
             }
+            else if (releaseTitle.Length > MaxReleaseTitleChars)
+            {
+                releaseTitle = TruncateSurrogateSafe(releaseTitle, MaxReleaseTitleChars) + "...";
+            }
 
             var body = GetString(root, "body") ?? string.Empty;
             if (body.Length > MaxReleaseNotesChars)
             {
-                body = body[..MaxReleaseNotesChars] + "\n...";
+                body = TruncateSurrogateSafe(body, MaxReleaseNotesChars) + "\n...";
             }
 
             var htmlUrl = GetString(root, "html_url");
@@ -320,25 +380,44 @@ public sealed class AppUpdateService
             long? installerSize = null;
             string? expectedSha256 = null;
 
-            if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+            if (root.TryGetProperty("assets", out var assetsProp))
             {
+                if (assetsProp.ValueKind != JsonValueKind.Array)
+                {
+                    return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "invalid_json");
+                }
+
                 foreach (var asset in assetsProp.EnumerateArray())
                 {
                     if (asset.ValueKind != JsonValueKind.Object) continue;
                     var name = GetString(asset, "name");
-                    if (!IsPreferredWindowsX64InstallerName(name)) continue;
+                    // Exact asset only: a look-alike name (arm64/x86/evil) never qualifies.
+                    if (!string.Equals(name, InstallerAssetName, StringComparison.Ordinal)) continue;
 
                     var downloadUrl = GetString(asset, "browser_download_url");
-                    if (!IsAllowedDownloadUrl(downloadUrl)) continue;
+                    // The initial URL must be this release's exact download path on
+                    // github.com; CDN hosts are only valid as redirect targets.
+                    if (!IsAllowedInitialDownloadUrl(downloadUrl, tagName)) continue;
 
-                    long? size = asset.TryGetProperty("size", out var sizeProp) && sizeProp.TryGetInt64(out var parsedSize) && parsedSize >= 0
-                        ? parsedSize
-                        : null;
+                    long? size = null;
+                    if (asset.TryGetProperty("size", out var sizeProp))
+                    {
+                        if (sizeProp.ValueKind != JsonValueKind.Number ||
+                            !sizeProp.TryGetInt64(out var parsedSize) ||
+                            parsedSize <= 0)
+                        {
+                            return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "invalid_json");
+                        }
+
+                        size = parsedSize;
+                    }
 
                     var digestRaw = GetString(asset, "digest");
-                    if (!TryParseOptionalSha256Digest(digestRaw, out var parsedDigest))
+                    if (!TryParseRequiredSha256Digest(digestRaw, out var parsedDigest))
                     {
-                        // Fail closed when a digest is present but malformed/unsupported
+                        // Fail closed: GitHub populates `digest` for release assets,
+                        // so a missing/empty/malformed digest means the installer
+                        // cannot be verified — do not offer it at all.
                         return new UpdateCheckResult(UpdateCheckStatus.OfflineOrFailed, ErrorCode: "invalid_digest");
                     }
 
@@ -385,12 +464,22 @@ public sealed class AppUpdateService
             return new UpdateDownloadResult(false, ErrorCode: "invalid_version");
         }
 
-        if (!IsAllowedDownloadUrl(release.InstallerDownloadUrl))
+        if (!string.Equals(release.InstallerAssetName, InstallerAssetName, StringComparison.Ordinal))
+        {
+            return new UpdateDownloadResult(false, ErrorCode: "missing_installer_asset");
+        }
+
+        // Initial URL must be this tag's exact download path on github.com;
+        // CDN hosts are only acceptable as redirect targets.
+        if (!IsAllowedInitialDownloadUrl(release.InstallerDownloadUrl, release.TagName))
         {
             return new UpdateDownloadResult(false, ErrorCode: "disallowed_url");
         }
 
-        if (release.ExpectedSha256Hex is not null && !IsValidSha256Hex(release.ExpectedSha256Hex))
+        // Fail closed: no digest, no download. An unverifiable installer is
+        // never written to disk, let alone launched.
+        if (string.IsNullOrWhiteSpace(release.ExpectedSha256Hex) ||
+            !IsValidSha256Hex(release.ExpectedSha256Hex.Trim()))
         {
             return new UpdateDownloadResult(false, ErrorCode: "invalid_digest");
         }
@@ -398,6 +487,13 @@ public sealed class AppUpdateService
         var safeVersion = parsedVersion.NormalizedNumeric;
         var finalPath = Path.Combine(updatesDirectory, $"TBDMoviesSetup-{safeVersion}.exe");
         var partPath = finalPath + ".part";
+
+        // Generous overall deadline so a slow-drip body cannot hang forever;
+        // user cancellation still propagates as OperationCanceledException,
+        // while deadline expiry maps to "download_timeout".
+        using var overallCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        overallCts.CancelAfter(_overallDownloadTimeout);
+        var downloadToken = overallCts.Token;
 
         try
         {
@@ -410,33 +506,45 @@ public sealed class AppUpdateService
                 Timeout = Timeout.InfiniteTimeSpan,
             };
 
-            using var response = await SendWithValidatedRedirectsAsync(
+            var (response, sendErrorCode) = await SendWithValidatedRedirectsAsync(
                     client,
                     new Uri(release.InstallerDownloadUrl),
                     safeVersion,
+                    downloadToken,
                     cancellationToken)
                 .ConfigureAwait(false);
 
-            if (response is null)
+            using var responseMessage = response;
+            if (responseMessage is null)
             {
-                return new UpdateDownloadResult(false, ErrorCode: "disallowed_redirect");
+                return new UpdateDownloadResult(false, ErrorCode: sendErrorCode ?? "disallowed_redirect");
             }
 
-            if (!response.IsSuccessStatusCode)
+            if (!responseMessage.IsSuccessStatusCode)
             {
-                return new UpdateDownloadResult(false, ErrorCode: $"http_{(int)response.StatusCode}");
+                return new UpdateDownloadResult(false, ErrorCode: $"http_{(int)responseMessage.StatusCode}");
             }
 
-            var totalBytes = response.Content.Headers.ContentLength ?? release.InstallerSizeBytes;
+            var contentLength = responseMessage.Content.Headers.ContentLength;
+            var advertisedSize = release.InstallerSizeBytes is > 0 ? release.InstallerSizeBytes : null;
+            if (contentLength is not null && advertisedSize is not null &&
+                contentLength.Value != advertisedSize.Value)
+            {
+                return new UpdateDownloadResult(false, ErrorCode: "size_mismatch");
+            }
+
+            var totalBytes = contentLength ?? advertisedSize;
             if (totalBytes is > MaxInstallerBytes)
             {
                 return new UpdateDownloadResult(false, ErrorCode: "installer_too_large");
             }
 
-            await using var responseStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using var responseStream = await responseMessage.Content.ReadAsStreamAsync(downloadToken).ConfigureAwait(false);
             string? computedSha256 = null;
             string? streamErrorCode = null;
             long received = 0;
+            var headerBytes = new byte[2];
+            var headerBytesFilled = 0;
 
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             await using (var fileStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
@@ -447,7 +555,7 @@ public sealed class AppUpdateService
 
                 while (true)
                 {
-                    using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(downloadToken);
                     stallCts.CancelAfter(DownloadReadStallTimeout);
 
                     int read;
@@ -458,11 +566,19 @@ public sealed class AppUpdateService
                     }
                     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                     {
+                        // Stall timeout or overall deadline, not user cancel.
                         streamErrorCode = "download_timeout";
                         break;
                     }
 
                     if (read == 0) break;
+
+                    if (headerBytesFilled < headerBytes.Length)
+                    {
+                        var take = Math.Min(headerBytes.Length - headerBytesFilled, read);
+                        Array.Copy(buffer, 0, headerBytes, headerBytesFilled, take);
+                        headerBytesFilled += take;
+                    }
 
                     received += read;
                     if (received > MaxInstallerBytes)
@@ -471,8 +587,15 @@ public sealed class AppUpdateService
                         break;
                     }
 
+                    if ((advertisedSize is not null && received > advertisedSize.Value) ||
+                        (contentLength is not null && received > contentLength.Value))
+                    {
+                        streamErrorCode = "size_mismatch";
+                        break;
+                    }
+
                     sha.AppendData(buffer, 0, read);
-                    await fileStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    await fileStream.WriteAsync(buffer.AsMemory(0, read), downloadToken).ConfigureAwait(false);
 
                     if (progress is not null)
                     {
@@ -495,7 +618,7 @@ public sealed class AppUpdateService
 
                 if (streamErrorCode is null)
                 {
-                    await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    await fileStream.FlushAsync(downloadToken).ConfigureAwait(false);
                     computedSha256 = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
                 }
             }
@@ -513,8 +636,22 @@ public sealed class AppUpdateService
                 return new UpdateDownloadResult(false, ErrorCode: "empty_download");
             }
 
-            if (release.ExpectedSha256Hex is not null &&
-                !string.Equals(computedSha256, release.ExpectedSha256Hex, StringComparison.OrdinalIgnoreCase))
+            // A cleanly-truncated body must not pass: received must match both
+            // the advertised asset size and Content-Length when they are known.
+            if ((advertisedSize is not null && received != advertisedSize.Value) ||
+                (contentLength is not null && received != contentLength.Value))
+            {
+                TryDeleteFile(partPath);
+                return new UpdateDownloadResult(false, ErrorCode: "size_mismatch");
+            }
+
+            if (headerBytesFilled < 2 || headerBytes[0] != (byte)'M' || headerBytes[1] != (byte)'Z')
+            {
+                TryDeleteFile(partPath);
+                return new UpdateDownloadResult(false, ErrorCode: "invalid_installer");
+            }
+
+            if (!string.Equals(computedSha256, release.ExpectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 TryDeleteFile(partPath);
                 return new UpdateDownloadResult(false, ErrorCode: "sha256_mismatch");
@@ -523,15 +660,65 @@ public sealed class AppUpdateService
             File.Move(partPath, finalPath, overwrite: true);
             return new UpdateDownloadResult(true, InstallerFilePath: finalPath, Sha256Hex: computedSha256);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             TryDeleteFile(partPath);
             throw;
+        }
+        catch (OperationCanceledException)
+        {
+            // Overall download deadline expired (not user cancellation).
+            TryDeleteFile(partPath);
+            return new UpdateDownloadResult(false, ErrorCode: "download_timeout");
         }
         catch
         {
             TryDeleteFile(partPath);
             return new UpdateDownloadResult(false, ErrorCode: "download_failed");
+        }
+    }
+
+    /// <summary>
+    /// Re-hashes an already-downloaded installer immediately before launch, so a
+    /// file swapped in the user-writable updates folder after download-time
+    /// verification is caught. Returns false on a missing file, an empty/invalid
+    /// expected digest, any IO error, or a hash mismatch; user cancellation
+    /// propagates as <see cref="OperationCanceledException"/>.
+    /// </summary>
+    public static async Task<bool> VerifyDownloadedInstallerAsync(string path, string? expectedSha256Hex, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(path) ||
+            string.IsNullOrWhiteSpace(expectedSha256Hex) ||
+            !IsValidSha256Hex(expectedSha256Hex.Trim()))
+        {
+            return false;
+        }
+
+        try
+        {
+            await using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+            if (stream.Length == 0) return false;
+
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[81920];
+            int read;
+            while ((read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)
+                        .ConfigureAwait(false)) > 0)
+            {
+                sha.AppendData(buffer, 0, read);
+            }
+
+            var computed = Convert.ToHexString(sha.GetHashAndReset());
+            return string.Equals(computed, expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -562,6 +749,12 @@ public sealed class AppUpdateService
         }
     }
 
+    /// <summary>
+    /// Redirect-target allowlist for installer downloads: this repo's download
+    /// path on github.com, or GitHub's release-asset CDN hosts. The initial URL
+    /// is held to the stricter exact-tag rule in
+    /// <see cref="IsAllowedInitialDownloadUrl"/>; CDN hosts are never valid there.
+    /// </summary>
     public bool IsAllowedDownloadUrl(string? rawUrl)
     {
         if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
@@ -587,6 +780,46 @@ public sealed class AppUpdateService
             || string.Equals(host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The initial installer URL must be exactly
+    /// <c>https://github.com/{owner}/{repo}/releases/download/{tag}/TBDMoviesSetup.exe</c>
+    /// so a release cannot deliver another tag's (or another repo's) installer.
+    /// Owner/repo compare case-insensitively (GitHub canonicalizes them); the
+    /// tag and file name compare ordinally.
+    /// </summary>
+    private bool IsAllowedInitialDownloadUrl(string? rawUrl, string? tagName)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl) || string.IsNullOrWhiteSpace(tagName) ||
+            !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            uri.Port != 443 ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length == 6
+            && string.Equals(segments[0], _owner, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(segments[1], _repo, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(segments[2], "releases", StringComparison.Ordinal)
+            && string.Equals(segments[3], "download", StringComparison.Ordinal)
+            && string.Equals(segments[4], tagName, StringComparison.Ordinal)
+            && string.Equals(segments[5], InstallerAssetName, StringComparison.Ordinal);
+    }
+
+    private static bool IsAllowedMetadataUrl(Uri uri) =>
+        string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+        && uri.Port == 443
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && (string.Equals(uri.Host, "api.github.com", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase));
+
     private bool IsAllowedReleasePageUrl(string? rawUrl)
     {
         if (string.IsNullOrWhiteSpace(rawUrl) || !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri))
@@ -601,25 +834,45 @@ public sealed class AppUpdateService
             && uri.AbsolutePath.StartsWith($"/{_owner}/{_repo}/releases/", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<HttpResponseMessage?> SendWithValidatedRedirectsAsync(
+    /// <summary>
+    /// Sends the installer request following validated redirects. The whole
+    /// header/redirect phase is bounded by <see cref="_downloadHeaderTimeout"/>
+    /// so a server that accepts the connection but never sends headers cannot
+    /// hang the download; expiry returns <c>download_timeout</c>, while user
+    /// cancellation propagates. The returned response (when non-null) is owned
+    /// by the caller.
+    /// </summary>
+    private async Task<(HttpResponseMessage? Response, string? ErrorCode)> SendWithValidatedRedirectsAsync(
         HttpClient client,
         Uri initialUri,
         string versionTag,
-        CancellationToken cancellationToken)
+        CancellationToken downloadToken,
+        CancellationToken userCancellationToken)
     {
+        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(downloadToken);
+        headerCts.CancelAfter(_downloadHeaderTimeout);
+
         var currentUri = initialUri;
         for (var hop = 0; hop <= MaxRedirects; hop++)
         {
             if (!IsAllowedDownloadUrl(currentUri.AbsoluteUri))
             {
-                return null;
+                return (null, "disallowed_redirect");
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Get, currentUri);
             request.Headers.UserAgent.ParseAdd($"TBD-Movies/{versionTag}");
 
-            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
+            HttpResponseMessage response;
+            try
+            {
+                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!userCancellationToken.IsCancellationRequested)
+            {
+                return (null, "download_timeout");
+            }
 
             if (IsRedirectStatus(response.StatusCode))
             {
@@ -627,17 +880,17 @@ public sealed class AppUpdateService
                 response.Dispose();
                 if (location is null || hop == MaxRedirects)
                 {
-                    return null;
+                    return (null, "disallowed_redirect");
                 }
 
                 currentUri = location.IsAbsoluteUri ? location : new Uri(currentUri, location);
                 continue;
             }
 
-            return response;
+            return (response, null);
         }
 
-        return null;
+        return (null, "disallowed_redirect");
     }
 
     private static bool IsRedirectStatus(HttpStatusCode code) =>
@@ -647,27 +900,13 @@ public sealed class AppUpdateService
             or HttpStatusCode.TemporaryRedirect
             or HttpStatusCode.PermanentRedirect;
 
-    private static bool IsPreferredWindowsX64InstallerName(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return false;
-        if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return false;
-        if (!name.Contains("Setup", StringComparison.OrdinalIgnoreCase)) return false;
-        if (name.Contains("arm64", StringComparison.OrdinalIgnoreCase) ||
-            name.Contains("x86", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return name.StartsWith("TBDMovies", StringComparison.OrdinalIgnoreCase)
-            || name.StartsWith("TBD-Movies", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool TryParseOptionalSha256Digest(string? raw, out string? sha256Hex)
+    private static bool TryParseRequiredSha256Digest(string? raw, out string? sha256Hex)
     {
         sha256Hex = null;
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return true;
+            // Missing/empty digest fails closed (see A1): no unverified installer.
+            return false;
         }
 
         var trimmed = raw.Trim();
@@ -703,6 +942,33 @@ public sealed class AppUpdateService
         obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
             ? prop.GetString()
             : null;
+
+    /// <summary>False when the property is present but not a JSON boolean.</summary>
+    private static bool TryReadOptionalBool(JsonElement obj, string propertyName, out bool value)
+    {
+        value = false;
+        if (!obj.TryGetProperty(propertyName, out var prop)) return true;
+        if (prop.ValueKind == JsonValueKind.True)
+        {
+            value = true;
+            return true;
+        }
+
+        return prop.ValueKind == JsonValueKind.False;
+    }
+
+    /// <summary>Truncates without splitting a surrogate pair at the cut point.</summary>
+    private static string TruncateSurrogateSafe(string value, int maxChars)
+    {
+        if (value.Length <= maxChars) return value;
+        var cut = maxChars;
+        if (cut > 0 && char.IsHighSurrogate(value[cut - 1]))
+        {
+            cut--;
+        }
+
+        return value[..cut];
+    }
 
     private static async Task<byte[]?> ReadBoundedBytesAsync(Stream stream, int maxBytes, CancellationToken ct)
     {

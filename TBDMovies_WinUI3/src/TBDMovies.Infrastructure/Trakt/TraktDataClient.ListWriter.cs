@@ -382,6 +382,12 @@ public sealed partial class TraktDataClient
 
             if (bytes.Length == 0)
             {
+                // An empty 2xx body for a batch item write accounts for nothing; returning
+                // {} read as success and drained the pending list action. List creation
+                // keeps the legacy empty-object result.
+                if (IsBatchItemWritePath(relativePath))
+                    throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                        "Empty Trakt list write response; outcome is unrecognized.", relativePath, response.StatusCode);
                 using var emptyDoc = JsonDocument.Parse("{}");
                 return emptyDoc.RootElement.Clone();
             }
@@ -392,6 +398,8 @@ public sealed partial class TraktDataClient
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                     throw new TraktClientException(TraktFailureKind.InvalidResponse,
                         "Expected JSON object payload for list write.", relativePath, response.StatusCode);
+                if (IsBatchItemWritePath(relativePath))
+                    ValidateBatchItemWriteResponse(document.RootElement, relativePath, response.StatusCode);
                 return document.RootElement.Clone();
             }
             catch (JsonException)
@@ -399,6 +407,76 @@ public sealed partial class TraktDataClient
                 throw new TraktClientException(TraktFailureKind.InvalidResponse,
                     "Malformed JSON received for list write.", relativePath, response.StatusCode);
             }
+        }
+    }
+
+    private static bool IsBatchItemWritePath(string relativePath) =>
+        relativePath.EndsWith("/items", StringComparison.Ordinal) ||
+        relativePath.EndsWith("/items/remove", StringComparison.Ordinal) ||
+        string.Equals(relativePath, "sync/watchlist", StringComparison.Ordinal) ||
+        string.Equals(relativePath, "sync/watchlist/remove", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Same accounting rule as the sync batch writer: a batch item write must report at
+    /// least one recognized section with non-negative counts, and an add must account for
+    /// at least one item (added/existing/not_found). Otherwise the caller would treat an
+    /// empty or shape-changed 2xx body as success and delete the pending list action.
+    /// </summary>
+    private static void ValidateBatchItemWriteResponse(JsonElement root, string relativePath, HttpStatusCode statusCode)
+    {
+        var isRemove = relativePath.EndsWith("/remove", StringComparison.Ordinal);
+        var recognizedSection = false;
+        var accounted = 0;
+        foreach (var section in new[] { "added", "deleted", "existing" })
+        {
+            if (!root.TryGetProperty(section, out var sectionEl))
+            {
+                continue;
+            }
+
+            if (sectionEl.ValueKind != JsonValueKind.Object)
+            {
+                throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                    $"Unrecognized Trakt list write response: '{section}' is not an object.", relativePath, statusCode);
+            }
+
+            recognizedSection = true;
+            foreach (var kind in new[] { "movies", "shows", "seasons", "episodes" })
+            {
+                if (!sectionEl.TryGetProperty(kind, out var countEl))
+                {
+                    continue;
+                }
+
+                if (countEl.ValueKind != JsonValueKind.Number ||
+                    !countEl.TryGetInt32(out var value) ||
+                    value < 0)
+                {
+                    throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                        $"Unrecognized Trakt list write response: '{section}.{kind}' is not a non-negative count.", relativePath, statusCode);
+                }
+
+                accounted += value;
+            }
+        }
+
+        var notFoundCount = 0;
+        if (TryGetObjectProperty(root, "not_found", out var notFoundEl))
+        {
+            recognizedSection = true;
+            foreach (var kind in new[] { "movies", "shows", "seasons", "episodes" })
+            {
+                if (TryGetArrayProperty(notFoundEl, kind, out var items))
+                {
+                    notFoundCount += items.GetArrayLength();
+                }
+            }
+        }
+
+        if (!recognizedSection || (accounted == 0 && notFoundCount == 0 && !isRemove))
+        {
+            throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                "Unrecognized Trakt list write response: no item was accounted for.", relativePath, statusCode);
         }
     }
 }

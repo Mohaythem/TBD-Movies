@@ -35,8 +35,33 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private CancellationTokenSource? _detectPlayersCts;
     private long _folderProbeGeneration;
     private long _backupsFlyoutGeneration;
-    private int _restoreBusy;
-    private int _clearBusy;
+    // One shared claim for every whole-database maintenance action (clear history, clear
+    // library, create backup, restore). Separate clear/restore claims let a clear confirmed
+    // during a restore run against whichever database file was live mid-swap.
+    private int _dbMaintenanceBusy;
+
+    private bool TryClaimDbMaintenance()
+    {
+        if (Interlocked.Exchange(ref _dbMaintenanceBusy, 1) == 1)
+        {
+            return false;
+        }
+
+        ClearHistoryButton.IsEnabled = false;
+        ClearLibraryButton.IsEnabled = false;
+        CreateBackupButton.IsEnabled = false;
+        RestoreBackupButton.IsEnabled = false;
+        return true;
+    }
+
+    private void ReleaseDbMaintenance()
+    {
+        Interlocked.Exchange(ref _dbMaintenanceBusy, 0);
+        ClearHistoryButton.IsEnabled = true;
+        ClearLibraryButton.IsEnabled = true;
+        CreateBackupButton.IsEnabled = true;
+        RestoreBackupButton.IsEnabled = true;
+    }
 
     public void Deactivate()
     {
@@ -128,6 +153,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     public event EventHandler? OperationsLogRequested;
     public event EventHandler<TBDMovies.Application.Updates.AppUpdateReleaseInfo>? UpdateInstallRequested;
+
+    /// <summary>Raised when the user turns auto-check-for-updates on, so the shell can schedule a check without waiting for the next app restart.</summary>
+    public event EventHandler? AutoCheckUpdatesEnabled;
 
     private CancellationTokenSource? _manualUpdateCheckCts;
     private TBDMovies.Application.Updates.AppUpdateReleaseInfo? _settingsFoundUpdate;
@@ -418,6 +446,12 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             if (AutoPlayNextEpisodeToggle is not null)
             {
                 AutoPlayNextEpisodeToggle.IsOn = false;
+            }
+            if (AutoCheckUpdatesToggle is not null)
+            {
+                // Effective default is ON; showing OFF here would misreport the setting
+                // whenever services are not available yet at sync time.
+                AutoCheckUpdatesToggle.IsOn = true;
             }
         }
         _isSyncing = false;
@@ -757,7 +791,23 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     {
         if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
         var enabled = AutoCheckUpdatesToggle.IsOn;
-        AppServices.SettingsStore.Set(SettingsKeys.AutoCheckForUpdates, enabled ? "true" : "false", DateTimeOffset.UtcNow);
+        try
+        {
+            AppServices.SettingsStore.Set(SettingsKeys.AutoCheckForUpdates, enabled ? "true" : "false", DateTimeOffset.UtcNow);
+            if (enabled)
+            {
+                AutoCheckUpdatesEnabled?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        catch (Exception ex)
+        {
+            // A DB write throw in a Toggled handler must not crash the app; revert the
+            // toggle so it keeps showing the persisted value.
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.AutoCheckUpdatesToggle", ex.Message);
+            _isSyncing = true;
+            try { AutoCheckUpdatesToggle.IsOn = !enabled; }
+            finally { _isSyncing = false; }
+        }
     }
 
     private void UpdateStatusInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
@@ -768,6 +818,16 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     private void UpdateStatusActionButton_Click(object sender, RoutedEventArgs e)
     {
         if (_settingsFoundUpdate is null) return;
+        // Never start the update-exit path while database maintenance (restore/clear/backup)
+        // is claimed; the dialog launch path re-checks, this gives immediate feedback here.
+        if (Volatile.Read(ref _dbMaintenanceBusy) == 1 || AppServices.IsDbMaintenanceBusy)
+        {
+            UpdateStatusInfoBar.Severity = InfoBarSeverity.Warning;
+            UpdateStatusInfoBar.Message = TBDMovies.UI.Helpers.AppUpdateFlow.DbMaintenanceBusyMessage;
+            UpdateStatusInfoBar.Visibility = Visibility.Visible;
+            UpdateStatusInfoBar.IsOpen = true;
+            return;
+        }
         UpdateInstallRequested?.Invoke(this, _settingsFoundUpdate);
     }
 
@@ -795,33 +855,66 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         try
         {
             var currentVersion = TBDMovies.UI.Helpers.AppUpdateFlow.GetCurrentAppVersion();
+            if (currentVersion is null)
+            {
+                // Unknown version: never guess, never offer a phantom update.
+                UpdateStatusInfoBar.Severity = InfoBarSeverity.Warning;
+                UpdateStatusInfoBar.Message = LocalizationService.Text("UpdateCheckFailed");
+                UpdateStatusActionButton.Visibility = Visibility.Collapsed;
+                return;
+            }
+
             var result = await TBDMovies.UI.Helpers.AppUpdateFlow.Service.CheckForUpdateAsync(currentVersion, ct);
             if (ct.IsCancellationRequested) return;
 
-            if (AppServices.IsAvailable &&
-                result.Status is TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate
-                    or TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable)
+            // Definitive results stamp now; failure/rate-limit stamp a ~2h backoff so the
+            // startup auto-check does not immediately repeat a check that just failed.
+            if (result.Status is TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate
+                or TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable)
             {
-                try
-                {
-                    AppServices.SettingsStore.Set(
-                        SettingsKeys.LastUpdateCheckUtc,
-                        TBDMovies.UI.Helpers.AppUpdateFlow.Service.FormatCheckTimestampUtc(),
-                        DateTimeOffset.UtcNow);
-                }
-                catch { }
+                TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckNow();
+            }
+            else
+            {
+                TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckBackoff();
             }
 
             switch (result.Status)
             {
                 case TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate:
+                    // Nothing pending anymore: clear banner state and the persisted marker so
+                    // a withdrawn/superseded release cannot resurrect later.
+                    TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+                    TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
                     UpdateStatusInfoBar.Severity = InfoBarSeverity.Success;
                     UpdateStatusInfoBar.Message = LocalizationService.Format("UpdateUpToDate", currentVersion);
                     UpdateStatusActionButton.Visibility = Visibility.Collapsed;
                     break;
                 case TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable when result.Release is not null:
                     _settingsFoundUpdate = result.Release;
-                    TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = result.Release;
+                    // Manual check still offers a skipped version here (explicit user action),
+                    // but it must not resurrect as a startup banner: only unskipped releases
+                    // become the pending release / persisted pending marker.
+                    string? skippedRaw = null;
+                    try
+                    {
+                        if (AppServices.IsAvailable)
+                        {
+                            skippedRaw = AppServices.SettingsStore.Get(SettingsKeys.SkippedUpdateVersion);
+                        }
+                    }
+                    catch { }
+                    if (!TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(result.Release.Version, skippedRaw))
+                    {
+                        TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = result.Release;
+                        TBDMovies.UI.Helpers.AppUpdateFlow.TryPersistPendingUpdateVersion(result.Release.Version);
+                    }
+                    else if (TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease is not null &&
+                             TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(
+                                 TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease.Version, skippedRaw))
+                    {
+                        TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+                    }
                     UpdateStatusInfoBar.Severity = InfoBarSeverity.Informational;
                     UpdateStatusInfoBar.Message = LocalizationService.Format("UpdateAvailableBanner", result.Release.Version);
                     UpdateStatusActionButton.Content = LocalizationService.Text("UpdateNowAction");
@@ -847,6 +940,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         catch (Exception ex)
         {
             TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.CheckForUpdates", ex.Message);
+            TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckBackoff();
             UpdateStatusInfoBar.Severity = InfoBarSeverity.Warning;
             UpdateStatusInfoBar.Message = LocalizationService.Text("UpdateCheckFailed");
             UpdateStatusActionButton.Visibility = Visibility.Collapsed;
@@ -1622,15 +1716,14 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void ClearHistoryButton_Click(object sender, RoutedEventArgs e)
     {
-        // Shared with Clear Library: two confirmed clears must never run concurrently on the
-        // same tables. Claim the slot before the confirm dialog so no second dialog appears.
-        if (Interlocked.Exchange(ref _clearBusy, 1) == 1)
+        // Shared with clear-library/backup/restore: two confirmed maintenance actions must
+        // never run concurrently against the same database. Claim before the confirm dialog
+        // so no second dialog appears.
+        if (!TryClaimDbMaintenance())
         {
             return;
         }
 
-        ClearHistoryButton.IsEnabled = false;
-        ClearLibraryButton.IsEnabled = false;
         try
         {
             if (!await ConfirmAsync("ClearHistory", "ClearHistoryHelp"))
@@ -1638,7 +1731,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
-            var removed = await Task.Run(() => AppServices.WatchHistory.ClearWatchHistory());
+            var removed = await Task.Run(() => AppServices.ClearWatchHistory());
 
             LibraryDataChanged?.Invoke(this, EventArgs.Empty);
             ShowSettingsStatus(
@@ -1651,9 +1744,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         finally
         {
-            Interlocked.Exchange(ref _clearBusy, 0);
-            ClearHistoryButton.IsEnabled = true;
-            ClearLibraryButton.IsEnabled = true;
+            ReleaseDbMaintenance();
         }
     }
 
@@ -1663,13 +1754,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     /// </summary>
     private async void ClearLibraryButton_Click(object sender, RoutedEventArgs e)
     {
-        if (Interlocked.Exchange(ref _clearBusy, 1) == 1)
+        if (!TryClaimDbMaintenance())
         {
             return;
         }
 
-        ClearHistoryButton.IsEnabled = false;
-        ClearLibraryButton.IsEnabled = false;
         try
         {
             if (!await ConfirmAsync("ClearLibraryData", "ClearLibraryDataHelp"))
@@ -1677,7 +1766,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
-            var result = await Task.Run(() => AppServices.Settings.ClearLibraryData());
+            var result = await Task.Run(() => AppServices.ClearLibraryData());
             LibraryDataChanged?.Invoke(this, EventArgs.Empty);
             var message = LocalizationService.Format("LibraryClearedFormat", result.MoviesRemoved, result.MediaFilesRemoved);
             var severity = InfoBarSeverity.Success;
@@ -1694,15 +1783,17 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         finally
         {
-            Interlocked.Exchange(ref _clearBusy, 0);
-            ClearHistoryButton.IsEnabled = true;
-            ClearLibraryButton.IsEnabled = true;
+            ReleaseDbMaintenance();
         }
     }
 
     private async void CreateBackupButton_Click(object sender, RoutedEventArgs e)
     {
-        CreateBackupButton.IsEnabled = false;
+        if (!TryClaimDbMaintenance())
+        {
+            return;
+        }
+
         BackupFeedbackInfoBar.IsOpen = false;
         try
         {
@@ -1720,7 +1811,7 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         finally
         {
-            CreateBackupButton.IsEnabled = true;
+            ReleaseDbMaintenance();
         }
     }
 
@@ -1854,24 +1945,23 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
     private async Task ExecuteRestoreAsync(string backupPath)
     {
-        // Claim the restore slot and disable the button BEFORE async validation/confirmation.
-        // Previously the button was disabled only after both, so a second backup could be
-        // picked meanwhile and two restores would run back to back, the second silently
-        // overwriting the first one's result and its .pre-restore snapshot.
-        if (Interlocked.Exchange(ref _restoreBusy, 1) == 1)
+        // Claim the shared maintenance slot BEFORE async validation/confirmation. Previously
+        // the button was disabled only after both, so a second backup could be picked
+        // meanwhile and two restores would run back to back, the second silently overwriting
+        // the first one's result and its .pre-restore snapshot; the shared claim also keeps
+        // a clear/backup from starting while the database file is being swapped.
+        if (!TryClaimDbMaintenance())
         {
             return;
         }
 
-        RestoreBackupButton.IsEnabled = false;
         try
         {
             await ExecuteRestoreCoreAsync(backupPath);
         }
         finally
         {
-            Interlocked.Exchange(ref _restoreBusy, 0);
-            RestoreBackupButton.IsEnabled = true;
+            ReleaseDbMaintenance();
         }
     }
 

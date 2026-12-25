@@ -40,8 +40,62 @@ public static class MotionHelper
         element.PointerEntered += (s, _) => AnimateHoverEnter(s as UIElement);
         element.PointerExited += (s, _) => AnimateHoverExit(s as UIElement);
         element.PointerPressed += (s, _) => AnimatePress(s as UIElement);
-        element.PointerReleased += (s, _) => AnimateHoverEnter(s as UIElement);
+        element.PointerReleased += (s, e) =>
+        {
+            // Only re-enter hover when the pointer is still over the element;
+            // a release outside must settle back to rest, not lift again.
+            if (s is UIElement el && IsPointerOverElement(el, e))
+            {
+                AnimateHoverEnter(el);
+            }
+            else
+            {
+                AnimateHoverExit(s as UIElement);
+            }
+        };
         element.PointerCaptureLost += (s, _) => AnimateHoverExit(s as UIElement);
+        element.PointerCanceled += (s, _) => ResetHoverLift(s as UIElement);
+        if (element is FrameworkElement frameworkElement)
+        {
+            frameworkElement.Unloaded += (s, _) => ResetHoverLift(s as UIElement);
+        }
+    }
+
+    private static bool IsPointerOverElement(UIElement element, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        try
+        {
+            var position = e.GetCurrentPoint(element).Position;
+            var size = element.ActualSize;
+            return position.X >= 0 && position.Y >= 0 && position.X <= size.X && position.Y <= size.Y;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Immediately settles a hover-lift element back to rest (scale 1, no
+    /// translation), stopping any running hover animation. Call on container
+    /// recycle/unload and whenever motion is disabled, so a recycled card
+    /// never shows the previous item's stuck 1.03 scale.
+    /// </summary>
+    public static void ResetHoverLift(UIElement? element)
+    {
+        if (element is null) return;
+        try
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            visual.StopAnimation("Scale");
+            visual.StopAnimation("Translation");
+            visual.Scale = Vector3.One;
+            element.Translation = Vector3.Zero;
+        }
+        catch
+        {
+            // Best-effort only.
+        }
     }
 
     /// <summary>
@@ -154,49 +208,6 @@ public static class MotionHelper
         }
     }
 
-    /// <summary>
-    /// Prepares a native WinUI 3 ConnectedAnimation for a poster flying into Details.
-    /// </summary>
-    public static void PrepareConnectedPoster(string key, UIElement? sourceElement)
-    {
-        if (string.IsNullOrWhiteSpace(key) || sourceElement is null || !IsMotionEnabled) return;
-        try
-        {
-            var service = Microsoft.UI.Xaml.Media.Animation.ConnectedAnimationService.GetForCurrentView();
-            service.DefaultDuration = TimeSpan.FromMilliseconds(420);
-            service.PrepareToAnimate(key, sourceElement);
-        }
-        catch
-        {
-            // Best-effort only.
-        }
-    }
-
-    /// <summary>
-    /// Starts a previously prepared ConnectedAnimation on the destination Details poster.
-    /// </summary>
-    public static void TryStartConnectedPoster(string key, UIElement? destinationElement)
-    {
-        if (string.IsNullOrWhiteSpace(key) || destinationElement is null || !IsMotionEnabled) return;
-        try
-        {
-            var service = Microsoft.UI.Xaml.Media.Animation.ConnectedAnimationService.GetForCurrentView();
-            var anim = service.GetAnimation(key);
-            if (anim is not null)
-            {
-                anim.Configuration = new Microsoft.UI.Xaml.Media.Animation.GravityConnectedAnimationConfiguration
-                {
-                    IsShadowEnabled = true,
-                };
-                anim.TryStart(destinationElement);
-            }
-        }
-        catch
-        {
-            // Best-effort only.
-        }
-    }
-
     public static bool IsMotionEnabled
     {
         get
@@ -229,7 +240,12 @@ public static class MotionHelper
     /// </summary>
     public static void AnimateHoverEnter(UIElement? element, float scale = 1.03f, float liftY = -3f)
     {
-        if (element is null || !IsMotionEnabled) return;
+        if (element is null) return;
+        if (!IsMotionEnabled)
+        {
+            ResetHoverLift(element);
+            return;
+        }
         try
         {
             ElementCompositionPreview.SetIsTranslationEnabled(element, true);
@@ -262,7 +278,14 @@ public static class MotionHelper
     /// </summary>
     public static void AnimateHoverExit(UIElement? element)
     {
-        if (element is null || !IsMotionEnabled) return;
+        if (element is null) return;
+        if (!IsMotionEnabled)
+        {
+            // Motion was disabled mid-hover: settle instantly instead of
+            // leaving the card stuck at hover scale.
+            ResetHoverLift(element);
+            return;
+        }
         try
         {
             ElementCompositionPreview.SetIsTranslationEnabled(element, true);

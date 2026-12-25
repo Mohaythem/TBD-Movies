@@ -2359,8 +2359,21 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
                 }
                 else if (AppServices.TmdbClient.IsConfigured)
                 {
-                    queryId = await AppServices.TmdbClient.GetImdbIdAsync(
-                        "tv", rawExternalId, season: null, episode: null, request.Token);
+                    try
+                    {
+                        queryId = await AppServices.TmdbClient.GetImdbIdAsync(
+                            "tv", rawExternalId, season: null, episode: null, request.Token);
+                    }
+                    catch (OperationCanceledException) when (request.Token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        // GetImdbIdAsync now surfaces auth/network failures instead of
+                        // returning null; fall back to the TMDB id / title below.
+                        queryId = null;
+                    }
                 }
             }
 
@@ -3255,24 +3268,46 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         var targetsArray = targets.ToArray();
         var watchedAt = DateTimeOffset.UtcNow;
 
-        await Task.Run(() =>
+        // Atomic batch: skips episodes already watched (stale snapshot /
+        // double-click) and marks nothing if any id is unknown. Toast and
+        // Trakt below use only the ids actually inserted.
+        IReadOnlyList<int> insertedIds;
+        try
         {
-            foreach (var target in targetsArray)
-            {
-                AppServices.WatchHistory.RecordEpisodeWatch(target.EpisodeId, watchedAt);
-            }
-        });
+            insertedIds = await Task.Run(() =>
+                AppServices.WatchHistory.RecordEpisodeWatchesIfUnwatched(
+                    targetsArray.Select(target => target.EpisodeId).ToArray(),
+                    watchedAt));
+        }
+        catch (Exception error)
+        {
+            SecurityDiagnostics.Record("MarkWatchedUpToHere", error, AppServices.DataFolder);
+            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            return;
+        }
+
+        var insertedIdSet = insertedIds.ToHashSet();
+        var seenEpisodeIds = new HashSet<int>();
+        var insertedTargets = targetsArray
+            .Where(target => insertedIdSet.Contains(target.EpisodeId) && seenEpisodeIds.Add(target.EpisodeId))
+            .ToArray();
 
         if (_show.Id == showId)
         {
             RefreshEpisodeProgress();
         }
 
-        var toastMessage = targetsArray.Length == 1
+        if (insertedTargets.Length == 0)
+        {
+            // Everything was already watched; nothing new to toast or push.
+            return;
+        }
+
+        var toastMessage = insertedTargets.Length == 1
             ? LocalizationService.Text("MarkedEpisodesWatchedUpToHereSingleToast")
             : LocalizationService.Digits(LocalizationService.Format(
                 "MarkedEpisodesWatchedUpToHereToastFormat",
-                targetsArray.Length));
+                insertedTargets.Length));
         AppToastService.Show(toastMessage);
 
         if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
@@ -3282,7 +3317,7 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
             {
                 _ = Task.Run(async () =>
                 {
-                    foreach (var target in targetsArray)
+                    foreach (var target in insertedTargets)
                     {
                         try
                         {

@@ -48,8 +48,8 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         this.InitializeComponent();
         RecentGrid.ItemContainerTransitions = [];
         WatchlistGrid.ItemContainerTransitions = [];
-        RecentGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
-        WatchlistGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        RecentGrid.ContainerContentChanging += (_, e) => OnCardContainerContentChanging(e);
+        WatchlistGrid.ContainerContentChanging += (_, e) => OnCardContainerContentChanging(e);
         this.SizeChanged += HomePage_SizeChanged;
         ContinueRowGrid.SizeChanged += HomePage_SizeChanged;
         UpcomingRowGrid.SizeChanged += HomePage_SizeChanged;
@@ -60,6 +60,19 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         Loaded += HomePage_Loaded;
         Unloaded += HomePage_Unloaded;
         ApplyLocalization();
+    }
+
+    private static void OnCardContainerContentChanging(ContainerContentChangingEventArgs e)
+    {
+        if (e.InRecycleQueue)
+        {
+            // A recycled container must not keep the previous item's hover lift.
+            TBDMovies.UI.Helpers.MotionHelper.ResetHoverLift(e.ItemContainer);
+        }
+        else
+        {
+            TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        }
     }
 
     private void HomePage_Loaded(object sender, RoutedEventArgs e)

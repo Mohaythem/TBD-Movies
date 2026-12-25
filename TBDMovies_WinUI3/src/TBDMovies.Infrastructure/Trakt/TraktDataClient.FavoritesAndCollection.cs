@@ -399,24 +399,52 @@ public sealed partial class TraktDataClient
                         return new TraktSyncWriteResult(false, 0, "Expected JSON object in Trakt sync response.");
                     }
 
+                    // A 2xx body that accounts for nothing must not read as success: callers
+                    // treat Success as terminal and delete the pending favorite/watchlist/
+                    // rating row, so an empty or shape-changed body ({}, counts only in
+                    // unexpected sections, negative counts) would silently drop the queued
+                    // action with no retry. Require at least one recognized section, reject
+                    // malformed/negative counts, and sum every section - a mixed
+                    // added+existing batch previously counted only the first non-zero one.
+                    var isRemove = relativePath.EndsWith("/remove", StringComparison.Ordinal);
                     int count = 0;
-                    if (TryGetObjectProperty(root, "added", out var addedEl))
+                    var recognizedSection = false;
+                    foreach (var section in new[] { "added", "deleted", "existing" })
                     {
-                        if (TryGetInt32Property(addedEl, "movies", out var mv)) count += mv;
-                        if (TryGetInt32Property(addedEl, "shows", out var sv)) count += sv;
-                        if (TryGetInt32Property(addedEl, "episodes", out var epv)) count += epv;
+                        if (!root.TryGetProperty(section, out var sectionEl))
+                        {
+                            continue;
+                        }
+
+                        if (sectionEl.ValueKind != JsonValueKind.Object)
+                        {
+                            return new TraktSyncWriteResult(false, 0, $"Unrecognized Trakt sync response: '{section}' is not an object.");
+                        }
+
+                        recognizedSection = true;
+                        foreach (var kind in new[] { "movies", "shows", "seasons", "episodes" })
+                        {
+                            if (!sectionEl.TryGetProperty(kind, out var countEl))
+                            {
+                                continue;
+                            }
+
+                            if (countEl.ValueKind != JsonValueKind.Number ||
+                                !countEl.TryGetInt32(out var value) ||
+                                value < 0)
+                            {
+                                return new TraktSyncWriteResult(false, 0, $"Unrecognized Trakt sync response: '{section}.{kind}' is not a non-negative count.");
+                            }
+
+                            count += value;
+                        }
                     }
-                    if (count == 0 && TryGetObjectProperty(root, "deleted", out var deletedEl))
+
+                    var hasNotFoundSection = root.TryGetProperty("not_found", out var notFoundRaw) &&
+                                             notFoundRaw.ValueKind == JsonValueKind.Object;
+                    if (!recognizedSection && !hasNotFoundSection)
                     {
-                        if (TryGetInt32Property(deletedEl, "movies", out var dmv)) count += dmv;
-                        if (TryGetInt32Property(deletedEl, "shows", out var dsv)) count += dsv;
-                        if (TryGetInt32Property(deletedEl, "episodes", out var depv)) count += depv;
-                    }
-                    if (count == 0 && TryGetObjectProperty(root, "existing", out var existingEl))
-                    {
-                        if (TryGetInt32Property(existingEl, "movies", out var emv)) count += emv;
-                        if (TryGetInt32Property(existingEl, "shows", out var esv)) count += esv;
-                        if (TryGetInt32Property(existingEl, "episodes", out var eepv)) count += eepv;
+                        return new TraktSyncWriteResult(false, 0, "Unrecognized Trakt sync response: no added/deleted/existing/not_found section.");
                     }
                     // Partial not_found is not full success: even when other items in
                     // the batch were added/existing, unmatched items must surface as a
@@ -424,12 +452,11 @@ public sealed partial class TraktDataClient
                     // callers keep them pending instead of clearing and never retrying.
                     // /remove paths stay exempt: removing something Trakt does not
                     // have is already the desired end state.
-                    if (TryGetObjectProperty(root, "not_found", out var notFoundEl) &&
-                        !relativePath.EndsWith("/remove", StringComparison.Ordinal))
+                    var notFoundCount = 0;
+                    var notFoundMovies = new List<long>();
+                    var notFoundShows = new List<long>();
+                    if (TryGetObjectProperty(root, "not_found", out var notFoundEl))
                     {
-                        int notFoundCount = 0;
-                        var notFoundMovies = new List<long>();
-                        var notFoundShows = new List<long>();
                         if (TryGetArrayProperty(notFoundEl, "movies", out var nfm))
                         {
                             notFoundCount += nfm.GetArrayLength();
@@ -440,17 +467,28 @@ public sealed partial class TraktDataClient
                             notFoundCount += nfs.GetArrayLength();
                             CollectNotFoundTmdbIds(nfs, notFoundShows);
                         }
+                        if (TryGetArrayProperty(notFoundEl, "seasons", out var nfse)) notFoundCount += nfse.GetArrayLength();
                         if (TryGetArrayProperty(notFoundEl, "episodes", out var nfep)) notFoundCount += nfep.GetArrayLength();
-                        if (notFoundCount > 0)
-                        {
-                            return new TraktSyncWriteResult(
-                                false,
-                                count,
-                                $"Trakt could not match {notFoundCount} item(s) (not_found)",
-                                UnprocessedMovieTmdbIds: notFoundMovies.Count > 0 ? notFoundMovies : null,
-                                UnprocessedShowTmdbIds: notFoundShows.Count > 0 ? notFoundShows : null);
-                        }
                     }
+
+                    if (notFoundCount > 0 && !isRemove)
+                    {
+                        return new TraktSyncWriteResult(
+                            false,
+                            count,
+                            $"Trakt could not match {notFoundCount} item(s) (not_found)",
+                            UnprocessedMovieTmdbIds: notFoundMovies.Count > 0 ? notFoundMovies : null,
+                            UnprocessedShowTmdbIds: notFoundShows.Count > 0 ? notFoundShows : null);
+                    }
+
+                    // Sections present but accounting for zero items on an add path is the
+                    // same silent-drop hazard as an empty body. A remove that deleted zero
+                    // (already absent) is the desired end state and stays success.
+                    if (count == 0 && notFoundCount == 0 && !isRemove)
+                    {
+                        return new TraktSyncWriteResult(false, 0, "Unrecognized Trakt sync response: no item was added, existing, or not_found.");
+                    }
+
                     return new TraktSyncWriteResult(true, count);
                 }
                 catch (JsonException ex)

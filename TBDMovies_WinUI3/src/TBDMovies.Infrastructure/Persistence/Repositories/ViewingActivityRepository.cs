@@ -7,8 +7,16 @@ using Microsoft.Data.Sqlite;
 namespace TBDMovies.Infrastructure.Persistence.Repositories;
 
 /// <summary>Active viewings are separate from the append-only completed-watch event stream.</summary>
-public sealed class ViewingActivityRepository(string connectionString, ILibraryRevisionTracker? tracker = null) : IViewingActivityRepository
+public sealed class ViewingActivityRepository(
+    string connectionString,
+    ILibraryRevisionTracker? tracker = null,
+    TimeZoneInfo? timeZone = null) : IViewingActivityRepository
 {
+    // Diary year/month filters bucket in local time, matching the UI's ToLocalTime() headers.
+    // watched_at is stored as a UTC instant; converting per event (not a fixed offset) keeps
+    // DST boundaries correct. Injectable so tests can pin a zone (e.g. Africa/Cairo).
+    private readonly TimeZoneInfo _timeZone = timeZone ?? TimeZoneInfo.Local;
+
     public IReadOnlyList<ActiveViewingItem> ListActive(int limit)
     {
         using var connection = SqliteConnections.Open(connectionString);
@@ -105,47 +113,135 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
 
         using var connection = SqliteConnections.Open(connectionString);
+
+        // Year/month are LOCAL calendar buckets (the UI headers use ToLocalTime), while
+        // watched_at is a stored UTC instant. Translate the bucket to UTC instant range(s)
+        // instead of strftime('%Y'/'%m', watched_at), which bucketed in UTC and disagreed
+        // with the header at month/year boundaries. A month without a year needs one range
+        // per year present in the data.
+        var ranges = LocalBucketRanges(connection, year, month);
+        var rangeCondition = "1 = 1";
+        if (ranges is not null)
+        {
+            if (ranges.Count == 0)
+                return Array.Empty<WatchDiaryEntry>();
+            rangeCondition = "(" + string.Join(" OR ", ranges.Select((_, i) =>
+                $"(julianday(n.watched_at) >= julianday($from{i}) AND julianday(n.watched_at) < julianday($to{i}))")) + ")";
+        }
+
         using var command = connection.CreateCommand();
-        command.CommandText = WatchDiaryBaseCte + WatchDiaryListSelect;
+        command.CommandText = WatchDiaryBaseCte + string.Format(
+            CultureInfo.InvariantCulture, WatchDiaryListSelect, rangeCondition);
         command.Parameters.AddWithValue("$kind", kind switch
         {
             WatchEventMediaKind.Movie => "MOVIE",
             WatchEventMediaKind.Episode => "EPISODE",
             _ => (object)DBNull.Value,
         });
-        command.Parameters.AddWithValue("$year", year.HasValue ? year.Value : (object)DBNull.Value);
-        command.Parameters.AddWithValue("$month", month.HasValue ? month.Value : (object)DBNull.Value);
+        if (ranges is not null)
+        {
+            for (var i = 0; i < ranges.Count; i++)
+            {
+                command.Parameters.AddWithValue($"$from{i}", ranges[i].FromUtcIso);
+                command.Parameters.AddWithValue($"$to{i}", ranges[i].ToUtcIso);
+            }
+        }
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         return ReadDiaryEntries(command);
     }
+
+    /// <summary>
+    /// UTC instant ranges covering the requested local year/month bucket, or null when no
+    /// year/month filter was requested. Local midnight boundaries are converted with the
+    /// zone's offset on that date, so DST transitions inside the bucket stay correct.
+    /// </summary>
+    private List<(string FromUtcIso, string ToUtcIso)>? LocalBucketRanges(
+        SqliteConnection connection, int? year, int? month)
+    {
+        if (year is null && month is null)
+            return null;
+
+        var years = new List<int>();
+        if (year.HasValue)
+        {
+            years.Add(year.Value);
+        }
+        else
+        {
+            // Month-only: one range per local year that has any event. Bounds come from the
+            // stored instants converted to local years (min/max), padded by one year each side
+            // so a boundary event cannot fall outside the generated ranges. julianday (not
+            // lexical MIN/MAX over the raw text) so mixed-offset rows order by instant and a
+            // malformed legacy watched_at yields NULL and is ignored instead of throwing.
+            using var bounds = connection.CreateCommand();
+            bounds.CommandText = "SELECT MIN(julianday(watched_at)), MAX(julianday(watched_at)) FROM watch_events;";
+            using var reader = bounds.ExecuteReader();
+            if (!reader.Read() || reader.IsDBNull(0) || reader.IsDBNull(1))
+                return new List<(string, string)>();
+            var minYear = TimeZoneInfo.ConvertTime(JulianDayToUtc(reader.GetDouble(0)), _timeZone).Year;
+            var maxYear = TimeZoneInfo.ConvertTime(JulianDayToUtc(reader.GetDouble(1)), _timeZone).Year;
+            for (var y = Math.Max(1, minYear - 1); y <= Math.Min(9998, maxYear + 1); y++)
+                years.Add(y);
+        }
+
+        var ranges = new List<(string, string)>(years.Count);
+        foreach (var y in years)
+        {
+            var startLocal = month.HasValue
+                ? new DateTime(y, month.Value, 1, 0, 0, 0, DateTimeKind.Unspecified)
+                : new DateTime(y, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+            var endLocal = startLocal.Year >= 9999
+                ? DateTime.MaxValue
+                : month.HasValue ? startLocal.AddMonths(1) : startLocal.AddYears(1);
+            ranges.Add((LocalToUtcIso(startLocal), LocalToUtcIso(endLocal)));
+        }
+        return ranges;
+    }
+
+    // Julian day -> UTC instant (OA date epoch is JD 2415018.5). Only the year
+    // is consumed, and the caller pads by a year each side.
+    private static DateTimeOffset JulianDayToUtc(double julianDay) =>
+        new(DateTime.SpecifyKind(DateTime.FromOADate(julianDay - 2415018.5), DateTimeKind.Utc));
+
+    private static bool TryParseTimestamp(string? value, out DateTimeOffset parsed) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind, out parsed);
+
+    private string LocalToUtcIso(DateTime localUnspecified) =>
+        new DateTimeOffset(localUnspecified, _timeZone.GetUtcOffset(localUnspecified))
+            .ToUniversalTime()
+            .ToString("O", CultureInfo.InvariantCulture);
 
     public IReadOnlyList<int> ListWatchDiaryYears()
     {
         using var connection = SqliteConnections.Open(connectionString);
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT DISTINCT CAST(strftime('%Y', watched_at) AS INTEGER) AS yr
-              FROM watch_events
-             WHERE watched_at IS NOT NULL AND TRIM(watched_at) <> ''
-             ORDER BY yr DESC;
+            SELECT watched_at FROM watch_events
+             WHERE watched_at IS NOT NULL AND TRIM(watched_at) <> '';
             """;
-        var years = new List<int>();
+        // Local years, matching ListWatchDiary's bucketing and the UI headers. Converted in
+        // C# (per-event zone offset) rather than strftime, which bucketed in UTC.
+        var years = new SortedSet<int>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
         {
-            if (!reader.IsDBNull(0))
-            {
-                var y = reader.GetInt32(0);
-                if (y > 0) years.Add(y);
-            }
+            // One malformed legacy row must not kill the whole years list.
+            if (!TryParseTimestamp(reader.GetString(0), out var instant)) continue;
+            var local = TimeZoneInfo.ConvertTime(instant, _timeZone);
+            if (local.Year > 0) years.Add(local.Year);
         }
-        return years;
+        return years.Reverse().ToArray();
     }
 
     public WatchDiaryEntry LogRewatch(int movieId, DateTimeOffset watchedAt, DateTimeOffset createdAt)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(movieId);
+        // A future-dated log is never a real watch; it would pollute Last-30-days/available
+        // years and sort ahead of genuine history. Small skew allowance for clock rounding.
+        if (watchedAt > createdAt.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(watchedAt), "Watch date cannot be in the future.");
 
         using var gate = DatabaseWriteGate.Enter(connectionString);
         using var connection = SqliteConnections.Open(connectionString);
@@ -160,6 +256,46 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
 
         var watchedIso = watchedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
         var createdIso = createdAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+        // Idempotency: a double-submit of the same (movie, instant) returns the existing
+        // event instead of appending a duplicate rewatch.
+        long? existingId;
+        using (var duplicate = Command(connection, transaction, """
+            SELECT id FROM watch_events
+             WHERE media_kind = 'MOVIE' AND movie_id = $movie
+               AND julianday(watched_at) = julianday($watched)
+             ORDER BY id LIMIT 1;
+            """))
+        {
+            duplicate.Parameters.AddWithValue("$movie", movieId);
+            duplicate.Parameters.AddWithValue("$watched", watchedIso);
+            existingId = duplicate.ExecuteScalar() is long value ? value : null;
+        }
+        if (existingId.HasValue)
+        {
+            using var readExisting = Command(connection, transaction, WatchDiaryBaseCte + WatchDiarySingleSelect);
+            readExisting.Parameters.AddWithValue("$id", existingId.Value);
+            var existingEntry = ReadDiaryEntries(readExisting).Single();
+            transaction.Commit();
+            return existingEntry;
+        }
+
+        // Side effects (clearing Continue Watching / watchlist) only make sense when this
+        // log is the current, latest watch. A backdated historical entry must not wipe a
+        // resume point or watchlist entry the user created afterwards.
+        bool isLatest;
+        using (var later = Command(connection, transaction, """
+            SELECT 1 FROM watch_events
+             WHERE media_kind = 'MOVIE' AND movie_id = $movie
+               AND julianday(watched_at) > julianday($watched)
+             LIMIT 1;
+            """))
+        {
+            later.Parameters.AddWithValue("$movie", movieId);
+            later.Parameters.AddWithValue("$watched", watchedIso);
+            isLatest = later.ExecuteScalar() is null;
+        }
+        var applySideEffects = isLatest && watchedAt >= createdAt.AddDays(-1);
 
         long eventId;
         using (var insert = Command(connection, transaction, """
@@ -178,23 +314,33 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
             eventId = (long)(insert.ExecuteScalar() ?? throw new InvalidOperationException("Watch insert returned no ID."));
         }
 
-        using (var active = Command(connection, transaction, "DELETE FROM active_viewings WHERE movie_id = $movie;"))
+        var watchlistRemoved = 0;
+        if (applySideEffects)
         {
-            active.Parameters.AddWithValue("$movie", movieId);
-            active.ExecuteNonQuery();
-        }
+            // Per-row guard as well: only clear state that predates this watch (a resume or
+            // watchlist entry created after watchedAt belongs to a newer viewing intention).
+            using (var active = Command(connection, transaction, """
+                DELETE FROM active_viewings
+                 WHERE movie_id = $movie AND julianday(started_at) <= julianday($watched);
+                """))
+            {
+                active.Parameters.AddWithValue("$movie", movieId);
+                active.Parameters.AddWithValue("$watched", watchedIso);
+                active.ExecuteNonQuery();
+            }
 
-        int watchlistRemoved;
-        using (var clearWatchlist = Command(connection, transaction, """
-            DELETE FROM movie_personal_state
-             WHERE movie_id = $movie AND preference = 'NO_OPINION' AND watchlist_added_at IS NOT NULL;
-            UPDATE movie_personal_state
-               SET watchlist_added_at = NULL, updated_at = $created
-             WHERE movie_id = $movie AND watchlist_added_at IS NOT NULL;
-            """))
-        {
+            using var clearWatchlist = Command(connection, transaction, """
+                DELETE FROM movie_personal_state
+                 WHERE movie_id = $movie AND preference = 'NO_OPINION' AND watchlist_added_at IS NOT NULL
+                   AND julianday(watchlist_added_at) <= julianday($watched);
+                UPDATE movie_personal_state
+                   SET watchlist_added_at = NULL, updated_at = $created
+                 WHERE movie_id = $movie AND watchlist_added_at IS NOT NULL
+                   AND julianday(watchlist_added_at) <= julianday($watched);
+                """);
             clearWatchlist.Parameters.AddWithValue("$movie", movieId);
             clearWatchlist.Parameters.AddWithValue("$created", createdIso);
+            clearWatchlist.Parameters.AddWithValue("$watched", watchedIso);
             watchlistRemoved = clearWatchlist.ExecuteNonQuery();
         }
 
@@ -214,7 +360,10 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
         return entry;
     }
 
-    public WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate)
+    public WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate) =>
+        UpdateWatchEventDateReturningPrevious(eventId, newDate).Entry;
+
+    public WatchEventDateEditResult UpdateWatchEventDateReturningPrevious(long eventId, DateTimeOffset newDate)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(eventId);
 
@@ -222,9 +371,37 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
         using var connection = SqliteConnections.Open(connectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
 
+        DateTimeOffset previousWatchedAt;
+        using (var find = Command(connection, transaction, "SELECT watched_at FROM watch_events WHERE id = $id;"))
+        {
+            find.Parameters.AddWithValue("$id", eventId);
+            var raw = find.ExecuteScalar() as string
+                ?? throw new KeyNotFoundException($"Watch event {eventId} was not found.");
+            previousWatchedAt = MovieRepository.ParseTimestamp(raw);
+        }
+
+        // Date pickers hand back local midnight; collapsing the edit to midnight loses the
+        // original time-of-day and shifts the UTC instant into the previous evening. A
+        // date-only value keeps the original local time-of-day on the new local date. A
+        // value that already carries a time is used exactly as given.
+        var effective = newDate;
+        if (newDate.TimeOfDay == TimeSpan.Zero)
+        {
+            var originalLocal = TimeZoneInfo.ConvertTime(previousWatchedAt, _timeZone);
+            var combinedLocal = newDate.Date.Add(originalLocal.TimeOfDay);
+            effective = new DateTimeOffset(combinedLocal, _timeZone.GetUtcOffset(combinedLocal));
+        }
+
+        // The service validates the picker value (today 00:00 passes), but the
+        // grafted original time-of-day can push the effective instant into the
+        // future — which would then be stored and pushed to Trakt. Reject the
+        // effective value (same 5-minute skew allowance as LogRewatch).
+        if (effective > DateTimeOffset.UtcNow.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(newDate), "Watch date cannot be in the future.");
+
         using (var update = Command(connection, transaction, "UPDATE watch_events SET watched_at = $watched WHERE id = $id;"))
         {
-            update.Parameters.AddWithValue("$watched", newDate.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+            update.Parameters.AddWithValue("$watched", effective.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
             update.Parameters.AddWithValue("$id", eventId);
             if (update.ExecuteNonQuery() == 0)
                 throw new KeyNotFoundException($"Watch event {eventId} was not found.");
@@ -239,7 +416,7 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
 
         transaction.Commit();
         tracker?.IncrementPlayback();
-        return entry;
+        return new WatchEventDateEditResult(entry, previousWatchedAt, effective.ToUniversalTime());
     }
 
     public WatchEventDeleteResult DeleteWatchEvent(long eventId)
@@ -256,12 +433,18 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
         int? showId;
         DateTimeOffset watchedAt;
 
-        using (var find = Command(connection, transaction, """
-            SELECT w.media_kind, w.movie_id, w.episode_id, se.show_id, w.watched_at
-              FROM watch_events w
-              LEFT JOIN tv_episodes e ON e.id = w.episode_id
+        // Resolve identity exactly like the diary does (WatchDiaryBaseCte): an event orphaned
+        // by an earlier delete/re-add has movie_id/episode_id NULL but still displays as a
+        // watch of the title-matched movie/episode. The remaining count MUST use that same
+        // resolution — counting only linked ids reported 0 while orphan events remained, and
+        // the caller then pushed a timestamp-less Trakt history/remove that wipes ALL remote
+        // plays for a title the user still sees as watched locally.
+        using (var find = Command(connection, transaction, WatchDiaryBaseCte + """
+            SELECT n.media_kind, n.resolved_movie_id, n.resolved_episode_id, se.show_id, n.watched_at
+              FROM numbered n
+              LEFT JOIN tv_episodes e ON e.id = n.resolved_episode_id
               LEFT JOIN tv_seasons se ON se.id = e.season_id
-             WHERE w.id = $id;
+             WHERE n.id = $id;
             """))
         {
             find.Parameters.AddWithValue("$id", eventId);
@@ -284,15 +467,19 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
         int remainingCount = 0;
         if (kind == WatchEventMediaKind.Movie && movieId.HasValue)
         {
-            using var count = Command(connection, transaction,
-                "SELECT COUNT(*) FROM watch_events WHERE media_kind = 'MOVIE' AND movie_id = $movieId;");
+            using var count = Command(connection, transaction, WatchDiaryBaseCte + """
+                SELECT COUNT(*) FROM numbered
+                 WHERE media_kind = 'MOVIE' AND resolved_movie_id = $movieId;
+                """);
             count.Parameters.AddWithValue("$movieId", movieId.Value);
             remainingCount = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
         else if (kind == WatchEventMediaKind.Episode && episodeId.HasValue)
         {
-            using var count = Command(connection, transaction,
-                "SELECT COUNT(*) FROM watch_events WHERE media_kind = 'EPISODE' AND episode_id = $episodeId;");
+            using var count = Command(connection, transaction, WatchDiaryBaseCte + """
+                SELECT COUNT(*) FROM numbered
+                 WHERE media_kind = 'EPISODE' AND resolved_episode_id = $episodeId;
+                """);
             count.Parameters.AddWithValue("$episodeId", episodeId.Value);
             remainingCount = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
@@ -647,8 +834,7 @@ public sealed class ViewingActivityRepository(string connectionString, ILibraryR
           LEFT JOIN tv_seasons se ON se.id = e.season_id
           LEFT JOIN tv_shows s ON s.id = se.show_id
          WHERE ($kind IS NULL OR n.media_kind = $kind)
-           AND ($year IS NULL OR CAST(strftime('%Y', n.watched_at) AS INTEGER) = $year)
-           AND ($month IS NULL OR CAST(strftime('%m', n.watched_at) AS INTEGER) = $month)
+           AND {0}
          ORDER BY julianday(n.watched_at) DESC, n.id DESC
          LIMIT $limit OFFSET $offset;
         """;

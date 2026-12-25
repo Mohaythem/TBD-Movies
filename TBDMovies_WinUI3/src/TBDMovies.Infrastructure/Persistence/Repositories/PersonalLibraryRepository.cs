@@ -136,8 +136,8 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             SELECT last_insert_rowid();
             """);
         command.Parameters.AddWithValue("$movie", movieId);
-        command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
-        command.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
         var id = checked((int)(long)(command.ExecuteScalar() ?? throw new InvalidOperationException("Watch insert returned no ID.")));
         using (var active = Command(connection, transaction, "DELETE FROM active_viewings WHERE movie_id = $movie;"))
         {
@@ -154,7 +154,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             """))
         {
             clearWatchlist.Parameters.AddWithValue("$movie", movieId);
-            clearWatchlist.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+            clearWatchlist.Parameters.AddWithValue("$created", UtcIso(createdAt));
             watchlistRemoved = clearWatchlist.ExecuteNonQuery();
         }
         var events = ReadEvents(connection, movieId, transaction);
@@ -1235,7 +1235,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         command.Parameters.AddWithValue("$tmdb", tmdbId);
         command.Parameters.AddWithValue("$season", seasonNumber.HasValue ? seasonNumber.Value : DBNull.Value);
         command.Parameters.AddWithValue("$ep", episodeNumber.HasValue ? episodeNumber.Value : DBNull.Value);
-        command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
+        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
         command.Parameters.AddWithValue("$isWatched", isWatched ? 1 : 0);
         command.Parameters.AddWithValue("$now", now.ToString("O"));
         command.ExecuteNonQuery();
@@ -1560,8 +1560,8 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             EpisodeWatchEventInsertSql,
             "e.id = $episode"));
         command.Parameters.AddWithValue("$episode", episodeId);
-        command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
-        command.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
         if (command.ExecuteNonQuery() != 1)
             throw new KeyNotFoundException($"Episode {episodeId} was not found.");
         using var idCommand = Command(connection, transaction, "SELECT last_insert_rowid();");
@@ -1588,8 +1588,8 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             EpisodeWatchEventInsertSql,
             "s.id = $showId AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"));
         command.Parameters.AddWithValue("$showId", showId);
-        command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
-        command.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
         var rowsInserted = command.ExecuteNonQuery();
 
         using (var active = Command(connection, transaction, """
@@ -1625,8 +1625,8 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             "s.id = $showId AND se.season_number = $seasonNumber AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"));
         command.Parameters.AddWithValue("$showId", showId);
         command.Parameters.AddWithValue("$seasonNumber", seasonNumber);
-        command.Parameters.AddWithValue("$watched", watchedAt.ToString("O"));
-        command.Parameters.AddWithValue("$created", createdAt.ToString("O"));
+        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
         var rowsInserted = command.ExecuteNonQuery();
 
         using (var active = Command(connection, transaction, """
@@ -1649,6 +1649,86 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             _tracker?.IncrementPlayback();
         }
         return rowsInserted;
+    }
+
+    public IReadOnlyList<int> AddEpisodeWatchEventsIfUnwatched(
+        IReadOnlyCollection<int> episodeIds, DateTimeOffset watchedAt, DateTimeOffset createdAt)
+    {
+        ArgumentNullException.ThrowIfNull(episodeIds);
+        var distinctIds = episodeIds.Distinct().ToArray();
+        foreach (var episodeId in distinctIds)
+            ValidateId(episodeId, nameof(episodeIds));
+        if (distinctIds.Length == 0)
+            return Array.Empty<int>();
+
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        var idList = string.Join(", ", distinctIds.Select((_, i) => $"$id{i}"));
+
+        // Atomicity: a stale target (episode deleted since the snapshot) fails the whole
+        // batch with nothing inserted, instead of silently marking a partial catch-up.
+        using (var exists = Command(connection, transaction,
+            $"SELECT COUNT(*) FROM tv_episodes WHERE id IN ({idList});"))
+        {
+            for (var i = 0; i < distinctIds.Length; i++)
+                exists.Parameters.AddWithValue($"$id{i}", distinctIds[i]);
+            var found = Convert.ToInt32(exists.ExecuteScalar(), CultureInfo.InvariantCulture);
+            if (found != distinctIds.Length)
+                throw new KeyNotFoundException(
+                    $"Catch-up batch references {distinctIds.Length - found} unknown episode(s); nothing was marked.");
+        }
+
+        // Idempotent: episodes that already have any watch event are skipped (NOT EXISTS,
+        // same guard as AddShowWatchEvents), so a double-click or stale snapshot cannot
+        // duplicate events. RETURNING reports exactly what was inserted.
+        var inserted = new List<int>();
+        using (var insert = Command(connection, transaction, string.Format(
+            CultureInfo.InvariantCulture,
+            EpisodeWatchEventInsertSql.TrimEnd().TrimEnd(';')
+                + " AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"
+                + " RETURNING episode_id;",
+            $"e.id IN ({idList})")))
+        {
+            for (var i = 0; i < distinctIds.Length; i++)
+                insert.Parameters.AddWithValue($"$id{i}", distinctIds[i]);
+            insert.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+            insert.Parameters.AddWithValue("$created", UtcIso(createdAt));
+            using var reader = insert.ExecuteReader();
+            while (reader.Read())
+                inserted.Add(reader.GetInt32(0));
+        }
+
+        if (inserted.Count > 0)
+        {
+            var insertedList = string.Join(", ", inserted.Select((_, i) => $"$ins{i}"));
+            using var active = Command(connection, transaction,
+                $"DELETE FROM active_viewings WHERE episode_id IN ({insertedList});");
+            for (var i = 0; i < inserted.Count; i++)
+                active.Parameters.AddWithValue($"$ins{i}", inserted[i]);
+            active.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        if (inserted.Count > 0)
+            _tracker?.IncrementPlayback();
+        return inserted;
+    }
+
+    public IReadOnlyDictionary<int, int> GetEpisodeRuntimeMinutes()
+    {
+        using var connection = SqliteConnections.Open(_connectionString);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, runtime_minutes FROM tv_episodes
+             WHERE runtime_minutes IS NOT NULL AND runtime_minutes > 0;
+            """;
+        var runtimes = new Dictionary<int, int>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            runtimes[reader.GetInt32(0)] = reader.GetInt32(1);
+        return runtimes;
     }
 
     public int DeleteSeasonWatchEvents(int showId, int seasonNumber)
@@ -2202,8 +2282,15 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         _tracker?.IncrementPersonal();
     }
 
-    public LibraryStatistics GetLibraryStatistics()
+    public LibraryStatistics GetLibraryStatistics(TimeZoneInfo? timeZone = null, DateTimeOffset? now = null)
     {
+        // Monthly activity and streaks are local-calendar concepts (matching
+        // the diary and scoped stats); stored watched_at values are UTC
+        // instants, so bucket after converting into the zone. Injectable
+        // zone/now for boundary tests; defaults are the local zone / UTC now.
+        var zone = timeZone ?? TimeZoneInfo.Local;
+        var localNow = TimeZoneInfo.ConvertTime(now ?? DateTimeOffset.UtcNow, zone);
+
         using var connection = SqliteConnections.Open(_connectionString);
 
         int totalMovies = 0, localMovies = 0;
@@ -2316,24 +2403,35 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             .Select(kv => new GenreStatItem(kv.Key, kv.Value, Math.Round(kv.Value * 100.0 / maxGenreCount, 1)))
             .ToArray();
 
+        // One watched_at scan feeds both the monthly buckets and the streak
+        // days. Unparseable rows are skipped (they used to bucket by their
+        // raw substr prefix / date prefix regardless of validity).
         var monthCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var streakDays = new SortedSet<DateOnly>();
         using (var cmd = Command(connection, null, """
-            SELECT substr(watched_at, 1, 7) AS ym, COUNT(*)
+            SELECT watched_at
               FROM watch_events
-             WHERE watched_at IS NOT NULL AND length(watched_at) >= 7
-             GROUP BY ym;
+             WHERE watched_at IS NOT NULL AND TRIM(watched_at) != '';
             """))
         using (var r = cmd.ExecuteReader())
         {
             while (r.Read())
             {
-                var ym = r.GetString(0);
-                monthCounts[ym] = r.GetInt32(1);
+                if (!DateTimeOffset.TryParse(
+                        r.GetString(0), CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind, out var watchedAt))
+                {
+                    continue;
+                }
+
+                var local = TimeZoneInfo.ConvertTime(watchedAt, zone);
+                var ym = $"{local.Year:D4}-{local.Month:D2}";
+                monthCounts[ym] = monthCounts.GetValueOrDefault(ym) + 1;
+                streakDays.Add(DateOnly.FromDateTime(local.DateTime));
             }
         }
 
-        var nowUtc = DateTime.UtcNow;
-        var currentMonthStart = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var currentMonthStart = new DateTime(localNow.Year, localNow.Month, 1, 0, 0, 0, DateTimeKind.Unspecified);
         var rawMonths = new List<(int Year, int Month, int Count)>(6);
         for (var i = 5; i >= 0; i--)
         {
@@ -2348,7 +2446,8 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             .Select(m => new MonthlyWatchStatItem(m.Year, m.Month, m.Count, Math.Round(m.Count * 100.0 / maxMonthCount, 1)))
             .ToArray();
 
-        var (currentWatchStreakDays, longestWatchStreakDays) = ComputeWatchStreaks(connection);
+        var (currentWatchStreakDays, longestWatchStreakDays) =
+            ComputeWatchStreaks(streakDays, DateOnly.FromDateTime(localNow.DateTime));
         var decadeBreakdown = ComputeDecadeBreakdown(connection);
         var ratingDistribution = ComputeRatingDistribution(connection);
 
@@ -2373,30 +2472,9 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             RatingDistribution: ratingDistribution);
     }
 
-    private static (int CurrentStreakDays, int LongestStreakDays) ComputeWatchStreaks(SqliteConnection connection)
+    private static (int CurrentStreakDays, int LongestStreakDays) ComputeWatchStreaks(
+        SortedSet<DateOnly> days, DateOnly localToday)
     {
-        var days = new SortedSet<DateOnly>();
-        using (var cmd = Command(connection, null, """
-            SELECT watched_at
-              FROM watch_events
-             WHERE watched_at IS NOT NULL AND TRIM(watched_at) != '';
-            """))
-        using (var r = cmd.ExecuteReader())
-        {
-            while (r.Read())
-            {
-                var raw = r.GetString(0);
-                if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
-                {
-                    days.Add(DateOnly.FromDateTime(dto.UtcDateTime));
-                }
-                else if (raw.Length >= 10 && DateOnly.TryParseExact(raw[..10], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
-                {
-                    days.Add(d);
-                }
-            }
-        }
-
         if (days.Count == 0) return (0, 0);
 
         int longest = 0;
@@ -2409,10 +2487,9 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             prev = day;
         }
 
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var anchor = days.Contains(today)
-            ? today
-            : (days.Contains(today.AddDays(-1)) ? today.AddDays(-1) : (DateOnly?)null);
+        var anchor = days.Contains(localToday)
+            ? localToday
+            : (days.Contains(localToday.AddDays(-1)) ? localToday.AddDays(-1) : (DateOnly?)null);
 
         int current = 0;
         if (anchor is DateOnly cursor)
@@ -2569,7 +2646,16 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     public void SavePlaybackProgress(int mediaFileId, double positionSeconds, double? totalDurationSeconds, DateTimeOffset now)
     {
         ValidateId(mediaFileId, nameof(mediaFileId));
+        if (!double.IsFinite(positionSeconds))
+            return;
         var safePos = Math.Max(0.0, positionSeconds);
+        // Non-finite/non-positive durations must not overwrite a good stored
+        // duration via COALESCE (Infinity persists, NaN binds as NULL).
+        var safeDuration = totalDurationSeconds is > 0 && double.IsFinite(totalDurationSeconds.Value)
+            ? totalDurationSeconds
+            : null;
+        if (safeDuration.HasValue)
+            safePos = Math.Min(safePos, safeDuration.Value);
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var command = Command(connection, null, """
@@ -2582,7 +2668,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             """);
         command.Parameters.AddWithValue("$id", mediaFileId);
         command.Parameters.AddWithValue("$pos", safePos);
-        command.Parameters.AddWithValue("$dur", (object?)totalDurationSeconds ?? DBNull.Value);
+        command.Parameters.AddWithValue("$dur", (object?)safeDuration ?? DBNull.Value);
         command.Parameters.AddWithValue("$now", now.ToString("O"));
         command.ExecuteNonQuery();
     }
@@ -2626,6 +2712,11 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 counts[part] = counts.GetValueOrDefault(part) + 1;
         }
     }
+
+    // Watch events are stored as UTC instants (diary/stats bucket by converting to local
+    // time); normalizing here keeps bucketing independent of the caller's offset.
+    private static string UtcIso(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
     private static void ValidateId(int value, string name)
     {

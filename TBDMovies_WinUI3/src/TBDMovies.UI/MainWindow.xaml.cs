@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
     private Storyboard? _activeTransitionStoryboard;
     private Page? _transitioningPage;
     private Storyboard? _splashStoryboard;
-    private bool _isClosed;
+    private volatile bool _isClosed;
     private bool _suppressShutdownOnClose;
     private DispatcherTimer? _globalToastTimer;
     private Action? _globalToastAction;
@@ -342,6 +342,17 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        // Hand the startup update-check claim back synchronously if this window's check never
+        // produced a definitive result, so the replacement shell window (language switch) can
+        // schedule its own instead of being blocked by a cancelled check. Bumping the
+        // generation stops the old background task from clearing the new window's claim.
+        if (!_myStartupCheckDefinitive &&
+            _myStartupCheckGeneration != 0 &&
+            System.Threading.Volatile.Read(ref _startupUpdateCheckGeneration) == _myStartupCheckGeneration)
+        {
+            System.Threading.Interlocked.Increment(ref _startupUpdateCheckGeneration);
+            System.Threading.Interlocked.Exchange(ref _startupUpdateCheckClaimed, 0);
+        }
         var updateCts = _updateCheckCts;
         _updateCheckCts = null;
         if (updateCts is not null)
@@ -402,6 +413,28 @@ public sealed partial class MainWindow : Window
             await initServicesTask;
             if (_isClosed) return;
             servicesSw.Stop();
+
+            // The ctor applied the Ambient Rain preference before services were
+            // ready (defaulting to enabled); re-apply now that the stored
+            // preference can actually be read, so "off" survives a restart.
+            // A settings-read failure must never abort startup navigation
+            // below (blank shell) — fall back to the default (enabled).
+            try
+            {
+                ApplyAmbientRainBackdropPreference();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Startup] Ambient Rain preference re-apply failed, defaulting to enabled: {ex.Message}");
+                if (AmbientRainLayer is not null)
+                {
+                    // Set the RTL side too: the preference method sets it after the settings
+                    // read that just threw, so without this the backdrop activates mirrored
+                    // for the wrong language direction.
+                    AmbientRainLayer.IsRightToLeft = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
+                    AmbientRainLayer.IsActive = true;
+                }
+            }
 
             // 3. Hydrate Home Page while StartupSplashOverlay remains visible on top (Z-order)
             var homeSw = Stopwatch.StartNew();
@@ -610,6 +643,7 @@ public sealed partial class MainWindow : Window
             _settingsPage.OperationsLogRequested += (_, _) => Navigate("operations");
             _settingsPage.ScanFolderRequested += (_, path) => _ = ScanMediaFolderAsync(path);
             _settingsPage.UpdateInstallRequested += (_, release) => _ = StartUpdateInstallDialogAsync(release);
+            _settingsPage.AutoCheckUpdatesEnabled += (_, _) => ScheduleStartupUpdateCheck();
             _settingsPage.LibraryDataChanged += (_, _) =>
             {
                 InvalidateQuickSearchCache();
@@ -1092,13 +1126,15 @@ public sealed partial class MainWindow : Window
     private void ApplyAmbientRainBackdropPreference()
     {
         if (AmbientRainLayer is null) return;
+        // RTL side first: if the settings read below throws, the caller's catch activates
+        // the backdrop with the correct side already in place.
+        AmbientRainLayer.IsRightToLeft = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
         var enabled = true;
         if (AppServices.IsAvailable)
         {
             var raw = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AmbientRainBackdrop);
             enabled = !string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
         }
-        AmbientRainLayer.IsRightToLeft = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
         AmbientRainLayer.IsActive = enabled;
     }
 
@@ -1404,7 +1440,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static bool _startupUpdateCheckStarted;
+    // Startup update check is claimed synchronously when scheduled (not after the 5s delay),
+    // so a shell restart inside that window cannot schedule a second concurrent check. The
+    // generation lets a closing window hand the claim back without the old background task
+    // later clearing a claim the new window owns. A definitive result keeps the claim for the
+    // session; a failed/rate-limited/cancelled check releases it (the backoff timestamp
+    // still prevents an immediate re-check).
+    private static int _startupUpdateCheckClaimed;
+    private static int _startupUpdateCheckGeneration;
+    private int _myStartupCheckGeneration;
+    private volatile bool _myStartupCheckDefinitive;
     private CancellationTokenSource? _updateCheckCts;
 
     internal void PrepareForUpdateExit()
@@ -1417,20 +1462,97 @@ public sealed partial class MainWindow : Window
     {
         if (_isClosed || !AppServices.IsAvailable) return;
 
-        // If a previous MainWindow (before language switch) already discovered an update, re-show it
-        if (TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease is not null)
+        // A settings-read failure here must never escape into the startup sequence.
+        try
         {
-            ShowUpdateAvailableBanner(TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease);
+            ScheduleStartupUpdateCheckCore();
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("MainWindow.ScheduleStartupUpdateCheck", ex.Message);
+        }
+    }
+
+    private void ScheduleStartupUpdateCheckCore()
+    {
+        var flow = TBDMovies.UI.Helpers.AppUpdateFlow.Service;
+        var rawAuto = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AutoCheckForUpdates);
+        var autoCheckOff = string.Equals(rawAuto, "false", StringComparison.OrdinalIgnoreCase);
+        var skipped = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion);
+
+        // If a previous MainWindow (before language switch) already discovered an update,
+        // re-show it — but respect auto-check-off and skipped-version here too, otherwise
+        // dismissing/skipping/disabling could never actually silence the banner.
+        var pendingRelease = TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease;
+        if (pendingRelease is not null)
+        {
+            if (autoCheckOff)
+            {
+                return;
+            }
+
+            if (TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(pendingRelease.Version, skipped))
+            {
+                TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+                TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
+            }
+            else
+            {
+                ShowUpdateAvailableBanner(pendingRelease);
+                return;
+            }
+        }
+
+        if (autoCheckOff) return;
+
+        var currentVersion = TBDMovies.UI.Helpers.AppUpdateFlow.GetCurrentAppVersion();
+        if (currentVersion is null)
+        {
+            // Unknown version: never guess, never offer a phantom update.
+            AppDiagnosticsLog.Record("MainWindow.StartupUpdateCheck", "Current app version unknown; skipping update check.");
             return;
         }
 
-        if (_startupUpdateCheckStarted) return;
+        // Pending-update marker: an update was found (or its silent install was launched) but
+        // this build is still older, so the install evidently did not take. Re-offer promptly
+        // by bypassing the 24h throttle. Once current >= pending, the marker is cleared.
+        var pendingVersion = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.PendingUpdateVersion);
+        var pendingNewer = false;
+        if (!string.IsNullOrWhiteSpace(pendingVersion))
+        {
+            if (TBDMovies.Application.Updates.AppVersionComparer.IsNewer(pendingVersion, currentVersion))
+            {
+                if (TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(pendingVersion, skipped))
+                {
+                    TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
+                }
+                else
+                {
+                    pendingNewer = true;
+                }
+            }
+            else
+            {
+                TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
+            }
+        }
 
-        var rawAuto = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.AutoCheckForUpdates);
-        if (string.Equals(rawAuto, "false", StringComparison.OrdinalIgnoreCase)) return;
+        if (!pendingNewer)
+        {
+            var lastCheck = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.LastUpdateCheckUtc);
+            if (!flow.IsAutoCheckDue(lastCheck)) return;
+        }
+        else if (TBDMovies.UI.Helpers.AppUpdateFlow.IsUpdateCheckFailureBackoffActive())
+        {
+            // Pending marker bypasses the 24h throttle, not the failure backoff.
+            return;
+        }
 
-        var lastCheck = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.LastUpdateCheckUtc);
-        if (!TBDMovies.UI.Helpers.AppUpdateFlow.Service.IsAutoCheckDue(lastCheck)) return;
+        // Claim synchronously, before any delay/background work.
+        if (System.Threading.Interlocked.CompareExchange(ref _startupUpdateCheckClaimed, 1, 0) != 0) return;
+        var generation = System.Threading.Interlocked.Increment(ref _startupUpdateCheckGeneration);
+        _myStartupCheckGeneration = generation;
+        _myStartupCheckDefinitive = false;
 
         var cts = new CancellationTokenSource();
         _updateCheckCts = cts;
@@ -1438,46 +1560,54 @@ public sealed partial class MainWindow : Window
 
         _ = Task.Run(async () =>
         {
+            var definitive = false;
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
                 if (ct.IsCancellationRequested || _isClosed || !AppServices.IsAvailable) return;
 
-                _startupUpdateCheckStarted = true;
-                var currentVersion = TBDMovies.UI.Helpers.AppUpdateFlow.GetCurrentAppVersion();
-                var result = await TBDMovies.UI.Helpers.AppUpdateFlow.Service
-                    .CheckForUpdateAsync(currentVersion, ct)
-                    .ConfigureAwait(false);
+                var result = await flow.CheckForUpdateAsync(currentVersion, ct).ConfigureAwait(false);
 
                 if (ct.IsCancellationRequested || _isClosed || !AppServices.IsAvailable) return;
 
-                if (result.Status is TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate
-                    or TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable)
+                switch (result.Status)
                 {
-                    AppServices.SettingsStore.Set(
-                        TBDMovies.Application.Configuration.SettingsKeys.LastUpdateCheckUtc,
-                        TBDMovies.UI.Helpers.AppUpdateFlow.Service.FormatCheckTimestampUtc(),
-                        DateTimeOffset.UtcNow);
-                }
+                    case TBDMovies.Application.Updates.UpdateCheckStatus.UpToDate:
+                        definitive = true;
+                        _myStartupCheckDefinitive = true;
+                        TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckNow();
+                        TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+                        TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
+                        return;
 
-                if (result.Status != TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable ||
-                    result.Release is null)
-                {
-                    return;
-                }
+                    case TBDMovies.Application.Updates.UpdateCheckStatus.UpdateAvailable when result.Release is not null:
+                        definitive = true;
+                        _myStartupCheckDefinitive = true;
+                        // Guarded stamp: a settings-write failure must not swallow a found update.
+                        TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckNow();
+                        var skippedNow = AppServices.SettingsStore.Get(
+                            TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion);
+                        if (TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(result.Release.Version, skippedNow))
+                        {
+                            TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
+                            return;
+                        }
 
-                var skipped = AppServices.SettingsStore.Get(TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion);
-                if (TBDMovies.Application.Updates.AppUpdateService.IsVersionSkipped(result.Release.Version, skipped))
-                {
-                    return;
-                }
+                        TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = result.Release;
+                        TBDMovies.UI.Helpers.AppUpdateFlow.TryPersistPendingUpdateVersion(result.Release.Version);
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (_isClosed) return;
+                            ShowUpdateAvailableBanner(result.Release);
+                        });
+                        return;
 
-                TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = result.Release;
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_isClosed) return;
-                    ShowUpdateAvailableBanner(result.Release);
-                });
+                    default:
+                        // OfflineOrFailed / RateLimited: back off ~2h instead of re-checking
+                        // on every startup.
+                        TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckBackoff();
+                        return;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -1486,6 +1616,17 @@ public sealed partial class MainWindow : Window
             catch (Exception ex)
             {
                 AppDiagnosticsLog.Record("MainWindow.StartupUpdateCheck", ex.Message);
+                TBDMovies.UI.Helpers.AppUpdateFlow.TryStampUpdateCheckBackoff();
+            }
+            finally
+            {
+                // Release the claim unless this check produced a definitive result, and only
+                // if no newer window has taken the claim over in the meantime.
+                if (!definitive &&
+                    System.Threading.Volatile.Read(ref _startupUpdateCheckGeneration) == generation)
+                {
+                    System.Threading.Interlocked.Exchange(ref _startupUpdateCheckClaimed, 0);
+                }
             }
         }, ct);
     }
@@ -1500,42 +1641,103 @@ public sealed partial class MainWindow : Window
         UpdateAvailableInfoBar.IsOpen = true;
     }
 
+    private void HideUpdateAvailableBanner()
+    {
+        // Visibility only, never IsOpen=false: IsOpen=false raises Closed, which is reserved
+        // for the user dismissing the banner (that clears PendingRelease). Programmatic
+        // hides (dialog opening) must keep PendingRelease so the banner can be restored.
+        if (UpdateAvailableInfoBar is not null)
+        {
+            UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private async Task StartUpdateInstallDialogAsync(TBDMovies.Application.Updates.AppUpdateReleaseInfo release)
     {
         if (_isClosed || RootGrid?.XamlRoot is null) return;
-        if (UpdateAvailableInfoBar is not null)
+
+        TBDMovies.UI.Helpers.AppUpdateFlow.UpdateDialogOutcome outcome;
+        try
         {
-            UpdateAvailableInfoBar.IsOpen = false;
-            UpdateAvailableInfoBar.Visibility = Visibility.Collapsed;
+            outcome = await TBDMovies.UI.Helpers.AppUpdateFlow.ShowUpdateDialogAsync(
+                RootGrid.XamlRoot,
+                release,
+                PrepareForUpdateExit,
+                onSkipVersion: () =>
+                {
+                    try
+                    {
+                        if (AppServices.IsAvailable)
+                        {
+                            AppServices.SettingsStore.Set(
+                                TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion,
+                                release.Version,
+                                DateTimeOffset.UtcNow);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        AppDiagnosticsLog.Record("MainWindow.SkipUpdateVersion", ex.Message);
+                    }
+                    TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+                    TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
+                },
+                // Hide the banner only once the dialog actually opens.
+                onDialogShown: HideUpdateAvailableBanner,
+                // Installer launch failed and the app stayed alive: window-close must shut
+                // down normally again.
+                onLaunchFailedStayAlive: () => _suppressShutdownOnClose = false);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("MainWindow.StartUpdateInstallDialog", ex.ToString());
+            outcome = TBDMovies.UI.Helpers.AppUpdateFlow.UpdateDialogOutcome.FailedToShow;
         }
 
-        await TBDMovies.UI.Helpers.AppUpdateFlow.ShowUpdateDialogAsync(
-            RootGrid.XamlRoot,
-            release,
-            PrepareForUpdateExit,
-            onSkipVersion: () =>
-            {
-                if (AppServices.IsAvailable)
-                {
-                    AppServices.SettingsStore.Set(
-                        TBDMovies.Application.Configuration.SettingsKeys.SkippedUpdateVersion,
-                        release.Version,
-                        DateTimeOffset.UtcNow);
-                }
-                TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
-            });
+        if (_isClosed) return;
+
+        if (outcome == TBDMovies.UI.Helpers.AppUpdateFlow.UpdateDialogOutcome.FailedToShow)
+        {
+            AppToastService.Show(LocalizationService.Text("UpdateDownloadFailed"), InfoBarSeverity.Warning);
+        }
+
+        // Restore the banner when the update is still pending (dialog cancelled, download
+        // failed then closed, release page opened, dialog failed to show). Skip/up-to-date
+        // clear PendingRelease, so nothing resurrects in those cases.
+        var pending = TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease;
+        if (pending is not null)
+        {
+            ShowUpdateAvailableBanner(pending);
+        }
+        else
+        {
+            HideUpdateAvailableBanner();
+        }
     }
 
     private void UpdateAvailableNowButton_Click(object sender, RoutedEventArgs e)
     {
         var release = TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease;
-        if (release is null) return;
+        if (release is null)
+        {
+            // Stale banner (e.g. a Settings manual check found up-to-date/skip and
+            // cleared the pending release): hide instead of a dead button.
+            HideUpdateAvailableBanner();
+            return;
+        }
         _ = StartUpdateInstallDialogAsync(release);
     }
 
     private void UpdateAvailableInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
+        // User dismissed the banner: clear the pending release and the persisted marker so
+        // neither a shell restart nor the pending-marker throttle bypass re-shows it. The
+        // update is offered again by the normal throttled check (or a manual Settings check).
+        // A failed silent install never passes through here (the app exited), so its marker
+        // survives for the prompt re-offer.
         sender.Visibility = Visibility.Collapsed;
+        TBDMovies.UI.Helpers.AppUpdateFlow.PendingRelease = null;
+        TBDMovies.UI.Helpers.AppUpdateFlow.TryClearPendingUpdateVersion();
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
@@ -1762,6 +1964,8 @@ public sealed partial class MainWindow : Window
 
     private object? _quickSearchPreviousFocus;
     private QuickSearchCacheKey? _quickSearchCacheKey;
+    private bool _suppressQuickSearchTextChanged;
+    private int _directPlayInFlight;
 
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
         Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
@@ -1805,7 +2009,17 @@ public sealed partial class MainWindow : Window
         QuickSearchEmptyText.Text = LocalizationService.Text("QuickSearchEmpty");
         QuickSearchHintText.Text = LocalizationService.Text("CommandPaletteHintActionable");
         QuickSearchKeyHintsText.Text = LocalizationService.Text("CommandPaletteKeyHintsActionable");
-        QuickSearchBox.Text = string.Empty;
+        // Setting Text fires TextChanged -> Populate; suppress it so opening
+        // populates exactly once (the explicit call below).
+        _suppressQuickSearchTextChanged = true;
+        try
+        {
+            QuickSearchBox.Text = string.Empty;
+        }
+        finally
+        {
+            _suppressQuickSearchTextChanged = false;
+        }
         PopulateQuickSearchResults(string.Empty);
         QuickSearchOverlay.Visibility = Visibility.Visible;
         IsQuickSearchVisible = true;
@@ -1925,6 +2139,7 @@ public sealed partial class MainWindow : Window
 
     private void QuickSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_suppressQuickSearchTextChanged) return;
         PopulateQuickSearchResults(QuickSearchBox.Text);
     }
 
@@ -2112,40 +2327,91 @@ public sealed partial class MainWindow : Window
 
         if (string.IsNullOrEmpty(trimmed))
         {
-            var continueRows = BuildContinueWatchingPaletteRows();
-            QuickSearchResultsList.ItemsSource = continueRows;
-            QuickSearchResultsList.SelectedIndex = continueRows.Length > 0 ? 0 : -1;
-            QuickSearchEmptyText.Visibility = continueRows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+            // Continue Watching first, then the quick actions, so the palette
+            // is actionable (sync/settings/random/...) before typing anything.
+            var rows = BuildContinueWatchingPaletteRows()
+                .Concat(BuildQuickActionRows())
+                .ToArray();
+            QuickSearchResultsList.ItemsSource = rows;
+            // Pre-select only a Continue Watching row. With quick actions
+            // alone, leave nothing selected so a bare Ctrl+K → Enter cannot
+            // fire the first quick action (Sync Trakt — network + remote
+            // mutations) without an explicit arrow/click selection; the
+            // Enter handlers no-op when SelectedItem is null.
+            QuickSearchResultsList.SelectedIndex =
+                rows.Length > 0 && rows[0].ContinueItem is not null ? 0 : -1;
+            QuickSearchEmptyText.Visibility = rows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
             return;
         }
 
-        var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(trimmed, _quickSearchEntries, maxResults: 15);
-        var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
-        var rows = matches.Select(m =>
-        {
-            var formattedYear = m.Entry.Year is > 0
-                ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                : null;
-            var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
-            _quickSearchPosterPaths.TryGetValue((m.Entry.Kind, m.Entry.Id), out var posterPath);
-            return new QuickSearchRow(
-                m.Entry,
-                m.Entry.Title,
-                subtitle,
-                DirectPlayTooltipText: playTooltip,
-                PosterSource: CreateSmallPosterImage(posterPath));
-        }).ToArray();
+        var isCommandMode = TBDMovies.Application.Services.CommandPaletteCommands.IsCommandModeQuery(trimmed, out var commandQuery);
+        var effectiveQuery = isCommandMode ? commandQuery : trimmed;
 
-        QuickSearchResultsList.ItemsSource = rows;
-        if (rows.Length > 0)
+        // Filter jumps match with or without the ">" prefix; quick actions
+        // match on their localized title or their EN/AR search aliases, so
+        // typing "settings"/"sync" (or the Arabic equivalents) finds them.
+        var filterRows = effectiveQuery.Length == 0
+            ? BuildFilterJumpRows(">")
+            : BuildFilterJumpRows(">" + effectiveQuery);
+        var actionRows = BuildMatchingQuickActionRows(effectiveQuery);
+
+        var mediaRows = Array.Empty<QuickSearchRow>();
+        if (!isCommandMode)
+        {
+            var matches = TBDMovies.Application.Services.GlobalSearchService.SearchWithContext(trimmed, _quickSearchEntries, maxResults: 12);
+            var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
+            mediaRows = matches.Select(m =>
+            {
+                var formattedYear = m.Entry.Year is > 0
+                    ? LocalizationService.Digits(m.Entry.Year.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    : null;
+                var subtitle = TBDMovies.Application.Services.GlobalSearchService.FormatSubtitle(m, formattedYear);
+                _quickSearchPosterPaths.TryGetValue((m.Entry.Kind, m.Entry.Id), out var posterPath);
+                return new QuickSearchRow(
+                    m.Entry,
+                    m.Entry.Title,
+                    subtitle,
+                    DirectPlayTooltipText: playTooltip,
+                    PosterSource: CreateSmallPosterImage(posterPath));
+            }).ToArray();
+        }
+
+        // Media matches keep the top slots (Enter still opens the best title
+        // match); command rows follow. In ">" command mode there are no media
+        // rows, so commands lead.
+        var allRows = mediaRows
+            .Concat(filterRows.Take(6))
+            .Concat(actionRows)
+            .ToArray();
+
+        QuickSearchResultsList.ItemsSource = allRows;
+        if (allRows.Length > 0)
         {
             QuickSearchResultsList.SelectedIndex = 0;
             QuickSearchEmptyText.Visibility = Visibility.Collapsed;
         }
         else
         {
+            QuickSearchResultsList.SelectedIndex = -1;
             QuickSearchEmptyText.Visibility = Visibility.Visible;
         }
+    }
+
+    private QuickSearchRow[] BuildMatchingQuickActionRows(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return BuildQuickActionRows();
+        }
+
+        var normalizedQuery = TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(query.Trim());
+        return BuildQuickActionRows()
+            .Where(row =>
+                TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(row.Title)
+                    .Contains(normalizedQuery, StringComparison.CurrentCultureIgnoreCase)
+                || TBDMovies.Application.Services.CommandPaletteCommands.NormalizeForBilingualSearch(GetCommandSearchAliases(row.CommandId))
+                    .Contains(normalizedQuery, StringComparison.CurrentCultureIgnoreCase))
+            .ToArray();
     }
 
     private static bool IsControlModifierDown()
@@ -2244,6 +2510,8 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Button { Tag: QuickSearchRow row } && row.CanDirectPlay)
         {
+            // RoutedEventArgs has no Handled in WinUI; the DirectPlay
+            // in-flight guard covers a click also surfacing as ItemClick.
             _ = DirectPlayQuickSearchRowAsync(row);
         }
     }
@@ -2328,6 +2596,20 @@ public sealed partial class MainWindow : Window
     private async Task DirectPlayQuickSearchRowAsync(QuickSearchRow row)
     {
         if (!AppServices.IsAvailable) return;
+        // A second queued Enter/click must not launch playback twice.
+        if (System.Threading.Interlocked.Exchange(ref _directPlayInFlight, 1) == 1) return;
+        try
+        {
+            await DirectPlayQuickSearchRowCoreAsync(row);
+        }
+        finally
+        {
+            System.Threading.Volatile.Write(ref _directPlayInFlight, 0);
+        }
+    }
+
+    private async Task DirectPlayQuickSearchRowCoreAsync(QuickSearchRow row)
+    {
         CloseQuickSearch(restoreFocus: false);
 
         var target = BuildDirectPlayTarget(row);

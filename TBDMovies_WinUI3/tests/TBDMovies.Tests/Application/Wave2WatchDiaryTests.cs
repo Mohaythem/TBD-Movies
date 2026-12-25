@@ -121,7 +121,7 @@ public sealed class Wave2WatchDiaryTests : IDisposable
     }
 
     [Fact]
-    public void LogRewatch_AppendsEventClearsWatchlistAndComputesChronologicalRewatchFlag()
+    public void LogRewatch_AppendsEventAndComputesChronologicalRewatchFlag()
     {
         SeedMovie(1, "Interstellar", 2014);
         SeedMovie(2, "Inception", 2010);
@@ -135,7 +135,9 @@ public sealed class Wave2WatchDiaryTests : IDisposable
         var first = diary.LogRewatch(1, new DateTimeOffset(2025, 6, 1, 20, 0, 0, TimeSpan.Zero));
         Assert.False(first.IsRewatch);
         Assert.True(personal.IsMovieWatched(1));
-        Assert.Null(personal.GetState(1).WatchlistAddedAt);
+        // D7 (2026-12-24): a backdated log must not wipe current watchlist state; only a
+        // recent, latest watch clears it (covered in Audit20261224Slice1Tests).
+        Assert.NotNull(personal.GetState(1).WatchlistAddedAt);
         Assert.True(_tracker.PlaybackRevision > revBefore);
 
         var rewatch = diary.LogRewatch(1, new DateTimeOffset(2026, 3, 15, 21, 0, 0, TimeSpan.Zero));

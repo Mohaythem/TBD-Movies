@@ -841,7 +841,7 @@ public sealed class TraktDataClientTests
         var handler = new FakeHttpMessageHandler();
         handler.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.Created)
         {
-            Content = new StringContent("{\"added\":{\"movies\":[{}]},\"existing\":{\"movies\":[]},\"not_found\":{\"movies\":[]}}")
+            Content = new StringContent("{\"added\":{\"movies\":1},\"existing\":{\"movies\":0},\"not_found\":{\"movies\":[]}}")
         });
         using var client = new HttpClient(handler);
         using var trakt = new TraktDataClient(client);

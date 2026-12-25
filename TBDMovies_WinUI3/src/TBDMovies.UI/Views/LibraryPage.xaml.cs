@@ -120,7 +120,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     {
         var count = PopulateLibrary();
         UpdateVisualCountAndEmptyState(count);
-        if (savedOffset > 0)
+        // Error/empty scrolls to the top so the header message is in view (C1);
+        // restoring the saved deep offset here would undo that.
+        if (savedOffset > 0 && count > 0 && _state != LibraryViewState.Error)
         {
             DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
@@ -138,6 +140,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             MoviesGrid.ItemsSource = Array.Empty<LibraryCardItem>();
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
+            ScrollGridToTopImmediate();
             return;
         }
 
@@ -157,6 +160,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
             EmptyState.ActionText = LocalizationService.Text(filtered ? "ClearSearch" : "OnboardingAddMedia");
             EmptyState.IsActionVisible = true;
+            ScrollGridToTopImmediate();
         }
     }
 
@@ -238,6 +242,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     public void Activate()
     {
         _isActivated = true;
+        EnsureGridScrollViewerHooked();
         TraktSync.UpdateSyncStatus();
         var currentSnapshot = AppServices.LibrarySnapshot;
 
@@ -647,6 +652,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
         var grid = MoviesGrid;
         var anchor = CaptureFirstVisibleItem(grid);
+        var previousOffset = GetCurrentScrollOffset();
+        var headerHeight = (grid.Header as FrameworkElement)?.ActualHeight ?? 0.0;
         var generation = ++_viewSwitchGeneration;
         var source = grid.ItemsSource;
         var resources = XamlApplication.Current.Resources;
@@ -671,7 +678,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 ApplyLibraryLayout(MoviesGrid);
                 if (anchor is not null)
                 {
-                    if (ReferenceEquals(anchor, grid.Items.Count > 0 ? grid.Items[0] : null))
+                    // Only jump to offset 0 (header fully shown) when the user was already
+                    // within the header; scrolled just past it, keep the first row in place.
+                    if (ReferenceEquals(anchor, grid.Items.Count > 0 ? grid.Items[0] : null)
+                        && previousOffset <= headerHeight)
                     {
                         GetGridScrollViewer()?.ChangeView(null, 0.0, null, disableAnimation: true);
                     }
@@ -684,7 +694,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         });
     }
 
-    private bool _scrollViewerHooked;
+    private readonly HashSet<ScrollViewer> _hookedScrollViewers = new();
+    private ScrollViewer? _activeScrollViewer;
 
     private void LibraryGrid_Loaded(object sender, RoutedEventArgs e)
     {
@@ -695,19 +706,42 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
+    // No one-shot latch: re-checked on Loaded/Activate/SizeChanged so a ScrollViewer
+    // created late (or recreated by a template re-apply) still gets hooked, mirroring
+    // MyListsPage. The HashSet dedupes; _activeScrollViewer ignores stale viewers.
     private void EnsureGridScrollViewerHooked()
     {
-        if (_scrollViewerHooked) return;
         var sv = GetGridScrollViewer();
         if (sv is null) return;
-        sv.ViewChanged += GridScrollViewer_ViewChanged;
-        _scrollViewerHooked = true;
+        if (_hookedScrollViewers.Add(sv))
+        {
+            sv.ViewChanged += GridScrollViewer_ViewChanged;
+        }
+        _activeScrollViewer = sv;
         UpdateScrollToTopVisibility(sv.VerticalOffset);
+    }
+
+    private void UnhookGridScrollViewers()
+    {
+        foreach (var sv in _hookedScrollViewers)
+        {
+            sv.ViewChanged -= GridScrollViewer_ViewChanged;
+        }
+        _hookedScrollViewers.Clear();
+        _activeScrollViewer = null;
+    }
+
+    private void ScrollGridToTopImmediate()
+    {
+        EnsureGridScrollViewerHooked();
+        GetGridScrollViewer()?.ChangeView(
+            horizontalOffset: null, verticalOffset: 0.0, zoomFactor: null, disableAnimation: true);
+        UpdateScrollToTopVisibility(0.0);
     }
 
     private void GridScrollViewer_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
-        if (sender is ScrollViewer sv)
+        if (sender is ScrollViewer sv && ReferenceEquals(sv, _activeScrollViewer))
         {
             UpdateScrollToTopVisibility(sv.VerticalOffset);
         }
@@ -733,6 +767,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (sender is GridView grid)
         {
             ApplyLibraryLayout(grid);
+            EnsureGridScrollViewerHooked();
         }
     }
 
@@ -956,6 +991,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             MoviesGrid.ItemsSource = Array.Empty<LibraryCardItem>();
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
+            if (_state == LibraryViewState.Error)
+            {
+                ScrollGridToTopImmediate();
+            }
             return;
         }
 
@@ -969,6 +1008,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             MoviesGrid.ItemsSource = Array.Empty<LibraryCardItem>();
             EmptyState.Visibility = Visibility.Collapsed;
             CountText.Text = string.Empty;
+            ScrollGridToTopImmediate();
             return;
         }
 
@@ -991,6 +1031,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         EmptyState.Message = LocalizationService.Text(filtered ? "NoResultsHelp" : "EmptyLibraryHelp");
         EmptyState.ActionText = LocalizationService.Text(filtered ? "ClearSearch" : "OnboardingAddMedia");
         EmptyState.IsActionVisible = true;
+        ScrollGridToTopImmediate();
     }
 
     private int PopulateLibrary()
@@ -2643,7 +2684,16 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private ScrollViewer? GetGridScrollViewer()
     {
-        if (_gridScrollViewer is not null) return _gridScrollViewer;
+        if (_gridScrollViewer is not null)
+        {
+            // A template re-apply can replace the ScrollViewer; only reuse the cached
+            // one while it is still a descendant of the grid.
+            for (DependencyObject? node = _gridScrollViewer; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (ReferenceEquals(node, MoviesGrid)) return _gridScrollViewer;
+            }
+            _gridScrollViewer = null;
+        }
         _gridScrollViewer = FindChild<ScrollViewer>(MoviesGrid);
         return _gridScrollViewer;
     }
@@ -3017,6 +3067,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     private void OnLibraryPageLoaded(object sender, RoutedEventArgs e)
     {
+        EnsureGridScrollViewerHooked();
         if (XamlRoot?.Content is UIElement rootContent)
         {
             rootContent.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnRootPreviewKeyDown), handledEventsToo: true);
@@ -3029,6 +3080,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             rootContent.RemoveHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnRootPreviewKeyDown));
         }
+        UnhookGridScrollViewers();
         Deactivate();
     }
 

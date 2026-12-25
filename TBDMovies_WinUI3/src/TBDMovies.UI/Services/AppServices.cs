@@ -894,15 +894,55 @@ internal static class AppServices
                 backdropReference: string.IsNullOrWhiteSpace(cloudShow.BackdropReference) ? null : cloudShow.BackdropReference.Trim(),
                 tagline: string.IsNullOrWhiteSpace(cloudShow.Tagline) ? null : cloudShow.Tagline.Trim());
 
+            // A same-sort-title row is not automatically this show (different year/remake):
+            // adopt an unmatched row only when both years are known and equal, attaching the
+            // provider identity in this same unit of work. Without that evidence, refuse -
+            // returning the row would aim this show's watch/rate/relink actions at another
+            // series, and the sort-title unique index forbids a second row beside it.
             var bySort = uow.TvShows.GetBySortTitle(data.SortTitle);
-            if (bySort is not null &&
-                (string.IsNullOrWhiteSpace(bySort.Data.ExternalId) || string.Equals(bySort.Data.ExternalId, externalId, StringComparison.Ordinal)))
+            switch (CloudShowIdentityPolicy.Classify(bySort, externalId, data.Year))
             {
-                if (bySort.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Pending)
+                case CloudShowIdentityPolicy.SortTitleMatch.AlreadyIdentified:
+                    if (bySort!.MetadataStatus != TBDMovies.Domain.Library.Movies.MetadataStatus.Ready)
+                    {
+                        _cloudHydrator?.Enqueue(isShow: true, bySort.Id);
+                    }
+                    return bySort.Id;
+                case CloudShowIdentityPolicy.SortTitleMatch.AdoptUnmatched:
                 {
-                    _cloudHydrator?.Enqueue(isShow: true, bySort.Id);
+                    var local = bySort!.Data;
+                    var adopted = new TBDMovies.Domain.Library.Shows.TvShowCatalogData(
+                        provider: "TMDB",
+                        externalId: externalId,
+                        title: local.Title,
+                        originalTitle: local.OriginalTitle,
+                        year: local.Year,
+                        overview: local.Overview,
+                        genres: local.Genres,
+                        posterReference: local.PosterReference,
+                        // Adoption attaches a TMDB identity to a typically
+                        // NeedsMatch/Failed row; keeping that status would
+                        // leave it un-hydrated with sparse fields forever.
+                        metadataStatus: local.MetadataStatus == TBDMovies.Domain.Library.Movies.MetadataStatus.Ready
+                            ? TBDMovies.Domain.Library.Movies.MetadataStatus.Ready
+                            : TBDMovies.Domain.Library.Movies.MetadataStatus.Pending,
+                        rating: local.Rating,
+                        backdropReference: local.BackdropReference,
+                        tagline: local.Tagline);
+                    uow.TvShows.UpdateMetadata(bySort.Id, adopted, DateTimeOffset.UtcNow);
+                    uow.TvShows.RegisterAlias(bySort.Id, data.SortTitle, DateTimeOffset.UtcNow);
+                    if (_closed) return null;
+                    uow.Commit();
+                    if (local.MetadataStatus != TBDMovies.Domain.Library.Movies.MetadataStatus.Ready)
+                    {
+                        _cloudHydrator?.Enqueue(isShow: true, bySort.Id);
+                    }
+                    return bySort.Id;
                 }
-                return bySort.Id;
+                case CloudShowIdentityPolicy.SortTitleMatch.Reject:
+                    Trace.WriteLine(
+                        $"[AppServices.EnsureCloudShow] Sort-title owner {bySort!.Id} is not TMDB {externalId}; refusing to adopt or duplicate it.");
+                    return null;
             }
 
             var created = uow.TvShows.Create(data, DateTimeOffset.UtcNow);
@@ -1168,22 +1208,68 @@ internal static class AppServices
             DataSource = Path.Combine(DataFolder, "library.db")
         }.ToString();
 
+    /// <summary>
+    /// Serializes whole-database maintenance: backup, restore (which swaps the database file),
+    /// and the Settings clears. Without one shared gate a clear confirmed while a restore runs
+    /// executes against whichever file is live mid-swap - wiping the restored library or being
+    /// silently lost - while both operations report success. The Settings page additionally
+    /// claims a single UI slot across the same operations so the user is never offered a
+    /// second confirmation while one is running; this gate is the defense in depth for any
+    /// other caller (e.g. the startup weekly backup). Callers run on background threads.
+    /// </summary>
+    private static readonly SemaphoreSlim DbMaintenanceGate = new(1, 1);
+
+    /// <summary>
+    /// True while a whole-database maintenance operation (backup/restore/clear) holds
+    /// <see cref="DbMaintenanceGate" />. The update flow consults this before exiting for the
+    /// installer: exiting mid-restore/clear is exactly what the gate exists to prevent, and the
+    /// modal update dialog does not stop a maintenance operation already running behind it.
+    /// Best-effort snapshot (the gate can be claimed a moment later); the Settings claim that
+    /// starts maintenance also disables its own buttons, so this closes the practical window.
+    /// </summary>
+    public static bool IsDbMaintenanceBusy => DbMaintenanceGate.CurrentCount == 0;
+
+    private static T WithDbMaintenanceGate<T>(Func<T> operation)
+    {
+        DbMaintenanceGate.Wait();
+        try
+        {
+            return operation();
+        }
+        finally
+        {
+            DbMaintenanceGate.Release();
+        }
+    }
+
     public static string CreateDatabaseBackup(string label = "manual") =>
-        TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.CreateVerifiedBackup(LibraryConnectionString(), label);
+        WithDbMaintenanceGate(() =>
+            TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.CreateVerifiedBackup(LibraryConnectionString(), label));
 
     public static string? EnsureWeeklyDatabaseBackupIfDue() =>
-        TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.EnsureWeeklyBackupIfDue(LibraryConnectionString());
+        WithDbMaintenanceGate(() =>
+            TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.EnsureWeeklyBackupIfDue(LibraryConnectionString()));
 
     public static bool IsBackupWithinSafeDirectory(string backupPath) =>
         TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.IsWithinBackupDirectory(backupPath, LibraryConnectionString());
 
-    public static void RestoreDatabaseBackup(string backupPath)
-    {
-        var connectionString = LibraryConnectionString();
-        TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.RestoreFromBackup(backupPath, connectionString);
-        new DatabaseMigrator(connectionString).Migrate();
-        _revisionTracker?.IncrementAll();
-    }
+    public static void RestoreDatabaseBackup(string backupPath) =>
+        WithDbMaintenanceGate<object?>(() =>
+        {
+            var connectionString = LibraryConnectionString();
+            TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.RestoreFromBackup(backupPath, connectionString);
+            new DatabaseMigrator(connectionString).Migrate();
+            _revisionTracker?.IncrementAll();
+            return null;
+        });
+
+    /// <summary>Clear-library under the same gate as restore/backup; see <see cref="DbMaintenanceGate" />.</summary>
+    public static TBDMovies.Application.Dto.ClearLibraryDataResult ClearLibraryData() =>
+        WithDbMaintenanceGate(() => Settings.ClearLibraryData());
+
+    /// <summary>Clear-history under the same gate as restore/backup; see <see cref="DbMaintenanceGate" />.</summary>
+    public static int ClearWatchHistory() =>
+        WithDbMaintenanceGate(() => WatchHistory.ClearWatchHistory());
 
     public static IReadOnlyList<TBDMovies.Infrastructure.Persistence.DatabaseBackupSummary> ListDatabaseBackups() =>
         TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.ListBackups(LibraryConnectionString());
@@ -1481,58 +1567,79 @@ internal static class AppServices
                 _cloudHydrationCts?.Cancel();
             }
             catch { }
-            _cloudHydrator?.Dispose();
+            // Every Dispose is individually guarded: one throwing Dispose must not skip the
+            // WAL checkpoint / pool release / instance-guard release below (the update flow
+            // exits the process right after this, so a skipped step is never retried).
+            SafeDispose(_cloudHydrator);
             _cloudHydrator = null;
-            _cloudHydrationCts?.Dispose();
+            SafeDispose(_cloudHydrationCts);
             _cloudHydrationCts = null;
-            _inboundWatcher?.Dispose();
+            SafeDispose(_inboundWatcher);
             _inboundWatcher = null;
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                Task.Run(() => _playbackTrackingService?.StopActivePlaybackAsync(cts.Token)).GetAwaiter().GetResult();
+                var stopTask = Task.Run(() => _playbackTrackingService?.StopActivePlaybackAsync(cts.Token));
+                // Bound the wait: the 2s token only helps if the stop honors it. A stop that
+                // ignores cancellation must not hang shutdown (and, during an update, the
+                // installer launch) forever on the UI thread.
+                if (!stopTask.Wait(TimeSpan.FromSeconds(3)))
+                {
+                    Trace.WriteLine("[AppServices] StopActivePlaybackAsync on shutdown did not finish within 3s; continuing shutdown.");
+                    // Observe any later fault so it cannot surface as an unobserved exception.
+                    _ = stopTask.ContinueWith(
+                        static t => Trace.WriteLine($"[AppServices] Late StopActivePlaybackAsync fault: {t.Exception?.GetBaseException().Message}"),
+                        TaskContinuationOptions.OnlyOnFaulted);
+                }
             }
             catch (Exception ex)
             {
                 Trace.WriteLine($"[AppServices] StopActivePlaybackAsync on shutdown timed out or threw: {ex.Message}");
             }
-            _traktSyncService?.Dispose();
-            _traktAuthClient?.Dispose();
-            _traktDataClient?.Dispose();
-            _coordinator?.Dispose();
-            _operationStore?.Dispose();
-            Clear();
+            SafeDispose(_traktSyncService);
+            SafeDispose(_traktAuthClient);
+            SafeDispose(_traktDataClient);
+            SafeDispose(_coordinator);
+            SafeDispose(_operationStore);
+            try { Clear(); } catch (Exception ex) { Trace.WriteLine($"[AppServices] Clear on shutdown threw: {ex.Message}"); }
             _initialized = false;
             InitializationError = "The application is shutting down.";
-            DatabaseBootstrap.ReleasePooledConnections();
+            try { DatabaseBootstrap.ReleasePooledConnections(); }
+            catch (Exception ex) { Trace.WriteLine($"[AppServices] ReleasePooledConnections on shutdown threw: {ex.Message}"); }
 
             // Release library ownership last, after every database handle this process holds is closed
             // and the connection pool is cleared. A second process must not be able to acquire the guard
             // and start migration or recovery while this process still has open handles to library.db.
-            _instanceGuard?.Dispose();
+            SafeDispose(_instanceGuard);
             _instanceGuard = null;
         }
+    }
+
+    private static void SafeDispose(IDisposable? disposable)
+    {
+        try { disposable?.Dispose(); }
+        catch (Exception ex) { Trace.WriteLine($"[AppServices] Dispose on shutdown threw: {ex.Message}"); }
     }
 
     /// <summary>Drops every published service. The caller holds <see cref="Gate" />.</summary>
     private static void Clear()
     {
         try { _cloudHydrationCts?.Cancel(); } catch { }
-        _cloudHydrator?.Dispose();
+        SafeDispose(_cloudHydrator);
         _cloudHydrator = null;
-        _cloudHydrationCts?.Dispose();
+        SafeDispose(_cloudHydrationCts);
         _cloudHydrationCts = null;
-        _inboundWatcher?.Dispose();
+        SafeDispose(_inboundWatcher);
         _inboundWatcher = null;
         _mediaFolderScanner = null;
         _localizedMetadata = null;
-        _traktSyncService?.Dispose();
+        SafeDispose(_traktSyncService);
         _traktSyncService = null;
         _trakt = null;
         _traktAuthService = null;
-        _traktAuthClient?.Dispose();
+        SafeDispose(_traktAuthClient);
         _traktAuthClient = null;
-        _traktDataClient?.Dispose();
+        SafeDispose(_traktDataClient);
         _traktDataClient = null;
         _traktLocalSnapshot = null;
         _traktProjection = null;
@@ -1558,9 +1665,9 @@ internal static class AppServices
         _settingsRepository = null;
         _mediaFiles = null;
         _availabilityInspector = null;
-        _posterCache?.Dispose();
+        SafeDispose(_posterCache);
         _posterCache = null;
-        _tmdbClient?.Dispose();
+        SafeDispose(_tmdbClient);
         _tmdbClient = null;
         _metadataProvider = null;
         _matching = null;
@@ -1568,7 +1675,7 @@ internal static class AppServices
         _personalRepo = null;
         _watchHistoryRepo = null;
         _subtitles = null;
-        _subDlClient?.Dispose();
+        SafeDispose(_subDlClient);
         _subDlClient = null;
         _subtitleDownloader = null;
         _operationStore = null;

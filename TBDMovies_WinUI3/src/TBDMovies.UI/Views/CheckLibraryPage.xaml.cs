@@ -1218,14 +1218,23 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             RebuildMergedDuplicates();
             _lastStorageSnapshot = null;
 
-            RemapResultInfo.Severity = InfoBarSeverity.Success;
+            // D6: a non-empty Warning means the catalog remap committed but
+            // part of the folder-config update was skipped/failed — surface
+            // partial success, never unconditional Success.
+            var remapWarning = string.IsNullOrWhiteSpace(result.Warning) ? null : result.Warning;
+            RemapResultInfo.Severity = remapWarning is null
+                ? InfoBarSeverity.Success
+                : InfoBarSeverity.Warning;
             RemapResultInfo.Title = LocalizationService.Text("RelocateOfflineRootSuccessTitle");
-            RemapResultInfo.Message = result.UpdatedFolderConfigCount > 0
+            var remapMessage = result.UpdatedFolderConfigCount > 0
                 ? LocalizationService.Format(
                     "RelocateOfflineRootSuccessWithFoldersFormat",
                     result.RemappedCount,
                     result.UpdatedFolderConfigCount)
                 : LocalizationService.Format("RelocateOfflineRootSuccessFormat", result.RemappedCount);
+            RemapResultInfo.Message = remapWarning is null
+                ? remapMessage
+                : remapMessage + "\n" + remapWarning;
             RemapResultInfo.IsOpen = true;
 
             MediaRegistered?.Invoke(this, EventArgs.Empty);

@@ -151,7 +151,9 @@ public sealed class AppUpdateServiceTests : IDisposable
             metadataHandlerFactory: () => new StubHttpMessageHandler((_, _) =>
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound))));
         var notFoundResult = await notFoundService.CheckForUpdateAsync("1.1.0");
-        Assert.Equal(UpdateCheckStatus.UpToDate, notFoundResult.Status);
+        // 404 (repo private/renamed, no stable release) is a failure, not "up to date".
+        Assert.Equal(UpdateCheckStatus.OfflineOrFailed, notFoundResult.Status);
+        Assert.Equal("no_releases", notFoundResult.ErrorCode);
 
         var rateLimitedService = new AppUpdateService(
             metadataHandlerFactory: () => new StubHttpMessageHandler((_, _) =>
@@ -163,7 +165,7 @@ public sealed class AppUpdateServiceTests : IDisposable
     [Fact]
     public async Task DownloadInstallerAsync_FollowsAllowedRedirect_VerifiesSha256_AndCleansOldFiles()
     {
-        var payload = Encoding.UTF8.GetBytes("FAKE-INNO-SETUP-PAYLOAD-FOR-TEST-1234567890");
+        var payload = Encoding.UTF8.GetBytes("MZ-FAKE-INNO-SETUP-PAYLOAD-FOR-TEST-1234567890");
         var expectedSha = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
 
         var oldInstaller = Path.Combine(_tempDir, "TBDMoviesSetup-1.0.0.exe");
@@ -237,14 +239,17 @@ public sealed class AppUpdateServiceTests : IDisposable
         Assert.False(evilResult.Success);
         Assert.Equal("disallowed_redirect", evilResult.ErrorCode);
 
+        var tamperedPayload = Encoding.UTF8.GetBytes("MZtampered");
         var mismatchService = new AppUpdateService(
             downloadHandlerFactory: () => new StubHttpMessageHandler((_, _) =>
                 Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new ByteArrayContent(Encoding.UTF8.GetBytes("tampered"))
+                    Content = new ByteArrayContent(tamperedPayload)
                 })));
 
-        var mismatchResult = await mismatchService.DownloadInstallerAsync(release, _tempDir);
+        // Same size + MZ header, so the hash check is what must reject it.
+        var mismatchRelease = release with { InstallerSizeBytes = tamperedPayload.Length };
+        var mismatchResult = await mismatchService.DownloadInstallerAsync(mismatchRelease, _tempDir);
         Assert.False(mismatchResult.Success);
         Assert.Equal("sha256_mismatch", mismatchResult.ErrorCode);
         Assert.Empty(Directory.GetFiles(_tempDir));

@@ -36,8 +36,8 @@ public class LibraryService : ILibraryUiActions, IPersonalLibraryUiActions
     public IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActivePlaybackProgress() =>
         _personal?.ListActiveMoviePlaybackProgress() ?? new Dictionary<int, (int PositionSeconds, int DurationSeconds)>();
 
-    public LibraryStatistics GetLibraryStatistics() =>
-        _personal?.GetLibraryStatistics() ?? LibraryStatistics.Empty;
+    public LibraryStatistics GetLibraryStatistics(TimeZoneInfo? timeZone = null, DateTimeOffset? now = null) =>
+        _personal?.GetLibraryStatistics(timeZone, now) ?? LibraryStatistics.Empty;
 
     public IReadOnlyDictionary<int, IReadOnlyList<string>> ListMovieFilePaths() =>
         _mediaFiles.ListAll()

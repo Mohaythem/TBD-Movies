@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -32,6 +33,15 @@ public sealed class WatchDiaryDialog : ContentDialog
     private WatchEventMediaKind? _selectedKind;
     private int? _selectedYear;
     private bool _suppressYearSelection;
+
+    // Page size stays 500 so a long history never builds thousands of rows
+    // at once; each fetch asks for one extra row as a "more exist" sentinel.
+    private const int DiaryPageSize = 500;
+    private int _loadedCount;
+    private bool _hasMoreEntries;
+    private bool _isLoadingPage;
+    private string? _currentMonthKey;
+    private Button? _showMoreButton;
 
     public WatchDiaryDialog(Action<int>? onOpenMovie = null, Action<int>? onOpenShow = null)
     {
@@ -134,13 +144,29 @@ public sealed class WatchDiaryDialog : ContentDialog
         RebuildEntries();
     }
 
-    public static Task ShowAsync(
+    private static int s_showInFlight;
+
+    public static async Task ShowAsync(
         Microsoft.UI.Xaml.XamlRoot xamlRoot,
         Action<int>? onOpenMovie = null,
         Action<int>? onOpenShow = null)
     {
-        var dialog = new WatchDiaryDialog(onOpenMovie, onOpenShow) { XamlRoot = xamlRoot };
-        return ContentDialogCoordinator.ShowAsync(dialog);
+        // A double-click must not queue a second diary behind the first in
+        // the ContentDialogCoordinator.
+        if (Interlocked.Exchange(ref s_showInFlight, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            var dialog = new WatchDiaryDialog(onOpenMovie, onOpenShow) { XamlRoot = xamlRoot };
+            await ContentDialogCoordinator.ShowAsync(dialog);
+        }
+        finally
+        {
+            Volatile.Write(ref s_showInFlight, 0);
+        }
     }
 
     private void PopulateYearFilter()
@@ -193,56 +219,131 @@ public sealed class WatchDiaryDialog : ContentDialog
     private void RebuildEntries()
     {
         _entriesPanel.Children.Clear();
+        _loadedCount = 0;
+        _hasMoreEntries = false;
+        _currentMonthKey = null;
+        _showMoreButton = null;
+        LoadNextPage();
+    }
 
-        IReadOnlyList<WatchDiaryEntry> entries;
-        try
+    private void LoadNextPage()
+    {
+        if (_isLoadingPage)
         {
-            entries = _service.GetDiary(year: _selectedYear, month: null, kind: _selectedKind, limit: 500, offset: 0);
-        }
-        catch
-        {
-            entries = Array.Empty<WatchDiaryEntry>();
-        }
-
-        _countText.Text = LocalizationService.Format(
-            "WatchDiaryEntryCountFormat",
-            LocalizationService.Number(entries.Count));
-
-        if (entries.Count == 0)
-        {
-            var empty = new TextBlock
-            {
-                Text = LocalizationService.Text("WatchDiaryEmpty"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 32, 0, 32),
-                Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
-            };
-            _entriesPanel.Children.Add(empty);
             return;
         }
 
-        string? currentMonthKey = null;
-        foreach (var entry in entries)
+        _isLoadingPage = true;
+        try
         {
-            var localDate = entry.WatchedAt.ToLocalTime();
-            var monthKey = localDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-            if (!string.Equals(currentMonthKey, monthKey, StringComparison.Ordinal))
+            IReadOnlyList<WatchDiaryEntry> fetched;
+            try
             {
-                currentMonthKey = monthKey;
-                var header = new TextBlock
+                // One extra row beyond the page is the sentinel that more
+                // entries exist past what is shown.
+                fetched = _service.GetDiary(
+                    year: _selectedYear, month: null, kind: _selectedKind,
+                    limit: DiaryPageSize + 1, offset: _loadedCount);
+            }
+            catch
+            {
+                fetched = Array.Empty<WatchDiaryEntry>();
+                if (_loadedCount > 0)
                 {
-                    Text = LocalizationService.Digits(localDate.ToString("MMMM yyyy", LocalizationService.Culture)),
-                    FontSize = 13,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
-                    Margin = new Thickness(2, _entriesPanel.Children.Count == 0 ? 0 : 10, 0, 2),
-                };
-                _entriesPanel.Children.Add(header);
+                    // Keep what is already shown and offer the retry; the
+                    // count stays honest about there being more.
+                    _hasMoreEntries = true;
+                    UpdateCountText();
+                    AddShowMoreButton();
+                    return;
+                }
             }
 
-            _entriesPanel.Children.Add(BuildEntryRow(entry, localDate));
+            _hasMoreEntries = fetched.Count > DiaryPageSize;
+            var page = _hasMoreEntries ? fetched.Take(DiaryPageSize).ToArray() : fetched;
+
+            if (_showMoreButton is not null)
+            {
+                _entriesPanel.Children.Remove(_showMoreButton);
+                _showMoreButton = null;
+            }
+
+            if (page.Count == 0 && _loadedCount == 0)
+            {
+                UpdateCountText();
+                var empty = new TextBlock
+                {
+                    Text = LocalizationService.Text("WatchDiaryEmpty"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    TextAlignment = TextAlignment.Center,
+                    Margin = new Thickness(0, 32, 0, 32),
+                    Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                };
+                _entriesPanel.Children.Add(empty);
+                return;
+            }
+
+            foreach (var entry in page)
+            {
+                var localDate = entry.WatchedAt.ToLocalTime();
+                var monthKey = localDate.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+                if (!string.Equals(_currentMonthKey, monthKey, StringComparison.Ordinal))
+                {
+                    _currentMonthKey = monthKey;
+                    var header = new TextBlock
+                    {
+                        Text = LocalizationService.Digits(localDate.ToString("MMMM yyyy", LocalizationService.Culture)),
+                        FontSize = 13,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeService.ResolveThemeBrush("TextFillColorSecondaryBrush"),
+                        Margin = new Thickness(2, _entriesPanel.Children.Count == 0 ? 0 : 10, 0, 2),
+                    };
+                    _entriesPanel.Children.Add(header);
+                }
+
+                _entriesPanel.Children.Add(BuildEntryRow(entry, localDate));
+            }
+
+            _loadedCount += page.Count;
+            UpdateCountText();
+
+            if (_hasMoreEntries)
+            {
+                AddShowMoreButton();
+            }
         }
+        finally
+        {
+            _isLoadingPage = false;
+        }
+    }
+
+    private void UpdateCountText()
+    {
+        // Honest count: while more pages remain this is "500+ entries", not
+        // a capped count presented as the total.
+        _countText.Text = LocalizationService.Format(
+            "WatchDiaryEntryCountFormat",
+            _hasMoreEntries
+                ? LocalizationService.Digits(string.Create(CultureInfo.InvariantCulture, $"{_loadedCount}+"))
+                : LocalizationService.Number(_loadedCount));
+    }
+
+    private void AddShowMoreButton()
+    {
+        if (_showMoreButton is not null)
+        {
+            _entriesPanel.Children.Remove(_showMoreButton);
+        }
+
+        _showMoreButton = new Button
+        {
+            Content = LocalizationService.Text("DetailsShowMore"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 6, 0, 2),
+        };
+        _showMoreButton.Click += (_, _) => LoadNextPage();
+        _entriesPanel.Children.Add(_showMoreButton);
     }
 
     private Border BuildEntryRow(WatchDiaryEntry entry, DateTimeOffset localDate)
@@ -363,7 +464,7 @@ public sealed class WatchDiaryDialog : ContentDialog
         var deleteLabel = LocalizationService.Text("WatchDiaryDeleteEntry");
         ToolTipService.SetToolTip(deleteBtn, deleteLabel);
         AutomationProperties.SetName(deleteBtn, deleteLabel);
-        deleteBtn.Click += (_, _) => DeleteEntry(entry.EventId);
+        deleteBtn.Click += (_, _) => DeleteEntry(entry);
         actionsRow.Children.Add(deleteBtn);
 
         Grid.SetColumn(actionsRow, 2);
@@ -447,18 +548,93 @@ public sealed class WatchDiaryDialog : ContentDialog
         }
     }
 
-    private void DeleteEntry(long eventId)
+    private void DeleteEntry(WatchDiaryEntry entry)
     {
         try
         {
-            _service.DeleteWatchEvent(eventId);
+            var deleteResult = _service.DeleteWatchEvent(entry.EventId);
+            PushTraktUnwatchIfLastEvent(entry, deleteResult);
             PopulateYearFilter();
             RebuildEntries();
         }
         catch
         {
             // Keep dialog responsive if the row was already removed.
-            RebuildEntries();
+            try
+            {
+                RebuildEntries();
+            }
+            catch
+            {
+                // Nothing more can be refreshed; the next open rebuilds.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Mirrors MovieDetailsPage's history delete: only push the whole-state
+    /// unwatch to Trakt when this was the last local watch event. The
+    /// isWatched:false push sends a timestamp-less history/remove that
+    /// deletes ALL plays for the item on Trakt, so with other local entries
+    /// remaining it would wipe remote history the user still has locally —
+    /// push nothing in that case. Without this, deleting the last event here
+    /// was undone by the next Trakt history pull (the entry resurrected).
+    /// The push enqueues an offline pending op on failure.
+    /// </summary>
+    private static void PushTraktUnwatchIfLastEvent(WatchDiaryEntry entry, WatchEventDeleteResult deleteResult)
+    {
+        // Branch on the delete transaction's orphan-aware resolved identity,
+        // not the entry's open-time identity: an entry unresolved when the
+        // dialog opened may resolve at delete (skipping the push would let
+        // the next Trakt pull resurrect it), and a title deleted+re-added
+        // while the dialog was open could make the stale id point at the
+        // wrong title. Only the season/episode numbers come from the entry.
+        if (deleteResult.IsStillWatched || deleteResult.MediaId is not > 0 || AppServices.Trakt is not { } trakt)
+        {
+            return;
+        }
+
+        var mediaId = deleteResult.MediaId.Value;
+        var watchedAt = deleteResult.WatchedAt;
+        if (deleteResult.Kind == WatchEventMediaKind.Movie)
+        {
+            var tmdbId = AppServices.GetMovieTmdbId(mediaId);
+            if (tmdbId is not > 0)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await trakt.PushMovieWatchedAsync(tmdbId.Value, watchedAt, isWatched: false).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[WatchDiaryDialog] Trakt PushMovieWatchedAsync(false) failed: {ex.Message}");
+                }
+            });
+        }
+        else if (entry.SeasonNumber is int seasonNumber && entry.EpisodeNumber is int episodeNumber)
+        {
+            var showTmdbId = AppServices.GetShowTmdbId(mediaId);
+            if (showTmdbId is not > 0)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await trakt.PushEpisodeWatchedAsync(showTmdbId.Value, seasonNumber, episodeNumber, watchedAt, isWatched: false).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[WatchDiaryDialog] Trakt PushEpisodeWatchedAsync(false) failed: {ex.Message}");
+                }
+            });
         }
     }
 }

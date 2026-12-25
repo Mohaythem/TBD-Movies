@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.Configuration;
@@ -45,6 +46,11 @@ public sealed record UpNextEpisodeCandidate(
 
 public sealed class PlaybackTrackingService
 {
+    // Derived from the entry (UI) assembly so it tracks the csproj version instead of
+    // drifting as a hand-bumped literal; same pattern as TraktRequestHeaders.
+    private static readonly string ScrobbleAppVersion =
+        Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "0.0.0";
+
     private sealed record ActivePlaybackSession(
         Guid SessionId,
         PlaybackMediaTarget Target,
@@ -652,6 +658,34 @@ public sealed class PlaybackTrackingService
             .ConfigureAwait(false);
     }
 
+    internal enum LiveProgressAction
+    {
+        Skip,
+        Save,
+        Clear,
+    }
+
+    /// <summary>
+    /// Live-save decision, aligned with <see cref="PersistOrClearProgress"/>: at/after the
+    /// 80% watched threshold no resume point may persist (a kill at 95% would otherwise
+    /// leave the item in Continue Watching at 95%, never marked watched), so clear instead
+    /// of saving. The exit path still owns marking watched. Positions are clamped to a
+    /// known duration; non-finite positions never save.
+    /// </summary>
+    internal static (LiveProgressAction Action, double PositionSeconds) ResolveLiveProgressSave(
+        double positionSeconds,
+        double? durationSeconds)
+    {
+        if (!double.IsFinite(positionSeconds) || positionSeconds < 10.0)
+            return (LiveProgressAction.Skip, 0.0);
+        if (QualifiesAsWatched(positionSeconds, durationSeconds))
+            return (LiveProgressAction.Clear, 0.0);
+        var clamped = durationSeconds is > 0 && double.IsFinite(durationSeconds.Value)
+            ? Math.Min(positionSeconds, durationSeconds.Value)
+            : positionSeconds;
+        return (LiveProgressAction.Save, clamped);
+    }
+
     private void SaveLivePlaybackProgress(
         int mediaFileId,
         double positionSeconds,
@@ -661,9 +695,15 @@ public sealed class PlaybackTrackingService
         if (_personalLibraryRepository is null || mediaFileId <= 0) return;
         try
         {
-            if (positionSeconds >= 10.0)
+            var (action, clampedPosition) = ResolveLiveProgressSave(positionSeconds, durationSeconds);
+            switch (action)
             {
-                _personalLibraryRepository.SavePlaybackProgress(mediaFileId, positionSeconds, durationSeconds, now);
+                case LiveProgressAction.Save:
+                    _personalLibraryRepository.SavePlaybackProgress(mediaFileId, clampedPosition, durationSeconds, now);
+                    break;
+                case LiveProgressAction.Clear:
+                    _personalLibraryRepository.ClearPlaybackProgress(mediaFileId);
+                    break;
             }
         }
         catch (Exception ex)
@@ -844,7 +884,7 @@ public sealed class PlaybackTrackingService
                         Year: target.MovieYear,
                         Ids: new TraktSyncIds(Tmdb: target.MovieTmdbId)),
                     Progress: progress,
-                    AppVersion: "1.1.0.2");
+                    AppVersion: ScrobbleAppVersion);
             }
             else
             {
@@ -859,7 +899,7 @@ public sealed class PlaybackTrackingService
                         Number: target.EpisodeNumber.Value,
                         Title: target.EpisodeTitle),
                     Progress: progress,
-                    AppVersion: "1.1.0.2");
+                    AppVersion: ScrobbleAppVersion);
             }
 
             var result = await SendScrobbleAsync(dataClient, action, payload, clientId, token, cancellationToken).ConfigureAwait(false);

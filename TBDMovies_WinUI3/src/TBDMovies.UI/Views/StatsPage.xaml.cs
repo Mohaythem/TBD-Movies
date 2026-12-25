@@ -40,6 +40,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
     private StorageAnalysisSummary _storageSummary = StorageAnalysisSummary.Empty;
     private IReadOnlyList<WatchHistoryItem> _watchEvents = Array.Empty<WatchHistoryItem>();
     private IReadOnlyList<MovieListItem> _movies = Array.Empty<MovieListItem>();
+    private IReadOnlyDictionary<int, int> _episodeRuntimeMinutes = new Dictionary<int, int>();
     private StatsTimeScope _selectedScope = StatsTimeScope.AllTime;
     private ScopedStatsSummary _scopedSummary = ScopedStatsSummary.Empty(StatsTimeScope.AllTime);
     private bool _syncingScopeCombo;
@@ -68,12 +69,12 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         _stats = AppServices.GetLibraryStatistics();
         _storageSummary = AppServices.GetStorageAnalysisSummary();
         LoadScopedInputs();
-        _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);
+        _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope, episodeRuntimeMinutes: _episodeRuntimeMinutes);
         if (_selectedScope.Kind == StatsTimeScopeKind.Year &&
             (!_selectedScope.SelectedYear.HasValue || !_scopedSummary.AvailableYears.Contains(_selectedScope.SelectedYear.Value)))
         {
             _selectedScope = StatsTimeScope.AllTime;
-            _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);
+            _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope, episodeRuntimeMinutes: _episodeRuntimeMinutes);
         }
         PopulateScopeSelector();
         _lastLoadedSnapshot = currentSnapshot;
@@ -91,6 +92,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         {
             _watchEvents = Array.Empty<WatchHistoryItem>();
             _movies = Array.Empty<MovieListItem>();
+            _episodeRuntimeMinutes = new Dictionary<int, int>();
             return;
         }
 
@@ -112,6 +114,26 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         {
             Trace.WriteLine($"[StatsPage.LoadScopedInputs] Movies: {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             _movies = Array.Empty<MovieListItem>();
+        }
+
+        _episodeRuntimeMinutes = LoadEpisodeRuntimeMinutes();
+    }
+
+    /// <summary>
+    /// Episode runtimes (episode id -> minutes) from one bulk query, so
+    /// scoped EstimatedWatchMinutes counts episodes instead of silently
+    /// adding 0 for every TV watch.
+    /// </summary>
+    private IReadOnlyDictionary<int, int> LoadEpisodeRuntimeMinutes()
+    {
+        try
+        {
+            return AppServices.WatchHistory.GetEpisodeRuntimeMinutes();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Trace.WriteLine($"[StatsPage.LoadEpisodeRuntimeMinutes] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return new Dictionary<int, int>();
         }
     }
 
@@ -560,7 +582,7 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
         if (ScopeSelectorCombo?.SelectedItem is StatsScopeOption { Scope: var scope } && scope != _selectedScope)
         {
             _selectedScope = scope;
-            _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope);
+            _scopedSummary = StatsTimeScopeService.Compute(_watchEvents, _movies, _selectedScope, episodeRuntimeMinutes: _episodeRuntimeMinutes);
             RenderStats();
         }
     }
@@ -627,9 +649,13 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             return;
         }
 
-        ScrollToTopButton.Visibility = RootScroll.VerticalOffset > 320.0
+        var target = RootScroll.VerticalOffset > 320.0
             ? Visibility.Visible
             : Visibility.Collapsed;
+        if (ScrollToTopButton.Visibility != target)
+        {
+            ScrollToTopButton.Visibility = target;
+        }
     }
 
     private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)

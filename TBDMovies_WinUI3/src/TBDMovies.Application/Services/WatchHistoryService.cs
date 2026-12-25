@@ -29,6 +29,16 @@ public sealed class WatchHistoryService : IWatchHistoryUiActions
         return Map(_history.AddEpisodeWatchEvent(episodeId, watchedAt ?? _clock(), _clock()));
     }
 
+    public IReadOnlyList<int> RecordEpisodeWatchesIfUnwatched(
+        IReadOnlyCollection<int> episodeIds, DateTimeOffset? watchedAt = null)
+    {
+        var now = _clock();
+        return _history.AddEpisodeWatchEventsIfUnwatched(episodeIds, watchedAt ?? now, now);
+    }
+
+    public IReadOnlyDictionary<int, int> GetEpisodeRuntimeMinutes() =>
+        _history.GetEpisodeRuntimeMinutes();
+
     public void RecordShowWatch(int showId, DateTimeOffset? watchedAt = null)
     {
         var now = _clock();

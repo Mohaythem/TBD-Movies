@@ -109,6 +109,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         OverviewText.IsTextTrimmedChanged += (_, _) => UpdateOverviewToggle();
         HistoryRepeater.ItemsSource = _history;
         CollectionPartsRepeater.ElementPrepared += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.Element);
+        CollectionPartsRepeater.ElementClearing += (_, e) => TBDMovies.UI.Helpers.MotionHelper.ResetHoverLift(e.Element);
         WatchedDatePicker.MaxDate = DateTimeOffset.Now;
         WatchedDatePicker.Loaded += (_, _) =>
         {
@@ -2195,10 +2196,17 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             return;
         }
 
+        // Capture identity before the modal await: _movie can be swapped by
+        // navigation while the dialog is open, and the toast/Trakt push must
+        // stay bound to the movie whose history entry was edited.
+        var movieId = _movie.Id;
+        var movieTitle = _movie.Title;
+        var tmdbId = AppServices.GetMovieTmdbId(movieId);
+
         DateTimeOffset initialDate = DateTimeOffset.Now;
         try
         {
-            var existing = AppServices.Personal.ListWatchEvents(_movie.Id).FirstOrDefault(ev => ev.Id == eventId);
+            var existing = AppServices.Personal.ListWatchEvents(movieId).FirstOrDefault(ev => ev.Id == eventId);
             if (existing is not null)
             {
                 initialDate = existing.WatchedAt.ToLocalTime();
@@ -2249,22 +2257,21 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
         try
         {
-            CreateWatchDiaryService().UpdateWatchEventDate(eventId, selectedDate);
+            var dateEdit = CreateWatchDiaryService().UpdateWatchEventDateReturningPrevious(eventId, selectedDate);
             AppToastService.Show(
-                LocalizationService.Format("WatchDiaryDateUpdatedToast", _movie.Title),
+                LocalizationService.Format("WatchDiaryDateUpdatedToast", movieTitle),
                 InfoBarSeverity.Success);
-            var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
                 _ = Task.Run(async () =>
                 {
                     try
                     {
-                        await trakt.PushMovieWatchedAsync(tmdbId.Value, selectedDate, isWatched: true).ConfigureAwait(false);
+                        await trakt.PushMovieWatchDateEditAsync(tmdbId.Value, dateEdit.PreviousWatchedAt, dateEdit.NewWatchedAt).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchedAsync date edit failed: {ex.Message}");
+                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchDateEditAsync failed: {ex.Message}");
                     }
                 });
             }

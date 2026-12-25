@@ -114,6 +114,25 @@ public interface IWatchHistoryUiActions
 {
     IReadOnlyList<WatchHistoryItem> ListRecentWatchHistory(int limit = 50, int offset = 0);
     WatchHistoryItem RecordEpisodeWatch(int episodeId, DateTimeOffset? watchedAt = null);
+
+    /// <summary>
+    /// Mark-watched-up-to-here / catch-up: atomically marks the given episodes watched,
+    /// skipping ones already watched (idempotent under double-click or a stale snapshot).
+    /// Returns the episode ids actually inserted — toast and Trakt-push only those.
+    /// Throws (marking nothing) if any id is unknown.
+    /// </summary>
+    IReadOnlyList<int> RecordEpisodeWatchesIfUnwatched(
+        IReadOnlyCollection<int> episodeIds, DateTimeOffset? watchedAt = null) =>
+        // A silent empty default marks nothing while the caller toasts success.
+        throw new NotSupportedException(
+            $"{nameof(RecordEpisodeWatchesIfUnwatched)} is not implemented by this UI actions provider.");
+
+    /// <summary>
+    /// Episode id to runtime minutes, for StatsTimeScopeService.Compute's
+    /// episodeRuntimeMinutes parameter (without it EstimatedWatchMinutes excludes episodes).
+    /// </summary>
+    IReadOnlyDictionary<int, int> GetEpisodeRuntimeMinutes() => new Dictionary<int, int>();
+
     void RecordShowWatch(int showId, DateTimeOffset? watchedAt = null);
     int RecordSeasonWatch(int showId, int seasonNumber, DateTimeOffset? watchedAt = null) => 0;
     int RemoveEpisodeWatch(int episodeId);

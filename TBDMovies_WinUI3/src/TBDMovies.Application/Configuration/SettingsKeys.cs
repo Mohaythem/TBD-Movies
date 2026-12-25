@@ -21,6 +21,8 @@ public static class SettingsKeys
     public const string AutoCheckForUpdates = "app_auto_check_updates";
     public const string LastUpdateCheckUtc = "app_last_update_check_utc";
     public const string SkippedUpdateVersion = "app_skipped_update_version";
+    public const string PendingUpdateVersion = "app_pending_update_version";
+    public const string LastUpdateCheckFailureUtc = "app_last_update_check_failure_utc";
 
     public const string TraktApiConfig = "trakt_api_config";
 

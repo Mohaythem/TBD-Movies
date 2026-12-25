@@ -295,6 +295,8 @@ public sealed class TonightsPickDialog : ContentDialog
 
     public TonightsPickCandidate? SelectedCandidate => _currentPick?.Candidate;
 
+    private static int s_showInFlight;
+
     public static async Task<TonightsPickResult> ShowAsync(
         XamlRoot xamlRoot,
         IReadOnlyList<TonightsPickCandidate> candidates)
@@ -304,16 +306,30 @@ public sealed class TonightsPickDialog : ContentDialog
             return new TonightsPickResult(TonightsPickAction.Dismissed, null);
         }
 
-        var dialog = new TonightsPickDialog(candidates) { XamlRoot = xamlRoot };
-        var result = await ContentDialogCoordinator.ShowAsync(dialog);
-        var chosen = dialog.SelectedCandidate;
-
-        return result switch
+        // A double-click must not queue a second picker behind the first in
+        // the ContentDialogCoordinator.
+        if (Interlocked.Exchange(ref s_showInFlight, 1) == 1)
         {
-            ContentDialogResult.Primary => new TonightsPickResult(TonightsPickAction.PlayNow, chosen),
-            ContentDialogResult.Secondary => new TonightsPickResult(TonightsPickAction.OpenDetails, chosen),
-            _ => new TonightsPickResult(TonightsPickAction.Dismissed, null),
-        };
+            return new TonightsPickResult(TonightsPickAction.Dismissed, null);
+        }
+
+        try
+        {
+            var dialog = new TonightsPickDialog(candidates) { XamlRoot = xamlRoot };
+            var result = await ContentDialogCoordinator.ShowAsync(dialog);
+            var chosen = dialog.SelectedCandidate;
+
+            return result switch
+            {
+                ContentDialogResult.Primary => new TonightsPickResult(TonightsPickAction.PlayNow, chosen),
+                ContentDialogResult.Secondary => new TonightsPickResult(TonightsPickAction.OpenDetails, chosen),
+                _ => new TonightsPickResult(TonightsPickAction.Dismissed, null),
+            };
+        }
+        finally
+        {
+            Volatile.Write(ref s_showInFlight, 0);
+        }
     }
 
     public static async Task PlayCandidateAsync(TonightsPickCandidate candidate, XamlRoot? xamlRoot)

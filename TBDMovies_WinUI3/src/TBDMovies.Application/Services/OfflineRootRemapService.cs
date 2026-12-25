@@ -38,6 +38,14 @@ public sealed record OfflineRootRemapPreview(
     IReadOnlyList<OfflineRootRemapSamplePair> SamplePairs)
 {
     public int MatchedCount => MatchedItems.Count;
+
+    /// <summary>
+    /// Old paths that did not match (unmatched + conflict). D6: folder-config entries
+    /// covering any of these must stay pointed at the old root. Empty on previews
+    /// constructed by older/hand-built callers; ExecuteRemap then fails safe and
+    /// skips folder-config remapping whenever the counts say anything was left behind.
+    /// </summary>
+    public IReadOnlyList<string> UnremappedOldPaths { get; init; } = Array.Empty<string>();
 }
 
 /// <summary>
@@ -48,7 +56,15 @@ public sealed record OfflineRootRemapResult(
     string NewRoot,
     int RemappedCount,
     int UpdatedFolderConfigCount,
-    IReadOnlyList<int> RemappedMediaFileIds);
+    IReadOnlyList<int> RemappedMediaFileIds)
+{
+    /// <summary>
+    /// D6: non-null when the catalog remap committed but folder-config follow-up was
+    /// partial or failed (entries left on the old root, or the settings write threw).
+    /// The remap itself succeeded; callers should surface this as a warning, not an error.
+    /// </summary>
+    public string? Warning { get; init; }
+}
 
 /// <summary>
 /// Previews and atomically executes drive-letter or storage-root relocation for offline media roots
@@ -103,6 +119,7 @@ public static class OfflineRootRemapService
         var totalUnderOldRoot = 0;
         var unmatchedCount = 0;
         var conflictCount = 0;
+        var unremappedOldPaths = new List<string>();
 
         foreach (var file in allFiles.OrderBy(f => f.Id))
         {
@@ -116,18 +133,21 @@ public static class OfflineRootRemapService
             if (sameRoot || hasUnsafeSegment || relativeSegments.Length == 0)
             {
                 unmatchedCount++;
+                unremappedOldPaths.Add(file.CurrentPath);
                 continue;
             }
 
             if (!TryResolveSafeCandidatePath(canonicalNewRoot, relativeSegments, out var candidatePath))
             {
                 unmatchedCount++;
+                unremappedOldPaths.Add(file.CurrentPath);
                 continue;
             }
 
             if (!TryVerifyCandidateFile(canonicalNewRoot, candidatePath, file.FileSize, out var actualSize))
             {
                 unmatchedCount++;
+                unremappedOldPaths.Add(file.CurrentPath);
                 continue;
             }
 
@@ -136,6 +156,7 @@ public static class OfflineRootRemapService
                 || !claimedDestinations.Add(candidateKey))
             {
                 conflictCount++;
+                unremappedOldPaths.Add(file.CurrentPath);
                 continue;
             }
 
@@ -162,7 +183,10 @@ public static class OfflineRootRemapService
             matched.ToArray(),
             unmatchedCount,
             conflictCount,
-            samplePairs);
+            samplePairs)
+        {
+            UnremappedOldPaths = unremappedOldPaths.ToArray()
+        };
     }
 
     /// <summary>
@@ -264,14 +288,34 @@ public static class OfflineRootRemapService
         }
 
         // Update ui_media_folders after closing the catalog UoW so DatabaseWriteGate is never nested.
+        // D6: the catalog commit above already happened, so a folder-config failure must
+        // never surface as total failure (a retry preview would find 0 matches). Report
+        // partial success via Warning instead.
         var updatedFolderConfigCount = 0;
+        string? warning = null;
         if (settingsRepository is not null)
         {
-            updatedFolderConfigCount = UpdateConfiguredMediaFolders(
-                settingsRepository,
-                preview.OldRoot,
-                canonicalNewRoot,
-                now);
+            try
+            {
+                (updatedFolderConfigCount, var skippedFolderConfigCount) = UpdateConfiguredMediaFolders(
+                    settingsRepository,
+                    preview,
+                    canonicalNewRoot,
+                    now);
+                if (skippedFolderConfigCount > 0)
+                {
+                    warning = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Remapped {remappedIds.Count} file(s), but {skippedFolderConfigCount} media folder entr{(skippedFolderConfigCount == 1 ? "y was" : "ies were")} left pointing at the old root because some files under it did not match.");
+                }
+            }
+            catch (Exception ex)
+            {
+                updatedFolderConfigCount = 0;
+                warning = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Remapped {remappedIds.Count} file(s), but updating the media folder configuration failed: {ex.Message}");
+            }
         }
 
         return new OfflineRootRemapResult(
@@ -279,41 +323,61 @@ public static class OfflineRootRemapService
             canonicalNewRoot,
             remappedIds.Count,
             updatedFolderConfigCount,
-            remappedIds.ToArray());
+            remappedIds.ToArray())
+        {
+            Warning = warning
+        };
     }
 
-    private static int UpdateConfiguredMediaFolders(
+    private static (int UpdatedCount, int SkippedCount) UpdateConfiguredMediaFolders(
         ISettingsRepository settingsRepository,
-        string oldRoot,
+        OfflineRootRemapPreview preview,
         string newRoot,
         DateTimeOffset now)
     {
         var raw = settingsRepository.Get(MediaFoldersSettingKey);
         if (string.IsNullOrWhiteSpace(raw))
         {
-            return 0;
+            return (0, 0);
         }
 
         var entries = MediaFolderConfigCodec.Parse(raw);
         if (entries.Count == 0)
         {
-            return 0;
+            return (0, 0);
         }
+
+        // D6: an entry may only move to the new root when every catalog file under it
+        // matched. Otherwise unmatched rows keep old-root paths while their folder is
+        // no longer configured/scanned. Hand-built previews without the path list
+        // fail safe: skip every remappable entry if anything was left behind.
+        var leftBehindCount = preview.UnmatchedCount + preview.ConflictCount;
+        var unremappedPaths = preview.UnremappedOldPaths ?? Array.Empty<string>();
+        var pathsKnown = unremappedPaths.Count >= leftBehindCount;
 
         var updatedEntries = new List<MediaFolderEntry>(entries.Count);
         var updatedCount = 0;
+        var skippedCount = 0;
 
         foreach (var entry in entries)
         {
-            if (TryRemapDirectoryPath(entry.Path, oldRoot, newRoot, out var remappedPath))
-            {
-                updatedEntries.Add(entry with { Path = remappedPath });
-                updatedCount++;
-            }
-            else
+            if (!TryRemapDirectoryPath(entry.Path, preview.OldRoot, newRoot, out var remappedPath))
             {
                 updatedEntries.Add(entry);
+                continue;
             }
+
+            var blockedByUnmatched = leftBehindCount > 0 &&
+                (!pathsKnown || unremappedPaths.Any(path => IsPathAtOrUnderDirectory(path, entry.Path)));
+            if (blockedByUnmatched)
+            {
+                updatedEntries.Add(entry);
+                skippedCount++;
+                continue;
+            }
+
+            updatedEntries.Add(entry with { Path = remappedPath });
+            updatedCount++;
         }
 
         if (updatedCount > 0)
@@ -322,7 +386,19 @@ public static class OfflineRootRemapService
             settingsRepository.Set(MediaFoldersSettingKey, serialized, now);
         }
 
-        return updatedCount;
+        return (updatedCount, skippedCount);
+    }
+
+    private static bool IsPathAtOrUnderDirectory(string path, string directoryPath)
+    {
+        if (LexicalPathEquals(path, directoryPath))
+        {
+            return true;
+        }
+
+        // Lexically under the entry counts even for unsafe segments: that row was
+        // left behind, so the entry must stay on the old root.
+        return TryExtractRelativeSegments(path, directoryPath, out _, out _);
     }
 
     internal static bool TryRemapDirectoryPath(
@@ -434,7 +510,12 @@ public static class OfflineRootRemapService
             }
 
             actualSize = info.Length;
-            if (expectedSize > 0 && actualSize != expectedSize)
+
+            // D5: a recorded size of 0/unknown (never probed, cloud-registered) is
+            // not evidence of identity. Accepting any same-named file would hand the
+            // row's history/progress/ratings to possibly wrong content, so such rows
+            // stay unmatched until their size is known.
+            if (expectedSize <= 0 || actualSize != expectedSize)
             {
                 return false;
             }

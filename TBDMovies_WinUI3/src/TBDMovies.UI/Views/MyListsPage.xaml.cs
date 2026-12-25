@@ -69,14 +69,27 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     {
         this.InitializeComponent();
         _currentHeaderOwner = ListGrid;
-        ListGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
-        ContinueGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
-        HistoryGrid.ContainerContentChanging += (_, e) => TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        ListGrid.ContainerContentChanging += (_, e) => OnCardContainerContentChanging(e);
+        ContinueGrid.ContainerContentChanging += (_, e) => OnCardContainerContentChanging(e);
+        HistoryGrid.ContainerContentChanging += (_, e) => OnCardContainerContentChanging(e);
         _isReady = true;
         Invalidate();
         ApplyLocalization();
         Loaded += OnMyListsPageLoaded;
         Unloaded += OnMyListsPageUnloaded;
+    }
+
+    private static void OnCardContainerContentChanging(ContainerContentChangingEventArgs e)
+    {
+        if (e.InRecycleQueue)
+        {
+            // A recycled container must not keep the previous item's hover lift.
+            TBDMovies.UI.Helpers.MotionHelper.ResetHoverLift(e.ItemContainer);
+        }
+        else
+        {
+            TBDMovies.UI.Helpers.MotionHelper.AttachHoverLift(e.ItemContainer);
+        }
     }
 
     private void MyListsGrid_Loaded(object sender, RoutedEventArgs e)
@@ -98,7 +111,14 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void MyListsPanel_EffectiveViewportChanged(FrameworkElement sender, EffectiveViewportChangedEventArgs args)
     {
-        if (_currentHeaderOwner is not null && double.IsFinite(args.EffectiveViewport.Width) && args.EffectiveViewport.Width > 0)
+        // All three panels are wired; only the current owner's panel may drive its
+        // layout, or a collapsing panel's stale width shrinks the active grid.
+        if (_currentHeaderOwner is null
+            || !ReferenceEquals(sender, _currentHeaderOwner.ItemsPanelRoot))
+        {
+            return;
+        }
+        if (double.IsFinite(args.EffectiveViewport.Width) && args.EffectiveViewport.Width > 0)
         {
             ApplyMyListsLayout(_currentHeaderOwner, args.EffectiveViewport.Width);
         }
@@ -186,14 +206,18 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    private void ScrollActiveGridToTop()
+    private void ScrollActiveGridToTop(bool disableAnimation = false)
     {
         if (_currentHeaderOwner is null) return;
         FindDescendantScrollViewer(_currentHeaderOwner)?.ChangeView(
             horizontalOffset: null,
             verticalOffset: 0.0,
             zoomFactor: null,
-            disableAnimation: false);
+            disableAnimation: disableAnimation);
+        if (disableAnimation)
+        {
+            UpdateScrollToTopVisibility(0.0);
+        }
     }
 
     private void ScrollToTopButton_Click(object sender, RoutedEventArgs e)
@@ -645,6 +669,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetActivityEmptyState(filteredCount);
                 if (filteredCount > 0) RestoreScrollOffset(definition.Key, ContinueGrid);
+                else ScrollActiveGridToTop(disableAnimation: true);
             }
             else
             {
@@ -660,6 +685,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                 EmptyState.Visibility = filteredCount == 0 ? Visibility.Visible : Visibility.Collapsed;
                 SetActivityEmptyState(filteredCount);
                 if (filteredCount > 0) RestoreScrollOffset(definition.Key, HistoryGrid);
+                else ScrollActiveGridToTop(disableAnimation: true);
             }
             return;
         }
@@ -701,6 +727,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             EmptyState.ActionText = LocalizationService.Text("AddMovies");
             EmptyState.IsActionVisible = true;
         }
+
+        // Header + EmptyState live inside the grid; a retained deep offset would
+        // leave both scrolled off-screen.
+        ScrollActiveGridToTop(disableAnimation: true);
     }
 
     /// <summary>Checks the tab that matches the selected key without re-entering the Checked handler.</summary>
@@ -1525,6 +1555,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     {
                         if (!_isActivated || !IsLoaded || _displayedItems.Count > 0) return;
                         EmptyState.Visibility = Visibility.Visible;
+                        ScrollActiveGridToTop(disableAnimation: true);
 
                         var isCustom = _selectedKey.StartsWith("custom:", StringComparison.Ordinal);
                         var filtered = _query.Length > 0 || _unwatchedOnly;

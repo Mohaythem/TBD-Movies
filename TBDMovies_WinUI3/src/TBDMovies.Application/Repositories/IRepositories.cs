@@ -207,7 +207,14 @@ public interface IPersonalLibraryRepository
     IReadOnlyList<TraktPendingRatingAction> ListTraktPendingRatings() => Array.Empty<TraktPendingRatingAction>();
     void DeleteTraktPendingRating(int actionId) { }
 
-    LibraryStatistics GetLibraryStatistics() => LibraryStatistics.Empty;
+    /// <summary>
+    /// Monthly activity and watch streaks bucket in <paramref name="timeZone"/>
+    /// (default: local zone) as of <paramref name="now"/> (default: UTC now),
+    /// matching the diary/scoped-stats local-calendar view. Stored UTC
+    /// instants are never modified.
+    /// </summary>
+    LibraryStatistics GetLibraryStatistics(TimeZoneInfo? timeZone = null, DateTimeOffset? now = null)
+        => LibraryStatistics.Empty;
 
     PlaybackProgressRecord? GetPlaybackProgress(int mediaFileId) => null;
     IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> ListActiveMoviePlaybackProgress()
@@ -271,6 +278,26 @@ public sealed record LibraryStatistics(
 public interface IWatchHistoryRepository
 {
     WatchHistoryEntry AddEpisodeWatchEvent(int episodeId, DateTimeOffset watchedAt, DateTimeOffset createdAt);
+
+    /// <summary>
+    /// Atomically marks the given episodes watched, skipping any episode that already has a
+    /// watch event (mark-watched-up-to-here / catch-up semantics: idempotent under double-click
+    /// or a stale snapshot, unlike <see cref="AddEpisodeWatchEvent"/> rewatch semantics).
+    /// Duplicate ids in the input are collapsed. Returns the ids actually inserted, so callers
+    /// toast/push only those. One transaction: an unknown episode id rolls the whole batch
+    /// back instead of leaving a silent partial batch.
+    /// </summary>
+    IReadOnlyList<int> AddEpisodeWatchEventsIfUnwatched(
+        IReadOnlyCollection<int> episodeIds, DateTimeOffset watchedAt, DateTimeOffset createdAt) =>
+        throw new NotSupportedException();
+
+    /// <summary>
+    /// Episode id to runtime minutes for every episode with a known positive runtime.
+    /// Feeds StatsTimeScopeService.Compute's episodeRuntimeMinutes so EstimatedWatchMinutes
+    /// counts episodes instead of silently adding 0 for them.
+    /// </summary>
+    IReadOnlyDictionary<int, int> GetEpisodeRuntimeMinutes() => new Dictionary<int, int>();
+
     int AddShowWatchEvents(int showId, DateTimeOffset watchedAt, DateTimeOffset createdAt);
     int AddSeasonWatchEvents(int showId, int seasonNumber, DateTimeOffset watchedAt, DateTimeOffset createdAt) => 0;
     int DeleteEpisodeWatchEvents(int episodeId);
@@ -315,6 +342,16 @@ public sealed record WatchDiaryEntry(
     DateTimeOffset CreatedAt,
     bool IsRewatch);
 
+/// <summary>
+/// Result of a watch-date edit, carrying the pre-edit timestamp. A caller that syncs the
+/// edit to Trakt needs <see cref="PreviousWatchedAt"/> to remove the old play; pushing only
+/// the new date adds a second play and the next history pull resurrects the old date locally.
+/// </summary>
+public sealed record WatchEventDateEditResult(
+    WatchDiaryEntry Entry,
+    DateTimeOffset PreviousWatchedAt,
+    DateTimeOffset NewWatchedAt);
+
 public sealed record WatchEventDeleteResult(
     long EventId,
     WatchEventMediaKind Kind,
@@ -345,6 +382,15 @@ public interface IViewingActivityRepository
         throw new NotSupportedException();
 
     WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate) =>
+        throw new NotSupportedException();
+
+    /// <summary>
+    /// Same edit as <see cref="UpdateWatchEventDate"/>, additionally returning the pre-edit
+    /// timestamp (read in the same transaction) so a syncing caller can remove the old play.
+    /// A date-only <paramref name="newDate"/> (local midnight, as a date picker produces)
+    /// keeps the original local time-of-day instead of collapsing to midnight.
+    /// </summary>
+    WatchEventDateEditResult UpdateWatchEventDateReturningPrevious(long eventId, DateTimeOffset newDate) =>
         throw new NotSupportedException();
 
     WatchEventDeleteResult DeleteWatchEvent(long eventId) =>

@@ -1141,12 +1141,21 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         token.Length == 32 &&
         token.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
 
+    /// <summary>
+    /// Resolves the IMDb id for a TMDB id, or null when TMDB has none (404 / no imdb_id).
+    /// Cancellation, a dead token, and transport failures are NOT "no id": they throw
+    /// (<see cref="OperationCanceledException" /> / <see cref="MetadataServiceException" />)
+    /// so callers do not proceed on wrong identity assumptions. Callers that prefer a
+    /// fallback catch and substitute, as SubtitleDialog does.
+    /// </summary>
     public async Task<string?> GetImdbIdAsync(string mediaType, string externalId, int? season = null, int? episode = null, CancellationToken cancellationToken = default)
     {
+        if (season is < 0) throw new ArgumentOutOfRangeException(nameof(season), "season must be >= 0");
+        if (episode is <= 0) throw new ArgumentOutOfRangeException(nameof(episode), "episode must be > 0");
         if (string.IsNullOrWhiteSpace(externalId)) return null;
         var trimmed = externalId.Trim();
         if (trimmed.StartsWith("tt", StringComparison.OrdinalIgnoreCase)) return trimmed;
-        if (!IsConfigured) return null;
+        if (!IsConfigured) throw new MetadataServiceException(MetadataFailureKind.NotConfigured);
 
         try
         {
@@ -1164,6 +1173,13 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
                         var val = TryGetString(epDoc.RootElement, "imdb_id");
                         if (!string.IsNullOrWhiteSpace(val)) return val.Trim();
                     }
+                    else if (epResp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                    {
+                        // Auth/rate-limit evidence: a show-level retry would fail the same
+                        // way and must not be masked as "episode has no IMDb id".
+                        ThrowForStatus(epResp.StatusCode);
+                    }
+                    // Other episode-level failures (e.g. 404) fall through to the show id.
                 }
                 path = $"3/tv/{Uri.EscapeDataString(trimmed)}/external_ids";
             }
@@ -1173,17 +1189,18 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             }
 
             using var response = await SendWithRetryAsync(HttpMethod.Get, path, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return null;
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (!response.IsSuccessStatusCode) ThrowForStatus(response.StatusCode);
 
             var json = await ReadBoundedStringAsync(response, cancellationToken).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var imdbVal = TryGetString(doc.RootElement, "imdb_id");
             return string.IsNullOrWhiteSpace(imdbVal) ? null : imdbVal.Trim();
         }
-        catch
-        {
-            return null;
-        }
+        catch (OperationCanceledException) { if (cancellationToken.IsCancellationRequested) throw; throw new MetadataServiceException(MetadataFailureKind.Timeout); }
+        catch (MetadataServiceException) { throw; }
+        catch (HttpRequestException) { throw new MetadataServiceException(MetadataFailureKind.Network); }
+        catch (JsonException) { throw new MetadataServiceException(MetadataFailureKind.InvalidResponse); }
     }
 
     private static (string? OriginalLanguage, LocalizedMetadataEntry? English, LocalizedMetadataEntry? Arabic)

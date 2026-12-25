@@ -29,6 +29,18 @@ public static class NetworkPathClassifier
             return true;
         }
 
+        // DOS device-namespace UNC: \\.\UNC\server\share or //./UNC/server/share reaches the same
+        // redirector share as the forms above. It must classify as network, otherwise the read
+        // guard treats a dead share as a local disk and reads it unbounded inline. The
+        // GLOBALROOT Mup form is the same redirector reached through the NT object namespace.
+        if (trimmed.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("//./UNC/", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith(@"\\?\GLOBALROOT\Device\Mup\", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("//?/GLOBALROOT/Device/Mup/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         // Standard UNC checks: \\server\share or //server/share
         var isBackslashUnc = trimmed.StartsWith(@"\\", StringComparison.Ordinal) &&
                              !trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) &&

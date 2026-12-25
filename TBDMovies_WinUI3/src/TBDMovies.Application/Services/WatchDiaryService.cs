@@ -41,18 +41,41 @@ public sealed class WatchDiaryService
     public WatchDiaryEntry LogRewatch(int movieId, DateTimeOffset watchedAt)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(movieId);
-        return _repository.LogRewatch(movieId, watchedAt, _clock().ToUniversalTime());
+        var now = _clock().ToUniversalTime();
+        ThrowIfFuture(watchedAt, now, nameof(watchedAt));
+        return _repository.LogRewatch(movieId, watchedAt, now);
     }
 
-    public WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate)
+    /// <summary>
+    /// Edits a watch date. A date-only value (local midnight from a date picker) keeps the
+    /// original local time-of-day. NOTE for Trakt sync: pushing only the new date adds a
+    /// second Trakt play and the next history pull resurrects the old date locally. Use
+    /// <see cref="UpdateWatchEventDateReturningPrevious"/> and remove the old play first —
+    /// which needs a timestamped history/remove; the current Push*WatchedAsync(isWatched:
+    /// false) sends a timestamp-less remove that deletes ALL plays, so until that plumbing
+    /// exists a date edit must stay local-only rather than push the new date alone.
+    /// </summary>
+    public WatchDiaryEntry UpdateWatchEventDate(long eventId, DateTimeOffset newDate) =>
+        UpdateWatchEventDateReturningPrevious(eventId, newDate).Entry;
+
+    /// <inheritdoc cref="UpdateWatchEventDate"/>
+    public WatchEventDateEditResult UpdateWatchEventDateReturningPrevious(long eventId, DateTimeOffset newDate)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(eventId);
-        return _repository.UpdateWatchEventDate(eventId, newDate);
+        ThrowIfFuture(newDate, _clock().ToUniversalTime(), nameof(newDate));
+        return _repository.UpdateWatchEventDateReturningPrevious(eventId, newDate);
     }
 
     public WatchEventDeleteResult DeleteWatchEvent(long eventId)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(eventId);
         return _repository.DeleteWatchEvent(eventId);
+    }
+
+    private static void ThrowIfFuture(DateTimeOffset value, DateTimeOffset now, string paramName)
+    {
+        // Small skew allowance so "today" from a picker/clock rounding is never rejected.
+        if (value > now.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(paramName, "Watch date cannot be in the future.");
     }
 }

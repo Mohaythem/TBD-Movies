@@ -47,13 +47,12 @@ jobs:
             "iss:VersionInfoVersion" = ([regex]::Match($iss, '(?m)^VersionInfoVersion=([^\r\n]+)')).Groups[1].Value.Trim()
           }
 
-          $playbackMatches = [regex]::Matches($playback, 'AppVersion:\s*"([^"]+)"')
-          if ($playbackMatches.Count -eq 0) {
-            Write-Error "No AppVersion found in PlaybackTrackingService.cs"
+          # Scrobble AppVersion is derived from the entry assembly (csproj Version),
+          # so there is no literal to compare; assert the derivation is still in place
+          # and no hardcoded AppVersion literal has crept back in.
+          if ($playback -notmatch 'ScrobbleAppVersion' -or $playback -match 'AppVersion:\s*"') {
+            Write-Error "PlaybackTrackingService.cs must derive AppVersion from the assembly (ScrobbleAppVersion), not a literal"
             exit 1
-          }
-          for ($i = 0; $i -lt $playbackMatches.Count; $i++) {
-            $versions["playback:AppVersion[$i]"] = $playbackMatches[$i].Groups[1].Value
           }
 
           $versions.GetEnumerator() | ForEach-Object { Write-Host "$($_.Key) = $($_.Value)" }
@@ -105,6 +104,43 @@ jobs:
         run: |
           dotnet restore TBDMovies_WinUI3/src/TBDMovies.UI/TBDMovies.UI.csproj -p:Platform=x64 -r win-x64
           dotnet build TBDMovies_WinUI3/src/TBDMovies.UI/TBDMovies.UI.csproj --no-restore -c Release -p:Platform=x64 -r win-x64
+
+      # Compile the Inno Setup script against the payload built above so .iss errors
+      # (the exact artifact the in-app updater depends on) surface in CI instead of
+      # during a manual release. windows-latest normally preinstalls Inno Setup 6;
+      # if ISCC is absent the step warns and skips rather than breaking CI.
+      - name: Build Inno Setup installer (if ISCC available)
+        shell: pwsh
+        run: |
+          $isccCandidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            Write-Warning "ISCC.exe not found on this runner; skipping installer compile."
+            exit 0
+          }
+          $payloadExe = "TBDMovies_WinUI3/src/TBDMovies.UI/bin/x64/Release/net10.0-windows10.0.22621/win-x64/TBD-Movies.exe"
+          if (-not (Test-Path $payloadExe)) {
+            # The payload build step above succeeded, so a missing exe means the
+            # output-path contract broke; fail instead of silently skipping.
+            Write-Error "WinUI payload not found at $payloadExe after a successful payload build."
+            exit 1
+          }
+          Write-Host "Compiling installer with $iscc"
+          & $iscc "TBDMovies_WinUI3\packaging\TBD-Movies.iss"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "ISCC failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tbdmovies-installer
+          path: 'TBDMovies_WinUI3/artifacts/release/**/TBDMoviesSetup.exe'
+          if-no-files-found: ignore
 
       - name: Upload TRX test report
         if: always()

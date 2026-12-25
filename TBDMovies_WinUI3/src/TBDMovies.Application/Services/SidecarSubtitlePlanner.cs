@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using TBDMovies.Application.Diagnostics;
 using TBDMovies.Domain.Core.Safety;
+using TBDMovies.Domain.Media;
 
 namespace TBDMovies.Application.Services;
 
@@ -89,11 +91,30 @@ public static class SidecarSubtitlePlanner
                 IgnoreInaccessible = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
             };
-            entries = Directory.EnumerateFiles(sourceDir, "*", options);
+            entries = Directory.EnumerateFiles(sourceDir, "*", options).ToArray();
         }
         catch
         {
             return Array.Empty<SidecarSubtitleMove>();
+        }
+
+        // D9: stems of OTHER video files in the folder. A dotted sidecar such as
+        // "Movie.en.srt" belongs to "Movie.en.mkv" when that video exists, not to "Movie.mkv".
+        var otherVideoStems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entryPath in entries)
+        {
+            try
+            {
+                if (MediaFormatPolicy.SupportedVideoExtensions.Contains(Path.GetExtension(entryPath)) &&
+                    !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(entryPath), sourceFull))
+                {
+                    otherVideoStems.Add(Path.GetFileNameWithoutExtension(entryPath));
+                }
+            }
+            catch
+            {
+                // Ignore unparseable entries; the main loop skips them too.
+            }
         }
 
         foreach (var candidatePath in entries)
@@ -135,6 +156,11 @@ public static class SidecarSubtitlePlanner
             }
             else if (fileStem.StartsWith(dottedPrefix, StringComparison.OrdinalIgnoreCase))
             {
+                if (BelongsToAnotherVideo(fileStem, sourceStem, otherVideoStems))
+                {
+                    continue;
+                }
+
                 suffix = fileName[sourceStem.Length..];
             }
             else
@@ -167,6 +193,33 @@ public static class SidecarSubtitlePlanner
         return planned
             .OrderBy(static move => move.SourcePath, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    private static bool BelongsToAnotherVideo(
+        string sidecarStem,
+        string sourceStem,
+        HashSet<string> otherVideoStems)
+    {
+        // Any dotted prefix longer than the source stem that is itself another
+        // video's stem owns this sidecar (e.g. Movie.en.forced.srt -> Movie.en.mkv).
+        var prefix = sidecarStem;
+        while (prefix.Length > sourceStem.Length)
+        {
+            if (otherVideoStems.Contains(prefix))
+            {
+                return true;
+            }
+
+            var lastDot = prefix.LastIndexOf('.');
+            if (lastDot <= sourceStem.Length)
+            {
+                break;
+            }
+
+            prefix = prefix[..lastDot];
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -317,8 +370,10 @@ public static class SidecarSubtitlePlanner
                     continue;
                 }
 
-                File.Move(sourceFull, destinationFull, overwrite: false);
-                moved.Add(new SidecarSubtitleMove(sourceFull, destinationFull));
+                if (MoveSidecarVerified(sourceFull, destinationFull))
+                {
+                    moved.Add(new SidecarSubtitleMove(sourceFull, destinationFull));
+                }
             }
             catch
             {
@@ -327,6 +382,127 @@ public static class SidecarSubtitlePlanner
         }
 
         return moved.ToArray();
+    }
+
+    /// <summary>
+    /// D4: moves a sidecar without ever leaving a truncated file at the destination.
+    /// Copies to a uniquely named temp file in the destination directory, verifies
+    /// length + SHA-256 against the source bytes actually read, atomically renames
+    /// temp -&gt; destination (overwrite: false), then deletes the source. Cleanup only
+    /// ever removes the temp file this call created (FileMode.CreateNew); a
+    /// pre-existing destination/user file is never deleted or overwritten.
+    /// Returns false (source left intact) on any failure before the rename commits.
+    /// </summary>
+    private static bool MoveSidecarVerified(string sourceFull, string destinationFull)
+    {
+        var destinationDir = Path.GetDirectoryName(destinationFull);
+        if (string.IsNullOrEmpty(destinationDir))
+        {
+            return false;
+        }
+
+        var tempPath = Path.Combine(
+            destinationDir,
+            // Short fixed-shape name: embedding the destination name could exceed
+            // filename limits for long subtitle names.
+            ".tbdmovies-partial-" + Guid.NewGuid().ToString("N") + ".tmp");
+        var tempCreated = false;
+        try
+        {
+            var sourceInfoBefore = new FileInfo(sourceFull);
+            var sourceLength = sourceInfoBefore.Length;
+            var sourceWriteUtc = sourceInfoBefore.LastWriteTimeUtc;
+
+            byte[] sourceHash;
+            using (var sourceStream = new FileStream(
+                       sourceFull, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var tempStream = new FileStream(
+                       tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                tempCreated = true;
+                using var sha = SHA256.Create();
+                var buffer = new byte[81920];
+                int read;
+                while ((read = sourceStream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    sha.TransformBlock(buffer, 0, read, null, 0);
+                    tempStream.Write(buffer, 0, read);
+                }
+
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                sourceHash = sha.Hash!;
+                tempStream.Flush(flushToDisk: true);
+            }
+
+            var tempInfo = new FileInfo(tempPath);
+            if (tempInfo.Length != sourceLength)
+            {
+                return false;
+            }
+
+            byte[] tempHash;
+            using (var tempRead = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                tempHash = SHA256.HashData(tempRead);
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(sourceHash, tempHash))
+            {
+                return false;
+            }
+
+            // Source must not have changed under us while copying.
+            var sourceInfoAfter = new FileInfo(sourceFull);
+            if (!sourceInfoAfter.Exists ||
+                sourceInfoAfter.Length != sourceLength ||
+                sourceInfoAfter.LastWriteTimeUtc != sourceWriteUtc)
+            {
+                return false;
+            }
+
+            try
+            {
+                File.SetLastWriteTimeUtc(tempPath, sourceWriteUtc);
+            }
+            catch
+            {
+                // Timestamp preservation is best-effort only.
+            }
+
+            // Final collision recheck; rename itself is overwrite:false, so a race
+            // can only fail this move, never clobber the other file.
+            if (DestinationExistsOrCollides(sourceFull, destinationFull))
+            {
+                return false;
+            }
+
+            File.Move(tempPath, destinationFull, overwrite: false);
+            tempCreated = false; // Renamed: destination is the verified copy, never clean it up.
+
+            try
+            {
+                File.Delete(sourceFull);
+            }
+            catch
+            {
+                // Destination already holds the verified copy. A leftover source is
+                // safe (undo planning skips occupied originals); still report moved
+                // so the ledger records where the subtitle now lives.
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (tempCreated)
+            {
+                try { File.Delete(tempPath); } catch { /* best effort; unique name, ours only */ }
+            }
+        }
     }
 
     private static string[] NormalizeRoots(IReadOnlyList<string>? approvedRoots)
@@ -501,7 +677,15 @@ internal static class SidecarOperationLedger
                     Directory.CreateDirectory(directory);
                 }
 
-                var document = ReadDocumentUnsafe(ledgerPath);
+                var document = ReadDocumentUnsafe(ledgerPath, out var ledgerCorrupt);
+                if (ledgerCorrupt)
+                {
+                    // D3: never silently overwrite a corrupt ledger and destroy every
+                    // prior undo record. Preserve it aside first; if that fails this
+                    // throws and RecordMoves aborts without touching the file.
+                    PreserveCorruptLedgerUnsafe(ledgerPath);
+                }
+
                 document.Operations[operationId] = new LedgerEntry
                 {
                     RecordedAtUtc = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
@@ -538,7 +722,7 @@ internal static class SidecarOperationLedger
         {
             try
             {
-                var document = ReadDocumentUnsafe(ledgerPath);
+                var document = ReadDocumentUnsafe(ledgerPath, out _);
                 if (!document.Operations.TryGetValue(operationId, out var entry) ||
                     entry.Moves is null ||
                     entry.Moves.Count == 0)
@@ -569,29 +753,69 @@ internal static class SidecarOperationLedger
         return Path.Combine(baseDir, LedgerFileName);
     }
 
-    private static LedgerDocument ReadDocumentUnsafe(string ledgerPath)
+    /// <summary>
+    /// Reads the ledger. <paramref name="isCorrupt"/> is true when the file exists but
+    /// cannot be parsed (caller must preserve it before any overwrite). I/O errors and
+    /// a reparse-point ledger throw instead of masquerading as an empty document, so
+    /// RecordMoves fails closed rather than overwriting unknown content.
+    /// </summary>
+    private static LedgerDocument ReadDocumentUnsafe(string ledgerPath, out bool isCorrupt)
     {
-        if (!File.Exists(ledgerPath) || PathSafetyGuards.IsReparsePoint(ledgerPath))
+        isCorrupt = false;
+        if (!File.Exists(ledgerPath))
         {
             return new LedgerDocument();
         }
 
+        if (PathSafetyGuards.IsReparsePoint(ledgerPath))
+        {
+            throw new IOException("Sidecar ledger is a reparse point; refusing to use it.");
+        }
+
+        var json = File.ReadAllText(ledgerPath, Encoding.UTF8);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            isCorrupt = true;
+            return new LedgerDocument();
+        }
+
+        LedgerDocument? parsed;
         try
         {
-            var json = File.ReadAllText(ledgerPath, Encoding.UTF8);
-            var parsed = JsonSerializer.Deserialize<LedgerDocument>(json, JsonOptions);
-            if (parsed is null)
-            {
-                return new LedgerDocument();
-            }
-
-            parsed.Operations ??= new Dictionary<string, LedgerEntry>(StringComparer.Ordinal);
-            return parsed;
+            parsed = JsonSerializer.Deserialize<LedgerDocument>(json, JsonOptions);
         }
-        catch
+        catch (JsonException)
         {
+            isCorrupt = true;
             return new LedgerDocument();
         }
+
+        if (parsed is null)
+        {
+            isCorrupt = true;
+            return new LedgerDocument();
+        }
+
+        parsed.Operations ??= new Dictionary<string, LedgerEntry>(StringComparer.Ordinal);
+        foreach (var key in parsed.Operations.Keys.ToArray())
+        {
+            var entry = parsed.Operations[key] ?? new LedgerEntry();
+            entry.Moves ??= new List<LedgerMove>();
+            parsed.Operations[key] = entry;
+        }
+
+        return parsed;
+    }
+
+    private static void PreserveCorruptLedgerUnsafe(string ledgerPath)
+    {
+        var directory = Path.GetDirectoryName(ledgerPath) ?? string.Empty;
+        var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+        var preservedPath = Path.Combine(
+            directory,
+            $"sidecar-subtitle-ledger.corrupt-{stamp}-{Guid.NewGuid():N}.json");
+        // overwrite:false + unique name: never clobbers an earlier preserved copy.
+        File.Move(ledgerPath, preservedPath, overwrite: false);
     }
 
     private static void PruneDocumentUnsafe(LedgerDocument document)

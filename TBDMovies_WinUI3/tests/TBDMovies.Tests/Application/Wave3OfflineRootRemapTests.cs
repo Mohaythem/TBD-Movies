@@ -176,7 +176,7 @@ public sealed class Wave3OfflineRootRemapTests : IDisposable
     }
 
     [Fact]
-    public void PreviewRemap_RejectsSizeMismatch_MissingDestination_OwnershipConflict_AndAllowsZeroSize()
+    public void PreviewRemap_RejectsSizeMismatch_MissingDestination_OwnershipConflict_AndZeroSize()
     {
         var oldRoot = Path.Combine(_dir, "OldDisk");
         var newRoot = Path.Combine(_dir, "NewDisk");
@@ -209,11 +209,13 @@ public sealed class Wave3OfflineRootRemapTests : IDisposable
         var preview = OfflineRootRemapService.PreviewRemap(oldRoot, newRoot, uowFactory);
 
         Assert.Equal(5, preview.TotalUnderOldRoot);
-        Assert.Equal(2, preview.MatchedCount);
-        Assert.Equal(2, preview.UnmatchedCount); // WrongSize + NotOnNewDisk
+        Assert.Equal(1, preview.MatchedCount);
+        // D5 (2026-12-24): recorded size 0/unknown is not identity evidence, so
+        // ZeroSizeRecorded is unmatched too (was previously allowed).
+        Assert.Equal(3, preview.UnmatchedCount); // ZeroSizeRecorded + WrongSize + NotOnNewDisk
         Assert.Equal(1, preview.ConflictCount);  // AlreadyOwned
         Assert.Contains(preview.MatchedItems, i => i.NewPath.EndsWith("ExactMatch.mkv", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(preview.MatchedItems, i => i.NewPath.EndsWith("ZeroSizeRecorded.mkv", StringComparison.OrdinalIgnoreCase) && i.ActualSize == 777);
+        Assert.DoesNotContain(preview.MatchedItems, i => i.NewPath.EndsWith("ZeroSizeRecorded.mkv", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

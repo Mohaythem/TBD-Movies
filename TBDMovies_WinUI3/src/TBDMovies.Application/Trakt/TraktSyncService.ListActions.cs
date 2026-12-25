@@ -115,7 +115,8 @@ public sealed partial class TraktSyncService
             }
 
             var (account, token) = await FetchWithAuthRetryAsync(
-                t => _dataClient.GetAccountAsync(_config.ClientId, t, linked.Token), linked.Token);
+                t => _dataClient.GetAccountAsync(_config.ClientId, t, linked.Token), linked.Token,
+                isAccountEndpoint: true);
             var verified = TraktDataProjections.ParseAccountProfile(account).Uuid;
             EnsureOperationValid(generation, expectedAccountId, linked.Token);
             if (!string.Equals(verified, expectedAccountId, StringComparison.Ordinal))
@@ -197,7 +198,8 @@ public sealed partial class TraktSyncService
     private async Task<TraktListRefreshResult> RefreshListCoreAsync(long? listId, string accountId, long generation, CancellationToken token)
     {
         var (account, accessToken) = await FetchWithAuthRetryAsync(
-            t => _dataClient.GetAccountAsync(_config.ClientId, t, token), token);
+            t => _dataClient.GetAccountAsync(_config.ClientId, t, token), token,
+            isAccountEndpoint: true);
         var verified = TraktDataProjections.ParseAccountProfile(account).Uuid;
         EnsureOperationValid(generation, accountId, token);
         if (!string.Equals(verified, accountId, StringComparison.Ordinal))

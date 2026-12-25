@@ -413,7 +413,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 {
                     (accountJson, boundToken) = await FetchWithAuthRetryAsync(
                         token => _dataClient.GetAccountAsync(_config.ClientId, token, opToken),
-                        opToken);
+                        opToken,
+                        isAccountEndpoint: true);
                 }
                 catch (Exception ex) when (
                     ex is TraktAuthException ||
@@ -1114,9 +1115,11 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
     private async Task<T> MutateWithAuthRetryAsync<T>(
         Func<string, Task<T>> mutateFunc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool retryAfterRefresh = true)
     {
-        var (result, _) = await FetchWithAuthRetryAsync(mutateFunc, cancellationToken).ConfigureAwait(false);
+        var (result, _) = await FetchWithAuthRetryAsync(
+            mutateFunc, cancellationToken, retryAfterRefresh: retryAfterRefresh).ConfigureAwait(false);
         return result;
     }
 
@@ -1133,9 +1136,28 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Runs <paramref name="fetchFunc" /> with the current token; on HTTP 401 it force-refreshes
+    /// once and retries. Two guards keep a 401 from doing more damage than the failed call:
+    /// <list type="bullet">
+    /// <item>The session is destroyed (credentials wiped, reconnect forced) only when
+    /// <paramref name="isAccountEndpoint" /> is set - i.e. the account endpoint itself rejects
+    /// the refreshed token. An endpoint-specific 401 (per-endpoint or app-approval rejection)
+    /// on any other call surfaces as Unauthorized for that operation and leaves the session
+    /// intact. A refresh that fails with invalid_grant still destroys the session inside the
+    /// auth service, which is auth-endpoint evidence.</item>
+    /// <item>With <paramref name="retryAfterRefresh" /> false the call is never re-issued: for
+    /// non-idempotent POSTs (history add) whose first attempt may have landed before the 401
+    /// surfaced, re-POSTing would duplicate the play. The token is still refreshed so the
+    /// queued retry runs with fresh credentials, then the original 401 is rethrown and the
+    /// caller queues the action offline.</item>
+    /// </list>
+    /// </summary>
     private async Task<(T Result, string AccessToken)> FetchWithAuthRetryAsync<T>(
         Func<string, Task<T>> fetchFunc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isAccountEndpoint = false,
+        bool retryAfterRefresh = true)
     {
         var token = await _authService.GetAccessTokenAsync(forceRefresh: false, cancellationToken: cancellationToken);
         try
@@ -1147,11 +1169,16 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             (ex is TraktClientException tex && tex.FailureKind == TraktFailureKind.Unauthorized) ||
             (ex is HttpRequestException hex && hex.StatusCode == System.Net.HttpStatusCode.Unauthorized))
         {
-            // HTTP 401: retry once using GetAccessTokenAsync(forceRefresh: true, rejectedAccessToken: token)
+            // HTTP 401: refresh once using GetAccessTokenAsync(forceRefresh: true, rejectedAccessToken: token)
             var refreshedToken = await _authService.GetAccessTokenAsync(
                 forceRefresh: true,
                 rejectedAccessToken: token,
                 cancellationToken: cancellationToken);
+
+            if (!retryAfterRefresh)
+            {
+                throw;
+            }
 
             try
             {
@@ -1162,6 +1189,13 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 (secondEx is TraktClientException tex2 && tex2.FailureKind == TraktFailureKind.Unauthorized) ||
                 (secondEx is HttpRequestException hex2 && hex2.StatusCode == System.Net.HttpStatusCode.Unauthorized))
             {
+                if (!isAccountEndpoint)
+                {
+                    // Endpoint-specific 401 after a successful refresh is not evidence the
+                    // session is dead; fail this operation only, keep the credentials.
+                    throw;
+                }
+
                 await _authService.RejectAccessTokenAsync(refreshedToken, cancellationToken);
                 // Blocker 9: Second 401 after refresh must abort sync as Unauthorized/reconnect
                 throw new TraktAuthException("Trakt authorization rejected refreshed token. Reconnection required.", secondEx);
@@ -1578,7 +1612,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (isWatched)
                 {
-                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken, retryAfterRefresh: false).ConfigureAwait(false));
                     try
                     {
                         var removeRes = await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
@@ -1625,6 +1659,179 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     }
 
     /// <inheritdoc />
+    public async Task<bool> PushMovieWatchDateEditAsync(int tmdbId, DateTimeOffset previousWatchedAt, DateTimeOffset newWatchedAt, CancellationToken ct = default)
+    {
+        if (tmdbId <= 0 || previousWatchedAt == newWatchedAt) return false;
+        var auth = _authService.GetAuthState();
+        if (!HasLinkedTraktAccount(auth)) return false;
+        if (!auth.IsConnected || auth.RequiresReconnect)
+        {
+            // The pending-watched queue replays unwatches timestamp-less (and
+            // drops them while local events remain), so it cannot carry a
+            // timestamped remove. Queueing only the add would duplicate the
+            // play on Trakt; leave the edit local until a future sync/edit.
+            AppDiagnosticsLog.Record("TraktSync", "Watch-date edit not pushed: Trakt offline/reconnect required; no offline queue entry created.");
+            return false;
+        }
+
+        var boundGen = Interlocked.Read(ref _generation);
+        var boundAccountId = _currentAccountId ?? auth.AccountId;
+        var removedOldPlay = false;
+        var addConfirmed = false;
+        var compensatingQueued = false;
+
+        // Once the old play is gone remotely, the edited play MUST be restored
+        // somehow: ExecuteGatedPushAsync suppresses onError on disconnect /
+        // account switch and rethrows caller cancellation without invoking it,
+        // so queueing cannot live only in onError. This runs from the gated
+        // delegate's catch, from onError, and from the outer finally — exactly
+        // once (compensatingQueued), and never after a confirmed add. The
+        // sync-time cross-account guard clears foreign-owner queues before
+        // drain, so queueing unconditionally cannot leak into a new account.
+        void QueueCompensatingAddOnce(string reason)
+        {
+            if (!removedOldPlay || addConfirmed || compensatingQueued) return;
+            try
+            {
+                _personalLibraryRepository?.EnqueueTraktPendingWatched(
+                    "MOVIE", tmdbId, null, null, newWatchedAt, true, _timeProvider.GetUtcNow());
+                compensatingQueued = true;
+                AppDiagnosticsLog.Record("TraktSync",
+                    $"Watch-date edit: old play removed but new play not confirmed ({reason}); queued pending add for TMDB {tmdbId}.");
+            }
+            catch (Exception queueEx)
+            {
+                // Leave compensatingQueued false so a later path can retry.
+                AppDiagnosticsLog.Record("TraktSync",
+                    $"Watch-date edit: FAILED to queue compensating add for TMDB {tmdbId} ({reason}): {queueEx.Message}");
+            }
+        }
+
+        try
+        {
+            return await ExecuteGatedPushAsync(
+                boundGen,
+                boundAccountId,
+                async opToken =>
+                {
+                    try
+                    {
+                        var removePayload = new TraktSyncHistoryPayload(
+                            Movies: new[]
+                            {
+                                new TraktSyncMovieItem(
+                                    Ids: new TraktSyncIds(Tmdb: tmdbId),
+                                    WatchedAt: previousWatchedAt)
+                            });
+                        var removeResponse = await MutateWithAuthRetryAsync(
+                            token => _dataClient.RemoveHistoryAsync(removePayload, _config.ClientId, token, opToken),
+                            opToken).ConfigureAwait(false);
+
+                        // Validate remove accounting before adding: if Trakt's
+                        // stored timestamp differs from local, deleted.movies is
+                        // 0 and adding anyway would duplicate the play.
+                        var deleted = ReadHistoryMovieCount(removeResponse, "deleted", out _);
+                        if (deleted is null)
+                        {
+                            // 2xx but no usable accounting: the remove most
+                            // likely landed, so treat the old play as gone and
+                            // let the compensating queue restore the edited
+                            // play instead of adding blind or losing it.
+                            removedOldPlay = true;
+                            throw new InvalidOperationException(
+                                "Trakt history/remove response did not account for the removed play (missing/malformed deleted.movies).");
+                        }
+                        if (deleted.Value == 0)
+                        {
+                            AppDiagnosticsLog.Record("TraktSync",
+                                $"Watch-date edit aborted for TMDB {tmdbId}: Trakt deleted 0 plays at the previous timestamp (stored timestamp likely differs); new play NOT added to avoid a duplicate.");
+                            return false;
+                        }
+                        removedOldPlay = true;
+
+                        var addPayload = new TraktSyncHistoryPayload(
+                            Movies: new[]
+                            {
+                                new TraktSyncMovieItem(
+                                    Ids: new TraktSyncIds(Tmdb: tmdbId),
+                                    WatchedAt: newWatchedAt)
+                            });
+                        var addResponse = await MutateWithAuthRetryAsync(
+                            token => _dataClient.AddHistoryAsync(addPayload, _config.ClientId, token, opToken),
+                            opToken, retryAfterRefresh: false).ConfigureAwait(false);
+                        ThrowIfWriteNotFound(addResponse);
+
+                        // An empty/zero add body after a successful remove
+                        // would report success while the play is lost
+                        // remotely; throw so the compensating queue fires.
+                        var added = ReadHistoryMovieCount(addResponse, "added", out var addedMalformed);
+                        var existing = ReadHistoryMovieCount(addResponse, "existing", out var existingMalformed);
+                        if (addedMalformed || existingMalformed ||
+                            (added ?? 0) + (existing ?? 0) < 1)
+                        {
+                            throw new InvalidOperationException(
+                                "Trakt history add response did not account for the edited play (added/existing movies < 1).");
+                        }
+
+                        addConfirmed = true;
+                        return true;
+                    }
+                    catch
+                    {
+                        // Covers add failure, disconnect/supersede cancellation
+                        // and caller cancellation alike — all before
+                        // ExecuteGatedPushAsync decides whether onError runs.
+                        QueueCompensatingAddOnce("push failed or was cancelled after remove");
+                        throw;
+                    }
+                },
+                onSuccess: null,
+                onError: ex =>
+                {
+                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushMovieWatchDateEditAsync failed: {ex.Message}");
+                    QueueCompensatingAddOnce(ex.Message);
+                },
+                ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Caller cancellation rethrows out of ExecuteGatedPushAsync; the
+            // delegate catch normally queued already, this is the backstop.
+            QueueCompensatingAddOnce("push ended without a confirmed add");
+        }
+    }
+
+    /// <summary>
+    /// Reads <c>{section}.movies</c> from a Trakt history write response.
+    /// Returns null when the section/count is absent; <paramref name="malformed"/>
+    /// is true when it is present but not a non-negative integer count (the same
+    /// accounting rule as the batch writers' ValidateBatchItemWriteResponse).
+    /// </summary>
+    private static int? ReadHistoryMovieCount(JsonElement response, string section, out bool malformed)
+    {
+        malformed = false;
+        if (response.ValueKind != JsonValueKind.Object ||
+            !response.TryGetProperty(section, out var sectionEl))
+        {
+            return null;
+        }
+        if (sectionEl.ValueKind != JsonValueKind.Object ||
+            !sectionEl.TryGetProperty("movies", out var countEl))
+        {
+            malformed = sectionEl.ValueKind != JsonValueKind.Object;
+            return null;
+        }
+        if (countEl.ValueKind != JsonValueKind.Number ||
+            !countEl.TryGetInt32(out var value) ||
+            value < 0)
+        {
+            malformed = true;
+            return null;
+        }
+        return value;
+    }
+
+    /// <inheritdoc />
     public async Task<bool> PushEpisodeWatchedAsync(int showTmdbId, int seasonNumber, int episodeNumber, DateTimeOffset watchedAt, bool isWatched, CancellationToken ct = default)
     {
         if (showTmdbId <= 0 || seasonNumber < 0 || episodeNumber <= 0) return false;
@@ -1662,7 +1869,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (isWatched)
                 {
-                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken, retryAfterRefresh: false).ConfigureAwait(false));
                 }
                 else
                 {
@@ -1709,7 +1916,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (isWatched)
                 {
-                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken).ConfigureAwait(false));
+                    ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, opToken), opToken, retryAfterRefresh: false).ConfigureAwait(false));
                 }
                 else
                 {
@@ -3126,7 +3333,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 {
                     if (action.IsWatched)
-                        ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false));
+                        ThrowIfWriteNotFound(await MutateWithAuthRetryAsync(token => _dataClient.AddHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken, retryAfterRefresh: false).ConfigureAwait(false));
                     else
                         await MutateWithAuthRetryAsync(token => _dataClient.RemoveHistoryAsync(payload, _config.ClientId, token, cancellationToken), cancellationToken).ConfigureAwait(false);
                 }
