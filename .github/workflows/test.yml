@@ -65,7 +65,7 @@ jobs:
           Write-Host "All canonical version markers match: $unique"
 
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
           global-json-file: TBDMovies_WinUI3/global.json
