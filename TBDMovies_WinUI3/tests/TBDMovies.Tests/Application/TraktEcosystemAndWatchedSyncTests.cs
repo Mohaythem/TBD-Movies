@@ -771,7 +771,9 @@ public sealed class TraktEcosystemAndWatchedSyncTests
         using var syncService = new TraktSyncService(authService, dataClient, cacheRepo, config, settingsRepo, timeProvider);
 
         var watchedAt = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
-        var result = await syncService.PushMovieWatchedAsync(550, watchedAt, isWatched: true);
+        // Use idempotent remove (isWatched: false): non-idempotent history add intentionally
+        // refreshes the token and queues offline without immediate re-POST to avoid duplicate plays.
+        var result = await syncService.PushMovieWatchedAsync(550, watchedAt, isWatched: false);
 
         // Should succeed on second attempt
         Assert.True(result);
