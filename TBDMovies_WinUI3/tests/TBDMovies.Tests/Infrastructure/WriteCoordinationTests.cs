@@ -350,7 +350,7 @@ public sealed class WriteCoordinationTests : IDisposable
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$ext", id.ToString());
         command.Parameters.AddWithValue("$path", path);
-        command.Parameters.AddWithValue("$pathKey", TBDMovies.Domain.Core.Safety.PathSafetyGuards.NormalizePathKey(path));
+        command.Parameters.AddWithValue("$pathKey", MediaFileRepository.PathKey(path));
         command.ExecuteNonQuery();
     }
 
