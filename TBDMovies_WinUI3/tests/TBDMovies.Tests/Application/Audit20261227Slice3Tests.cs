@@ -146,17 +146,17 @@ public sealed class Audit20261227Slice3Tests
     // ---------- A-M2 ----------
 
     [Theory]
-    [InlineData(double.NaN, 600, 0)]
-    [InlineData(double.PositiveInfinity, 600, 0)]
-    [InlineData(-50, 600, 0)]
+    [InlineData(double.NaN, 600.0, 0.0)]
+    [InlineData(double.PositiveInfinity, 600.0, 0.0)]
+    [InlineData(-50.0, 600.0, 0.0)]
     // Review 2026-12-27 #15: >= 80% but before EOF resumes there (finish the
     // last stretch; instant-exit guard blocks false watched). Restarting
     // those from 0 needs moha's explicit OK. Only at/past EOF restarts.
-    [InlineData(550, 600, 550)]
-    [InlineData(600, 600, 0)] // at EOF
-    [InlineData(700, 600, 0)] // past EOF
-    [InlineData(300, 600, 300)]
-    [InlineData(300, null, 300)]
+    [InlineData(550.0, 600.0, 550.0)]
+    [InlineData(600.0, 600.0, 0.0)] // at EOF
+    [InlineData(700.0, 600.0, 0.0)] // past EOF
+    [InlineData(300.0, 600.0, 300.0)]
+    [InlineData(300.0, null, 300.0)]
     public void ClampStartPosition_ClampsOnlyAtOrPastDuration(double start, double? duration, double expected)
     {
         Assert.Equal(expected, PlaybackTrackingService.ClampStartPosition(start, duration));

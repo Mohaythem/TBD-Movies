@@ -508,7 +508,7 @@ public sealed class Audit20261228Slice4Tests : IDisposable
         var now = Now;
         var personal = new FakePersonal
         {
-            SavedProgress = new PlaybackProgressRecord(7, 550, 600, now)
+            SavedProgress = new PlaybackProgressRecord(7, 550, 1000, now)
         };
         var launcher = new SlowPrepLauncher { OnLaunch = () => now = now.AddSeconds(30) };
         var service = new PlaybackTrackingService(

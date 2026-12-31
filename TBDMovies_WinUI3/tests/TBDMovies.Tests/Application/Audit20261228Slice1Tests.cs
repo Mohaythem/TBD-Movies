@@ -107,7 +107,7 @@ public sealed class Audit20261228Slice1Tests
         var tv = Tv();
         var show = Slice(tv, "private async void MarkShowWatchedItem_Click", "private static void PushShowWatchedToTrakt");
 
-        Assert.Contains("completedSeasons.Add((seasonNumber,", show, StringComparison.Ordinal);
+        Assert.Contains("completedSeasons.Add((inFlight", show, StringComparison.Ordinal);
         AssertOrder(show, "if (mutationCompleted)", "PushShowWatchedToTrakt(showTmdbId, totalEpisodes, targetWatched);");
         Assert.Contains("PushSeasonWatchedToTrakt(showTmdbId, completedSeasonNumber, completedEpisodeNumbers, targetWatched: false);",
             show, StringComparison.Ordinal);
@@ -131,7 +131,7 @@ public sealed class Audit20261228Slice1Tests
         Assert.Contains("parentListable", probe, StringComparison.Ordinal);
         Assert.Contains("stillReachable && !File.Exists(path)", probe, StringComparison.Ordinal);
         AssertOrder(probe, "stillReachable && !File.Exists(path)", "AppServices.MarkMediaFileMissingIfPathUnchanged(rf.Id, missingPath)");
-        Assert.Contains("if (!anyPresent && !anyAmbiguous && confirmedMissingPaths.Count == candidatePaths.Length)",
+        Assert.Contains("else if (!anyAmbiguous && confirmedMissingPaths.Count == candidatePaths.Length)",
             probe, StringComparison.Ordinal);
         // Rebuild preserves storage-unavailable/subtitle row state.
         var build = Slice(tv, "private IReadOnlyList<SeasonDisplayRecord> BuildSeasons(", "private static bool TryParseRuntimeMinutes");

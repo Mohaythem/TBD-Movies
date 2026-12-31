@@ -229,7 +229,7 @@ public sealed class Audit20261228Slice2Tests
         // AppServices.Shutdown() under the live old shell.
         AssertOrder(restart, "newWindow.PrepareForShellRestart();", "newWindow.Close();");
         AssertOrder(restart, "newWindow.Close();", "oldMain?.RestoreAsActiveShell();");
-        Assert.Contains("oldMain.RestoreAsActiveShell();", restart, StringComparison.Ordinal);
+        Assert.Contains("oldMain?.RestoreAsActiveShell();", restart, StringComparison.Ordinal);
         Assert.Contains("internal void RestoreAsActiveShell()", main, StringComparison.Ordinal);
 
         Assert.Contains("AppToastService.Unregister(_toastHandler);", main, StringComparison.Ordinal);

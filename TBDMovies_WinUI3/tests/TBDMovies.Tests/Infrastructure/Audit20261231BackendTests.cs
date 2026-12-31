@@ -356,7 +356,7 @@ public sealed class Audit20261231BackendTests : IDisposable
         {
             await using var server = server2;
             using var reader = new StreamReader(server, Encoding.UTF8, leaveOpen: true);
-            using var writer = new StreamWriter(server, Encoding.UTF8, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+            using var writer = new StreamWriter(server, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
             for (var step = 0; step < 3; step++)
             {
                 var line = await reader.ReadLineAsync(testCts.Token);

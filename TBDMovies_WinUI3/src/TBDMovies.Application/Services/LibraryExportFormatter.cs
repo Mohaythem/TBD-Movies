@@ -141,10 +141,11 @@ public static class LibraryExportFormatter
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
         // Audit 2026-12-29 B: spreadsheet apps also treat a formula char after leading
-        // whitespace as a formula, so check the first non-whitespace character.
+        // whitespace as a formula, so check both the raw first char (\t/\r) and the
+        // first non-whitespace character.
         var firstNonWhitespace = value.AsSpan().TrimStart();
-        var safeValue = firstNonWhitespace.Length > 0
-                        && firstNonWhitespace[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+        var safeValue = (value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+                        || (firstNonWhitespace.Length > 0 && firstNonWhitespace[0] is '=' or '+' or '-' or '@')
             ? "'" + value
             : value;
         if (safeValue.Contains('"') || safeValue.Contains(',') || safeValue.Contains('\n') || safeValue.Contains('\r'))

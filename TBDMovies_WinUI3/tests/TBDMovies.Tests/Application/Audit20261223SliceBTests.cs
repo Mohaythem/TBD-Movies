@@ -324,7 +324,7 @@ public sealed class Audit20261223SliceBTests
                   "tt0000001,Alpha,2001,movie,8\n" +
                   "tt0000002,Beta,2002,movie,9\n";
 
-        var summary = service.ImportFromText(csv, new ExternalCsvImportOptions(TargetListName: "Imported"));
+        var summary = service.ImportFromText(csv, new ExternalCsvImportOptions(TargetListName: null, ImportRatings: true));
 
         Assert.Equal(1, summary.Imported);
         Assert.Equal(1, summary.Skipped);

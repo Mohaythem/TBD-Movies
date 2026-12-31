@@ -111,7 +111,7 @@ public sealed class Audit20261228Slice3Tests
     public void AddMedia_only_explicitly_deselected_rows_are_ignored_after_import()
     {
         var page = UiSource("Views", "AddMediaPage.xaml.cs");
-        Assert.Contains("row.CanAdd && !row.IsSelected", page, StringComparison.Ordinal);
+        Assert.Contains("row.CanAdd && row.TvAnalysis?.RequiresReview != true", page, StringComparison.Ordinal);
         Assert.Contains("explicitlyDeselectedPaths", page, StringComparison.Ordinal);
         Assert.Contains("result.NotProcessedCount == 0", page, StringComparison.Ordinal);
         // The old pre-import write of every excluded path is gone.

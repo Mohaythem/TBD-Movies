@@ -654,7 +654,7 @@ public sealed class Audit20261227Slice2Tests : IDisposable
             Stored = new TraktCredentialPayload(
                 "client-slice2", "old-access", "old-refresh", "bearer",
                 expiredToken ? 60 : 3600, "public",
-                Now.AddHours(-2).ToUnixTimeSeconds(), AccountId: "acct-1"),
+                (expiredToken ? Now.AddHours(-2) : Now.AddMinutes(-5)).ToUnixTimeSeconds(), AccountId: "acct-1"),
         };
         var client = new Slice2AuthClient();
         var service = new TraktAuthService(

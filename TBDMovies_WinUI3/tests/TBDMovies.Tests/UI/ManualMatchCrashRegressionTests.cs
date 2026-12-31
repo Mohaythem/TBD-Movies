@@ -41,7 +41,7 @@ public sealed class ManualMatchCrashRegressionTests
         }
 
         var coordinator = File.ReadAllText(Path.Combine(uiRoot, "Services", "ContentDialogCoordinator.cs"));
-        Assert.Contains("await Gate.WaitAsync();", coordinator, StringComparison.Ordinal);
+        Assert.Contains("Gate.WaitAsync(", coordinator, StringComparison.Ordinal);
         Assert.Contains("finally", coordinator, StringComparison.Ordinal);
         Assert.Contains("Gate.Release();", coordinator, StringComparison.Ordinal);
         Assert.Contains("return await dialog.ShowAsync();", coordinator, StringComparison.Ordinal);

@@ -208,6 +208,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
                 _ => 2
             })
             .ThenBy(s => s.DuplicateOrdinal ?? ExtractDuplicateOrdinal(s.FileName))
+            .ThenBy(s => s.FileName.Length)
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
@@ -230,6 +231,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
                 : (s.LanguageCode switch { "AR" => 0, "EN" => 1, _ => 2 }))
             .ThenBy(s => s.IsForced ? 1 : 0)
             .ThenBy(s => s.DuplicateOrdinal ?? ExtractDuplicateOrdinal(s.FileName))
+            .ThenBy(s => s.FileName.Length)
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
 

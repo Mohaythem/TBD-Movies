@@ -2043,8 +2043,24 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             " AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)",
             watchedAt, createdAt,
             ("$showId", showId));
-        DeleteActiveViewingsForEpisodes(connection, transaction, inserted, UtcIso(watchedAt));
-        ClearEpisodePlaybackProgress(connection, transaction, inserted, UtcIso(watchedAt));
+        var watchedIso = UtcIso(watchedAt);
+        var todayLocal = (watchedAt < createdAt ? watchedAt : createdAt)
+            .ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        using (var active = Command(connection, transaction,
+            "DELETE FROM active_viewings WHERE episode_id IN (" +
+            " SELECT e.id FROM tv_episodes e" +
+            " JOIN tv_seasons se ON se.id = e.season_id" +
+            " JOIN tv_shows s ON s.id = se.show_id" +
+            " WHERE s.id = $showId AND " + AiredEpisodePredicate +
+            " AND (se.season_number <> 0 OR EXISTS (SELECT 1 FROM episode_media_files emf WHERE emf.episode_id = e.id))" +
+            ") AND julianday(started_at) <= julianday($watched);"))
+        {
+            active.Parameters.AddWithValue("$showId", showId);
+            active.Parameters.AddWithValue("$todayLocal", todayLocal);
+            active.Parameters.AddWithValue("$watched", watchedIso);
+            active.ExecuteNonQuery();
+        }
+        ClearEpisodePlaybackProgress(connection, transaction, inserted, watchedIso);
         transaction.Commit();
         if (inserted.Count > 0)
         {

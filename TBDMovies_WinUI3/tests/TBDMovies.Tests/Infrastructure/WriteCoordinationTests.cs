@@ -64,8 +64,9 @@ public sealed class WriteCoordinationTests : IDisposable
         var watch = Task.Run(() =>
         {
             start.SignalAndWait();
+            var baseTime = DateTimeOffset.UtcNow.AddMinutes(-writersEach);
             for (var i = 0; i < writersEach; i++)
-                try { personal.AddWatchEvent(movieId, DateTimeOffset.Now, DateTimeOffset.Now); }
+                try { personal.AddWatchEvent(movieId, baseTime.AddSeconds(i), DateTimeOffset.UtcNow); }
                 catch (Exception ex) { failures.Enqueue(ex); return; }
         });
 
@@ -344,11 +345,12 @@ public sealed class WriteCoordinationTests : IDisposable
             INSERT INTO movies(id, provider, external_id, title, date_added, created_at, updated_at, genres, metadata_status)
             VALUES ($id, 'tmdb', $ext, 'Seed', '2026-01-01', '2026-01-01', '2026-01-01', '[]', 'READY');
             INSERT INTO media_files(id, movie_id, current_path, path_key, file_size, status, discovered_at, last_seen_at)
-            VALUES ($id, $id, $path, $path, 10, 'PRESENT', '2026-01-01', '2026-01-01');
+            VALUES ($id, $id, $path, $pathKey, 10, 'PRESENT', '2026-01-01', '2026-01-01');
             """;
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$ext", id.ToString());
         command.Parameters.AddWithValue("$path", path);
+        command.Parameters.AddWithValue("$pathKey", TBDMovies.Domain.Core.Safety.PathSafetyGuards.NormalizePathKey(path));
         command.ExecuteNonQuery();
     }
 

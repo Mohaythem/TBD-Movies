@@ -555,14 +555,14 @@ public sealed class TvHierarchyTests : IDisposable
         var newPath = WriteMedia("Show.S01E01.1080p.mkv");
         var updated = import.RegisterEpisodeImport(Command(newPath));
 
-        // The new file is linked to the episode
+        // The new file is linked to the episode; per Audit 2026-12-26 C-H1, the old Missing
+        // row is NOT deleted on import (it may reside on a disconnected drive and cascades
+        // resume progress). ReconciliationService prunes dead Missing rows when online.
         var tv = NewTvService();
         var files = tv.ListEpisodeFiles(initial.Episode.Id);
-        Assert.Single(files);
-        Assert.Equal(updated.MediaFile.Id, files[0].Id);
-
-        // The old missing file was pruned and deleted from media_files
-        Assert.Null(MediaFiles().GetById(initial.MediaFile.Id));
+        Assert.Equal(2, files.Count);
+        Assert.Contains(files, f => f.Id == updated.MediaFile.Id && f.Status == MediaFileStatus.Present);
+        Assert.Contains(files, f => f.Id == initial.MediaFile.Id && f.Status == MediaFileStatus.Missing);
     }
 
     [Fact]

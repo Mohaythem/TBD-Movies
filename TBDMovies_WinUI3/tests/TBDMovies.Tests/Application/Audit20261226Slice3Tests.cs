@@ -245,7 +245,6 @@ public sealed class Audit20261226Slice3Tests : IDisposable
             "DELETE FROM custom_list_pending_actions WHERE list_id = $id AND action_type = 'CREATE_LIST';",
             ("$id", listId));
         _personal.AddMovieToCustomList(listId, movieId, Now);
-        _personal.EnqueuePendingAction(listId, CustomListMediaKind.Movie, 550, "ADD", Now);
         var pendingBefore = Assert.Single(_personal.ListPendingActions(listId));
 
         var client = new StubTraktClient(account)
