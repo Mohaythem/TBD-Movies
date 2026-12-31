@@ -39,6 +39,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
     // library, create backup, restore). Separate clear/restore claims let a clear confirmed
     // during a restore run against whichever database file was live mid-swap.
     private int _dbMaintenanceBusy;
+    // D-A24: claim for the clear-ignored confirm so a double-click cannot
+    // queue a second confirm that clears newly-ignored files under a stale count.
+    private int _clearIgnoredBusy;
 
     private bool TryClaimDbMaintenance()
     {
@@ -563,20 +566,53 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
-            var (movies, shows) = await Task.Run(() =>
+            // Claim synchronously before the first await (B1-M3): the id listing is not
+            // instant on a large library, and a second click in that window used to start a
+            // concurrent batch that disposed the first batch's CTS and broke cancel.
+            _isRefreshingAllMetadata = true;
+            _refreshMetadataCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _refreshMetadataCts = cts;
+            RefreshAllMetadataButton.Content = LocalizationService.Text("Cancel");
+            try
             {
-                var mIds = AppServices.Library.ListMoviesIncludingCloud()
-                    .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
-                    .Select(m => m.Id)
-                    .ToArray();
-                var sIds = AppServices.Tv.ListShowsIncludingCloud()
-                    .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
-                    .Select(s => s.Id)
-                    .ToArray();
-                return (mIds, sIds);
-            });
+                var (movies, shows) = await Task.Run(() =>
+                {
+                    var mIds = AppServices.Library.ListMoviesIncludingCloud()
+                        .Where(m => !string.IsNullOrWhiteSpace(m.ExternalId))
+                        .Select(m => m.Id)
+                        .ToArray();
+                    var sIds = AppServices.Tv.ListShowsIncludingCloud()
+                        .Where(s => !string.IsNullOrWhiteSpace(s.ExternalId))
+                        .Select(s => s.Id)
+                        .ToArray();
+                    return (mIds, sIds);
+                }, cts.Token);
 
-            await RunMetadataRefreshBatchAsync(movies, shows, "RefreshAllMetadataProgressFormat");
+                await RunMetadataRefreshBatchAsync(movies, shows, "RefreshAllMetadataProgressFormat", cts);
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancelled while listing ids; the batch never started.
+                _isRefreshingAllMetadata = false;
+                if (ReferenceEquals(_refreshMetadataCts, cts))
+                {
+                    _refreshMetadataCts = null;
+                }
+                cts.Dispose();
+                RefreshAllMetadataButton.Content = LocalizationService.Text("RefreshAllMetadataAction");
+            }
+            catch
+            {
+                _isRefreshingAllMetadata = false;
+                if (ReferenceEquals(_refreshMetadataCts, cts))
+                {
+                    _refreshMetadataCts = null;
+                }
+                cts.Dispose();
+                RefreshAllMetadataButton.Content = LocalizationService.Text("RefreshAllMetadataAction");
+                throw;
+            }
         }
         catch (Exception error)
         {
@@ -591,12 +627,9 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
     }
 
-    private async Task RunMetadataRefreshBatchAsync(int[] movies, int[] shows, string progressFormatKey)
+    private async Task RunMetadataRefreshBatchAsync(int[] movies, int[] shows, string progressFormatKey, CancellationTokenSource cts)
     {
-        _isRefreshingAllMetadata = true;
-        _refreshMetadataCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _refreshMetadataCts = cts;
+        // The busy flag and CTS are claimed by the click handler before any await (B1-M3).
         var token = cts.Token;
 
         RefreshAllMetadataButton.Content = LocalizationService.Text("Cancel");
@@ -744,7 +777,20 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             4 => TBDMovies.Domain.Playback.MediaPlayerType.Custom,
             _ => TBDMovies.Domain.Playback.MediaPlayerType.Default
         };
-        AppServices.PlaybackTracking.SetPlayerType(type);
+        try
+        {
+            AppServices.PlaybackTracking.SetPlayerType(type);
+        }
+        catch (Exception ex)
+        {
+            // A DB write throw in a SelectionChanged handler must not crash the app (B1-M4).
+            // B-M6 (2026-12-31): revert to the persisted value (like the
+            // autoplay toggle) instead of showing a setting never saved.
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.PlayerSelector", ex.Message);
+            RevertPlayerSelectorToPersisted();
+            ShowPlaybackSettingsSaveFailure(ex);
+            return;
+        }
         CustomPlayerPanel.Visibility = type == TBDMovies.Domain.Playback.MediaPlayerType.Custom ? Visibility.Visible : Visibility.Collapsed;
         RefreshPlayerTrackingCapability(type);
     }
@@ -758,32 +804,144 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             2 => "en",
             _ => "ar,en"
         };
-        AppServices.Settings.SetPreferredSubtitleLanguage(preference);
+        try
+        {
+            AppServices.Settings.SetPreferredSubtitleLanguage(preference);
+        }
+        catch (Exception ex)
+        {
+            // B-M6: revert to the persisted value and surface the failure.
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.PreferredSubtitleLanguage", ex.Message);
+            _isSyncing = true;
+            try
+            {
+                PreferredSubtitleLanguageSelector.SelectedIndex =
+                    AppServices.Settings.CurrentPreferredSubtitleLanguage() switch
+                    {
+                        "ar" => 1,
+                        "en" => 2,
+                        _ => 0
+                    };
+            }
+            catch
+            {
+                // Persisted value unreadable too; leave the control as-is
+                // rather than guessing, the failure is still surfaced.
+            }
+            finally { _isSyncing = false; }
+            ShowSettingsStatus(
+                InfoBarSeverity.Error,
+                $"{LocalizationService.Text("Failed")}: {MetadataErrorText.For(ex)}");
+        }
     }
 
-    private void CustomPlayerPathBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void CustomPlayerPathBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        PersistCustomPlayerConfig(CustomPlayerPathBox);
+
+    private void CustomPlayerArgsBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        PersistCustomPlayerConfig(CustomPlayerArgsBox);
+
+    private void PersistCustomPlayerConfig(TextBox editedBox)
     {
         if (_isSyncing || !AppServices.IsAvailable) return;
-        AppServices.PlaybackTracking.SetCustomPlayerConfig(CustomPlayerPathBox.Text, CustomPlayerArgsBox.Text);
+        try
+        {
+            AppServices.PlaybackTracking.SetCustomPlayerConfig(CustomPlayerPathBox.Text, CustomPlayerArgsBox.Text);
+        }
+        catch (Exception ex)
+        {
+            // B-M6: revert both boxes to the persisted config (the write
+            // is two settings, so one may have landed) and surface the
+            // failure instead of showing text that was never saved.
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.CustomPlayerConfig", ex.Message);
+            _isSyncing = true;
+            try
+            {
+                CustomPlayerPathBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomPath) ?? string.Empty;
+                CustomPlayerArgsBox.Text = AppServices.SettingsStore.Get(SettingsKeys.PlaybackPlayerCustomArgs) ?? string.Empty;
+                editedBox.SelectionStart = editedBox.Text.Length;
+            }
+            catch
+            {
+                // Persisted config unreadable too; leave the text as-is
+                // rather than guessing, the failure is still surfaced.
+            }
+            finally { _isSyncing = false; }
+            ShowPlaybackSettingsSaveFailure(ex);
+        }
     }
 
-    private void CustomPlayerArgsBox_TextChanged(object sender, TextChangedEventArgs e)
+    /// <summary>Reverts the player selector (and its dependent panel) to the persisted player type, reentrancy-guarded (B-M6).</summary>
+    private void RevertPlayerSelectorToPersisted()
     {
-        if (_isSyncing || !AppServices.IsAvailable) return;
-        AppServices.PlaybackTracking.SetCustomPlayerConfig(CustomPlayerPathBox.Text, CustomPlayerArgsBox.Text);
+        _isSyncing = true;
+        try
+        {
+            var persistedType = AppServices.PlaybackTracking.ResolvePlayerType();
+            PlayerSelector.SelectedIndex = persistedType switch
+            {
+                TBDMovies.Domain.Playback.MediaPlayerType.Vlc => 1,
+                TBDMovies.Domain.Playback.MediaPlayerType.Mpc => 2,
+                TBDMovies.Domain.Playback.MediaPlayerType.Mpv => 3,
+                TBDMovies.Domain.Playback.MediaPlayerType.Custom => 4,
+                _ => 0
+            };
+            CustomPlayerPanel.Visibility = persistedType == TBDMovies.Domain.Playback.MediaPlayerType.Custom
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            RefreshPlayerTrackingCapability(persistedType);
+        }
+        catch
+        {
+            // Persisted value unreadable too; leave the control as-is
+            // rather than guessing, the failure is still surfaced.
+        }
+        finally { _isSyncing = false; }
+    }
+
+    /// <summary>Existing in-section failure InfoBar pattern (DetectPlayers error path), reused for playback settings saves (B-M6).</summary>
+    private void ShowPlaybackSettingsSaveFailure(Exception ex)
+    {
+        DetectPlayersInfoBar.Severity = InfoBarSeverity.Error;
+        DetectPlayersInfoBar.Title = LocalizationService.Text("Failed");
+        DetectPlayersInfoBar.Message = MetadataErrorText.For(ex);
+        DetectPlayersInfoBar.Visibility = Visibility.Visible;
+        DetectPlayersInfoBar.IsOpen = true;
     }
 
     private void AutoPlayNextEpisodeToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
-        AppServices.PlaybackTracking.SetAutoPlayNextEpisodeEnabled(AutoPlayNextEpisodeToggle.IsOn);
+        var enabled = AutoPlayNextEpisodeToggle.IsOn;
+        try
+        {
+            AppServices.PlaybackTracking.SetAutoPlayNextEpisodeEnabled(enabled);
+        }
+        catch (Exception ex)
+        {
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.AutoPlayNextEpisode", ex.Message);
+            _isSyncing = true;
+            try { AutoPlayNextEpisodeToggle.IsOn = !enabled; }
+            finally { _isSyncing = false; }
+        }
     }
 
     private void AmbientRainBackdropToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (_isSyncing || !_hasBeenShown || !AppServices.IsAvailable) return;
         var enabled = AmbientRainBackdropToggle.IsOn;
-        AppServices.SettingsStore.Set(SettingsKeys.AmbientRainBackdrop, enabled ? "true" : "false", DateTimeOffset.UtcNow);
+        try
+        {
+            AppServices.SettingsStore.Set(SettingsKeys.AmbientRainBackdrop, enabled ? "true" : "false", DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record("SettingsPage.AmbientRainBackdrop", ex.Message);
+            _isSyncing = true;
+            try { AmbientRainBackdropToggle.IsOn = !enabled; }
+            finally { _isSyncing = false; }
+            return;
+        }
         TBDMovies.UI.Helpers.MotionHelper.NotifyAmbientRainChanged(enabled);
     }
 
@@ -1373,11 +1531,40 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         RefreshInboundSettings();
     }
 
-    private void ClearInboundIgnoredButton_Click(object sender, RoutedEventArgs e)
+    private async void ClearInboundIgnoredButton_Click(object sender, RoutedEventArgs e)
     {
-        AppSettingsStore.ClearInboundIgnoredPaths();
-        AppServices.RefreshInboundWatcher();
-        RefreshInboundSettings();
+        // Clearing is unrecoverable and the ignored files become eligible for auto-import
+        // again, so confirm first like every other destructive Settings action (B1-M6).
+        if (Interlocked.Exchange(ref _clearIgnoredBusy, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            var ignoredCount = AppSettingsStore.GetInboundIgnoredPaths().Count;
+            if (ignoredCount == 0)
+            {
+                return;
+            }
+
+            if (!await ConfirmTextAsync(
+                    LocalizationService.Text("ClearIgnoredList"),
+                    LocalizationService.Format("ClearIgnoredConfirmBodyFormat", ignoredCount)))
+            {
+                return;
+            }
+
+            AppSettingsStore.ClearInboundIgnoredPaths();
+            // Deliberately no RefreshInboundWatcher(): the watcher reads the ignored set live on
+            // each scan, and refreshing it triggers an initial scan that would immediately
+            // re-import the files the user had deliberately ignored (B1-M6).
+            RefreshInboundSettings();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _clearIgnoredBusy, 0);
+        }
     }
 
     private async void ExportMoviesButton_Click(object sender, RoutedEventArgs e)
@@ -2061,7 +2248,11 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             DefaultButton = ContentDialogButton.Close,
         };
 
-        return await ContentDialogCoordinator.ShowAsync(dialog) == ContentDialogResult.Primary;
+        // D-A24: a confirm queued behind another dialog must not pop up in a
+        // later context acting on stale state; drop it after the wait
+        // (None = not confirmed, the safe answer).
+        return await ContentDialogCoordinator.ShowAsync(dialog, TimeSpan.FromSeconds(60))
+            == ContentDialogResult.Primary;
     }
 
     private async Task ShowMessageAsync(string title, string message)
@@ -2234,25 +2425,99 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
 
         var typedClientId = TraktClientIdBox.Password?.Trim() ?? string.Empty;
         TraktClientIdBox.Password = string.Empty;
+        // Audit 2026-12-30 (27-24): the box is cleared up front, so every
+        // non-success exit below (validation, cancelled/throwing confirm,
+        // failed save) restores what the user typed instead of forcing a
+        // retype. Guarded on the box still being empty so a value typed
+        // during an await is never overwritten.
+        void RestoreTypedClientId()
+        {
+            if (typedClientId.Length > 0 && string.IsNullOrEmpty(TraktClientIdBox.Password))
+            {
+                TraktClientIdBox.Password = typedClientId;
+                // Review S3: stay in editing mode after a restore, or the
+                // finally RefreshTraktStatus() clears the box again when a
+                // saved config exists while not editing (and the input
+                // panel collapses with the restored text inside it).
+                _editingTraktConfig = true;
+            }
+        }
+
         var isEditingExisting = _editingTraktConfig;
         var redirectUri = TraktRedirectUriBox.Text?.Trim() ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(typedClientId) && !isEditingExisting)
         {
-            var text = LocalizationService.Text("TraktClientIdRequired");
-            ShowTraktFeedback(text == "TraktClientIdRequired" ? "Client ID cannot be empty." : text, InfoBarSeverity.Error);
+            ShowTraktFeedback(LocalizationService.Text("TraktClientIdRequired"), InfoBarSeverity.Error);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(redirectUri) || !Uri.TryCreate(redirectUri, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
         {
-            var text = LocalizationService.Text("TraktRedirectUriInvalid");
-            ShowTraktFeedback(text == "TraktRedirectUriInvalid" ? "A valid HTTPS redirect URI is required (e.g. https://localhost)." : text, InfoBarSeverity.Error);
+            RestoreTypedClientId();
+            ShowTraktFeedback(LocalizationService.Text("TraktRedirectUriInvalid"), InfoBarSeverity.Error);
             return;
         }
 
+        // Saving a Trakt config disconnects the account (ConfigureTraktAsync clears the
+        // stored credentials) — that must never happen silently (B1-M5). Re-saving the
+        // identical config is a no-op instead of a logout, and a real change while
+        // connected asks first.
+        var effectiveClientId = string.IsNullOrWhiteSpace(typedClientId) && isEditingExisting
+            ? _lastLoadedTraktConfig?.ClientId ?? string.Empty
+            : typedClientId;
+        if (_lastLoadedTraktConfig is { } currentConfig
+            && !string.IsNullOrWhiteSpace(effectiveClientId)
+            && string.Equals(effectiveClientId, currentConfig.ClientId, StringComparison.Ordinal)
+            && string.Equals(redirectUri, currentConfig.RedirectUri, StringComparison.Ordinal))
+        {
+            _editingTraktConfig = false;
+            TraktClientIdBox.PlaceholderText = string.Empty;
+            ShowTraktFeedback(LocalizationService.Text("TraktConfigSaved"), InfoBarSeverity.Success);
+            RefreshTraktStatus();
+            return;
+        }
+
+        var isTraktConnected = false;
+        try
+        {
+            isTraktConnected = AppServices.Trakt?.GetSyncState().AuthState.IsConnected == true;
+        }
+        catch (Exception)
+        {
+            // If the state cannot be read, warn anyway: disconnecting silently is worse.
+            isTraktConnected = _lastLoadedTraktConfig is { } loadedConfig
+                && !string.IsNullOrWhiteSpace(loadedConfig.ClientId);
+        }
+
+        // Claim busy before the confirm await so a double-click cannot queue a second one.
         _traktBusy = true;
         TraktSaveConfigButton.IsEnabled = false;
+        bool disconnectConfirmed;
+        try
+        {
+            disconnectConfirmed = !isTraktConnected
+                || await ConfirmAsync("ConfirmDisconnectTraktTitle", "TraktConfigChangeDisconnectBody");
+        }
+        catch (Exception ex)
+        {
+            // D-A24: a throwing confirm must not strand _traktBusy/button
+            // disabled until the page is reopened (async void handler).
+            _traktBusy = false;
+            TraktSaveConfigButton.IsEnabled = true;
+            RestoreTypedClientId();
+            ShowTraktFeedback(MetadataErrorText.For(ex), InfoBarSeverity.Error);
+            return;
+        }
+
+        if (!disconnectConfirmed)
+        {
+            _traktBusy = false;
+            TraktSaveConfigButton.IsEnabled = true;
+            RestoreTypedClientId();
+            return;
+        }
+
         var generation = Interlocked.Increment(ref _traktGeneration);
         var cts = new CancellationTokenSource();
         _traktActionCts = cts;
@@ -2277,8 +2542,8 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
             {
                 if (missingClientId)
                 {
-                    var text = LocalizationService.Text("TraktClientIdRequired");
-                    ShowTraktFeedback(text == "TraktClientIdRequired" ? "Client ID cannot be empty." : text, InfoBarSeverity.Error);
+                    RestoreTypedClientId();
+                    ShowTraktFeedback(LocalizationService.Text("TraktClientIdRequired"), InfoBarSeverity.Error);
                 }
                 else
                 {
@@ -2290,11 +2555,16 @@ public sealed partial class SettingsPage : Page, ILocalizableView, IActivatableV
         }
         catch (OperationCanceledException)
         {
+            if (generation == _traktGeneration)
+            {
+                RestoreTypedClientId();
+            }
         }
         catch (Exception ex)
         {
             if (generation == _traktGeneration)
             {
+                RestoreTypedClientId();
                 ShowTraktFeedback(MetadataErrorText.For(ex), InfoBarSeverity.Error);
             }
         }

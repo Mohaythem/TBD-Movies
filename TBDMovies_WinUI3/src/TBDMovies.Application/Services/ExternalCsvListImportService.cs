@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.External;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Core.Safety;
@@ -65,6 +66,7 @@ public sealed class ExternalCsvListImportService
     private readonly IShowPersonalRepository? _showPersonal;
     private readonly Func<DateTimeOffset> _clock;
     private readonly IMetadataProvider? _metadataProvider;
+    private readonly ICatalogUnitOfWorkFactory? _catalogUnitOfWorkFactory;
 
     public ExternalCsvListImportService(
         IMovieRepository movies,
@@ -72,7 +74,8 @@ public sealed class ExternalCsvListImportService
         IPersonalLibraryRepository personal,
         IShowPersonalRepository? showPersonal = null,
         Func<DateTimeOffset>? clock = null,
-        IMetadataProvider? metadataProvider = null)
+        IMetadataProvider? metadataProvider = null,
+        ICatalogUnitOfWorkFactory? catalogUnitOfWorkFactory = null)
     {
         _movies = movies ?? throw new ArgumentNullException(nameof(movies));
         _tvShows = tvShows;
@@ -80,6 +83,13 @@ public sealed class ExternalCsvListImportService
         _showPersonal = showPersonal;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _metadataProvider = metadataProvider;
+        // Optional (audit 2026-12-26 deferred reassessment): when supplied,
+        // cloud-card Create+SetCloudOnly(+RegisterAlias) runs in one catalog
+        // transaction instead of separate writes with compensating Delete.
+        // Null keeps the previous behavior (existing tests / unwired callers).
+        // Wiring note for AppServices (not owned by this slice): pass
+        // catalogUnitOfWorkFactory: catalogFactory at the construction site.
+        _catalogUnitOfWorkFactory = catalogUnitOfWorkFactory;
     }
 
     public ExternalCsvImportSummary ImportFromFile(string filePath, ExternalCsvImportOptions? options = null)
@@ -213,7 +223,7 @@ public sealed class ExternalCsvListImportService
             // re-importing is idempotent for list/watchlist/rating writes.
             try
             {
-                var match = index.Match(entry);
+                var match = index.Match(entry, out _);
                 if (match is null)
                 {
                     unmatched++;
@@ -231,8 +241,12 @@ public sealed class ExternalCsvListImportService
                     skipped++;
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                // S11: never lose a row failure silently (see TryApply).
+                AppDiagnosticsLog.Record(
+                    "ExternalCsvImport",
+                    $"Row '{entry.Title}' failed and was skipped: {ex.GetType().Name}: {ex.Message}");
                 skipped++;
             }
         }
@@ -283,8 +297,13 @@ public sealed class ExternalCsvListImportService
             // propagates (rows already applied stay applied; re-import is idempotent).
             try
             {
-                var match = index.Match(entry);
-                if (match is null && options.CreateCloudCardsForUnmatched && provider is { IsConfigured: true })
+                var match = index.Match(entry, out var ambiguousTitle);
+                // C-M5: an ambiguous duplicate title must stay unmatched rather
+                // than guessing — and must not spawn a cloud card beside the
+                // duplicates either. An explicit IMDb id is exact identity, so
+                // provider resolution by IMDb remains allowed.
+                if (match is null && options.CreateCloudCardsForUnmatched && provider is { IsConfigured: true }
+                    && (!ambiguousTitle || !string.IsNullOrWhiteSpace(entry.ImdbId)))
                 {
                     match = await TryResolveOrCreateCloudCardAsync(entry, index, provider, now, cancellationToken)
                         .ConfigureAwait(false);
@@ -311,8 +330,12 @@ public sealed class ExternalCsvListImportService
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                // S11: never lose a row failure silently (see TryApply).
+                AppDiagnosticsLog.Record(
+                    "ExternalCsvImport",
+                    $"Row '{entry.Title}' failed and was skipped: {ex.GetType().Name}: {ex.Message}");
                 skipped++;
             }
         }
@@ -574,56 +597,96 @@ public sealed class ExternalCsvListImportService
         ImportApplyState state,
         DateTimeOffset now)
     {
+        // Per-action isolation (audit 2026-12-26 C-M6): list, watchlist and
+        // rating writes are independent; one failing sub-write must not block
+        // the rest of the row on every re-import, and the summary must count
+        // the row imported when any action actually landed. State is recorded
+        // only after its write succeeds, so a duplicate row later in the same
+        // import retries a write that failed.
         bool applied = false;
+
+        bool TryApply(string action, Action write)
+        {
+            try
+            {
+                write();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // Audit 2026-12-27 S11: a failed sub-write was swallowed with
+                // no trace, so a row could count Imported while e.g. its
+                // watchlist write was lost. Log every failed sub-write (the
+                // summary counts are unchanged — a user-visible partial count
+                // is a product decision, flagged for moha). State is only
+                // recorded after success above, so a re-import retries it.
+                var yearSuffix = entry.Year is { } year ? $" ({year})" : string.Empty;
+                AppDiagnosticsLog.Record(
+                    "ExternalCsvImport",
+                    $"Sub-write '{action}' failed for '{entry.Title}'{yearSuffix}: " +
+                    $"{ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
 
         if (match.Movie is { } movie)
         {
-            // Record state only after the write succeeds: recording first would make a
-            // duplicate row later in the same import skip a write that actually failed.
             if (targetListId is { } listId && !state.ListMovieIds.Contains(movie.Id))
             {
-                _personal.AddMovieToCustomList(listId, movie.Id, now);
-                state.ListMovieIds.Add(movie.Id);
-                applied = true;
+                if (TryApply($"add movie {movie.Id} to list {listId}", () => _personal.AddMovieToCustomList(listId, movie.Id, now)))
+                {
+                    state.ListMovieIds.Add(movie.Id);
+                    applied = true;
+                }
             }
 
             if (options.AddToWatchlist && !state.WatchlistedMovies.Contains(movie.Id))
             {
-                _personal.AddToWatchlist(movie.Id, now);
-                state.WatchlistedMovies.Add(movie.Id);
-                applied = true;
+                if (TryApply($"add movie {movie.Id} to watchlist", () => _personal.AddToWatchlist(movie.Id, now)))
+                {
+                    state.WatchlistedMovies.Add(movie.Id);
+                    applied = true;
+                }
             }
 
             if (options.ImportRatings && entry.Rating is { } rating &&
                 (!state.MovieRatings.TryGetValue(movie.Id, out var existingRating) || existingRating != rating))
             {
-                _personal.SetPersonalRating("MOVIE", movie.Id, rating, now);
-                state.MovieRatings[movie.Id] = rating;
-                applied = true;
+                if (TryApply($"rate movie {movie.Id}", () => _personal.SetPersonalRating("MOVIE", movie.Id, rating, now)))
+                {
+                    state.MovieRatings[movie.Id] = rating;
+                    applied = true;
+                }
             }
         }
         else if (match.Show is { } show)
         {
             if (targetListId is { } listId && !state.ListShowIds.Contains(show.Id))
             {
-                _personal.AddShowToCustomList(listId, show.Id, now);
-                state.ListShowIds.Add(show.Id);
-                applied = true;
+                if (TryApply($"add show {show.Id} to list {listId}", () => _personal.AddShowToCustomList(listId, show.Id, now)))
+                {
+                    state.ListShowIds.Add(show.Id);
+                    applied = true;
+                }
             }
 
             if (options.AddToWatchlist && _showPersonal is not null && !state.WatchlistedShows.Contains(show.Id))
             {
-                _showPersonal.SetWatchLater(show.Id, true, now);
-                state.WatchlistedShows.Add(show.Id);
-                applied = true;
+                if (TryApply($"add show {show.Id} to watchlist", () => _showPersonal.SetWatchLater(show.Id, true, now)))
+                {
+                    state.WatchlistedShows.Add(show.Id);
+                    applied = true;
+                }
             }
 
             if (options.ImportRatings && entry.Rating is { } rating &&
                 (!state.ShowRatings.TryGetValue(show.Id, out var existingRating) || existingRating != rating))
             {
-                _personal.SetPersonalRating("SHOW", show.Id, rating, now);
-                state.ShowRatings[show.Id] = rating;
-                applied = true;
+                if (TryApply($"rate show {show.Id}", () => _personal.SetPersonalRating("SHOW", show.Id, rating, now)))
+                {
+                    state.ShowRatings[show.Id] = rating;
+                    applied = true;
+                }
             }
         }
 
@@ -780,6 +843,16 @@ public sealed class ExternalCsvListImportService
             collectionId: details?.CollectionId,
             collectionName: details?.CollectionName);
 
+        if (_catalogUnitOfWorkFactory is not null)
+        {
+            // Atomic Create+SetCloudOnly in one catalog transaction.
+            using var uow = _catalogUnitOfWorkFactory.Begin();
+            var createdInTx = uow.Movies.Create(data, now);
+            uow.Movies.SetCloudOnly(createdInTx.Id, true);
+            uow.Commit();
+            return createdInTx;
+        }
+
         var created = _movies.Create(data, now);
         try
         {
@@ -832,6 +905,17 @@ public sealed class ExternalCsvListImportService
             rating: details?.Rating ?? candidate.Rating,
             backdropReference: details?.BackdropReference ?? candidate.BackdropReference,
             tagline: details?.Tagline);
+
+        if (_catalogUnitOfWorkFactory is not null)
+        {
+            // Atomic Create+SetCloudOnly+RegisterAlias in one catalog transaction.
+            using var uow = _catalogUnitOfWorkFactory.Begin();
+            var createdInTx = uow.TvShows.Create(data, now);
+            uow.TvShows.SetCloudOnly(createdInTx.Id, true);
+            uow.TvShows.RegisterAlias(createdInTx.Id, data.SortTitle, now);
+            uow.Commit();
+            return createdInTx;
+        }
 
         var created = _tvShows!.Create(data, now);
         try
@@ -1072,6 +1156,15 @@ public sealed class ExternalCsvListImportService
         private readonly Dictionary<(string Title, int Year), TvShow> _showsByTitleYear = new();
         private readonly Dictionary<string, TvShow> _showsByTitle = new(StringComparer.Ordinal);
 
+        // Audit 2026-12-26 C-M5: title keys claimed by more than one distinct
+        // row (remake same year, cloud card + local copy, two editions) are
+        // ambiguous; title-based matching on them must not silently pick the
+        // newest/first row. IMDb/TMDB id matches are unaffected.
+        private readonly Dictionary<string, HashSet<int>> _movieTitleIds = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Title, int Year), HashSet<int>> _movieTitleYearIds = new();
+        private readonly Dictionary<string, HashSet<int>> _showTitleIds = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Title, int Year), HashSet<int>> _showTitleYearIds = new();
+
         public static LibraryLookupIndex Build(IMovieRepository movies, ITvShowRepository? tvShows)
         {
             var index = new LibraryLookupIndex();
@@ -1114,10 +1207,10 @@ public sealed class ExternalCsvListImportService
                 _moviesByImdb.TryAdd(extraImdbId.Trim(), movie);
             }
 
-            IndexTitle(_moviesByTitle, _moviesByTitleYear, movie, movie.Title, movie.Year);
+            IndexTitle(_moviesByTitle, _moviesByTitleYear, _movieTitleIds, _movieTitleYearIds, movie, movie.Id, movie.Title, movie.Year);
             if (!string.IsNullOrWhiteSpace(movie.OriginalTitle))
             {
-                IndexTitle(_moviesByTitle, _moviesByTitleYear, movie, movie.OriginalTitle, movie.Year);
+                IndexTitle(_moviesByTitle, _moviesByTitleYear, _movieTitleIds, _movieTitleYearIds, movie, movie.Id, movie.OriginalTitle, movie.Year);
             }
         }
 
@@ -1139,10 +1232,10 @@ public sealed class ExternalCsvListImportService
                 _showsByImdb.TryAdd(extraImdbId.Trim(), show);
             }
 
-            IndexTitle(_showsByTitle, _showsByTitleYear, show, show.Title, show.Year);
+            IndexTitle(_showsByTitle, _showsByTitleYear, _showTitleIds, _showTitleYearIds, show, show.Id, show.Title, show.Year);
             if (!string.IsNullOrWhiteSpace(show.Data.OriginalTitle))
             {
-                IndexTitle(_showsByTitle, _showsByTitleYear, show, show.Data.OriginalTitle, show.Year);
+                IndexTitle(_showsByTitle, _showsByTitleYear, _showTitleIds, _showTitleYearIds, show, show.Id, show.Data.OriginalTitle, show.Year);
             }
         }
 
@@ -1159,7 +1252,10 @@ public sealed class ExternalCsvListImportService
         private static void IndexTitle<T>(
             Dictionary<string, T> byTitle,
             Dictionary<(string Title, int Year), T> byTitleYear,
+            Dictionary<string, HashSet<int>> titleIds,
+            Dictionary<(string Title, int Year), HashSet<int>> titleYearIds,
             T item,
+            int itemId,
             string title,
             int? itemYear)
         {
@@ -1170,32 +1266,54 @@ public sealed class ExternalCsvListImportService
             }
 
             byTitle.TryAdd(norm, item);
+            if (!titleIds.TryGetValue(norm, out var ids))
+            {
+                ids = [];
+                titleIds[norm] = ids;
+            }
+            // Same row indexed under Title + OriginalTitle (or re-added during
+            // the import) shares one id and must not self-ambiguate.
+            ids.Add(itemId);
             if (itemYear is { } year)
             {
                 byTitleYear.TryAdd((norm, year), item);
+                if (!titleYearIds.TryGetValue((norm, year), out var yearIds))
+                {
+                    yearIds = [];
+                    titleYearIds[(norm, year)] = yearIds;
+                }
+                yearIds.Add(itemId);
             }
         }
 
-        public MatchedMedia? Match(ExternalCsvEntry entry)
+        public MatchedMedia? Match(ExternalCsvEntry entry, out bool ambiguousTitle)
         {
             // An explicit Title Type is authoritative: a tvSeries row must not land its
             // rating/list membership on a same-title movie (and vice versa), matching the
             // cloud-card resolution path. Rows without a type keep the either-kind fallback.
             if (IsSeriesTitleType(entry.TitleType))
             {
-                return MatchShow(entry);
+                return MatchShow(entry, out ambiguousTitle);
             }
 
             if (IsMovieTitleType(entry.TitleType))
             {
-                return MatchMovie(entry);
+                return MatchMovie(entry, out ambiguousTitle);
             }
 
-            return MatchMovie(entry) ?? MatchShow(entry);
+            var movieMatch = MatchMovie(entry, out ambiguousTitle);
+            if (movieMatch is not null || ambiguousTitle)
+            {
+                // An ambiguous movie title must not fall through to guessing a
+                // same-title show either.
+                return movieMatch;
+            }
+            return MatchShow(entry, out ambiguousTitle);
         }
 
-        private MatchedMedia? MatchMovie(ExternalCsvEntry entry)
+        private MatchedMedia? MatchMovie(ExternalCsvEntry entry, out bool ambiguousTitle)
         {
+            ambiguousTitle = false;
             if (!string.IsNullOrWhiteSpace(entry.ImdbId) &&
                 _moviesByImdb.TryGetValue(entry.ImdbId, out var byImdb))
             {
@@ -1210,6 +1328,11 @@ public sealed class ExternalCsvListImportService
 
             if (entry.Year is { } year)
             {
+                if (_movieTitleYearIds.TryGetValue((norm, year), out var yearIds) && yearIds.Count > 1)
+                {
+                    ambiguousTitle = true;
+                    return null;
+                }
                 if (_moviesByTitleYear.TryGetValue((norm, year), out var byTitleYear))
                 {
                     return new MatchedMedia(byTitleYear, null);
@@ -1218,13 +1341,19 @@ public sealed class ExternalCsvListImportService
                 return null;
             }
 
+            if (_movieTitleIds.TryGetValue(norm, out var ids) && ids.Count > 1)
+            {
+                ambiguousTitle = true;
+                return null;
+            }
             return _moviesByTitle.TryGetValue(norm, out var byTitle)
                 ? new MatchedMedia(byTitle, null)
                 : null;
         }
 
-        private MatchedMedia? MatchShow(ExternalCsvEntry entry)
+        private MatchedMedia? MatchShow(ExternalCsvEntry entry, out bool ambiguousTitle)
         {
+            ambiguousTitle = false;
             if (!string.IsNullOrWhiteSpace(entry.ImdbId) &&
                 _showsByImdb.TryGetValue(entry.ImdbId, out var byImdb))
             {
@@ -1239,6 +1368,11 @@ public sealed class ExternalCsvListImportService
 
             if (entry.Year is { } year)
             {
+                if (_showTitleYearIds.TryGetValue((norm, year), out var yearIds) && yearIds.Count > 1)
+                {
+                    ambiguousTitle = true;
+                    return null;
+                }
                 if (_showsByTitleYear.TryGetValue((norm, year), out var byTitleYear))
                 {
                     return new MatchedMedia(null, byTitleYear);
@@ -1247,6 +1381,11 @@ public sealed class ExternalCsvListImportService
                 return null;
             }
 
+            if (_showTitleIds.TryGetValue(norm, out var ids) && ids.Count > 1)
+            {
+                ambiguousTitle = true;
+                return null;
+            }
             return _showsByTitle.TryGetValue(norm, out var byTitle)
                 ? new MatchedMedia(null, byTitle)
                 : null;

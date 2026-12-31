@@ -23,6 +23,12 @@ public sealed class ImportFileValidator(NetworkReadGuard? networkReads = null) :
             if (!info.Exists || (info.Attributes & FileAttributes.Directory) != 0)
                 throw new IOException("The media file is missing or storage is unavailable.");
             var size = info.Length;
+            // Audit 2026-12-29 D: a zero-byte placeholder whose size/mtime
+            // still matched the scan validated cleanly and was registered as
+            // a present media file. FileLockGuard already treats zero-byte
+            // as incomplete; the import gate must agree.
+            if (size <= 0)
+                throw new IOException("The media file is empty (incomplete download placeholder).");
             var modified = info.LastWriteTimeUtc;
             if (size != item.FileSize || item.Observation is { } observed
                 && (size != observed.FileSize || modified != observed.LastWriteTimeUtc))

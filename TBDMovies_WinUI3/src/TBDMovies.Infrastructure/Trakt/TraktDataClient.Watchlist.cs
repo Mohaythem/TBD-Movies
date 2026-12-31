@@ -59,9 +59,15 @@ public sealed partial class TraktDataClient
         if (tmdbId <= 0) return new TraktSyncWriteResult(false, 0, "Invalid tmdbId");
         if (string.IsNullOrWhiteSpace(token)) return new TraktSyncWriteResult(false, 0, "Missing token");
 
-        object payloadObject = kind == TraktMediaKind.Show
-            ? new { shows = new[] { new { ids = new { tmdb = tmdbId } } } }
-            : new { movies = new[] { new { ids = new { tmdb = tmdbId } } } };
+        // Audit 2026-12-29: any non-Show kind silently became a MOVIE entry.
+        object payloadObject = kind switch
+        {
+            TraktMediaKind.Show => new { shows = new[] { new { ids = new { tmdb = tmdbId } } } },
+            TraktMediaKind.Movie => new { movies = new[] { new { ids = new { tmdb = tmdbId } } } },
+            _ => null!
+        };
+        if (payloadObject is null)
+            return new TraktSyncWriteResult(false, 0, $"Unsupported media kind: {kind}");
 
         return await SendBatchSyncPayloadAsync(relativePath, payloadObject, token, clientId, ct).ConfigureAwait(false);
     }

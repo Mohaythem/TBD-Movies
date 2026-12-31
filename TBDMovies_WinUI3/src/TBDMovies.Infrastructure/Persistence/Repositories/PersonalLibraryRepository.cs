@@ -122,10 +122,57 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     public WatchEvent AddWatchEvent(int movieId, DateTimeOffset watchedAt, DateTimeOffset createdAt)
     {
         ValidateId(movieId, nameof(movieId));
+        // Mirror ViewingActivityRepository.LogRewatch's guards (A-H1): a future-dated
+        // watch is never real, and a historical (e.g. Trakt-imported) watch must not
+        // wipe a resume point / watchlist entry the user created afterwards.
+        if (watchedAt > createdAt.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(watchedAt), "Watch date cannot be in the future.");
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         RequireMovie(connection, movieId, transaction);
+        var watchedIso = UtcIso(watchedAt);
+        var createdIso = UtcIso(createdAt);
+
+        // Idempotency: a double-submit of the same (movie, instant) returns the
+        // existing event instead of appending a duplicate watch.
+        long? existingId;
+        using (var duplicate = Command(connection, transaction, """
+            SELECT id FROM watch_events
+             WHERE media_kind = 'MOVIE' AND movie_id = $movie
+               AND julianday(watched_at) = julianday($watched)
+             ORDER BY id LIMIT 1;
+            """))
+        {
+            duplicate.Parameters.AddWithValue("$movie", movieId);
+            duplicate.Parameters.AddWithValue("$watched", watchedIso);
+            existingId = duplicate.ExecuteScalar() is long value ? value : null;
+        }
+        if (existingId.HasValue)
+        {
+            var existing = ReadEvents(connection, movieId, transaction)
+                .Single(item => item.Id == existingId.Value);
+            transaction.Commit();
+            return existing;
+        }
+
+        // Side effects (clearing Continue Watching / watchlist) only make sense when
+        // this watch is the current, latest one. A backdated historical entry must
+        // not wipe state created afterwards.
+        bool isLatest;
+        using (var later = Command(connection, transaction, """
+            SELECT 1 FROM watch_events
+             WHERE media_kind = 'MOVIE' AND movie_id = $movie
+               AND julianday(watched_at) > julianday($watched)
+             LIMIT 1;
+            """))
+        {
+            later.Parameters.AddWithValue("$movie", movieId);
+            later.Parameters.AddWithValue("$watched", watchedIso);
+            isLatest = later.ExecuteScalar() is null;
+        }
+        var applySideEffects = isLatest && watchedAt >= createdAt.AddDays(-1);
+
         using var command = Command(connection, transaction, """
             INSERT INTO watch_events(
                 media_kind, movie_id, watched_at, created_at, title_snapshot, year_snapshot,
@@ -136,25 +183,46 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             SELECT last_insert_rowid();
             """);
         command.Parameters.AddWithValue("$movie", movieId);
-        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
-        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
+        command.Parameters.AddWithValue("$watched", watchedIso);
+        command.Parameters.AddWithValue("$created", createdIso);
         var id = checked((int)(long)(command.ExecuteScalar() ?? throw new InvalidOperationException("Watch insert returned no ID.")));
-        using (var active = Command(connection, transaction, "DELETE FROM active_viewings WHERE movie_id = $movie;"))
+        var watchlistRemoved = 0;
+        if (applySideEffects)
         {
-            active.Parameters.AddWithValue("$movie", movieId);
-            active.ExecuteNonQuery();
-        }
-        int watchlistRemoved;
-        using (var clearWatchlist = Command(connection, transaction, """
-            DELETE FROM movie_personal_state
-             WHERE movie_id = $movie AND preference = 'NO_OPINION' AND watchlist_added_at IS NOT NULL;
-            UPDATE movie_personal_state
-               SET watchlist_added_at = NULL, updated_at = $created
-             WHERE movie_id = $movie AND watchlist_added_at IS NOT NULL;
-            """))
-        {
+            // Per-row guard as well: only clear state that predates this watch.
+            using (var active = Command(connection, transaction, """
+                DELETE FROM active_viewings
+                 WHERE movie_id = $movie AND julianday(started_at) <= julianday($watched);
+                """))
+            {
+                active.Parameters.AddWithValue("$movie", movieId);
+                active.Parameters.AddWithValue("$watched", watchedIso);
+                active.ExecuteNonQuery();
+            }
+            // Audit 2026-12-29: a current watch also clears the resume point;
+            // otherwise reopening resumes mid-movie and progress badges stay.
+            using (var progress = Command(connection, transaction, """
+                DELETE FROM playback_progress
+                 WHERE media_file_id IN (SELECT id FROM media_files WHERE movie_id = $movie)
+                   AND julianday(last_watched_at) <= julianday($watched);
+                """))
+            {
+                progress.Parameters.AddWithValue("$movie", movieId);
+                progress.Parameters.AddWithValue("$watched", watchedIso);
+                progress.ExecuteNonQuery();
+            }
+            using var clearWatchlist = Command(connection, transaction, """
+                DELETE FROM movie_personal_state
+                 WHERE movie_id = $movie AND preference = 'NO_OPINION' AND watchlist_added_at IS NOT NULL
+                   AND julianday(watchlist_added_at) <= julianday($watched);
+                UPDATE movie_personal_state
+                   SET watchlist_added_at = NULL, updated_at = $created
+                 WHERE movie_id = $movie AND watchlist_added_at IS NOT NULL
+                   AND julianday(watchlist_added_at) <= julianday($watched);
+                """);
             clearWatchlist.Parameters.AddWithValue("$movie", movieId);
-            clearWatchlist.Parameters.AddWithValue("$created", UtcIso(createdAt));
+            clearWatchlist.Parameters.AddWithValue("$created", createdIso);
+            clearWatchlist.Parameters.AddWithValue("$watched", watchedIso);
             watchlistRemoved = clearWatchlist.ExecuteNonQuery();
         }
         var events = ReadEvents(connection, movieId, transaction);
@@ -358,12 +426,16 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         ValidateId(listId, nameof(listId));
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
-        using var checkCmd = Command(connection, null, "SELECT trakt_list_id FROM custom_lists WHERE id = $id;");
+        // Audit 2026-12-29 (M4): check-then-act in one immediate transaction
+        // like every sibling write; separate autocommit statements let a
+        // concurrent link turn a synced list into a cascading hard delete.
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var checkCmd = Command(connection, transaction, "SELECT trakt_list_id FROM custom_lists WHERE id = $id;");
         checkCmd.Parameters.AddWithValue("$id", listId);
         var traktIdObj = checkCmd.ExecuteScalar();
         if (traktIdObj != null && traktIdObj != DBNull.Value)
         {
-            using var tombstoneCmd = Command(connection, null,
+            using var tombstoneCmd = Command(connection, transaction,
                 "UPDATE custom_lists SET is_deleted = 1, sync_status = 'PENDING_DELETE' WHERE id = $id;");
             tombstoneCmd.Parameters.AddWithValue("$id", listId);
             tombstoneCmd.ExecuteNonQuery();
@@ -371,10 +443,11 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         else
         {
             // Membership rows cascade with the list (custom_list_members.list_id ... ON DELETE CASCADE).
-            using var command = Command(connection, null, "DELETE FROM custom_lists WHERE id = $id;");
+            using var command = Command(connection, transaction, "DELETE FROM custom_lists WHERE id = $id;");
             command.Parameters.AddWithValue("$id", listId);
             command.ExecuteNonQuery();
         }
+        transaction.Commit();
         _tracker?.IncrementPersonal();
     }
 
@@ -450,34 +523,49 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         RequireCustomList(connection, listId, transaction);
 
         using (var existsCmd = Command(connection, transaction,
-            $"SELECT 1 FROM custom_list_members WHERE list_id = $list AND {scope.MemberColumn} = $member;"))
+            $"SELECT id FROM custom_list_members WHERE list_id = $list AND {scope.MemberColumn} = $member;"))
         {
             existsCmd.Parameters.AddWithValue("$list", listId);
             existsCmd.Parameters.AddWithValue("$member", memberId);
-            if (existsCmd.ExecuteScalar() != null)
+            var existingRowId = existsCmd.ExecuteScalar();
+            if (existingRowId != null && existingRowId != DBNull.Value)
             {
                 using var resolveTmdb = Command(connection, transaction,
-                    $"SELECT CASE WHEN lower(provider) = 'tmdb' AND external_id GLOB '[0-9]*' THEN CAST(external_id AS INTEGER) ELSE NULL END FROM {scope.CatalogTable} WHERE id = $member;");
+                    $"SELECT CASE WHEN lower(provider) = 'tmdb' AND external_id NOT GLOB '*[^0-9]*' AND CAST(external_id AS INTEGER) > 0 THEN CAST(external_id AS INTEGER) ELSE NULL END FROM {scope.CatalogTable} WHERE id = $member;");
                 resolveTmdb.Parameters.AddWithValue("$member", memberId);
                 var tmdbObj = resolveTmdb.ExecuteScalar();
                 if (tmdbObj != null && tmdbObj != DBNull.Value)
                 {
                     var tmdbVal = Convert.ToInt32(tmdbObj);
+                    // Audit 2026-12-29 (H3): merge EVERY other row carrying
+                    // this tmdb_id, not only cloud rows — a duplicate local
+                    // edition carrying it made fixLocal violate
+                    // ux_custom_list_members_tmdb and poison every sync.
                     using var purgeCloud = Command(connection, transaction,
-                        $"DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = {scope.KindSql} AND tmdb_id = $tmdb AND {scope.MemberColumn} IS NULL;");
+                        $"DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = {scope.KindSql} AND tmdb_id = $tmdb AND id <> $keepId;");
                     purgeCloud.Parameters.AddWithValue("$list", listId);
                     purgeCloud.Parameters.AddWithValue("$tmdb", tmdbVal);
+                    purgeCloud.Parameters.AddWithValue("$keepId", existingRowId);
                     purgeCloud.ExecuteNonQuery();
 
+                    // No IS NULL guard: a kept row carrying a stale tmdb_id
+                    // must adopt the resolved one (the purge above removed
+                    // every other row with it, so no unique clash).
                     using var fixLocal = Command(connection, transaction,
-                        $"UPDATE custom_list_members SET tmdb_id = $tmdb WHERE list_id = $list AND {scope.MemberColumn} = $member AND tmdb_id IS NULL;");
+                        $"UPDATE custom_list_members SET tmdb_id = $tmdb WHERE list_id = $list AND {scope.MemberColumn} = $member;");
                     fixLocal.Parameters.AddWithValue("$list", listId);
                     fixLocal.Parameters.AddWithValue("$member", memberId);
                     fixLocal.Parameters.AddWithValue("$tmdb", tmdbVal);
                     fixLocal.ExecuteNonQuery();
                 }
 
+                // Audit 2026-12-29 (H4): an explicit re-add of an existing
+                // member must queue the pending ADD too — otherwise reconcile
+                // prunes the member the user just re-added. The helper dedupes
+                // when the latest queued action is already ADD.
+                RecordPendingAddIfSynced(connection, transaction, listId, scope.Kind, memberId, scope.IsMovie, now);
                 transaction.Commit();
+                _tracker?.IncrementPersonal();
                 return;
             }
         }
@@ -485,7 +573,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var command = Command(connection, transaction, $"""
             INSERT INTO custom_list_members (list_id, media_kind, {scope.MemberColumn}, tmdb_id, added_at)
             SELECT $list, {scope.KindSql}, $member,
-                   CASE WHEN lower({scope.CatalogAlias}.provider) = 'tmdb' AND {scope.CatalogAlias}.external_id GLOB '[0-9]*' THEN CAST({scope.CatalogAlias}.external_id AS INTEGER) ELSE NULL END,
+                   CASE WHEN lower({scope.CatalogAlias}.provider) = 'tmdb' AND {scope.CatalogAlias}.external_id NOT GLOB '*[^0-9]*' AND CAST({scope.CatalogAlias}.external_id AS INTEGER) > 0 THEN CAST({scope.CatalogAlias}.external_id AS INTEGER) ELSE NULL END,
                    $now
               FROM {scope.CatalogTable} {scope.CatalogAlias}
              WHERE {scope.CatalogAlias}.id = $member
@@ -646,6 +734,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
     public int UpsertTraktCustomList(string name, long traktListId, string? traktSlug, DateTimeOffset now, string syncStatus = "SYNCED")
     {
+        if (traktListId <= 0) throw new ArgumentOutOfRangeException(nameof(traktListId));
         var trimmed = ValidateListName(name);
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
@@ -661,7 +750,9 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 var existingId = reader.GetInt32(0);
                 using var updateCmd = Command(connection, transaction, """
                     UPDATE custom_lists
-                       SET trakt_slug = $slug,
+                       -- Review S1: a blank/missing slug in one malformed
+                       -- payload must not wipe a correct stored slug.
+                       SET trakt_slug = COALESCE(NULLIF(TRIM($slug), ''), trakt_slug),
                            sync_status = CASE WHEN sync_status = 'PENDING_DELETE' THEN sync_status ELSE $status END,
                            is_deleted = CASE WHEN sync_status = 'PENDING_DELETE' THEN 1 ELSE 0 END
                      WHERE id = $id;
@@ -694,7 +785,19 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
         foreach (var (conflictId, conflictName) in conflictingIds)
         {
+            // Audit 2026-12-29 (M5): the prefixed name itself may already
+            // exist; keep suffixing until unique among non-deleted lists.
             var prefixed = $"[TBD] {conflictName}";
+            var suffix = 2;
+            while (true)
+            {
+                using var taken = Command(connection, transaction,
+                    "SELECT 1 FROM custom_lists WHERE is_deleted = 0 AND id <> $id AND lower(trim(display_name)) = lower(trim($name)) LIMIT 1;");
+                taken.Parameters.AddWithValue("$id", conflictId);
+                taken.Parameters.AddWithValue("$name", prefixed);
+                if (taken.ExecuteScalar() is null) break;
+                prefixed = $"[TBD] {conflictName} ({suffix++})";
+            }
             using var renameCmd = Command(connection, transaction,
                 "UPDATE custom_lists SET display_name = $prefixed WHERE id = $id;");
             renameCmd.Parameters.AddWithValue("$prefixed", prefixed);
@@ -704,7 +807,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
         using var insertCmd = Command(connection, transaction, """
             INSERT INTO custom_lists (display_name, created_at, trakt_list_id, trakt_slug, sync_status, is_deleted, last_synced_at)
-            VALUES ($name, $now, $traktId, $slug, $status, 0, $now);
+            VALUES ($name, $now, $traktId, NULLIF(TRIM($slug), ''), $status, 0, $now);
             SELECT last_insert_rowid();
             """);
         insertCmd.Parameters.AddWithValue("$name", trimmed);
@@ -724,7 +827,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         AddCloudMediaToCustomList(listId, kind, tmdbId, now, null, null);
     }
 
-    public void AddCloudMediaToCustomList(int listId, CustomListMediaKind kind, int tmdbId, DateTimeOffset now, string? title, int? year)
+    public void AddCloudMediaToCustomList(int listId, CustomListMediaKind kind, int tmdbId, DateTimeOffset now, string? title, int? year, bool recordPending = true)
     {
         ValidateId(listId, nameof(listId));
         if (tmdbId <= 0) throw new ArgumentOutOfRangeException(nameof(tmdbId));
@@ -791,6 +894,11 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 updateLocal.Parameters.AddWithValue("$id", existingLocalRowId);
                 updateLocal.ExecuteNonQuery();
 
+                if (recordPending)
+                {
+                    RecordPendingCloudAddIfSynced(connection, transaction, listId, kindStr, tmdbId, now);
+                }
+
                 transaction.Commit();
                 _tracker?.IncrementPersonal();
                 return;
@@ -816,8 +924,108 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         insertCmd.Parameters.AddWithValue("$now", now.ToString("O"));
         insertCmd.ExecuteNonQuery();
 
+        if (recordPending)
+        {
+            RecordPendingCloudAddIfSynced(connection, transaction, listId, kindStr, tmdbId, now);
+        }
+
         transaction.Commit();
         _tracker?.IncrementPersonal();
+    }
+
+    /// <summary>
+    /// Latest queued ADD/REMOVE for one list item, by insertion order. The
+    /// caller holds the write gate and an immediate transaction, so the
+    /// read-then-insert in the RecordPending* helpers cannot race.
+    /// </summary>
+    private static (string? ActionType, DateTimeOffset? CreatedAt) LatestPendingListAction(
+        SqliteConnection connection, SqliteTransaction transaction,
+        int listId, string kindStr, int tmdbId)
+    {
+        using var command = Command(connection, transaction, """
+            SELECT action_type, created_at FROM custom_list_pending_actions
+             WHERE list_id = $list AND media_kind = $kind AND tmdb_id = $tmdb
+               AND action_type IN ('ADD', 'REMOVE')
+             ORDER BY id DESC LIMIT 1;
+            """);
+        command.Parameters.AddWithValue("$list", listId);
+        command.Parameters.AddWithValue("$kind", kindStr);
+        command.Parameters.AddWithValue("$tmdb", tmdbId);
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+        {
+            return (null, null);
+        }
+
+        // Tolerant: one corrupt created_at must not block recording for the
+        // item forever; MinValue simply loses the ordering comparison.
+        var createdAt = MovieRepository.ParseTimestamp(reader.GetString(1));
+        return (reader.GetString(0),
+            createdAt == DateTimeOffset.MinValue ? null : createdAt);
+    }
+
+    /// <summary>
+    /// Queue compaction replays the last action per item ordered by
+    /// (created_at, id), but callers pass their own "now" (and the cloud
+    /// REMOVE stamps UtcNow), so a re-ADD could carry an earlier timestamp
+    /// than the REMOVE it follows and compaction would replay the REMOVE.
+    /// Stamp each new pending action strictly after the item's latest queued
+    /// action so timestamp order always matches insertion order.
+    /// </summary>
+    private static DateTimeOffset NextPendingListActionCreatedAt(
+        SqliteConnection connection, SqliteTransaction transaction,
+        int listId, string kindStr, int tmdbId, DateTimeOffset now)
+    {
+        var (_, latestCreatedAt) = LatestPendingListAction(
+            connection, transaction, listId, kindStr, tmdbId);
+        return latestCreatedAt is { } latest && latest >= now
+            ? latest.AddTicks(1)
+            : now;
+    }
+
+    /// <summary>
+    /// D-B6: mirror of the cloud REMOVE pending insert — a cloud ADD to a
+    /// Trakt-synced list queues a pending ADD in the caller's transaction, so the
+    /// add survives offline/exit-before-push instead of relying solely on the
+    /// immediate PushCustomListItemAsync (a later sync pull would prune it).
+    /// Deduped only when the latest queued action for the item is already an
+    /// ADD (review 2026-12-28 R1): ADD -> REMOVE -> re-ADD must queue a fresh
+    /// ADD, or compaction replays only the REMOVE and reconcile prunes the
+    /// re-added member.
+    /// </summary>
+    private static void RecordPendingCloudAddIfSynced(
+        SqliteConnection connection, SqliteTransaction transaction,
+        int listId, string kindStr, int tmdbId, DateTimeOffset now)
+    {
+        using (var synced = Command(connection, transaction,
+            "SELECT 1 FROM custom_lists WHERE id = $list AND trakt_list_id IS NOT NULL AND is_deleted = 0;"))
+        {
+            synced.Parameters.AddWithValue("$list", listId);
+            if (synced.ExecuteScalar() is null)
+            {
+                return;
+            }
+        }
+
+        var (latestAction, latestCreatedAt) = LatestPendingListAction(
+            connection, transaction, listId, kindStr, tmdbId);
+        if (string.Equals(latestAction, "ADD", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var createdAt = latestCreatedAt is { } latest && latest >= now
+            ? latest.AddTicks(1)
+            : now;
+        using var command = Command(connection, transaction, """
+            INSERT INTO custom_list_pending_actions (list_id, media_kind, tmdb_id, action_type, created_at)
+            VALUES ($list, $kind, $tmdb, 'ADD', $now);
+            """);
+        command.Parameters.AddWithValue("$list", listId);
+        command.Parameters.AddWithValue("$kind", kindStr);
+        command.Parameters.AddWithValue("$tmdb", tmdbId);
+        command.Parameters.AddWithValue("$now", createdAt.ToString("O", CultureInfo.InvariantCulture));
+        command.ExecuteNonQuery();
     }
 
     public void RemoveCloudMediaFromCustomList(int listId, CustomListMediaKind kind, int tmdbId)
@@ -833,14 +1041,34 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var chk = Command(connection, transaction, "SELECT trakt_list_id FROM custom_lists WHERE id = $id AND is_deleted = 0;");
         chk.Parameters.AddWithValue("$id", listId);
         var traktIdObj = chk.ExecuteScalar();
+        // Audit 2026-12-29 (M8): only queue the REMOVE when a membership row
+        // actually exists; a stale REMOVE would delete a later re-add.
+        var memberExists = false;
         if (traktIdObj != null && traktIdObj != DBNull.Value)
+        {
+            using var memberChk = Command(connection, transaction, """
+                SELECT 1 FROM custom_list_members
+                 WHERE list_id = $list AND media_kind = $kind
+                   AND (tmdb_id = $tmdb OR movie_id IN (SELECT id FROM movies WHERE lower(provider) = 'tmdb' AND external_id = $tmdbStr) OR show_id IN (SELECT id FROM tv_shows WHERE lower(provider) = 'tmdb' AND external_id = $tmdbStr))
+                 LIMIT 1;
+                """);
+            memberChk.Parameters.AddWithValue("$list", listId);
+            memberChk.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
+            memberChk.Parameters.AddWithValue("$tmdb", tmdbId);
+            memberChk.Parameters.AddWithValue("$tmdbStr", tmdbId.ToString(CultureInfo.InvariantCulture));
+            memberExists = memberChk.ExecuteScalar() is not null;
+        }
+        if (memberExists)
         {
             using var insPending = Command(connection, transaction,
                 "INSERT INTO custom_list_pending_actions(list_id, media_kind, tmdb_id, action_type, created_at) VALUES ($lid, $kind, $tmdb, 'REMOVE', $created);");
             insPending.Parameters.AddWithValue("$lid", listId);
             insPending.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
             insPending.Parameters.AddWithValue("$tmdb", tmdbId);
-            insPending.Parameters.AddWithValue("$created", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            insPending.Parameters.AddWithValue("$created", NextPendingListActionCreatedAt(
+                connection, transaction, listId,
+                kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE", tmdbId,
+                DateTimeOffset.UtcNow).ToString("O", CultureInfo.InvariantCulture));
             insPending.ExecuteNonQuery();
         }
 
@@ -883,10 +1111,13 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
             if (localRowId != null && localRowId != DBNull.Value)
             {
+                // Audit 2026-12-29 (H3): merge every other row with this
+                // tmdb_id (duplicate local edition included), not only cloud.
                 using var deleteCloud = Command(connection, transaction,
-                    "DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = 'MOVIE' AND tmdb_id = $tmdb AND movie_id IS NULL;");
+                    "DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = 'MOVIE' AND tmdb_id = $tmdb AND id <> $keepId;");
                 deleteCloud.Parameters.AddWithValue("$list", listId);
                 deleteCloud.Parameters.AddWithValue("$tmdb", tmdbId);
+                deleteCloud.Parameters.AddWithValue("$keepId", localRowId);
                 deleteCloud.ExecuteNonQuery();
 
                 using var updateLocal = Command(connection, transaction,
@@ -942,9 +1173,10 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             if (localRowId != null && localRowId != DBNull.Value)
             {
                 using var deleteCloud = Command(connection, transaction,
-                    "DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = 'SHOW' AND tmdb_id = $tmdb AND show_id IS NULL;");
+                    "DELETE FROM custom_list_members WHERE list_id = $list AND media_kind = 'SHOW' AND tmdb_id = $tmdb AND id <> $keepId;");
                 deleteCloud.Parameters.AddWithValue("$list", listId);
                 deleteCloud.Parameters.AddWithValue("$tmdb", tmdbId);
+                deleteCloud.Parameters.AddWithValue("$keepId", localRowId);
                 deleteCloud.ExecuteNonQuery();
 
                 using var updateLocal = Command(connection, transaction,
@@ -1030,19 +1262,57 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             """);
         purgeShowClouds.ExecuteNonQuery();
 
+        // Audit 2026-12-29 (H3): link only when no sibling already carries
+        // the tmdb_id and this is the lowest-id duplicate — otherwise the
+        // bulk UPDATE violates ux_custom_list_members_tmdb and fails the
+        // whole reconcile.
         using var linkLocalMovieTmdb = Command(connection, transaction, """
             UPDATE custom_list_members
-               SET tmdb_id = (SELECT CAST(m.external_id AS INTEGER) FROM movies m WHERE m.id = custom_list_members.movie_id AND lower(m.provider) = 'tmdb' AND m.external_id GLOB '[0-9]*' LIMIT 1)
+               SET tmdb_id = (SELECT CAST(m.external_id AS INTEGER) FROM movies m WHERE m.id = custom_list_members.movie_id AND lower(m.provider) = 'tmdb' AND m.external_id NOT GLOB '*[^0-9]*' AND CAST(m.external_id AS INTEGER) > 0 LIMIT 1)
              WHERE media_kind = 'MOVIE' AND movie_id IS NOT NULL AND tmdb_id IS NULL
-               AND EXISTS (SELECT 1 FROM movies m WHERE m.id = custom_list_members.movie_id AND lower(m.provider) = 'tmdb' AND m.external_id GLOB '[0-9]*');
+               AND EXISTS (SELECT 1 FROM movies m WHERE m.id = custom_list_members.movie_id AND lower(m.provider) = 'tmdb' AND m.external_id NOT GLOB '*[^0-9]*' AND CAST(m.external_id AS INTEGER) > 0)
+               AND NOT EXISTS (
+                   SELECT 1 FROM custom_list_members other
+                    WHERE other.list_id = custom_list_members.list_id
+                      AND other.media_kind = 'MOVIE'
+                      AND other.id <> custom_list_members.id
+                      AND other.tmdb_id = (SELECT CAST(m.external_id AS INTEGER) FROM movies m WHERE m.id = custom_list_members.movie_id LIMIT 1))
+               AND NOT EXISTS (
+                   SELECT 1 FROM custom_list_members other
+                     JOIN movies om ON om.id = other.movie_id
+                    WHERE other.list_id = custom_list_members.list_id
+                      AND other.media_kind = 'MOVIE'
+                      AND other.id < custom_list_members.id
+                      AND other.tmdb_id IS NULL
+                      AND lower(om.provider) = 'tmdb'
+                      AND om.external_id NOT GLOB '*[^0-9]*'
+                      AND CAST(om.external_id AS INTEGER) =
+                          (SELECT CAST(m.external_id AS INTEGER) FROM movies m WHERE m.id = custom_list_members.movie_id LIMIT 1));
             """);
         linkLocalMovieTmdb.ExecuteNonQuery();
 
         using var linkLocalShowTmdb = Command(connection, transaction, """
             UPDATE custom_list_members
-               SET tmdb_id = (SELECT CAST(s.external_id AS INTEGER) FROM tv_shows s WHERE s.id = custom_list_members.show_id AND lower(s.provider) = 'tmdb' AND s.external_id GLOB '[0-9]*' LIMIT 1)
+               SET tmdb_id = (SELECT CAST(s.external_id AS INTEGER) FROM tv_shows s WHERE s.id = custom_list_members.show_id AND lower(s.provider) = 'tmdb' AND s.external_id NOT GLOB '*[^0-9]*' AND CAST(s.external_id AS INTEGER) > 0 LIMIT 1)
              WHERE media_kind = 'SHOW' AND show_id IS NOT NULL AND tmdb_id IS NULL
-               AND EXISTS (SELECT 1 FROM tv_shows s WHERE s.id = custom_list_members.show_id AND lower(s.provider) = 'tmdb' AND s.external_id GLOB '[0-9]*');
+               AND EXISTS (SELECT 1 FROM tv_shows s WHERE s.id = custom_list_members.show_id AND lower(s.provider) = 'tmdb' AND s.external_id NOT GLOB '*[^0-9]*' AND CAST(s.external_id AS INTEGER) > 0)
+               AND NOT EXISTS (
+                   SELECT 1 FROM custom_list_members other
+                    WHERE other.list_id = custom_list_members.list_id
+                      AND other.media_kind = 'SHOW'
+                      AND other.id <> custom_list_members.id
+                      AND other.tmdb_id = (SELECT CAST(s.external_id AS INTEGER) FROM tv_shows s WHERE s.id = custom_list_members.show_id LIMIT 1))
+               AND NOT EXISTS (
+                   SELECT 1 FROM custom_list_members other
+                     JOIN tv_shows os ON os.id = other.show_id
+                    WHERE other.list_id = custom_list_members.list_id
+                      AND other.media_kind = 'SHOW'
+                      AND other.id < custom_list_members.id
+                      AND other.tmdb_id IS NULL
+                      AND lower(os.provider) = 'tmdb'
+                      AND os.external_id NOT GLOB '*[^0-9]*'
+                      AND CAST(os.external_id AS INTEGER) =
+                          (SELECT CAST(s.external_id AS INTEGER) FROM tv_shows s WHERE s.id = custom_list_members.show_id LIMIT 1));
             """);
         linkLocalShowTmdb.ExecuteNonQuery();
 
@@ -1073,10 +1343,25 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     public void EnqueuePendingAction(int listId, CustomListMediaKind? kind, int? tmdbId, string actionType, DateTimeOffset now)
     {
         ValidateId(listId, nameof(listId));
-        if (actionType != "CREATE_LIST" && (!tmdbId.HasValue || tmdbId.Value <= 0)) return;
+        // Audit 2026-12-29 (M2): validate instead of CHECK-constraint crash /
+        // silently-discarded poison rows, and stamp ADD/REMOVE strictly after
+        // the item's latest queued action (same guard the internal helpers
+        // use) so compaction order matches insertion order.
+        if (actionType is not ("ADD" or "REMOVE" or "CREATE_LIST"))
+            throw new ArgumentOutOfRangeException(nameof(actionType), $"Unknown pending action '{actionType}'.");
+        if (actionType != "CREATE_LIST" && (!kind.HasValue || !tmdbId.HasValue || tmdbId.Value <= 0)) return;
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
-        using var command = Command(connection, null, """
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var createdAt = now;
+        if (actionType != "CREATE_LIST")
+        {
+            createdAt = NextPendingListActionCreatedAt(
+                connection, transaction, listId,
+                kind!.Value == CustomListMediaKind.Show ? "SHOW" : "MOVIE",
+                tmdbId!.Value, now);
+        }
+        using var command = Command(connection, transaction, """
             INSERT INTO custom_list_pending_actions (list_id, media_kind, tmdb_id, action_type, created_at)
             VALUES ($list, $kind, $tmdb, $type, $now);
             """);
@@ -1084,8 +1369,9 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         command.Parameters.AddWithValue("$kind", kind.HasValue ? (kind.Value == CustomListMediaKind.Show ? "SHOW" : "MOVIE") : DBNull.Value);
         command.Parameters.AddWithValue("$tmdb", tmdbId.HasValue ? tmdbId.Value : DBNull.Value);
         command.Parameters.AddWithValue("$type", actionType);
-        command.Parameters.AddWithValue("$now", now.ToString("O"));
+        command.Parameters.AddWithValue("$now", UtcIso(createdAt));
         command.ExecuteNonQuery();
+        transaction.Commit();
         _tracker?.IncrementPersonal();
     }
 
@@ -1095,12 +1381,12 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var command = connection.CreateCommand();
         if (listId.HasValue)
         {
-            command.CommandText = "SELECT id, list_id, media_kind, tmdb_id, action_type, created_at FROM custom_list_pending_actions WHERE list_id = $list ORDER BY created_at ASC;";
+            command.CommandText = "SELECT id, list_id, media_kind, tmdb_id, action_type, created_at FROM custom_list_pending_actions WHERE list_id = $list ORDER BY julianday(created_at) ASC, id ASC;";
             command.Parameters.AddWithValue("$list", listId.Value);
         }
         else
         {
-            command.CommandText = "SELECT id, list_id, media_kind, tmdb_id, action_type, created_at FROM custom_list_pending_actions ORDER BY created_at ASC;";
+            command.CommandText = "SELECT id, list_id, media_kind, tmdb_id, action_type, created_at FROM custom_list_pending_actions ORDER BY julianday(created_at) ASC, id ASC;";
         }
         var list = new List<CustomListPendingAction>();
         using var reader = command.ExecuteReader();
@@ -1114,7 +1400,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 kind,
                 tmdb,
                 reader.GetString(4),
-                DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture)));
+                MovieRepository.ParseTimestamp(reader.GetString(5))));
         }
         return list;
     }
@@ -1150,22 +1436,37 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     public void LinkTraktCustomList(int listId, long traktListId, string traktSlug, DateTimeOffset now)
     {
         ValidateId(listId, nameof(listId));
+        if (traktListId <= 0) throw new ArgumentOutOfRangeException(nameof(traktListId));
         ArgumentException.ThrowIfNullOrWhiteSpace(traktSlug);
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
-        using var command = Command(connection, null, """
+        using var transaction = connection.BeginTransaction(deferred: false);
+        // Audit 2026-12-29 (M5): two local lists linked to one remote list
+        // prune/re-add each other's members on alternate reconciles.
+        using (var duplicate = Command(connection, transaction,
+            "SELECT id FROM custom_lists WHERE trakt_list_id = $traktId AND id <> $id AND is_deleted = 0 LIMIT 1;"))
+        {
+            duplicate.Parameters.AddWithValue("$traktId", traktListId);
+            duplicate.Parameters.AddWithValue("$id", listId);
+            if (duplicate.ExecuteScalar() is not null)
+                throw new InvalidOperationException(
+                    $"Trakt list {traktListId} is already linked to another local list.");
+        }
+        using var command = Command(connection, transaction, """
             UPDATE custom_lists
             SET trakt_list_id = $traktId,
                 trakt_slug = $slug,
                 sync_status = 'SYNCED',
                 last_synced_at = $now
-            WHERE id = $id;
+            WHERE id = $id AND is_deleted = 0 AND sync_status <> 'PENDING_DELETE';
             """);
         command.Parameters.AddWithValue("$id", listId);
         command.Parameters.AddWithValue("$traktId", traktListId);
         command.Parameters.AddWithValue("$slug", traktSlug);
         command.Parameters.AddWithValue("$now", now.ToString("O"));
-        command.ExecuteNonQuery();
+        if (command.ExecuteNonQuery() != 1)
+            throw new KeyNotFoundException($"Custom list {listId} was not found or is pending delete.");
+        transaction.Commit();
         _tracker?.IncrementPersonal();
     }
 
@@ -1194,6 +1495,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
     public void DeletePendingAction(int actionId)
     {
+        ValidateId(actionId, nameof(actionId));
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var command = Command(connection, null, "DELETE FROM custom_list_pending_actions WHERE id = $id;");
@@ -1212,7 +1514,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             DELETE FROM custom_list_members
              WHERE list_id = $list
                AND media_kind = $kind
-               AND (tmdb_id = $tmdb OR movie_id IN (SELECT id FROM movies WHERE provider = 'tmdb' AND external_id = $tmdbStr) OR show_id IN (SELECT id FROM tv_shows WHERE provider = 'tmdb' AND external_id = $tmdbStr));
+               AND (tmdb_id = $tmdb OR movie_id IN (SELECT id FROM movies WHERE lower(provider) = 'tmdb' AND external_id = $tmdbStr) OR show_id IN (SELECT id FROM tv_shows WHERE lower(provider) = 'tmdb' AND external_id = $tmdbStr));
             """);
         deleteCmd.Parameters.AddWithValue("$list", listId);
         deleteCmd.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
@@ -1224,6 +1526,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
     public void EnqueueTraktPendingWatched(string mediaKind, int tmdbId, int? seasonNumber, int? episodeNumber, DateTimeOffset watchedAt, bool isWatched, DateTimeOffset now)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mediaKind);
         if (tmdbId <= 0) return;
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
@@ -1237,7 +1540,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         command.Parameters.AddWithValue("$ep", episodeNumber.HasValue ? episodeNumber.Value : DBNull.Value);
         command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
         command.Parameters.AddWithValue("$isWatched", isWatched ? 1 : 0);
-        command.Parameters.AddWithValue("$now", now.ToString("O"));
+        command.Parameters.AddWithValue("$now", UtcIso(now));
         command.ExecuteNonQuery();
         _tracker?.IncrementPersonal();
     }
@@ -1246,7 +1549,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     {
         using var connection = SqliteConnections.Open(_connectionString);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, media_kind, tmdb_id, season_number, episode_number, watched_at, is_watched, created_at FROM trakt_pending_watched_actions ORDER BY created_at ASC, id ASC;";
+        command.CommandText = "SELECT id, media_kind, tmdb_id, season_number, episode_number, watched_at, is_watched, created_at FROM trakt_pending_watched_actions ORDER BY julianday(created_at) ASC, id ASC;";
         var list = new List<TraktPendingWatchedAction>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
@@ -1257,9 +1560,9 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 reader.GetInt32(2),
                 reader.IsDBNull(3) ? null : reader.GetInt32(3),
                 reader.IsDBNull(4) ? null : reader.GetInt32(4),
-                DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture),
+                MovieRepository.ParseTimestamp(reader.GetString(5)),
                 reader.GetInt32(6) == 1,
-                DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture)));
+                MovieRepository.ParseTimestamp(reader.GetString(7))));
         }
         return list;
     }
@@ -1349,7 +1652,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     {
         using var connection = SqliteConnections.Open(_connectionString);
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, media_kind, tmdb_id, action, created_at FROM trakt_pending_watchlist_actions ORDER BY created_at ASC, id ASC;";
+        command.CommandText = "SELECT id, media_kind, tmdb_id, action, created_at FROM trakt_pending_watchlist_actions ORDER BY julianday(created_at) ASC, id ASC;";
         var list = new List<TraktPendingWatchlistAction>();
         using var reader = command.ExecuteReader();
         while (reader.Read())
@@ -1359,7 +1662,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
                 reader.GetString(1),
                 reader.GetInt32(2),
                 reader.GetString(3),
-                DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture)));
+                MovieRepository.ParseTimestamp(reader.GetString(4))));
         }
         return list;
     }
@@ -1379,17 +1682,23 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     {
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
-        using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM trakt_pending_watched_actions; DELETE FROM trakt_pending_watchlist_actions; DELETE FROM trakt_pending_rating_actions; DELETE FROM custom_list_pending_actions;";
+        // A-L4: all four queues clear atomically; a crash mid-way must not leave
+        // a partially cleared queue that later syncs half an account switch.
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var command = Command(connection, transaction, "DELETE FROM trakt_pending_watched_actions; DELETE FROM trakt_pending_watchlist_actions; DELETE FROM trakt_pending_rating_actions; DELETE FROM custom_list_pending_actions;");
         command.ExecuteNonQuery();
+        transaction.Commit();
         _tracker?.IncrementPersonal();
     }
 
     public void SetListLastSynced(int listId, DateTimeOffset syncedAt)
     {
+        ValidateId(listId, nameof(listId));
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
-        using var command = Command(connection, null, "UPDATE custom_lists SET last_synced_at = $synced, sync_status = 'SYNCED' WHERE id = $id;");
+        // A-L3: never overwrite a PENDING_DELETE tombstone set during the sync;
+        // the delete drain keys on that status.
+        using var command = Command(connection, null, "UPDATE custom_lists SET last_synced_at = $synced, sync_status = 'SYNCED' WHERE id = $id AND is_deleted = 0 AND sync_status <> 'PENDING_DELETE';");
         command.Parameters.AddWithValue("$synced", syncedAt.ToString("O"));
         command.Parameters.AddWithValue("$id", listId);
         command.ExecuteNonQuery();
@@ -1398,7 +1707,7 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
     private static void RecordPendingAddIfSynced(SqliteConnection connection, SqliteTransaction transaction, int listId, CustomListMediaKind kind, int mediaId, bool isMovie, DateTimeOffset now)
     {
-        using var checkCmd = Command(connection, transaction, "SELECT trakt_list_id FROM custom_lists WHERE id = $id;");
+        using var checkCmd = Command(connection, transaction, "SELECT trakt_list_id FROM custom_lists WHERE id = $id AND is_deleted = 0;");
         checkCmd.Parameters.AddWithValue("$id", listId);
         var traktId = checkCmd.ExecuteScalar();
         if (traktId == null || traktId == DBNull.Value) return;
@@ -1421,6 +1730,14 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
 
         if (tmdbId is int validTmdb && validTmdb > 0)
         {
+            var (latestAction, _) = LatestPendingListAction(
+                connection, transaction, listId,
+                kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE", validTmdb);
+            if (string.Equals(latestAction, "ADD", StringComparison.Ordinal))
+            {
+                return;
+            }
+
             using var queueCmd = Command(connection, transaction, """
                 INSERT INTO custom_list_pending_actions (list_id, media_kind, tmdb_id, action_type, created_at)
                 VALUES ($list, $kind, $tmdb, 'ADD', $now);
@@ -1428,14 +1745,17 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             queueCmd.Parameters.AddWithValue("$list", listId);
             queueCmd.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
             queueCmd.Parameters.AddWithValue("$tmdb", validTmdb);
-            queueCmd.Parameters.AddWithValue("$now", now.ToString("O"));
+            queueCmd.Parameters.AddWithValue("$now", NextPendingListActionCreatedAt(
+                connection, transaction, listId,
+                kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE", validTmdb,
+                now).ToString("O", CultureInfo.InvariantCulture));
             queueCmd.ExecuteNonQuery();
         }
     }
 
     private static void RecordPendingRemoveIfSynced(SqliteConnection connection, SqliteTransaction transaction, int listId, CustomListMediaKind kind, int mediaId, bool isMovie, DateTimeOffset now)
     {
-        using var checkCmd = Command(connection, transaction, "SELECT trakt_list_id FROM custom_lists WHERE id = $id;");
+        using var checkCmd = Command(connection, transaction, "SELECT trakt_list_id FROM custom_lists WHERE id = $id AND is_deleted = 0;");
         checkCmd.Parameters.AddWithValue("$id", listId);
         var traktId = checkCmd.ExecuteScalar();
         if (traktId == null || traktId == DBNull.Value) return;
@@ -1451,6 +1771,29 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         getMemberTmdb.Parameters.AddWithValue("$isMovie", isMovie ? 1 : 0);
         getMemberTmdb.Parameters.AddWithValue("$mediaId", mediaId);
         var tmdbObj = getMemberTmdb.ExecuteScalar();
+
+        // Audit 2026-12-29 (M8): queueing a REMOVE for an item that is not a
+        // member leaves a stale REMOVE that deletes a later re-add remotely.
+        // No member row (by local id) and no tmdb identity => nothing to remove.
+        var isMember = tmdbObj != null && tmdbObj != DBNull.Value;
+        if (!isMember)
+        {
+            using var memberRow = Command(connection, transaction, """
+                SELECT 1 FROM custom_list_members
+                 WHERE list_id = $list AND media_kind = $kind AND (
+                     ($isMovie = 1 AND movie_id = $mediaId) OR ($isMovie = 0 AND show_id = $mediaId)
+                 );
+                """);
+            memberRow.Parameters.AddWithValue("$list", listId);
+            memberRow.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
+            memberRow.Parameters.AddWithValue("$isMovie", isMovie ? 1 : 0);
+            memberRow.Parameters.AddWithValue("$mediaId", mediaId);
+            isMember = memberRow.ExecuteScalar() is not null;
+        }
+        if (!isMember)
+        {
+            return;
+        }
 
         if (tmdbObj == null || tmdbObj == DBNull.Value || Convert.ToInt32(tmdbObj) <= 0)
         {
@@ -1479,7 +1822,10 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
             queueCmd.Parameters.AddWithValue("$list", listId);
             queueCmd.Parameters.AddWithValue("$kind", kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE");
             queueCmd.Parameters.AddWithValue("$tmdb", tmdb);
-            queueCmd.Parameters.AddWithValue("$now", now.ToString("O"));
+            queueCmd.Parameters.AddWithValue("$now", NextPendingListActionCreatedAt(
+                connection, transaction, listId,
+                kind == CustomListMediaKind.Show ? "SHOW" : "MOVIE", tmdb,
+                now).ToString("O", CultureInfo.InvariantCulture));
             queueCmd.ExecuteNonQuery();
         }
     }
@@ -1552,109 +1898,219 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
     public WatchHistoryEntry AddEpisodeWatchEvent(int episodeId, DateTimeOffset watchedAt, DateTimeOffset createdAt)
     {
         ValidateId(episodeId, nameof(episodeId));
+        // Audit 2026-12-29 (H1): mirror AddWatchEvent's guards. This path had
+        // none: a historical Trakt-imported watch wiped the current Continue
+        // Watching entry, future dates were stored, and double-fires appended
+        // duplicate episode events.
+        if (watchedAt > createdAt.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(watchedAt), "Watch date cannot be in the future.");
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
+        var watchedIso = UtcIso(watchedAt);
+
+        long? existingId;
+        using (var duplicate = Command(connection, transaction, """
+            SELECT id FROM watch_events
+             WHERE media_kind = 'EPISODE' AND episode_id = $episode
+               AND julianday(watched_at) = julianday($watched)
+             ORDER BY id LIMIT 1;
+            """))
+        {
+            duplicate.Parameters.AddWithValue("$episode", episodeId);
+            duplicate.Parameters.AddWithValue("$watched", watchedIso);
+            existingId = duplicate.ExecuteScalar() is long value ? value : null;
+        }
+        if (existingId.HasValue)
+        {
+            var existing = ReadHistory(connection, transaction, checked((int)existingId.Value)).Single();
+            transaction.Commit();
+            return existing;
+        }
+
+        bool isLatest;
+        using (var later = Command(connection, transaction, """
+            SELECT 1 FROM watch_events
+             WHERE media_kind = 'EPISODE' AND episode_id = $episode
+               AND julianday(watched_at) > julianday($watched)
+             LIMIT 1;
+            """))
+        {
+            later.Parameters.AddWithValue("$episode", episodeId);
+            later.Parameters.AddWithValue("$watched", watchedIso);
+            isLatest = later.ExecuteScalar() is null;
+        }
+        var applySideEffects = isLatest && watchedAt >= createdAt.AddDays(-1);
+
         using var command = Command(connection, transaction, string.Format(
             CultureInfo.InvariantCulture,
             EpisodeWatchEventInsertSql,
             "e.id = $episode"));
         command.Parameters.AddWithValue("$episode", episodeId);
-        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+        command.Parameters.AddWithValue("$watched", watchedIso);
         command.Parameters.AddWithValue("$created", UtcIso(createdAt));
         if (command.ExecuteNonQuery() != 1)
             throw new KeyNotFoundException($"Episode {episodeId} was not found.");
         using var idCommand = Command(connection, transaction, "SELECT last_insert_rowid();");
         var id = checked(Convert.ToInt32((long)(idCommand.ExecuteScalar() ?? throw new InvalidOperationException("Watch insert returned no ID."))));
         var entry = ReadHistory(connection, transaction, id).Single();
-        using (var active = Command(connection, transaction, "DELETE FROM active_viewings WHERE episode_id = $episode;"))
+        if (applySideEffects)
         {
-            active.Parameters.AddWithValue("$episode", episodeId);
-            active.ExecuteNonQuery();
+            using (var active = Command(connection, transaction, """
+                DELETE FROM active_viewings
+                 WHERE episode_id = $episode AND julianday(started_at) <= julianday($watched);
+                """))
+            {
+                active.Parameters.AddWithValue("$episode", episodeId);
+                active.Parameters.AddWithValue("$watched", watchedIso);
+                active.ExecuteNonQuery();
+            }
+            ClearEpisodePlaybackProgress(connection, transaction, [episodeId], watchedIso);
         }
         transaction.Commit();
         _tracker?.IncrementPlayback();
         return entry;
     }
 
+    // Clears resume points for the given episodes' files, only where the
+    // progress predates the watch (audit 2026-12-29 M1).
+    private static void ClearEpisodePlaybackProgress(
+        SqliteConnection connection, SqliteTransaction transaction,
+        IReadOnlyList<int> episodeIds, string watchedIso)
+    {
+        const int chunkSize = 400;
+        for (var offset = 0; offset < episodeIds.Count; offset += chunkSize)
+        {
+            var chunk = episodeIds.Skip(offset).Take(chunkSize).ToArray();
+            var idList = string.Join(", ", chunk.Select((_, i) => $"$ep{i}"));
+            using var progress = Command(connection, transaction, $"""
+                DELETE FROM playback_progress
+                 WHERE media_file_id IN (
+                     SELECT media_file_id FROM episode_media_files WHERE episode_id IN ({idList}))
+                   AND julianday(last_watched_at) <= julianday($watched);
+                """);
+            for (var i = 0; i < chunk.Length; i++)
+                progress.Parameters.AddWithValue($"$ep{i}", chunk[i]);
+            progress.Parameters.AddWithValue("$watched", watchedIso);
+            progress.ExecuteNonQuery();
+        }
+    }
+
+    // Deletes active viewings only for episodes actually inserted by a
+    // mark-watched batch (audit 2026-12-29 H2), chunked for parameter limits.
+    // Audit 2026-12-30 (A-S3): mirror the single-episode guard — a backdated
+    // batch mark must not wipe a Continue Watching entry started after the
+    // watch date.
+    private static void DeleteActiveViewingsForEpisodes(
+        SqliteConnection connection, SqliteTransaction transaction, IReadOnlyList<int> episodeIds,
+        string watchedIso)
+    {
+        const int chunkSize = 400;
+        for (var offset = 0; offset < episodeIds.Count; offset += chunkSize)
+        {
+            var chunk = episodeIds.Skip(offset).Take(chunkSize).ToArray();
+            var idList = string.Join(", ", chunk.Select((_, i) => $"$ep{i}"));
+            using var active = Command(connection, transaction,
+                $"DELETE FROM active_viewings WHERE episode_id IN ({idList})" +
+                " AND julianday(started_at) <= julianday($watched);");
+            for (var i = 0; i < chunk.Length; i++)
+                active.Parameters.AddWithValue($"$ep{i}", chunk[i]);
+            active.Parameters.AddWithValue("$watched", watchedIso);
+            active.ExecuteNonQuery();
+        }
+    }
+
+    // Audit 2026-12-29 (H2): mark-watched must only touch aired episodes
+    // (unknown air date counts as aired, mirroring EpisodeAirDate.IsUnaired),
+    // and show-level marking skips Specials the user does not own — the same
+    // eligibility the TV details page applies. Context-menu / Library bulk
+    // mark-watched reach these methods directly, so the guard lives here.
+    private const string AiredEpisodePredicate =
+        "(e.air_date IS NULL OR date(e.air_date) IS NULL OR date(e.air_date) <= date($todayLocal))";
+
     public int AddShowWatchEvents(int showId, DateTimeOffset watchedAt, DateTimeOffset createdAt)
     {
         ValidateId(showId, nameof(showId));
+        if (watchedAt > createdAt.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(watchedAt), "Watch date cannot be in the future.");
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
-        using var command = Command(connection, transaction, string.Format(
-            CultureInfo.InvariantCulture,
-            EpisodeWatchEventInsertSql,
-            "s.id = $showId AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"));
-        command.Parameters.AddWithValue("$showId", showId);
-        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
-        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
-        var rowsInserted = command.ExecuteNonQuery();
-
-        using (var active = Command(connection, transaction, """
-            DELETE FROM active_viewings 
-             WHERE episode_id IN (
-                 SELECT e.id FROM tv_episodes e
-                   JOIN tv_seasons se ON se.id = e.season_id
-                  WHERE se.show_id = $showId
-             );
-            """))
-        {
-            active.Parameters.AddWithValue("$showId", showId);
-            active.ExecuteNonQuery();
-        }
-
+        RequireShow(connection, showId, transaction);
+        var inserted = InsertEpisodeWatchEvents(connection, transaction,
+            "s.id = $showId AND " + AiredEpisodePredicate +
+            " AND (se.season_number <> 0 OR EXISTS (SELECT 1 FROM episode_media_files emf WHERE emf.episode_id = e.id))" +
+            " AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)",
+            watchedAt, createdAt,
+            ("$showId", showId));
+        DeleteActiveViewingsForEpisodes(connection, transaction, inserted, UtcIso(watchedAt));
+        ClearEpisodePlaybackProgress(connection, transaction, inserted, UtcIso(watchedAt));
         transaction.Commit();
-        if (rowsInserted > 0)
+        if (inserted.Count > 0)
         {
             _tracker?.IncrementPlayback();
         }
-        return rowsInserted;
+        return inserted.Count;
     }
 
     public int AddSeasonWatchEvents(int showId, int seasonNumber, DateTimeOffset watchedAt, DateTimeOffset createdAt)
     {
         ValidateId(showId, nameof(showId));
+        if (seasonNumber < 0) throw new ArgumentOutOfRangeException(nameof(seasonNumber));
+        if (watchedAt > createdAt.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(watchedAt), "Watch date cannot be in the future.");
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var connection = SqliteConnections.Open(_connectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
-        using var command = Command(connection, transaction, string.Format(
-            CultureInfo.InvariantCulture,
-            EpisodeWatchEventInsertSql,
-            "s.id = $showId AND se.season_number = $seasonNumber AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"));
-        command.Parameters.AddWithValue("$showId", showId);
-        command.Parameters.AddWithValue("$seasonNumber", seasonNumber);
-        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
-        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
-        var rowsInserted = command.ExecuteNonQuery();
-
-        using (var active = Command(connection, transaction, """
-            DELETE FROM active_viewings
-             WHERE episode_id IN (
-                 SELECT e.id FROM tv_episodes e
-                   JOIN tv_seasons se ON se.id = e.season_id
-                  WHERE se.show_id = $showId AND se.season_number = $seasonNumber
-             );
-            """))
-        {
-            active.Parameters.AddWithValue("$showId", showId);
-            active.Parameters.AddWithValue("$seasonNumber", seasonNumber);
-            active.ExecuteNonQuery();
-        }
-
+        RequireShow(connection, showId, transaction);
+        var inserted = InsertEpisodeWatchEvents(connection, transaction,
+            "s.id = $showId AND se.season_number = $seasonNumber AND " + AiredEpisodePredicate +
+            " AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)",
+            watchedAt, createdAt,
+            ("$showId", showId), ("$seasonNumber", seasonNumber));
+        DeleteActiveViewingsForEpisodes(connection, transaction, inserted, UtcIso(watchedAt));
+        ClearEpisodePlaybackProgress(connection, transaction, inserted, UtcIso(watchedAt));
         transaction.Commit();
-        if (rowsInserted > 0)
+        if (inserted.Count > 0)
         {
             _tracker?.IncrementPlayback();
         }
-        return rowsInserted;
+        return inserted.Count;
+    }
+
+    private static List<int> InsertEpisodeWatchEvents(
+        SqliteConnection connection, SqliteTransaction transaction, string whereClause,
+        DateTimeOffset watchedAt, DateTimeOffset createdAt,
+        params (string Name, object Value)[] parameters)
+    {
+        using var command = Command(connection, transaction, string.Format(
+            CultureInfo.InvariantCulture,
+            EpisodeWatchEventInsertSql.TrimEnd().TrimEnd(';') + " RETURNING episode_id;",
+            whereClause));
+        foreach (var (name, value) in parameters)
+            command.Parameters.AddWithValue(name, value);
+        command.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
+        command.Parameters.AddWithValue("$created", UtcIso(createdAt));
+        // A-S3: the aired cutoff follows the watch date, not the insert
+        // date — a backdated mark must not insert episodes that aired after
+        // the claimed watch. min() keeps the future-watch tolerance
+        // (watchedAt up to 5 min past createdAt) from moving the cutoff.
+        command.Parameters.AddWithValue("$todayLocal",
+            (watchedAt < createdAt ? watchedAt : createdAt)
+                .ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        var inserted = new List<int>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            inserted.Add(reader.GetInt32(0));
+        return inserted;
     }
 
     public IReadOnlyList<int> AddEpisodeWatchEventsIfUnwatched(
         IReadOnlyCollection<int> episodeIds, DateTimeOffset watchedAt, DateTimeOffset createdAt)
     {
         ArgumentNullException.ThrowIfNull(episodeIds);
+        if (watchedAt > createdAt.AddMinutes(5))
+            throw new ArgumentOutOfRangeException(nameof(watchedAt), "Watch date cannot be in the future.");
         var distinctIds = episodeIds.Distinct().ToArray();
         foreach (var episodeId in distinctIds)
             ValidateId(episodeId, nameof(episodeIds));
@@ -1665,50 +2121,61 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var connection = SqliteConnections.Open(_connectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
 
-        var idList = string.Join(", ", distinctIds.Select((_, i) => $"$id{i}"));
+        // Audit 2026-12-29 (M9): chunk the id lists — one $idN parameter per
+        // episode with no bound throws past SQLite's variable limit on
+        // long-running shows. All chunks share the transaction, preserving
+        // the all-or-nothing contract.
+        const int chunkSize = 400;
 
         // Atomicity: a stale target (episode deleted since the snapshot) fails the whole
         // batch with nothing inserted, instead of silently marking a partial catch-up.
-        using (var exists = Command(connection, transaction,
-            $"SELECT COUNT(*) FROM tv_episodes WHERE id IN ({idList});"))
+        var found = 0;
+        for (var offset = 0; offset < distinctIds.Length; offset += chunkSize)
         {
-            for (var i = 0; i < distinctIds.Length; i++)
-                exists.Parameters.AddWithValue($"$id{i}", distinctIds[i]);
-            var found = Convert.ToInt32(exists.ExecuteScalar(), CultureInfo.InvariantCulture);
-            if (found != distinctIds.Length)
-                throw new KeyNotFoundException(
-                    $"Catch-up batch references {distinctIds.Length - found} unknown episode(s); nothing was marked.");
+            var chunk = distinctIds.Skip(offset).Take(chunkSize).ToArray();
+            var idList = string.Join(", ", chunk.Select((_, i) => $"$id{i}"));
+            using var exists = Command(connection, transaction,
+                $"SELECT COUNT(*) FROM tv_episodes WHERE id IN ({idList});");
+            for (var i = 0; i < chunk.Length; i++)
+                exists.Parameters.AddWithValue($"$id{i}", chunk[i]);
+            found += Convert.ToInt32(exists.ExecuteScalar(), CultureInfo.InvariantCulture);
         }
+        if (found != distinctIds.Length)
+            throw new KeyNotFoundException(
+                $"Catch-up batch references {distinctIds.Length - found} unknown episode(s); nothing was marked.");
 
         // Idempotent: episodes that already have any watch event are skipped (NOT EXISTS,
         // same guard as AddShowWatchEvents), so a double-click or stale snapshot cannot
         // duplicate events. RETURNING reports exactly what was inserted.
         var inserted = new List<int>();
-        using (var insert = Command(connection, transaction, string.Format(
-            CultureInfo.InvariantCulture,
-            EpisodeWatchEventInsertSql.TrimEnd().TrimEnd(';')
-                + " AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"
-                + " RETURNING episode_id;",
-            $"e.id IN ({idList})")))
+        for (var offset = 0; offset < distinctIds.Length; offset += chunkSize)
         {
-            for (var i = 0; i < distinctIds.Length; i++)
-                insert.Parameters.AddWithValue($"$id{i}", distinctIds[i]);
+            var chunk = distinctIds.Skip(offset).Take(chunkSize).ToArray();
+            var idList = string.Join(", ", chunk.Select((_, i) => $"$id{i}"));
+            // Review S2: same aired cutoff as the show/season batch paths
+            // (keyed on min(watchedAt, createdAt), A-S3) — an explicit-id
+            // catch-up from a stale snapshot must not insert pre-air watch
+            // events. Unaired ids are skipped, not inserted/returned.
+            using var insert = Command(connection, transaction, string.Format(
+                CultureInfo.InvariantCulture,
+                EpisodeWatchEventInsertSql.TrimEnd().TrimEnd(';')
+                    + " AND NOT EXISTS (SELECT 1 FROM watch_events w WHERE w.media_kind = 'EPISODE' AND w.episode_id = e.id)"
+                    + " RETURNING episode_id;",
+                $"e.id IN ({idList}) AND " + AiredEpisodePredicate));
+            for (var i = 0; i < chunk.Length; i++)
+                insert.Parameters.AddWithValue($"$id{i}", chunk[i]);
             insert.Parameters.AddWithValue("$watched", UtcIso(watchedAt));
             insert.Parameters.AddWithValue("$created", UtcIso(createdAt));
+            insert.Parameters.AddWithValue("$todayLocal",
+                (watchedAt < createdAt ? watchedAt : createdAt)
+                    .ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
             using var reader = insert.ExecuteReader();
             while (reader.Read())
                 inserted.Add(reader.GetInt32(0));
         }
 
-        if (inserted.Count > 0)
-        {
-            var insertedList = string.Join(", ", inserted.Select((_, i) => $"$ins{i}"));
-            using var active = Command(connection, transaction,
-                $"DELETE FROM active_viewings WHERE episode_id IN ({insertedList});");
-            for (var i = 0; i < inserted.Count; i++)
-                active.Parameters.AddWithValue($"$ins{i}", inserted[i]);
-            active.ExecuteNonQuery();
-        }
+        DeleteActiveViewingsForEpisodes(connection, transaction, inserted, UtcIso(watchedAt));
+        ClearEpisodePlaybackProgress(connection, transaction, inserted, UtcIso(watchedAt));
 
         transaction.Commit();
         if (inserted.Count > 0)
@@ -2660,16 +3127,25 @@ public sealed class PersonalLibraryRepository : IPersonalLibraryRepository, IWat
         using var connection = SqliteConnections.Open(_connectionString);
         using var command = Command(connection, null, """
             INSERT INTO playback_progress (media_file_id, position_seconds, total_duration_seconds, last_watched_at)
-            VALUES ($id, $pos, $dur, $now)
+            SELECT $id, $pos, $dur, $now
+             WHERE EXISTS (SELECT 1 FROM media_files WHERE id = $id)
             ON CONFLICT(media_file_id) DO UPDATE SET
                 position_seconds = excluded.position_seconds,
                 total_duration_seconds = COALESCE(excluded.total_duration_seconds, playback_progress.total_duration_seconds),
-                last_watched_at = excluded.last_watched_at;
+                last_watched_at = excluded.last_watched_at
+            -- A-M5 monotonicity: a delayed save from an older player session must
+            -- not overwrite newer progress. julianday compares instants, so mixed
+            -- UTC offsets in legacy rows still order correctly. Audit 2026-12-29:
+            -- a malformed stored timestamp (julianday NULL) is overwritable
+            -- instead of freezing progress forever, and a stale media_file_id
+            -- is a clean no-op instead of an FK crash.
+            WHERE julianday(playback_progress.last_watched_at) IS NULL
+               OR julianday(excluded.last_watched_at) >= julianday(playback_progress.last_watched_at);
             """);
         command.Parameters.AddWithValue("$id", mediaFileId);
         command.Parameters.AddWithValue("$pos", safePos);
         command.Parameters.AddWithValue("$dur", (object?)safeDuration ?? DBNull.Value);
-        command.Parameters.AddWithValue("$now", now.ToString("O"));
+        command.Parameters.AddWithValue("$now", UtcIso(now));
         command.ExecuteNonQuery();
     }
 

@@ -236,6 +236,16 @@ public sealed partial class MediaDiscoveryService : IMediaDiscoveryService
                     {
                         obs = new FileObservation(fi.Length, fi.LastWriteTimeUtc);
                     }
+                    // Audit 2026-12-29 D: Attributes is (FileAttributes)(-1)
+                    // when the entry vanished after enumeration; every bit
+                    // is set, so the caller silently skipped it as a reparse
+                    // point with no Disappeared issue recorded.
+                    if (info.Attributes == (FileAttributes)(-1))
+                    {
+                        issues.Add(new DirectoryIssue(info.FullName, DiscoveryErrorCode.Disappeared,
+                            "Entry disappeared during discovery."));
+                        continue;
+                    }
                     entries.Add(new SnapshotEntry(info.FullName, info.Attributes, obs));
                 }
                 catch (UnauthorizedAccessException exception)

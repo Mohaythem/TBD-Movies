@@ -11,6 +11,7 @@ using TBDMovies.Domain.Library.Availability;
 using TBDMovies.Domain.Library.Personal;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Views;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -24,6 +25,23 @@ namespace TBDMovies.UI.Services;
 /// <summary>One context menu implementation shared by every media card surface.</summary>
 public static class MediaCardContextMenu
 {
+    // Review 2026-12-31 MUST-FIX 4: favorite/watchlist/exclude clicks used
+    // to race as independent Task.Run handlers, so a rapid add->remove
+    // could register/push in reverse click order and leave Trakt opposite
+    // to local (next pull resurrects the removed state); favorite-vs-
+    // exclude preference read+write was likewise not atomic. Two static
+    // chains, following the TV page's locked ContinueWith/Unwrap push
+    // chain: _cardActionChain serializes each click's local write,
+    // feedback, tmdb resolve and pending registration in click order,
+    // while _cardTraktPushChain serializes the network pushes behind it
+    // so a slow push never delays the next click's local feedback. A
+    // registration made while an earlier push is still queued/in flight
+    // supersedes it in TraktSyncService's latest-click-wins ordering.
+    private static readonly object CardActionChainLock = new();
+    private static Task _cardActionChain = Task.CompletedTask;
+    private static readonly object CardTraktPushChainLock = new();
+    private static Task _cardTraktPushChain = Task.CompletedTask;
+
     public static bool ShowForContext(FrameworkElement owner, ContextRequestedEventArgs e,
         bool horizontalMovies = false, Action? onChanged = null, Action? removeFromList = null,
         Action<MovieRecord>? onOpenMovie = null, Action<TVShowRecord>? onOpenShow = null,
@@ -212,7 +230,10 @@ public static class MediaCardContextMenu
             if (!string.IsNullOrWhiteSpace(localEpisodePath))
             {
                 AddDownloadSubtitlesItem(menu, owner, details.CanonicalTitle ?? details.Title,
-                    () => localEpisodePath, details.ExternalId, "episode",
+                    // B4-H1: the subtitle dialog/SubDL/TMDB contract is "tv"/"movie";
+                    // "episode" was treated as movie and searched a movie sharing
+                    // the show's TMDB id.
+                    () => localEpisodePath, details.ExternalId, "tv",
                     season: localEpisode.SeasonNumber, episode: localEpisode.EpisodeNumber);
                 AddFileActions(menu, owner, () => localEpisodePath, copyFolderOnly: true);
             }
@@ -379,8 +400,8 @@ public static class MediaCardContextMenu
                 var result = await AppServices.PlayMediaFileAsync(fullMovie.FilePath, CancellationToken.None);
                 if (result.Status != AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
                 {
-                    await ShowErrorAsync(owner, new InvalidOperationException(
-                        string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                    await ShowErrorMessageAsync(owner,
+                        LocalizationService.TextOrDefault(result.ErrorCode, "PlaybackFailed"));
                 }
                 else
                 {
@@ -405,24 +426,49 @@ public static class MediaCardContextMenu
             var willBeWatched = !isWatched;
             if (isWatched)
             {
-                foreach (var ev in watchEvents)
+                // Re-read at click time: the menu-build snapshot may be stale (sync, another
+                // surface), and unwatched deletes every watch date, so it confirms first.
+                var freshEvents = await Task.Run(() => AppServices.Personal.ListWatchEvents(movieId));
+                if (freshEvents.Count == 0)
                 {
-                    AppServices.Personal.RemoveWatchEvent(ev.Id);
+                    changed?.Invoke();
+                    return;
                 }
+                if (!await MarkUnwatchedConfirm.ForMovieAsync(owner.XamlRoot, title, freshEvents.Count))
+                {
+                    return;
+                }
+                await Task.Run(() =>
+                {
+                    foreach (var ev in AppServices.Personal.ListWatchEvents(movieId))
+                    {
+                        AppServices.Personal.RemoveWatchEvent(ev.Id);
+                    }
+                });
             }
             else
             {
-                AppServices.Personal.RecordWatch(movieId);
+                await Task.Run(() =>
+                {
+                    if (AppServices.Personal.ListWatchEvents(movieId).Count == 0)
+                    {
+                        AppServices.Personal.RecordWatch(movieId);
+                    }
+                });
             }
             changed?.Invoke();
             AppToastService.Show(
                 LocalizationService.Format(willBeWatched ? "MarkedWatchedToastFormat" : "MarkedUnwatchedToastFormat", title),
                 willBeWatched ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
-            var tmdbId = AppServices.GetMovieTmdbId(movieId);
+            var tmdbId = await Task.Run(() => AppServices.GetMovieTmdbId(movieId));
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
-                await trakt.PushMovieWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, willBeWatched).ConfigureAwait(false);
+                var watchedAt = DateTimeOffset.UtcNow;
+                var id = tmdbId.Value;
+                RegisterPendingQuietly(trakt, service =>
+                    service.RegisterPendingMovieWatched(id, watchedAt, willBeWatched));
+                await trakt.PushMovieWatchedAsync(id, watchedAt, willBeWatched).ConfigureAwait(false);
             }
         });
         menu.Items.Add(markWatched);
@@ -435,22 +481,61 @@ public static class MediaCardContextMenu
             Text = LocalizationService.Text(isLiked ? "RemoveFromFavorites" : "AddToFavorites"),
             Icon = new FontIcon { Glyph = isLiked ? "\uEB52" : "\uEB51" }
         };
-        fav.Click += (_, _) => RunSafe(owner, async () =>
+        fav.Click += (_, _) =>
         {
-            var willBeLiked = !isLiked;
-            if (isLiked) AppServices.Personal.ClearPersonalPreference(movieId);
-            else AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Liked);
-            changed?.Invoke();
-            AppToastService.Show(
-                LocalizationService.Text(willBeLiked ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast"),
-                willBeLiked ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
-
-            var tmdbId = AppServices.GetMovieTmdbId(movieId);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var dispatcher = owner.DispatcherQueue;
+            var boundAccountId = CaptureTraktAccountId();
+            QueueCardAction(owner, dispatcher, async () =>
             {
-                await trakt.PushMovieFavoriteAsync(tmdbId.Value, willBeLiked).ConfigureAwait(false);
-            }
-        });
+                // Target-state semantics (review 2026-12-29 C2): the clicked
+                // label is the intent, so the target comes from the menu-build
+                // snapshot; fresh state only decides whether it is already
+                // reached. "Remove" clears only a still-Liked preference — a
+                // newer blacklist is never wiped or inverted into a favorite.
+                var willBeLiked = !isLiked;
+                // A-H1 (2026-12-31): gated repository work off the UI thread,
+                // like the watched path — a background import batch holding
+                // DatabaseWriteGate must not freeze the window on this click.
+                var applied = await Task.Run(() =>
+                {
+                    var currentlyLiked =
+                        AppServices.Personal.GetPersonalSnapshot(movieId).Preference == PersonalPreference.Liked;
+                    if (willBeLiked)
+                    {
+                        if (currentlyLiked) return false;
+                        AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Liked);
+                    }
+                    else
+                    {
+                        if (!currentlyLiked) return false;
+                        AppServices.Personal.ClearPersonalPreference(movieId);
+                    }
+
+                    return true;
+                }).ConfigureAwait(false);
+                PostCardFeedback(owner, dispatcher, () =>
+                {
+                    changed?.Invoke();
+                    if (applied)
+                    {
+                        AppToastService.Show(
+                            LocalizationService.Text(willBeLiked ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast"),
+                            willBeLiked ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+                    }
+                });
+                if (!applied) return;
+
+                var tmdbId = await Task.Run(() => AppServices.GetMovieTmdbId(movieId)).ConfigureAwait(false);
+                if (tmdbId is > 0 && AppServices.Trakt is { } trakt && TraktAccountStillBound(boundAccountId))
+                {
+                    var id = tmdbId.Value;
+                    await Task.Run(() => RegisterPendingQuietly(trakt, service =>
+                        service.RegisterPendingMovieFavorite(id, willBeLiked))).ConfigureAwait(false);
+                    QueueCardTraktPush(owner, dispatcher, boundAccountId,
+                        () => trakt.PushMovieFavoriteAsync(id, willBeLiked));
+                }
+            });
+        };
         menu.Items.Add(fav);
     }
 
@@ -461,22 +546,45 @@ public static class MediaCardContextMenu
             Text = LocalizationService.Text(isWatchlisted ? "RemoveFromWatchlist" : "AddToWatchlist"),
             Icon = new FontIcon { Glyph = "\uE823" }
         };
-        watch.Click += (_, _) => RunSafe(owner, async () =>
+        watch.Click += (_, _) =>
         {
-            var willBeWatchlisted = !isWatchlisted;
-            if (isWatchlisted) AppServices.Personal.RemoveFromWatchlist(movieId);
-            else AppServices.Personal.AddToWatchlist(movieId);
-            changed?.Invoke();
-            AppToastService.Show(
-                LocalizationService.Text(willBeWatchlisted ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
-                willBeWatchlisted ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
-
-            var tmdbId = AppServices.GetMovieTmdbId(movieId);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var dispatcher = owner.DispatcherQueue;
+            var boundAccountId = CaptureTraktAccountId();
+            QueueCardAction(owner, dispatcher, async () =>
             {
-                await trakt.PushMovieWatchlistAsync(tmdbId.Value, willBeWatchlisted).ConfigureAwait(false);
-            }
-        });
+                var willBeWatchlisted = !isWatchlisted;
+                // A-H1: gated repository work off the UI thread (see favorite).
+                var applied = await Task.Run(() =>
+                {
+                    var currentlyWatchlisted = AppServices.Personal.GetPersonalSnapshot(movieId).Watchlisted;
+                    if (currentlyWatchlisted == willBeWatchlisted) return false;
+                    if (willBeWatchlisted) AppServices.Personal.AddToWatchlist(movieId);
+                    else AppServices.Personal.RemoveFromWatchlist(movieId);
+                    return true;
+                }).ConfigureAwait(false);
+                PostCardFeedback(owner, dispatcher, () =>
+                {
+                    changed?.Invoke();
+                    if (applied)
+                    {
+                        AppToastService.Show(
+                            LocalizationService.Text(willBeWatchlisted ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
+                            willBeWatchlisted ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+                    }
+                });
+                if (!applied) return;
+
+                var tmdbId = await Task.Run(() => AppServices.GetMovieTmdbId(movieId)).ConfigureAwait(false);
+                if (tmdbId is > 0 && AppServices.Trakt is { } trakt && TraktAccountStillBound(boundAccountId))
+                {
+                    var id = tmdbId.Value;
+                    await Task.Run(() => RegisterPendingQuietly(trakt, service =>
+                        service.RegisterPendingMovieWatchlist(id, willBeWatchlisted))).ConfigureAwait(false);
+                    QueueCardTraktPush(owner, dispatcher, boundAccountId,
+                        () => trakt.PushMovieWatchlistAsync(id, willBeWatchlisted));
+                }
+            });
+        };
         menu.Items.Add(watch);
     }
 
@@ -488,15 +596,36 @@ public static class MediaCardContextMenu
             IsChecked = isExcluded,
             Icon = new FontIcon { Glyph = "\uED1A" }
         };
-        excluded.Click += (_, _) => RunSafe(owner, () =>
+        excluded.Click += (_, _) =>
         {
-            if (isExcluded)
-                AppServices.Personal.ClearPersonalPreference(movieId);
-            else
-                AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Blacklisted);
-            changed?.Invoke();
-            return Task.CompletedTask;
-        });
+            var dispatcher = owner.DispatcherQueue;
+            QueueCardAction(owner, dispatcher, async () =>
+            {
+                // Target-state: un-excluding clears only a still-Blacklisted
+                // preference; excluding sets Blacklisted unless already there.
+                // A-H1: gated repository work off the UI thread (see favorite).
+                // Chained with favorite/watchlist so the shared preference
+                // read+write cannot interleave with a favorite click.
+                var willBeExcluded = !isExcluded;
+                await Task.Run(() =>
+                {
+                    var currentlyExcluded =
+                        AppServices.Personal.GetPersonalSnapshot(movieId).Preference == PersonalPreference.Blacklisted;
+                    if (willBeExcluded)
+                    {
+                        if (!currentlyExcluded)
+                        {
+                            AppServices.Personal.SetPersonalPreference(movieId, PersonalPreference.Blacklisted);
+                        }
+                    }
+                    else if (currentlyExcluded)
+                    {
+                        AppServices.Personal.ClearPersonalPreference(movieId);
+                    }
+                }).ConfigureAwait(false);
+                PostCardFeedback(owner, dispatcher, () => changed?.Invoke());
+            });
+        };
         menu.Items.Add(excluded);
     }
 
@@ -536,8 +665,8 @@ public static class MediaCardContextMenu
                 var result = await AppServices.PlayMediaFileAsync(path, CancellationToken.None);
                 if (result.Status != AvailabilityInspectionStatus.Present || !string.IsNullOrWhiteSpace(result.ErrorCode))
                 {
-                    await ShowErrorAsync(owner, new InvalidOperationException(
-                        string.IsNullOrWhiteSpace(result.ErrorCode) ? LocalizationService.Text("PlaybackFailed") : LocalizationService.Text(result.ErrorCode)));
+                    await ShowErrorMessageAsync(owner,
+                        LocalizationService.TextOrDefault(result.ErrorCode, "PlaybackFailed"));
                 }
                 else
                 {
@@ -561,24 +690,39 @@ public static class MediaCardContextMenu
             var willBeWatched = !allWatched;
             if (willBeWatched)
             {
-                AppServices.WatchHistory.RecordShowWatch(details.Id);
+                await Task.Run(() => AppServices.WatchHistory.RecordShowWatch(details.Id));
             }
             else
             {
-                foreach (var season in details.Seasons)
+                // Unwatched deletes every season's watch history: confirm first, then re-read
+                // the season list inside the background loop so a stale menu snapshot cannot
+                // delete (or miss) the wrong seasons.
+                if (!await MarkUnwatchedConfirm.ForShowAsync(owner.XamlRoot, details.Title))
                 {
-                    AppServices.WatchHistory.RemoveSeasonWatch(details.Id, season.Number);
+                    return;
                 }
+                await Task.Run(() =>
+                {
+                    var fresh = AppServices.Tv.GetShowDetails(details.Id);
+                    foreach (var season in fresh.Seasons)
+                    {
+                        AppServices.WatchHistory.RemoveSeasonWatch(details.Id, season.Number);
+                    }
+                });
             }
             changed?.Invoke();
             AppToastService.Show(
                 LocalizationService.Format(willBeWatched ? "MarkedWatchedToastFormat" : "MarkedUnwatchedToastFormat", details.Title),
                 willBeWatched ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
 
-            var tmdbId = AppServices.GetShowTmdbId(details.Id);
+            var tmdbId = await Task.Run(() => AppServices.GetShowTmdbId(details.Id));
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
-                await trakt.PushShowWatchedAsync(tmdbId.Value, DateTimeOffset.UtcNow, willBeWatched).ConfigureAwait(false);
+                var watchedAt = DateTimeOffset.UtcNow;
+                var id = tmdbId.Value;
+                RegisterPendingQuietly(trakt, service =>
+                    service.RegisterPendingShowWatched(id, watchedAt, willBeWatched));
+                await trakt.PushShowWatchedAsync(id, watchedAt, willBeWatched).ConfigureAwait(false);
             }
         });
         menu.Items.Add(markWatched);
@@ -591,21 +735,47 @@ public static class MediaCardContextMenu
             Text = LocalizationService.Text(isFavorite ? "RemoveFromFavorites" : "AddToFavorites"),
             Icon = new FontIcon { Glyph = isFavorite ? "\uEB52" : "\uEB51" }
         };
-        fav.Click += (_, _) => RunSafe(owner, async () =>
+        fav.Click += (_, _) =>
         {
-            var willBeFavorite = !isFavorite;
-            AppServices.ShowPersonal.SetFavorite(showId, willBeFavorite);
-            changed?.Invoke();
-            AppToastService.Show(
-                LocalizationService.Text(willBeFavorite ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast"),
-                willBeFavorite ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
-
-            var tmdbId = AppServices.GetShowTmdbId(showId);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var dispatcher = owner.DispatcherQueue;
+            var boundAccountId = CaptureTraktAccountId();
+            QueueCardAction(owner, dispatcher, async () =>
             {
-                await trakt.PushShowFavoriteAsync(tmdbId.Value, willBeFavorite).ConfigureAwait(false);
-            }
-        });
+                var willBeFavorite = !isFavorite;
+                // A-H1: gated repository work off the UI thread (see movie favorite).
+                var applied = await Task.Run(() =>
+                {
+                    if (AppServices.ShowPersonal.GetState(showId).IsFavorite == willBeFavorite)
+                    {
+                        return false;
+                    }
+
+                    AppServices.ShowPersonal.SetFavorite(showId, willBeFavorite);
+                    return true;
+                }).ConfigureAwait(false);
+                PostCardFeedback(owner, dispatcher, () =>
+                {
+                    changed?.Invoke();
+                    if (applied)
+                    {
+                        AppToastService.Show(
+                            LocalizationService.Text(willBeFavorite ? "AddedToFavoritesToast" : "RemovedFromFavoritesToast"),
+                            willBeFavorite ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+                    }
+                });
+                if (!applied) return;
+
+                var tmdbId = await Task.Run(() => AppServices.GetShowTmdbId(showId)).ConfigureAwait(false);
+                if (tmdbId is > 0 && AppServices.Trakt is { } trakt && TraktAccountStillBound(boundAccountId))
+                {
+                    var id = tmdbId.Value;
+                    await Task.Run(() => RegisterPendingQuietly(trakt, service =>
+                        service.RegisterPendingShowFavorite(id, willBeFavorite))).ConfigureAwait(false);
+                    QueueCardTraktPush(owner, dispatcher, boundAccountId,
+                        () => trakt.PushShowFavoriteAsync(id, willBeFavorite));
+                }
+            });
+        };
         menu.Items.Add(fav);
     }
 
@@ -616,21 +786,47 @@ public static class MediaCardContextMenu
             Text = LocalizationService.Text(isWatchLater ? "RemoveFromWatchlist" : "AddToWatchlist"),
             Icon = new FontIcon { Glyph = "\uE823" }
         };
-        watch.Click += (_, _) => RunSafe(owner, async () =>
+        watch.Click += (_, _) =>
         {
-            var willBeWatchLater = !isWatchLater;
-            AppServices.ShowPersonal.SetWatchLater(showId, willBeWatchLater);
-            changed?.Invoke();
-            AppToastService.Show(
-                LocalizationService.Text(willBeWatchLater ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
-                willBeWatchLater ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
-
-            var tmdbId = AppServices.GetShowTmdbId(showId);
-            if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
+            var dispatcher = owner.DispatcherQueue;
+            var boundAccountId = CaptureTraktAccountId();
+            QueueCardAction(owner, dispatcher, async () =>
             {
-                await trakt.PushShowWatchlistAsync(tmdbId.Value, willBeWatchLater).ConfigureAwait(false);
-            }
-        });
+                var willBeWatchLater = !isWatchLater;
+                // A-H1: gated repository work off the UI thread (see movie favorite).
+                var applied = await Task.Run(() =>
+                {
+                    if (AppServices.ShowPersonal.GetState(showId).WatchLater == willBeWatchLater)
+                    {
+                        return false;
+                    }
+
+                    AppServices.ShowPersonal.SetWatchLater(showId, willBeWatchLater);
+                    return true;
+                }).ConfigureAwait(false);
+                PostCardFeedback(owner, dispatcher, () =>
+                {
+                    changed?.Invoke();
+                    if (applied)
+                    {
+                        AppToastService.Show(
+                            LocalizationService.Text(willBeWatchLater ? "AddedToWatchlistToast" : "RemovedFromWatchlistToast"),
+                            willBeWatchLater ? InfoBarSeverity.Success : InfoBarSeverity.Informational);
+                    }
+                });
+                if (!applied) return;
+
+                var tmdbId = await Task.Run(() => AppServices.GetShowTmdbId(showId)).ConfigureAwait(false);
+                if (tmdbId is > 0 && AppServices.Trakt is { } trakt && TraktAccountStillBound(boundAccountId))
+                {
+                    var id = tmdbId.Value;
+                    await Task.Run(() => RegisterPendingQuietly(trakt, service =>
+                        service.RegisterPendingShowWatchlist(id, willBeWatchLater))).ConfigureAwait(false);
+                    QueueCardTraktPush(owner, dispatcher, boundAccountId,
+                        () => trakt.PushShowWatchlistAsync(id, willBeWatchLater));
+                }
+            });
+        };
         menu.Items.Add(watch);
     }
 
@@ -693,7 +889,7 @@ public static class MediaCardContextMenu
                     AvailabilityInspectionStatus.StorageUnavailable => "StorageUnavailable",
                     _ => "Failed",
                 };
-                await ShowErrorAsync(owner, new InvalidOperationException(LocalizationService.Text(key)));
+                await ShowErrorMessageAsync(owner, LocalizationService.Text(key));
             }
         });
         menu.Items.Add(openFolder);
@@ -737,12 +933,12 @@ public static class MediaCardContextMenu
             Foreground = criticalBrush,
             Icon = new FontIcon { Glyph = "\uE74D", Foreground = criticalBrush }
         };
-        item.Click += (_, _) =>
+        item.Click += (_, _) => RunSafe(owner, () =>
         {
             remove();
             var resolvedListName = string.IsNullOrWhiteSpace(listName) ? LocalizationService.Text("MyLists") : listName;
             AppToastService.Show(LocalizationService.Format("RemovedFromListToastFormat", title, resolvedListName), InfoBarSeverity.Informational);
-        };
+        });
         menu.Items.Add(item);
     }
 
@@ -776,23 +972,31 @@ public static class MediaCardContextMenu
             {
                 foreach (var list in customLists)
                 {
-                    var entry = new ToggleMenuFlyoutItem { Text = list.Name, IsChecked = memberIds.Contains(list.Id) };
+                    var wasMember = memberIds.Contains(list.Id);
+                    var entry = new ToggleMenuFlyoutItem { Text = list.Name, IsChecked = wasMember };
                     entry.Click += (_, _) => RunSafe(owner, async () =>
                     {
+                        // Target-state: the checked state the user saw decides
+                        // add vs remove; if fresh membership already matches
+                        // the target, no-op instead of inverting it.
+                        var added = !wasMember;
                         var currentMembers = isShow
                             ? AppServices.Personal.GetCustomListIdsForShow(id)
                             : AppServices.Personal.GetCustomListIdsForMovie(id);
-                        var isMember = currentMembers.Contains(list.Id);
-                        var added = !isMember;
+                        if (currentMembers.Contains(list.Id) == added)
+                        {
+                            changed?.Invoke();
+                            return;
+                        }
                         if (isShow)
                         {
-                            if (isMember) AppServices.Personal.RemoveShowFromCustomList(list.Id, id);
-                            else AppServices.Personal.AddShowToCustomList(list.Id, id);
+                            if (added) AppServices.Personal.AddShowToCustomList(list.Id, id);
+                            else AppServices.Personal.RemoveShowFromCustomList(list.Id, id);
                         }
                         else
                         {
-                            if (isMember) AppServices.Personal.RemoveMovieFromCustomList(list.Id, id);
-                            else AppServices.Personal.AddMovieToCustomList(list.Id, id);
+                            if (added) AppServices.Personal.AddMovieToCustomList(list.Id, id);
+                            else AppServices.Personal.RemoveMovieFromCustomList(list.Id, id);
                         }
                         changed?.Invoke();
                         AppToastService.Show(
@@ -834,7 +1038,7 @@ public static class MediaCardContextMenu
             }
             catch (DuplicateCustomListNameException)
             {
-                await ShowErrorAsync(owner, new InvalidOperationException(LocalizationService.Text("DuplicateListName")));
+                await ShowErrorMessageAsync(owner, LocalizationService.Text("DuplicateListName"));
                 return;
             }
 
@@ -879,7 +1083,10 @@ public static class MediaCardContextMenu
             PrimaryButtonText = LocalizationService.Text("Save"),
             CloseButtonText = LocalizationService.Text("Cancel"),
             DefaultButton = ContentDialogButton.Primary,
+            IsPrimaryButtonEnabled = false,
         };
+        input.TextChanged += (_, _) =>
+            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(input.Text);
 
         if (await ContentDialogCoordinator.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
@@ -895,6 +1102,201 @@ public static class MediaCardContextMenu
         if (menu.Items.Count > 0 && menu.Items[^1] is not MenuFlyoutSeparator)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
+        }
+    }
+
+    /// <summary>
+    /// Queues one favorite/watchlist/exclude click behind every earlier
+    /// card click (review 2026-12-31 MUST-FIX 4), preserving click order
+    /// for the local write, feedback, tmdb resolve and pending
+    /// registration. Called on the UI thread in click order; the action
+    /// itself runs on the thread pool, so UI feedback goes through
+    /// <see cref="PostCardFeedback"/>. An error in one click is contained
+    /// here (error dialog, as RunSafe did) and never faults the chain or
+    /// blocks the next click.
+    /// </summary>
+    private static void QueueCardAction(FrameworkElement owner, DispatcherQueue? dispatcher, Func<Task> action)
+    {
+        lock (CardActionChainLock)
+        {
+            _cardActionChain = _cardActionChain
+                .ContinueWith(
+                    async _ =>
+                    {
+                        try { await action().ConfigureAwait(false); }
+                        catch (Exception error) { PostCardError(owner, dispatcher, error); }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default)
+                .Unwrap();
+        }
+    }
+
+    /// <summary>
+    /// Queues a registered click's Trakt push behind every earlier card
+    /// push, in click order. Separate from the action chain so network
+    /// latency never delays the next click's local write/feedback; the
+    /// pending registration already landed in click order, so a push
+    /// overtaken by a newer click is superseded inside TraktSyncService
+    /// instead of landing after it. The push stays bound to the Trakt
+    /// account current at click time (TV page pattern): disconnecting
+    /// and reconnecting a different account while it waits must not
+    /// receive this click's push. Push errors are contained per click.
+    /// </summary>
+    private static void QueueCardTraktPush(
+        FrameworkElement owner, DispatcherQueue? dispatcher, string? boundAccountId, Func<Task> push)
+    {
+        lock (CardTraktPushChainLock)
+        {
+            _cardTraktPushChain = _cardTraktPushChain
+                .ContinueWith(
+                    async _ =>
+                    {
+                        if (!TraktAccountStillBound(boundAccountId))
+                        {
+                            Trace.WriteLine(
+                                "[MediaCardContextMenu] Dropping queued Trakt push: account changed since the click.");
+                            return;
+                        }
+
+                        try { await push().ConfigureAwait(false); }
+                        catch (Exception error) { PostCardError(owner, dispatcher, error); }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default)
+                .Unwrap();
+        }
+    }
+
+    /// <summary>
+    /// Marshals a click's changed-callback + toast back to the UI thread
+    /// (the action chain runs on the thread pool). Dispatcher FIFO keeps
+    /// feedback in click order; a throwing callback surfaces as the same
+    /// error dialog RunSafe showed instead of escaping the dispatcher.
+    /// </summary>
+    private static void PostCardFeedback(FrameworkElement owner, DispatcherQueue? dispatcher, Action feedback)
+    {
+        void Run()
+        {
+            try { feedback(); }
+            catch (Exception error) { _ = ShowErrorAsync(owner, error); }
+        }
+
+        if (dispatcher is null)
+        {
+            Trace.WriteLine("[MediaCardContextMenu] Card feedback dropped: owner has no dispatcher.");
+            return;
+        }
+
+        if (dispatcher.HasThreadAccess)
+        {
+            Run();
+        }
+        else if (!dispatcher.TryEnqueue(Run))
+        {
+            Trace.WriteLine("[MediaCardContextMenu] Card feedback dropped: dispatcher is shutting down.");
+        }
+    }
+
+    private static void PostCardError(FrameworkElement owner, DispatcherQueue? dispatcher, Exception error)
+    {
+        Trace.WriteLine(
+            $"[MediaCardContextMenu] Card action failed: {error.GetType().Name}: {error.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        if (dispatcher is null)
+        {
+            return;
+        }
+
+        if (dispatcher.HasThreadAccess)
+        {
+            _ = ShowErrorAsync(owner, error);
+        }
+        else
+        {
+            dispatcher.TryEnqueue(() => _ = ShowErrorAsync(owner, error));
+        }
+    }
+
+    /// <summary>Trakt account identity at click time, for push binding.</summary>
+    private static string? CaptureTraktAccountId()
+    {
+        try
+        {
+            var state = AppServices.Trakt?.GetSyncState();
+            return state?.CurrentAccountId
+                ?? state?.AuthState.AccountId
+                ?? state?.LastAccountId;
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine(
+                $"[MediaCardContextMenu] Trakt account capture failed: {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// True when a click bound to <paramref name="boundAccountId"/> may
+    /// still register/push. Mirrors the TV page: unknown identity at
+    /// click time keeps the service's own binding; a connected-but-
+    /// unverified account (fresh reconnect, identity not yet known) is
+    /// ambiguous and drops the push; RequiresReconnect/disconnected with
+    /// the bound account as LastAccountId may proceed because the push
+    /// then only queues a pending action, never sends.
+    /// </summary>
+    private static bool TraktAccountStillBound(string? boundAccountId)
+    {
+        if (string.IsNullOrWhiteSpace(boundAccountId))
+        {
+            return true;
+        }
+
+        var state = AppServices.Trakt?.GetSyncState();
+        if (state is null)
+        {
+            return false;
+        }
+
+        var currentAccountId = state.CurrentAccountId ?? state.AuthState.AccountId;
+        if (!string.IsNullOrWhiteSpace(currentAccountId))
+        {
+            return string.Equals(currentAccountId, boundAccountId, StringComparison.Ordinal);
+        }
+
+        if (state.AuthState.IsConnected)
+        {
+            return false;
+        }
+
+        return string.Equals(state.LastAccountId, boundAccountId, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Click-time pending registration (review 2026-12-28 R1): context-menu
+    /// pushes used to run unregistered, so a Library batch registration for
+    /// the same item suppressed their offline pending row and the click was
+    /// lost. Registering first gives this click its sequence in the
+    /// latest-click-wins ordering and a durable pending row if the app
+    /// exits before the push lands. Failure is logged, not fatal: the push
+    /// itself queues offline when unregistered.
+    /// </summary>
+    private static void RegisterPendingQuietly(ITraktUiActions trakt, Action<TraktSyncService> register)
+    {
+        if (trakt is not TraktSyncService service)
+        {
+            return;
+        }
+
+        try
+        {
+            register(service);
+        }
+        catch (Exception ex)
+        {
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record(
+                "MediaCardContextMenu", $"Trakt pending registration failed: {ex.Message}");
         }
     }
 
@@ -929,14 +1331,21 @@ public static class MediaCardContextMenu
         }
     }
 
-    private static async Task ShowErrorAsync(FrameworkElement owner, Exception error)
+    private static async Task ShowErrorAsync(FrameworkElement owner, Exception error) =>
+        await ShowErrorMessageAsync(owner, MetadataErrorText.For(error));
+
+    // Audit 2026-12-30 (C-S1): known, already-localized messages must reach
+    // the dialog as-is. Wrapping them in InvalidOperationException made
+    // MetadataErrorText render the generic "unexpected error" instead, so
+    // actionable guidance (e.g. PlaybackActivityNotSaved) never displayed.
+    private static async Task ShowErrorMessageAsync(FrameworkElement owner, string message)
     {
         if (owner.XamlRoot is null) return;
         var dialog = new ContentDialog
         {
             XamlRoot = owner.XamlRoot,
             Title = LocalizationService.Text("Failed"),
-            Content = MetadataErrorText.For(error),
+            Content = message,
             CloseButtonText = LocalizationService.Text("Close"),
             FlowDirection = LocalizationService.FlowDirection,
         };
@@ -1005,10 +1414,19 @@ public static class MediaCardContextMenu
                 if (auth.IsConnected || auth.RequiresReconnect)
                 {
                     var ratedAt = DateTimeOffset.UtcNow;
+                    var id = tmdbId.Value;
                     if (string.Equals(mediaKind, "MOVIE", StringComparison.Ordinal))
-                        await trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false);
+                    {
+                        RegisterPendingQuietly(trakt, service =>
+                            service.RegisterPendingMovieRating(id, rating, ratedAt));
+                        await trakt.PushMovieRatingAsync(id, rating, ratedAt).ConfigureAwait(false);
+                    }
                     else if (string.Equals(mediaKind, "SHOW", StringComparison.Ordinal))
-                        await trakt.PushShowRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false);
+                    {
+                        RegisterPendingQuietly(trakt, service =>
+                            service.RegisterPendingShowRating(id, rating, ratedAt));
+                        await trakt.PushShowRatingAsync(id, rating, ratedAt).ConfigureAwait(false);
+                    }
                 }
             }
         });

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.Configuration;
+using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Application.Trakt;
 using TBDMovies.Domain.Playback;
@@ -57,7 +58,13 @@ public sealed class PlaybackTrackingService
         double StartPosition,
         double CurrentPosition,
         double? Duration,
-        bool IsPaused);
+        bool IsPaused,
+        DateTimeOffset StartedAt,
+        // D-A16: stamped when LaunchAndTrackAsync returns (player process
+        // started). Launch prep (NAS File.Exists, MPC INI/registry, cold
+        // start) happens between StartedAt and here and must not eat the
+        // instant-exit window.
+        DateTimeOffset? LaunchedAt = null);
 
     private readonly IPlayerProcessLauncher _launcher;
     private readonly ISettingsRepository? _settingsRepository;
@@ -81,6 +88,10 @@ public sealed class PlaybackTrackingService
     private readonly Queue<Guid> _endedOrder = new();
     private readonly object _scrobbleChainLock = new();
     private Task _scrobbleChain = Task.CompletedTask;
+    // A-M8: completes once the in-flight exit handler has persisted/cleared progress.
+    // A new StartPlayback awaits it before reading the resume point, so a delayed
+    // exit save/clear can never land on top of the new session's progress.
+    private Task _exitPersistTask = Task.CompletedTask;
 
     private void MarkSessionEnded(Guid id)
     {
@@ -109,12 +120,16 @@ public sealed class PlaybackTrackingService
     {
         lock (_sessionLock)
         {
-            _stoppedSessionIds.Add(id);
-            _stoppedOrder.Enqueue(id);
-            while (_stoppedOrder.Count > 32)
+            // A-L9: only enqueue on first add, else eviction can drop an id whose
+            // duplicate is still queued.
+            if (_stoppedSessionIds.Add(id))
             {
-                var oldest = _stoppedOrder.Dequeue();
-                _stoppedSessionIds.Remove(oldest);
+                _stoppedOrder.Enqueue(id);
+                while (_stoppedOrder.Count > 32)
+                {
+                    var oldest = _stoppedOrder.Dequeue();
+                    _stoppedSessionIds.Remove(oldest);
+                }
             }
         }
     }
@@ -153,7 +168,9 @@ public sealed class PlaybackTrackingService
         UpNextEpisodeCandidate? best = null;
         foreach (var candidate in episodes)
         {
-            if (!candidate.HasLocalFile || candidate.IsFileMissing)
+            // A-L6: skip null/invalid rows instead of NRE-ing or offering id <= 0.
+            if (candidate is null || candidate.EpisodeId <= 0
+                || !candidate.HasLocalFile || candidate.IsFileMissing)
             {
                 continue;
             }
@@ -172,7 +189,11 @@ public sealed class PlaybackTrackingService
 
             if (best is null
                 || candidate.SeasonNumber < best.SeasonNumber
-                || (candidate.SeasonNumber == best.SeasonNumber && candidate.EpisodeNumber < best.EpisodeNumber))
+                || (candidate.SeasonNumber == best.SeasonNumber && candidate.EpisodeNumber < best.EpisodeNumber)
+                // Deterministic pick among duplicate files for the same episode.
+                || (candidate.SeasonNumber == best.SeasonNumber
+                    && candidate.EpisodeNumber == best.EpisodeNumber
+                    && candidate.EpisodeId < best.EpisodeId))
             {
                 best = candidate;
             }
@@ -228,6 +249,15 @@ public sealed class PlaybackTrackingService
         await _startPlaybackGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // A-M8: never read/save progress while a previous exit handler is still
+            // persisting; its delayed save/clear must land before this session starts.
+            Task exitPersist;
+            lock (_sessionLock)
+            {
+                exitPersist = _exitPersistTask;
+            }
+            await exitPersist.WaitAsync(cancellationToken).ConfigureAwait(false);
+
             double startPosition = 0.0;
             if (target.MediaFileId > 0 && _personalLibraryRepository is not null)
             {
@@ -240,8 +270,22 @@ public sealed class PlaybackTrackingService
                         startPosition = saved.PositionSeconds;
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // Audit 2026-12-31 B-M5: a failed resume read silently
+                    // restarted playback at 0 with no trace anywhere.
+                    AppDiagnosticsLog.RecordError("PlaybackTracking.ResumeRead", ex);
+                }
             }
+
+            // A-M1/A-M2: a corrupt/huge saved position must not reach the player argv.
+            // Review 2026-12-27 #15: clamp only — a resume point past the 80% watched
+            // threshold against the *target* duration (file replaced by a shorter
+            // edition / metadata duration differs) still resumes there so the last
+            // stretch can be finished; the instant-exit guard prevents a false
+            // watched event. Restart-from-0 for >=80% needs moha's explicit OK.
+            // Only at/past the duration itself does the clamp restart from 0.
+            startPosition = ClampStartPosition(startPosition, target.TotalDurationSeconds);
 
             var playerType = ResolvePlayerType();
             var customPath = _settingsRepository?.Get(SettingsKeys.PlaybackPlayerCustomPath);
@@ -279,22 +323,32 @@ public sealed class PlaybackTrackingService
                 await StopActivePlaybackAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            // A-L3: a cancellation swallowed by the stop wait must not launch anyway.
+            cancellationToken.ThrowIfCancellationRequested();
+
             var sessionId = Guid.NewGuid();
             lock (_sessionLock)
             {
+                // A-L5: a stale qualified snapshot must not offer Up Next for this
+                // (possibly failing) launch or while another item plays.
+                _lastPlaybackEnded = null;
                 _activeSession = new ActivePlaybackSession(
                     sessionId,
                     target,
                     startPosition,
                     startPosition,
                     target.TotalDurationSeconds,
-                    false);
+                    false,
+                    _clock());
             }
 
             // Trakt Scrobble Start (non-blocking) - dispatched immediately upon starting session
             _ = TryScrobbleAsync(target, startPosition, TraktScrobbleAction.Start);
 
-            var launched = await _launcher.LaunchAndTrackAsync(
+            bool launched;
+            try
+            {
+                launched = await _launcher.LaunchAndTrackAsync(
                 target.FilePath,
                 startPosition,
                 target.TotalDurationSeconds,
@@ -306,9 +360,16 @@ public sealed class PlaybackTrackingService
                     await HandlePlaybackExitAsync(sessionId, target, finalPosition, discoveredDuration).ConfigureAwait(false);
                 },
                 cancellationToken,
-                async (currentPosition, discoveredDuration, isPaused) =>
+                (currentPosition, discoveredDuration, isPaused) =>
                 {
-                    var duration = (discoveredDuration is > 0) ? discoveredDuration : target.TotalDurationSeconds;
+                    // A-L2: a NaN/negative snapshot must never become session state.
+                    if (!double.IsFinite(currentPosition) || currentPosition < 0)
+                    {
+                        return Task.CompletedTask;
+                    }
+                    var duration = (discoveredDuration is > 0 && double.IsFinite(discoveredDuration.Value))
+                        ? discoveredDuration
+                        : target.TotalDurationSeconds;
 
                     bool shouldScrobblePause = false;
                     bool shouldScrobbleResume = false;
@@ -347,25 +408,46 @@ public sealed class PlaybackTrackingService
                         }
                         else
                         {
-                            return;
+                            return Task.CompletedTask;
                         }
                     }
 
+                    // A-L4: fire-and-forget; the scrobble chain preserves order, and
+                    // awaiting Trakt HTTP here froze the launcher's tracking loop
+                    // (position state + process-exit detection) for its duration.
                     if (shouldScrobblePause)
                     {
                         SaveLivePlaybackProgress(target.MediaFileId, pos, duration, _clock());
-                        await TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Pause).ConfigureAwait(false);
+                        _ = TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Pause);
                     }
                     else if (shouldScrobbleResume)
                     {
-                        await TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Start).ConfigureAwait(false);
+                        _ = TryScrobbleAsync(scrobbleTarget, pos, TraktScrobbleAction.Start);
                     }
                     else if (pos >= 10.0)
                     {
                         SaveLivePlaybackProgress(target.MediaFileId, pos, duration, _clock());
                     }
+                    return Task.CompletedTask;
                 },
                 subtitleFilePath: subtitlePath).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // A-M1: a throwing launcher must not leak the session (IsTrackingActive
+                // stuck true, Trakt stuck "Watching Now", next Stop recording a watch
+                // event for a playback that never happened).
+                Trace.WriteLine($"[PlaybackTrackingService] Player launch threw: {ex.Message}");
+                lock (_sessionLock)
+                {
+                    if (_activeSession?.SessionId == sessionId)
+                    {
+                        _activeSession = null;
+                    }
+                }
+                _ = TryScrobbleAsync(target, 0, TraktScrobbleAction.Stop);
+                return false;
+            }
 
             if (!launched)
             {
@@ -379,6 +461,17 @@ public sealed class PlaybackTrackingService
                 // Send stop scrobble to cancel the start scrobble if launch failed
                 _ = TryScrobbleAsync(target, 0, TraktScrobbleAction.Stop);
                 return false;
+            }
+
+            // D-A16: anchor the instant-exit window at actual launch, not at
+            // session creation before launch prep.
+            lock (_sessionLock)
+            {
+                if (_activeSession is { SessionId: var launchedId, LaunchedAt: null } launchedSession
+                    && launchedId == sessionId)
+                {
+                    _activeSession = launchedSession with { LaunchedAt = _clock() };
+                }
             }
 
             if (_viewingActivityRepository is not null && !string.IsNullOrWhiteSpace(target.FilePath))
@@ -417,25 +510,30 @@ public sealed class PlaybackTrackingService
 
     private async Task HandlePlaybackExitAsync(Guid sessionId, PlaybackMediaTarget target, double finalPosition, double? discoveredDuration)
     {
-        bool shouldScrobbleStop;
+        ActivePlaybackSession? session;
+        TaskCompletionSource? persistDone = null;
         lock (_sessionLock)
         {
             if (_stoppedSessionIds.Remove(sessionId))
             {
-                shouldScrobbleStop = false;
+                session = null;
             }
             else if (_activeSession?.SessionId == sessionId)
             {
+                session = _activeSession;
                 _activeSession = null;
-                shouldScrobbleStop = true;
+                // A-M8: publish the in-flight persist so a fast re-play waits for it
+                // (completed below, before PlaybackEnded fires).
+                persistDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _exitPersistTask = persistDone.Task;
             }
             else
             {
-                shouldScrobbleStop = false;
+                session = null;
             }
         }
 
-        if (!shouldScrobbleStop)
+        if (session is null)
         {
             // Already stopped via StopActivePlaybackAsync (which fired PlaybackEnded) or a
             // superseded session: never fire PlaybackEnded twice / for a stale session,
@@ -446,7 +544,16 @@ public sealed class PlaybackTrackingService
         MarkSessionEnded(sessionId);
 
         var now = _clock();
-        var effectiveDuration = (discoveredDuration.HasValue && discoveredDuration.Value > 0)
+        // A-L2: never let a NaN/negative final position reach persist/scrobble;
+        // fall back to the last known-good session position.
+        if (!double.IsFinite(finalPosition) || finalPosition < 0)
+        {
+            finalPosition = double.IsFinite(session.CurrentPosition) && session.CurrentPosition > 0
+                ? session.CurrentPosition
+                : 0.0;
+        }
+        var effectiveDuration = (discoveredDuration.HasValue && discoveredDuration.Value > 0
+                && double.IsFinite(discoveredDuration.Value))
             ? discoveredDuration
             : target.TotalDurationSeconds;
 
@@ -456,7 +563,10 @@ public sealed class PlaybackTrackingService
 
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
-        var qualified = QualifiesAsWatched(finalPosition, effectiveDuration);
+        // A-M2: an instant exit at (or before) the resume point is not evidence of
+        // playback — e.g. the player seeked past EOF of a shorter edition and quit.
+        var instantExitAtResume = IsInstantExitAtResume(session, finalPosition, now);
+        var qualified = !instantExitAtResume && QualifiesAsWatched(finalPosition, effectiveDuration);
         var completionPercent = effectiveDuration is > 0
             ? Math.Clamp((Math.Max(0.0, finalPosition) / effectiveDuration.Value) * 100.0, 0.0, 100.0)
             : 0.0;
@@ -471,8 +581,26 @@ public sealed class PlaybackTrackingService
                 IsNaturalExit: true);
         }
 
-        RecordLocalWatchIfQualified(target, finalPosition, effectiveDuration, now);
-        PersistOrClearProgress(target.MediaFileId, finalPosition, effectiveDuration, now);
+        try
+        {
+            if (qualified)
+            {
+                RecordLocalWatchIfQualified(target, finalPosition, effectiveDuration, now);
+            }
+            // Review 2026-12-27 M1: on an instant exit the reported final
+            // position may be 0 (player still loading / seek not yet applied);
+            // persisting it fell into the seek-back branch and cleared the
+            // resume point. Persist the resume point we started from instead.
+            PersistOrClearProgress(
+                target.MediaFileId,
+                instantExitAtResume ? session.StartPosition : finalPosition,
+                effectiveDuration, now,
+                suppressWatchedQualification: instantExitAtResume);
+        }
+        finally
+        {
+            persistDone?.TrySetResult();
+        }
 
         try
         {
@@ -491,8 +619,15 @@ public sealed class PlaybackTrackingService
         // on "Watching Now" and lost the stop progress for sub-80% plays, which the
         // pending-watched queue does not cover.
         using var scrobbleCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        // A-M2: cap the Stop progress below Trakt's watched threshold on an instant
+        // exit at the resume point, or Trakt marks watched a playback that never ran.
+        // M1: base the capped Stop on the resume point, not a possibly-0
+        // reported final position, so Trakt keeps the resume progress too.
+        var scrobblePosition = instantExitAtResume && effectiveDuration is > 0
+            ? Math.Min(session.StartPosition, effectiveDuration.Value * 0.79)
+            : Math.Max(0.0, finalPosition);
         await SendStopScrobbleAsync(
-            scrobbleTarget, target, Math.Max(0.0, finalPosition), effectiveDuration, now, scrobbleCts.Token)
+            scrobbleTarget, target, scrobblePosition, effectiveDuration, now, scrobbleCts.Token)
             .ConfigureAwait(false);
     }
 
@@ -563,11 +698,14 @@ public sealed class PlaybackTrackingService
     private void EnqueuePendingWatchedIfConnected(PlaybackMediaTarget target, DateTimeOffset watchedAt)
     {
         if (_personalLibraryRepository is null) return;
-        var auth = _getTraktAuth?.Invoke()?.GetAuthState();
-        if (auth is not { } state || (!state.IsConnected && !state.RequiresReconnect && string.IsNullOrWhiteSpace(state.AccountId))) return;
 
         try
         {
+            // A-L1: the auth probe itself can throw; it must not escape into the
+            // Stop continuation / exit callback after PlaybackEnded already fired.
+            var auth = _getTraktAuth?.Invoke()?.GetAuthState();
+            if (auth is not { } state || (!state.IsConnected && !state.RequiresReconnect && string.IsNullOrWhiteSpace(state.AccountId))) return;
+
             if (target.IsMovie && target.MovieTmdbId is > 0)
             {
                 _personalLibraryRepository.EnqueueTraktPendingWatched(
@@ -609,7 +747,9 @@ public sealed class PlaybackTrackingService
         }
 
         var target = session.Target;
-        var pos = session.CurrentPosition;
+        var pos = double.IsFinite(session.CurrentPosition) && session.CurrentPosition > 0
+            ? session.CurrentPosition
+            : 0.0;
         var duration = session.Duration;
 
         var scrobbleTarget = (duration.HasValue && !target.TotalDurationSeconds.HasValue)
@@ -624,7 +764,10 @@ public sealed class PlaybackTrackingService
         // and the resume point entirely.
         // Auto mark as watched locally if progress qualifies as watched
         // (80% parity with Trakt's scrobble stop threshold — single rule below).
-        var qualified = QualifiesAsWatched(pos, duration);
+        // A-M2: superseding/shutting down seconds after a resume, with the position
+        // still at the resume point, is not evidence the item was watched.
+        var instantExitAtResume = IsInstantExitAtResume(session, pos, now);
+        var qualified = !instantExitAtResume && QualifiesAsWatched(pos, duration);
         var completionPercent = duration is > 0
             ? Math.Clamp((Math.Max(0.0, pos) / duration.Value) * 100.0, 0.0, 100.0)
             : 0.0;
@@ -639,8 +782,17 @@ public sealed class PlaybackTrackingService
                 IsNaturalExit: false);
         }
 
-        RecordLocalWatchIfQualified(target, pos, duration, now);
-        PersistOrClearProgress(target.MediaFileId, pos, duration, now);
+        if (qualified)
+        {
+            RecordLocalWatchIfQualified(target, pos, duration, now);
+        }
+        // M1: same as the exit path — a tick may have overwritten the session
+        // position with 0 before the seek applied; keep the resume point.
+        PersistOrClearProgress(
+            target.MediaFileId,
+            instantExitAtResume ? session.StartPosition : pos,
+            duration, now,
+            suppressWatchedQualification: instantExitAtResume);
         MarkSessionEnded(session.SessionId);
         try
         {
@@ -653,8 +805,11 @@ public sealed class PlaybackTrackingService
 
         // The caller's token bounds only how long we wait here; a cancelled/expired
         // wait no longer drops the Stop itself (see SendStopScrobbleAsync).
+        var scrobblePosition = instantExitAtResume && duration is > 0
+            ? Math.Min(session.StartPosition, duration.Value * 0.79)
+            : Math.Max(0.0, pos);
         await SendStopScrobbleAsync(
-            scrobbleTarget, target, Math.Max(0.0, pos), duration, now, cancellationToken)
+            scrobbleTarget, target, scrobblePosition, duration, now, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -708,7 +863,9 @@ public sealed class PlaybackTrackingService
         }
         catch (Exception ex)
         {
-            Trace.WriteLine($"[PlaybackTrackingService] Failed to save live playback progress: {ex.Message}");
+            AppDiagnosticsLog.RecordError("PlaybackTracking.SaveLiveProgress", ex);
+            // Audit 2026-12-31 B-M5: was Trace-only (nowhere); a lost
+            // resume point / watch event must at least be diagnosable.
         }
     }
 
@@ -716,12 +873,14 @@ public sealed class PlaybackTrackingService
         int mediaFileId,
         double positionSeconds,
         double? durationSeconds,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool suppressWatchedQualification = false)
     {
         if (_personalLibraryRepository is null || mediaFileId <= 0) return;
+        if (!double.IsFinite(positionSeconds) || positionSeconds < 0) return;
         try
         {
-            if (QualifiesAsWatched(positionSeconds, durationSeconds))
+            if (!suppressWatchedQualification && QualifiesAsWatched(positionSeconds, durationSeconds))
             {
                 _personalLibraryRepository.ClearPlaybackProgress(mediaFileId);
             }
@@ -738,7 +897,9 @@ public sealed class PlaybackTrackingService
         }
         catch (Exception ex)
         {
-            Trace.WriteLine($"[PlaybackTrackingService] Failed to persist playback progress: {ex.Message}");
+            AppDiagnosticsLog.RecordError("PlaybackTracking.PersistProgress", ex);
+            // Audit 2026-12-31 B-M5: was Trace-only (nowhere); a lost
+            // resume point / watch event must at least be diagnosable.
         }
     }
 
@@ -751,18 +912,21 @@ public sealed class PlaybackTrackingService
         if (!QualifiesAsWatched(positionSeconds, durationSeconds)) return;
         try
         {
-            if (target.IsMovie && target.MovieId.HasValue && _personalLibraryRepository is not null)
+            // A-L10: never record against a non-positive id.
+            if (target.IsMovie && target.MovieId is > 0 && _personalLibraryRepository is not null)
             {
                 _personalLibraryRepository.AddWatchEvent(target.MovieId.Value, now, now);
             }
-            else if (!target.IsMovie && target.EpisodeId.HasValue && _watchHistoryRepository is not null)
+            else if (!target.IsMovie && target.EpisodeId is > 0 && _watchHistoryRepository is not null)
             {
                 _watchHistoryRepository.AddEpisodeWatchEvent(target.EpisodeId.Value, now, now);
             }
         }
         catch (Exception ex)
         {
-            Trace.WriteLine($"[PlaybackTrackingService] Failed to record local watch event: {ex.Message}");
+            AppDiagnosticsLog.RecordError("PlaybackTracking.RecordLocalWatch", ex);
+            // Audit 2026-12-31 B-M5: was Trace-only (nowhere); a lost
+            // resume point / watch event must at least be diagnosable.
         }
     }
 
@@ -784,6 +948,48 @@ public sealed class PlaybackTrackingService
     public static bool IsQualifiedAsWatched(double positionSeconds, double? durationSeconds)
         => QualifiesAsWatched(positionSeconds, durationSeconds);
 
+    /// <summary>
+    /// A-M1/A-M2 resume clamp, narrowed by review 2026-12-27 #15 to clamp-only:
+    /// non-finite/negative becomes 0, an absurd saved position is capped (no real
+    /// media runs a week), and a resume point at/after the target duration
+    /// restarts from 0 rather than seeking to EOF. A resume point merely past
+    /// the 80% watched threshold is kept (finishing the last stretch is
+    /// legitimate; the instant-exit guard blocks a false watched event) —
+    /// restarting those from 0 needs moha's explicit OK.
+    /// </summary>
+    internal static double ClampStartPosition(double startPositionSeconds, double? durationSeconds)
+    {
+        if (!double.IsFinite(startPositionSeconds) || startPositionSeconds < 10.0)
+        {
+            return 0.0;
+        }
+
+        const double maxStartPositionSeconds = 7 * 24 * 3600;
+        var clamped = Math.Min(startPositionSeconds, maxStartPositionSeconds);
+        if (durationSeconds is > 0 && double.IsFinite(durationSeconds.Value)
+            && clamped >= durationSeconds.Value)
+        {
+            return 0.0;
+        }
+
+        return clamped;
+    }
+
+    /// <summary>
+    /// A-M2: the session ended within seconds of launch without the position ever
+    /// advancing past the resume point — no evidence anything actually played.
+    /// </summary>
+    private static bool IsInstantExitAtResume(
+        ActivePlaybackSession session,
+        double finalPositionSeconds,
+        DateTimeOffset now)
+        => session.StartPosition >= 10.0
+           && double.IsFinite(finalPositionSeconds)
+           && finalPositionSeconds <= session.StartPosition + 1.0
+           // D-A16: prep time before the player actually launched does not
+           // count against the 10s window.
+           && (now - (session.LaunchedAt ?? session.StartedAt)).TotalSeconds < 10.0;
+
     // Scrobbles are chained in enqueue order: the fire-and-forget Start dispatched at
     // launch must reach Trakt before a fast exit's Stop, or "Watching Now" sticks on a
     // finished item. The gate alone does not guarantee that ordering.
@@ -798,6 +1004,24 @@ public sealed class PlaybackTrackingService
             var previous = _scrobbleChain;
             var task = RunScrobbleAfterAsync(previous, target, currentPositionSeconds, action, cancellationToken);
             _scrobbleChain = task;
+            // A-M7: each task captures its predecessor, so an ever-growing tail
+            // retained every scrobble (and payload) for the app lifetime. When the
+            // tail completes and nothing newer was chained, drop the reference.
+            _ = task.ContinueWith(
+                completed =>
+                {
+                    _ = completed.Exception;
+                    lock (_scrobbleChainLock)
+                    {
+                        if (ReferenceEquals(_scrobbleChain, completed))
+                        {
+                            _scrobbleChain = Task.CompletedTask;
+                        }
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default);
             return task;
         }
     }
@@ -872,28 +1096,35 @@ public sealed class PlaybackTrackingService
             if (string.IsNullOrWhiteSpace(token)) return false;
 
             var duration = target.TotalDurationSeconds;
-            var progress = duration is > 0 ? Math.Clamp((currentPositionSeconds / duration.Value) * 100.0, 0.0, 100.0) : 0.0;
+            var safePosition = double.IsFinite(currentPositionSeconds) && currentPositionSeconds > 0
+                ? currentPositionSeconds
+                : 0.0;
+            var progress = duration is > 0 && double.IsFinite(duration.Value)
+                ? Math.Clamp((safePosition / duration.Value) * 100.0, 0.0, 100.0)
+                : 0.0;
 
             TraktScrobblePayload payload;
             if (target.IsMovie)
             {
-                if (!target.MovieTmdbId.HasValue && string.IsNullOrWhiteSpace(target.MovieTitle)) return false;
+                // A-L10: a non-positive TMDB id is not an identity; never send it.
+                var movieTmdbId = target.MovieTmdbId is > 0 ? target.MovieTmdbId : null;
+                if (!movieTmdbId.HasValue && string.IsNullOrWhiteSpace(target.MovieTitle)) return false;
                 payload = new TraktScrobblePayload(
                     Movie: new TraktScrobbleMovie(
                         Title: target.MovieTitle,
                         Year: target.MovieYear,
-                        Ids: new TraktSyncIds(Tmdb: target.MovieTmdbId)),
+                        Ids: new TraktSyncIds(Tmdb: movieTmdbId)),
                     Progress: progress,
                     AppVersion: ScrobbleAppVersion);
             }
             else
             {
-                if (!target.SeasonNumber.HasValue || !target.EpisodeNumber.HasValue) return false;
+                if (target.SeasonNumber is not >= 0 || target.EpisodeNumber is not >= 0) return false;
                 payload = new TraktScrobblePayload(
                     Show: new TraktScrobbleShow(
                         Title: target.ShowTitle,
                         Year: target.ShowYear,
-                        Ids: new TraktSyncIds(Tmdb: target.ShowTmdbId)),
+                        Ids: new TraktSyncIds(Tmdb: target.ShowTmdbId is > 0 ? target.ShowTmdbId : null)),
                     Episode: new TraktScrobbleEpisode(
                         Season: target.SeasonNumber.Value,
                         Number: target.EpisodeNumber.Value,

@@ -46,6 +46,62 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     private bool _isOrganizing;
     private bool _isMatching;
 
+    /// <summary>True while a subtitle dialog is open, so a double-click cannot queue a second one (B4-M7).</summary>
+    private bool _subtitleDialogOpen;
+
+    /// <summary>Last mark-watched submission, for the double-submit window (B2-M2).</summary>
+    private int _lastMarkWatchedMovieId;
+    private DateTimeOffset _lastMarkWatchedAt = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Serializes this page's Trakt pushes in click order (B2-M1): each push chains onto the
+    /// previous one instead of racing on the thread pool, so like→unlike (or rate→clear,
+    /// add-watch→remove) cannot land reversed and resurrect the removed state on next pull.
+    /// </summary>
+    private Task _traktPushChain = Task.CompletedTask;
+
+    /// <summary>
+    /// Registers the push's pending Trakt action synchronously, in click order,
+    /// before the push waits its turn in the chain (review 2026-12-27 M2):
+    /// exiting while an earlier push is still on the network must not lose the
+    /// last click's pending row and resurrect the removed state on next sync.
+    /// Null for custom-list items (the repository already registers their
+    /// pending ADD/REMOVE at add/remove time) and for watch-date edits (the
+    /// pending queue cannot represent a timestamped remove; queueing only the
+    /// add would duplicate the play).
+    /// </summary>
+    private static Action RegisterPending(ITraktUiActions trakt, Action<TraktSyncService> register) =>
+        () =>
+        {
+            if (trakt is TraktSyncService service)
+            {
+                register(service);
+            }
+        };
+
+    private void EnqueueTraktPush(Action? registerPending, Func<Task> push)
+    {
+        // Called on the UI thread in click order; chaining preserves that order end to end.
+        try
+        {
+            registerPending?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt pending registration failed: {ex.Message}");
+        }
+
+        _traktPushChain = _traktPushChain.ContinueWith(
+            async _ =>
+            {
+                try { await push().ConfigureAwait(false); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt push failed: {ex.Message}"); }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default).Unwrap();
+    }
+
     /// <summary>
     /// True when the registered file's storage root is currently unreachable. The row stays PRESENT in
     /// the catalog (the availability contract never persists a false MISSING), so the page probes the
@@ -1045,35 +1101,62 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
 
     private async void DownloadMovieSubtitlesButton_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_movie.FilePath)) return;
+        if (string.IsNullOrWhiteSpace(_movie.FilePath) || _subtitleDialogOpen) return;
 
-        var success = await SubtitleDialog.ShowAsync(
-            parent: this,
-            title: _movie.CanonicalTitle ?? _movie.Title,
-            targetMediaFilePath: _movie.FilePath,
-            externalId: _movie.ExternalId,
-            mediaType: "movie");
-
-        if (success)
-        {
-            DiscoverSubtitlesAsync(_movie);
-        }
-    }
-
-    private async void DownloadFileSubtitlesButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: MovieFileRecord fileRecord } && !string.IsNullOrWhiteSpace(fileRecord.FilePath))
+        // Claim before showing (B4-M7): a double-click queued a second dialog whose
+        // download landed as a ".2." duplicate.
+        _subtitleDialogOpen = true;
+        try
         {
             var success = await SubtitleDialog.ShowAsync(
                 parent: this,
                 title: _movie.CanonicalTitle ?? _movie.Title,
-                targetMediaFilePath: fileRecord.FilePath,
+                targetMediaFilePath: _movie.FilePath,
                 externalId: _movie.ExternalId,
                 mediaType: "movie");
 
             if (success)
             {
                 DiscoverSubtitlesAsync(_movie);
+            }
+        }
+        catch (Exception error)
+        {
+            ReportFailure(error);
+        }
+        finally
+        {
+            _subtitleDialogOpen = false;
+        }
+    }
+
+    private async void DownloadFileSubtitlesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subtitleDialogOpen) return;
+        if (sender is Button { Tag: MovieFileRecord fileRecord } && !string.IsNullOrWhiteSpace(fileRecord.FilePath))
+        {
+            _subtitleDialogOpen = true;
+            try
+            {
+                var success = await SubtitleDialog.ShowAsync(
+                    parent: this,
+                    title: _movie.CanonicalTitle ?? _movie.Title,
+                    targetMediaFilePath: fileRecord.FilePath,
+                    externalId: _movie.ExternalId,
+                    mediaType: "movie");
+
+                if (success)
+                {
+                    DiscoverSubtitlesAsync(_movie);
+                }
+            }
+            catch (Exception error)
+            {
+                ReportFailure(error);
+            }
+            finally
+            {
+                _subtitleDialogOpen = false;
             }
         }
     }
@@ -1216,22 +1299,83 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             catch (OperationCanceledException) { return; }
             catch (Exception) { /* Leave availability unknown; never mark storage failure as missing. */ }
 
-            bool fileMissingOnDisk = false;
-            if (path is not null && (unavailable is null || !unavailable.Contains(path)))
+            // Probe every listed file, not just the primary (B2-M6). A bare
+            // File.Exists == false is ambiguous (access denied, path too long, a share
+            // dropping between the root probe and the stat), so MISSING is persisted only
+            // after a confirmed-reachable re-probe: storage still reachable, the parent
+            // directory exists and can actually be listed, and the file is still absent.
+            // Anything else stays Unknown and the catalog row is left untouched.
+            var missingPaths = new HashSet<string>(StringComparer.Ordinal);
+            var ambiguousPaths = new HashSet<string>(StringComparer.Ordinal);
+            var presentPaths = new HashSet<string>(StringComparer.Ordinal);
+            if (unavailable is not null)
             {
-                try
+                foreach (var file in movie.Files)
                 {
-                    if (!File.Exists(path))
+                    if (unavailable.Contains(file.FilePath))
                     {
-                        fileMissingOnDisk = true;
-                        if (movie.MediaFileId is int fileId)
+                        continue;
+                    }
+
+                    try
+                    {
+                        if (File.Exists(file.FilePath))
                         {
-                            AppServices.MarkMediaFileMissing(fileId);
+                            presentPaths.Add(file.FilePath);
+                            continue;
+                        }
+
+                        var parent = Path.GetDirectoryName(file.FilePath);
+                        var parentListable = false;
+                        if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                        {
+                            try
+                            {
+                                using var entries = Directory.EnumerateFileSystemEntries(parent).GetEnumerator();
+                                _ = entries.MoveNext();
+                                parentListable = true;
+                            }
+                            catch (Exception)
+                            {
+                                parentListable = false;
+                            }
+                        }
+
+                        var stillReachable = parentListable
+                            && !AppServices.UnavailableStoragePaths([file.FilePath], request.Token)
+                                .Contains(file.FilePath);
+                        if (stillReachable && !File.Exists(file.FilePath))
+                        {
+                            missingPaths.Add(file.FilePath);
+                            // Persist against the file's own id; the primary file may only
+                            // carry its id on the movie record.
+                            var persistId = file.MediaFileId > 0
+                                ? file.MediaFileId
+                                : string.Equals(file.FilePath, path, StringComparison.Ordinal)
+                                    ? movie.MediaFileId
+                                    : null;
+                            if (persistId is int id && id > 0)
+                            {
+                                // D-A25: conditional on the probed path — a
+                                // relink of this row during the slow probe
+                                // must not mark the new path MISSING.
+                                AppServices.MarkMediaFileMissingIfPathUnchanged(id, file.FilePath);
+                            }
+                        }
+                        else
+                        {
+                            ambiguousPaths.Add(file.FilePath);
                         }
                     }
+                    catch (OperationCanceledException) { return; }
+                    catch (Exception)
+                    {
+                        ambiguousPaths.Add(file.FilePath);
+                    }
                 }
-                catch { }
             }
+
+            bool fileMissingOnDisk = path is not null && missingPaths.Contains(path);
 
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -1246,7 +1390,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 foreach (var file in movie.Files)
                     _fileAvailability[file.FilePath] = unavailable is null ? "UnknownMedia" :
                         unavailable.Contains(file.FilePath) ? "StorageUnavailable" :
-                        (fileMissingOnDisk && file.FilePath == path) ? "Missing" : file.AvailabilityKey;
+                        missingPaths.Contains(file.FilePath) ? "Missing" :
+                        ambiguousPaths.Contains(file.FilePath) ? "UnknownMedia" :
+                        presentPaths.Contains(file.FilePath) ? "Present" : file.AvailabilityKey;
                 LocalizeFileAvailability();
                 _storageUnavailable = path is not null && unavailable?.Contains(path) == true;
                 var effectiveHasLocalFile = _movie.HasLocalFile && !fileMissingOnDisk;
@@ -1953,11 +2099,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (auth.IsConnected || auth.RequiresReconnect)
             {
                 var ratedAt = DateTimeOffset.UtcNow;
-                _ = Task.Run(async () =>
-                {
-                    try { await trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt).ConfigureAwait(false); }
-                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] PushMovieRatingAsync failed: {ex.Message}"); }
-                });
+                EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieRating(tmdbId.Value, rating, ratedAt)), () => trakt.PushMovieRatingAsync(tmdbId.Value, rating, ratedAt));
             }
         }
     }
@@ -2010,17 +2152,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
         {
             var isFav = _preference == "liked";
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await trakt.PushMovieFavoriteAsync(tmdbId.Value, isFav).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] PushMovieFavoriteAsync failed: {ex.Message}");
-                }
-            });
+            EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieFavorite(tmdbId.Value, isFav)), () => trakt.PushMovieFavoriteAsync(tmdbId.Value, isFav));
         }
     }
 
@@ -2046,17 +2178,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
                 var watchlisted = _inWatchlist;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await trakt.PushMovieWatchlistAsync(tmdbId.Value, watchlisted).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchlistAsync failed: {ex.Message}");
-                    }
-                });
+                EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieWatchlist(tmdbId.Value, watchlisted)), () => trakt.PushMovieWatchlistAsync(tmdbId.Value, watchlisted));
             }
         }
         catch (Exception error)
@@ -2137,17 +2259,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, tmdbId.Value, !isMember).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushCustomListItemAsync failed: {ex.Message}");
-                    }
-                });
+                EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, tmdbId.Value, !isMember));
             }
         }
         catch (Exception error)
@@ -2263,17 +2375,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
                 InfoBarSeverity.Success);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await trakt.PushMovieWatchDateEditAsync(tmdbId.Value, dateEdit.PreviousWatchedAt, dateEdit.NewWatchedAt).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchDateEditAsync failed: {ex.Message}");
-                    }
-                });
+                EnqueueTraktPush(null, () => trakt.PushMovieWatchDateEditAsync(tmdbId.Value, dateEdit.PreviousWatchedAt, dateEdit.NewWatchedAt));
             }
         }
         catch (Exception error)
@@ -2314,17 +2416,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt && !deleteResult.IsStillWatched)
             {
                 var watchedAt = deleteResult.WatchedAt;
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await trakt.PushMovieWatchedAsync(tmdbId.Value, watchedAt, isWatched: false).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchedAsync(false) failed: {ex.Message}");
-                    }
-                });
+                EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieWatched(tmdbId.Value, watchedAt, isWatched: false)), () => trakt.PushMovieWatchedAsync(tmdbId.Value, watchedAt, isWatched: false));
             }
         }
         catch (Exception error)
@@ -2343,6 +2435,18 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             return false;
         }
 
+        // Double-submit window (B2-M2): the repository only dedupes the exact instant, so a
+        // double-click milliseconds apart logged a phantom rewatch locally and on Trakt.
+        // A deliberate rewatch a moment later still works.
+        var now = DateTimeOffset.UtcNow;
+        if (_lastMarkWatchedMovieId == _movie.Id && now - _lastMarkWatchedAt < TimeSpan.FromSeconds(2))
+        {
+            return false;
+        }
+
+        _lastMarkWatchedMovieId = _movie.Id;
+        _lastMarkWatchedAt = now;
+
         bool recorded = false;
         try
         {
@@ -2355,17 +2459,7 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             var tmdbId = AppServices.GetMovieTmdbId(_movie.Id);
             if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
             {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        await trakt.PushMovieWatchedAsync(tmdbId.Value, date, isWatched: true).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[MovieDetailsPage] Trakt PushMovieWatchedAsync failed: {ex.Message}");
-                    }
-                });
+                EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieWatched(tmdbId.Value, date, isWatched: true)), () => trakt.PushMovieWatchedAsync(tmdbId.Value, date, isWatched: true));
             }
         }
         catch (Exception error)
@@ -2867,11 +2961,15 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
     {
         var movieId = _movie.Id;
         var request = _metadataRequests.Begin();
-        var candidate = await MatchMediaDialog.ShowForMovieAsync(this, _movie.CanonicalTitle ?? _movie.Title, _movie.Year > 0 ? _movie.Year : null);
-        if (!request.IsCurrent) return;
-        if (candidate != null)
+        // Claim the busy state before showing the dialog (B4-M7): previously _isMatching
+        // was only set after a candidate was chosen, so a double-click queued a second
+        // dialog, superseded the first request, and discarded the first choice.
+        SetMatchingState(true);
+        try
         {
-            SetMatchingState(true);
+            var candidate = await MatchMediaDialog.ShowForMovieAsync(this, _movie.CanonicalTitle ?? _movie.Title, _movie.Year > 0 ? _movie.Year : null);
+            if (!request.IsCurrent) return;
+            if (candidate == null) return;
             try
             {
                 // The service returns the canonical movie: normally this same movie, but if this was an
@@ -2900,6 +2998,14 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
             {
                 if (request.IsCurrent) SetMatchingState(false);
             }
+        }
+        catch (Exception error)
+        {
+            if (request.IsCurrent) ReportFailure(error);
+        }
+        finally
+        {
+            if (request.IsCurrent) SetMatchingState(false);
         }
     }
 

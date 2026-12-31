@@ -438,6 +438,20 @@ public sealed class ReconciliationService : IReconciliationUiActions
         if (isCancelled()) throw new OperationCanceledException();
         if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size != prepared.FileSize)
             throw new InvalidOperationException("Candidate file changed after relink preview.");
+        // Audit 2026-12-29 B: re-check ownership at confirm time, not only at preview.
+        // A record registered for the candidate in between would otherwise surface as a
+        // raw path_key unique-violation from Relink instead of the typed AlreadyLinked.
+        var owner = _mediaFiles.GetByPath(prepared.CandidatePath);
+        if (owner is not null && owner.Id != current.Id)
+        {
+            var owningTitle = ResolveOwningTitle(owner);
+            throw new RelinkValidationException(
+                RelinkFailureKind.AlreadyLinked,
+                string.IsNullOrWhiteSpace(owningTitle)
+                    ? "Another media record already owns the candidate path."
+                    : $"Another media record ('{owningTitle}') already owns the candidate path.",
+                owningTitle: owningTitle);
+        }
         var updated = _mediaFiles.Relink(
             current.Id,
             current.CurrentPath,
@@ -633,8 +647,27 @@ public sealed class ReconciliationService : IReconciliationUiActions
             AttributesToSkip = FileAttributes.ReparsePoint
         };
 
-        foreach (var path in Directory.EnumerateFiles(canonicalFolder, "*", enumOptions))
+        // Audit 2026-12-29 B: lazy enumeration can throw mid-walk (folder disconnected,
+        // subdirectory became inaccessible); keep candidates collected so far instead of
+        // aborting the whole preview.
+        using var enumerator = Directory.EnumerateFiles(canonicalFolder, "*", enumOptions).GetEnumerator();
+        while (true)
         {
+            string path;
+            try
+            {
+                if (!enumerator.MoveNext())
+                {
+                    break;
+                }
+
+                path = enumerator.Current;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                break;
+            }
+
             if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
             if (!MediaFormatPolicy.IsSupportedVideoPath(path)) continue;
 
@@ -735,6 +768,16 @@ public sealed class ReconciliationService : IReconciliationUiActions
 
                 var inspection = _inspector.Inspect(item.CandidatePath);
                 if (inspection.Status != AvailabilityInspectionStatus.Present || inspection.Size != item.FileSize)
+                {
+                    failedCount++;
+                    continue;
+                }
+
+                // Audit 2026-12-29 B: same confirm-time ownership re-check as the
+                // single relink; a candidate registered since preview is a failed
+                // item, not a unique-violation aborting the batch.
+                var owner = _mediaFiles.GetByPath(item.CandidatePath);
+                if (owner is not null && owner.Id != current.Id)
                 {
                     failedCount++;
                     continue;

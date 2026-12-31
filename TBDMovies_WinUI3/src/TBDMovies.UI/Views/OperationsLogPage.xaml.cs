@@ -11,9 +11,13 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace TBDMovies.UI.Views;
 
-public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivatableView
+public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivatableView, IDeactivatableView
 {
     private string _statusFilter = "all";
+
+    /// <summary>1 while an undo preview/confirm is in flight; other rows' Undo is refused.</summary>
+    private int _undoBusy;
+    private bool _saveBusy;
     private string _returnLabelKey = "Settings";
 
     /// <summary>
@@ -54,6 +58,11 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
         CopiedInfoBar.IsOpen = false;
         CopiedInfoBar.Visibility = Visibility.Collapsed;
         Refresh();
+    }
+
+    public void Deactivate()
+    {
+        _isActivated = false;
     }
 
     public void ApplyLocalization()
@@ -192,8 +201,12 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             items = Array.Empty<OperationHistoryItem>();
         }
 
+        // Audit 2026-12-26 review: only a COMMITTED reversal blocks undo —
+        // a failed attempt must leave the Undo button available for retry
+        // (service + store already allow it).
         var reversedOperationIds = new HashSet<string>(
-            items.Where(item => !string.IsNullOrWhiteSpace(item.ReversesOperationId))
+            items.Where(item => item.State == OperationState.Committed
+                                && !string.IsNullOrWhiteSpace(item.ReversesOperationId))
                  .Select(item => item.ReversesOperationId!),
             StringComparer.Ordinal);
         var latestCommittedByMediaFile = new Dictionary<int, string>();
@@ -240,9 +253,11 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             ? (item.SourcePath ?? string.Empty) + " -> " + destination
             : item.SourcePath ?? string.Empty;
 
+        // Undo-of-undo is allowed: a committed reversal is itself undoable
+        // while it is the latest committed operation for the file (the
+        // sidecar ledger records its moves for exactly this).
         bool canUndo = item.State == OperationState.Committed
             && item.MediaFileId is int mediaFileId
-            && string.IsNullOrEmpty(item.ReversesOperationId)
             && (reversedOperationIds is null || !reversedOperationIds.Contains(item.Id))
             && (latestCommittedByMediaFile is null
                 || (latestCommittedByMediaFile.TryGetValue(mediaFileId, out var latestOpId)
@@ -266,12 +281,26 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
             return;
         }
 
+        // One undo at a time: disabling only the clicked button left every other row's Undo
+        // clickable, and two previews/confirms could interleave with the second one stale.
+        if (System.Threading.Interlocked.Exchange(ref _undoBusy, 1) == 1)
+        {
+            return;
+        }
+
         button.IsEnabled = false;
         UndoPreview? preview = null;
         var undoSucceeded = false;
         try
         {
             preview = await Task.Run(() => AppServices.History.PrepareUndo(operationId));
+            if (!_isActivated || Visibility != Visibility.Visible)
+            {
+                // Navigated away while preparing: do not pop the confirm over another page.
+                AppServices.History.DiscardUndoPreview(preview.PreviewId);
+                preview = null;
+                return;
+            }
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
@@ -314,6 +343,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
         }
         finally
         {
+            System.Threading.Volatile.Write(ref _undoBusy, 0);
             if (!undoSucceeded)
             {
                 button.IsEnabled = true;
@@ -351,11 +381,20 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
     /// <summary>Copying is fully implemented: the entries on screen are written to the clipboard as TSV.</summary>
     private void CopyLogButton_Click(object sender, RoutedEventArgs e)
     {
-        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-        package.SetText(BuildLogText());
-        Clipboard.SetContent(package);
-        _showingReadErrorInfo = false;
-        ShowInfo(LocalizationService.Text("LogCopied"), InfoBarSeverity.Informational);
+        try
+        {
+            var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+            package.SetText(BuildLogText());
+            Clipboard.SetContent(package);
+            _showingReadErrorInfo = false;
+            ShowInfo(LocalizationService.Text("LogCopied"), InfoBarSeverity.Informational);
+        }
+        catch (Exception error)
+        {
+            // Clipboard-busy COMException used to escape this sync handler and crash.
+            SecurityDiagnostics.Record("CopyLog", error, AppServices.DataFolder);
+            ShowInfo(LocalizationService.Text("LogCopyFailed"), InfoBarSeverity.Error);
+        }
     }
 
     /// <summary>
@@ -363,21 +402,53 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
     /// no V2 backend. A failure is reported in the same InfoBar as the success: a save that silently did
     /// nothing is indistinguishable from one that worked.
     /// </summary>
-    private void SaveLogButton_Click(object sender, RoutedEventArgs e)
+    private async void SaveLogButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_saveBusy)
+        {
+            return;
+        }
+
         var folder = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         var path = Path.Combine(folder, "tbd-movies-operations-log.txt");
         _showingReadErrorInfo = false;
-
+        _saveBusy = true;
+        SaveLogButton.IsEnabled = false;
         try
         {
-            AppServices.History.SaveOperationHistory(_visible, path);
+            // The fixed file name used to be overwritten silently on every save.
+            if (File.Exists(path))
+            {
+                var confirm = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    FlowDirection = LocalizationService.FlowDirection,
+                    RequestedTheme = ThemeService.ElementTheme,
+                    Title = LocalizationService.Text("LogOverwriteTitle"),
+                    Content = LocalizationService.Format("LogOverwriteMessageFormat", path),
+                    PrimaryButtonText = LocalizationService.Text("LogOverwriteAction"),
+                    CloseButtonText = LocalizationService.Text("Cancel"),
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                if (await ContentDialogCoordinator.ShowAsync(confirm) != ContentDialogResult.Primary)
+                {
+                    return;
+                }
+            }
+
+            var snapshot = _visible.ToArray();
+            await Task.Run(() => AppServices.History.SaveOperationHistory(snapshot, path));
             ShowInfo(LocalizationService.Text("LogSaved"), InfoBarSeverity.Success);
         }
         catch (Exception error)
         {
             SecurityDiagnostics.Record("SaveLog", error, AppServices.DataFolder);
             ShowInfo(LocalizationService.Format("LogSaveFailed", MetadataErrorText.For(error)), InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _saveBusy = false;
+            SaveLogButton.IsEnabled = _visible.Count > 0;
         }
     }
 

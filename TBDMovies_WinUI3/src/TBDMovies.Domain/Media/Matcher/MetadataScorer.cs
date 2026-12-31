@@ -372,7 +372,9 @@ public static class MetadataScorer
         double yearAdjustment = 0.0;
         if (queryYear.HasValue && candidateYear.HasValue)
         {
-            int diff = Math.Abs(queryYear.Value - candidateYear.Value);
+            // long math: extreme year values from a provider payload must
+            // not overflow int subtraction/Abs and throw out of scoring.
+            long diff = Math.Abs((long)queryYear.Value - candidateYear.Value);
             if (diff == 0)
             {
                 yearAdjustment = 0.25;

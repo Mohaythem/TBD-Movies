@@ -13,13 +13,18 @@ internal static class WindowsNative
     private const uint FileShareWrite = 0x00000002;
     private const uint FileShareDelete = 0x00000004;
     private const uint FileReadAttributes = 0x00000080;
+    private const uint FileWriteAttributes = 0x00000100;
+    private const int ErrorAccessDenied = 5;
     private const uint FileAttributeReparsePoint = 0x00000400;
     private const uint DuplicateSameAccess = 0x00000002;
     private const uint OpenExisting = 3;
     private const uint FileFlagBackupSemantics = 0x02000000;
     private const uint FileFlagOpenReparsePoint = 0x00200000;
     private const uint FileFlagSequentialScan = 0x08000000;
+    private const int FileBasicInfo = 0;
     private const int FileDispositionInfo = 4;
+    private const uint FileAttributeReadonly = 0x00000001;
+    private const uint FileAttributeNormal = 0x00000080;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ByHandleFileInformation
@@ -40,6 +45,16 @@ internal static class WindowsNative
     private struct FileDispositionInformation
     {
         public byte DeleteFile;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileBasicInformation
+    {
+        public long CreationTime;
+        public long LastAccessTime;
+        public long LastWriteTime;
+        public long ChangeTime;
+        public uint FileAttributes;
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -64,6 +79,14 @@ internal static class WindowsNative
         SafeFileHandle handle,
         int fileInformationClass,
         ref FileDispositionInformation information,
+        uint bufferSize);
+
+    [DllImport("kernel32.dll", EntryPoint = "SetFileInformationByHandle", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileBasicInformationByHandle(
+        SafeFileHandle handle,
+        int fileInformationClass,
+        ref FileBasicInformation information,
         uint bufferSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -105,14 +128,33 @@ internal static class WindowsNative
 
     internal static SafeFileHandle OpenLockedSource(string path)
     {
+        // FILE_WRITE_ATTRIBUTES is required by MarkDeleteOnClose's
+        // attribute clear (SetFileInformationByHandle FileBasicInfo);
+        // GENERIC_READ does not include it, so without it clearing the
+        // read-only bit on the held handle could never succeed. Opening a
+        // read-only file with it is permitted. If the ACL grants read+delete
+        // but not write-attributes, fall back to the old access mask so
+        // moves that work today (non-read-only sources) do not regress.
         var handle = CreateFileW(
             EnsureExtendedPath(path),
-            GenericRead | Delete,
+            GenericRead | Delete | FileWriteAttributes,
             FileShareRead,
             IntPtr.Zero,
             OpenExisting,
             FileFlagOpenReparsePoint | FileFlagSequentialScan,
             IntPtr.Zero);
+        if (handle.IsInvalid && Marshal.GetLastWin32Error() == ErrorAccessDenied)
+        {
+            handle.Dispose();
+            handle = CreateFileW(
+                EnsureExtendedPath(path),
+                GenericRead | Delete,
+                FileShareRead,
+                IntPtr.Zero,
+                OpenExisting,
+                FileFlagOpenReparsePoint | FileFlagSequentialScan,
+                IntPtr.Zero);
+        }
         ThrowIfInvalid(handle, path);
         AssertNotReparse(handle, path);
         return handle;
@@ -152,6 +194,64 @@ internal static class WindowsNative
         if (!DuplicateHandle(process, handle, process, out var duplicate, 0, false, DuplicateSameAccess))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not duplicate a held file handle.");
         return duplicate;
+    }
+
+    /// <summary>
+    /// Audit 2026-12-30 D-S1: opens a file this operation created so cleanup
+    /// can verify identity, clear read-only, and mark delete-on-close all
+    /// through the held handle — never re-resolving the path, so a file
+    /// swapped into the name after the open is not the file deleted.
+    /// FILE_WRITE_ATTRIBUTES is needed for the read-only clear; if the ACL
+    /// grants delete but not write-attributes, fall back to DELETE only
+    /// (MarkDeleteOnClose then still works for non-read-only files).
+    /// </summary>
+    internal static SafeFileHandle OpenForDelete(string path)
+    {
+        var handle = CreateFileW(
+            EnsureExtendedPath(path),
+            Delete | FileWriteAttributes,
+            FileShareRead | FileShareWrite | FileShareDelete,
+            IntPtr.Zero,
+            OpenExisting,
+            FileFlagOpenReparsePoint,
+            IntPtr.Zero);
+        if (handle.IsInvalid && Marshal.GetLastWin32Error() == ErrorAccessDenied)
+        {
+            handle.Dispose();
+            handle = CreateFileW(
+                EnsureExtendedPath(path),
+                Delete,
+                FileShareRead | FileShareWrite | FileShareDelete,
+                IntPtr.Zero,
+                OpenExisting,
+                FileFlagOpenReparsePoint,
+                IntPtr.Zero);
+        }
+        ThrowIfInvalid(handle, path);
+        AssertNotReparse(handle, path);
+        return handle;
+    }
+
+    /// <summary>
+    /// Audit 2026-12-30 D-S2: sets last-write time through the held handle
+    /// (FileBasicInfo; zero times leave the other stamps unchanged, current
+    /// attributes are passed back masked so they are preserved). Best-effort:
+    /// returns false instead of throwing so a filesystem refusing the stamp
+    /// cannot fail a copy whose bytes already verified.
+    /// </summary>
+    internal static bool TrySetLastWriteTimeUtc(SafeFileHandle handle, DateTime lastWriteTimeUtc)
+    {
+        if (!GetFileInformationByHandle(handle, out var info)) return false;
+        var basic = new FileBasicInformation
+        {
+            LastWriteTime = lastWriteTimeUtc.ToFileTimeUtc(),
+            FileAttributes = MaskSettableAttributes(info.FileAttributes)
+        };
+        return SetFileBasicInformationByHandle(
+            handle,
+            FileBasicInfo,
+            ref basic,
+            (uint)Marshal.SizeOf<FileBasicInformation>());
     }
 
     internal static SafeFileHandle OpenDirectoryGuard(string path)
@@ -214,13 +314,72 @@ internal static class WindowsNative
 
     internal static void MarkDeleteOnClose(SafeFileHandle handle)
     {
+        if (TryMarkDeleteOnClose(handle, out var error)) return;
+
+        // Audit 2026-12-29 D: plain FileDispositionInfo refuses read-only files
+        // (ERROR_ACCESS_DENIED) — media files are commonly marked read-only
+        // (torrent clients, disc rips), so every move/rename of one failed at
+        // finalize, after the destination was already created and verified.
+        // Clear only the read-only bit through the held handle and retry; if
+        // the retry still fails, restore the original attributes best-effort
+        // so a failed operation leaves the source as it was. (For the
+        // hard-link strategy the destination is the same file, so its
+        // read-only bit is cleared too — the name being removed is the
+        // source's, and the surviving destination stays writable.)
+        if (!GetFileInformationByHandle(handle, out var info) ||
+            (info.FileAttributes & FileAttributeReadonly) == 0 ||
+            !TrySetAttributes(handle, info.FileAttributes & ~FileAttributeReadonly))
+            throw new Win32Exception(error);
+
+        if (TryMarkDeleteOnClose(handle, out var retryError)) return;
+
+        TrySetAttributes(handle, info.FileAttributes);
+        throw new Win32Exception(retryError);
+    }
+
+    private static bool TryMarkDeleteOnClose(SafeFileHandle handle, out int error)
+    {
         var disposition = new FileDispositionInformation { DeleteFile = 1 };
-        if (!SetFileInformationByHandle(
+        if (SetFileInformationByHandle(
                 handle,
                 FileDispositionInfo,
                 ref disposition,
                 (uint)Marshal.SizeOf<FileDispositionInformation>()))
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        {
+            error = 0;
+            return true;
+        }
+
+        error = Marshal.GetLastWin32Error();
+        return false;
+    }
+
+    private static uint MaskSettableAttributes(uint attributes)
+    {
+        // Only the user-settable attribute bits may be passed to FileBasicInfo
+        // (compressed/encrypted/sparse/reparse bits from the query would make
+        // the call fail), and an attribute set of 0 is invalid;
+        // FILE_ATTRIBUTE_NORMAL is empty.
+        const uint settable = FileAttributeReadonly | 0x00000002 /* HIDDEN */ |
+                              0x00000004 /* SYSTEM */ | 0x00000020 /* ARCHIVE */ |
+                              0x00000100 /* TEMPORARY */ | 0x00001000 /* OFFLINE */ |
+                              0x00002000 /* NOT_CONTENT_INDEXED */;
+        var masked = attributes & settable;
+        return masked == 0 ? FileAttributeNormal : masked;
+    }
+
+    private static bool TrySetAttributes(SafeFileHandle handle, uint attributes)
+    {
+        // Zero times mean "leave unchanged" for FileBasicInfo.
+        var basic = new FileBasicInformation
+        {
+            FileAttributes = MaskSettableAttributes(attributes)
+        };
+        return SetFileBasicInformationByHandle(
+            handle,
+            FileBasicInfo,
+            ref basic,
+            (uint)Marshal.SizeOf<FileBasicInformation>());
     }
 
     private static SafeFileHandle OpenReadIdentity(string path)

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Threading;
+using TBDMovies.Application.Diagnostics;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Domain.Library.Movies;
 using Microsoft.Data.Sqlite;
@@ -100,8 +101,20 @@ public sealed class CatalogUnitOfWork : ICatalogUnitOfWork
         if (_readOnly) return;
         if (_completed) throw new InvalidOperationException("Unit of work is already complete.");
         _transaction?.Commit();
+        // A-M8: the write is durable at this point. Mark completed before the
+        // callback so a throwing revision tracker cannot make a committed
+        // write look failed (or be rolled back by a later Dispose).
         _completed = true;
-        _committed?.Invoke();
+        try
+        {
+            _committed?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record(
+                "CatalogUnitOfWork",
+                $"Committed callback failed after a durable commit: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     public void Savepoint(string name)
@@ -170,15 +183,55 @@ public sealed class CatalogUnitOfWork : ICatalogUnitOfWork
     {
         if (_disposed) return;
         _disposed = true;
+        // Audit 2026-12-27 S10: Dispose must never throw. Every caller uses
+        // `using var uow`, so a rollback/dispose failure rethrown here would
+        // replace the in-flight body exception, and a dispose failure after
+        // a successful Commit() would report a durable write as failed
+        // (inviting a duplicate retry). Log and swallow each cleanup step;
+        // cleanup still completes before the write gate is released.
         try
         {
-            if (!_completed && _transaction != null) _transaction.Rollback();
-            _transaction?.Dispose();
-            _connection.Dispose();
+            // A-M8: nested cleanup — a throwing rollback must not skip disposing
+            // the transaction/connection while the write gate is released, or the
+            // leaked connection can hold the SQLite write lock against the next
+            // writer the gate admits.
+            try
+            {
+                if (!_completed && _transaction != null) _transaction.Rollback();
+            }
+            catch (Exception ex)
+            {
+                LogCleanupFailure("rollback", ex);
+            }
+            finally
+            {
+                try { _transaction?.Dispose(); }
+                catch (Exception ex) { LogCleanupFailure("transaction dispose", ex); }
+                finally
+                {
+                    try { _connection.Dispose(); }
+                    catch (Exception ex) { LogCleanupFailure("connection dispose", ex); }
+                }
+            }
         }
         finally
         {
-            _writeGate?.Dispose();
+            try { _writeGate?.Dispose(); }
+            catch (Exception ex) { LogCleanupFailure("write gate dispose", ex); }
+        }
+    }
+
+    private static void LogCleanupFailure(string step, Exception ex)
+    {
+        try
+        {
+            SecurityDiagnostics.Record(
+                "CatalogUnitOfWork",
+                $"Cleanup step '{step}' failed during Dispose (swallowed): {ex.GetType().Name}: {ex.Message}");
+        }
+        catch
+        {
+            // Diagnostics are best-effort; Dispose still must not throw.
         }
     }
 }
@@ -210,6 +263,104 @@ public sealed class CatalogUnitOfWorkFactory : ICatalogUnitOfWorkFactory
     });
 
     public ICatalogUnitOfWork BeginReadOnly() => CatalogUnitOfWork.CreateReadOnly(_connectionString);
+}
+
+/// <summary>
+/// Audit 2026-12-27 C-M1: personal_ratings (v30) and localized_metadata
+/// (v32) key rows polymorphically by catalog id with no foreign key, and
+/// catalog ids are plain INTEGER PRIMARY KEYs — SQLite reuses a deleted
+/// max-row id for the next insert. Orphaned rating/localized rows therefore
+/// reattached to a different title (and a rating could sync to Trakt under
+/// the new title's TMDB id). Every entity delete removes its polymorphic
+/// rows in the same transaction first. Table-existence is checked so a
+/// pre-v30/v32 database (or a minimal test schema) still deletes cleanly.
+/// </summary>
+internal static class PolymorphicEntityCleanup
+{
+    public static void DeleteForMovie(SqliteConnection connection, SqliteTransaction? transaction, int movieId) =>
+        Delete(connection, transaction,
+            ratingSql: "DELETE FROM personal_ratings WHERE media_kind = 'MOVIE' AND media_id = $id;",
+            localizedSql: "DELETE FROM localized_metadata WHERE entity_type = 'movie' AND entity_id = $id;",
+            id: movieId);
+
+    public static void DeleteForShow(SqliteConnection connection, SqliteTransaction? transaction, int showId) =>
+        Delete(connection, transaction,
+            ratingSql: """
+                DELETE FROM personal_ratings
+                 WHERE (media_kind = 'SHOW' AND media_id = $id)
+                    OR (media_kind = 'EPISODE' AND media_id IN (
+                            SELECT e.id FROM tv_episodes e
+                              JOIN tv_seasons s ON s.id = e.season_id
+                             WHERE s.show_id = $id));
+                """,
+            localizedSql: """
+                DELETE FROM localized_metadata
+                 WHERE (entity_type = 'show' AND entity_id = $id)
+                    OR (entity_type = 'season' AND entity_id IN (
+                            SELECT id FROM tv_seasons WHERE show_id = $id))
+                    OR (entity_type = 'episode' AND entity_id IN (
+                            SELECT e.id FROM tv_episodes e
+                              JOIN tv_seasons s ON s.id = e.season_id
+                             WHERE s.show_id = $id));
+                """,
+            id: showId);
+
+    public static void DeleteForSeason(SqliteConnection connection, SqliteTransaction? transaction, int seasonId) =>
+        Delete(connection, transaction,
+            ratingSql: """
+                DELETE FROM personal_ratings
+                 WHERE media_kind = 'EPISODE'
+                   AND media_id IN (SELECT id FROM tv_episodes WHERE season_id = $id);
+                """,
+            localizedSql: """
+                DELETE FROM localized_metadata
+                 WHERE (entity_type = 'season' AND entity_id = $id)
+                    OR (entity_type = 'episode' AND entity_id IN (
+                            SELECT id FROM tv_episodes WHERE season_id = $id));
+                """,
+            id: seasonId);
+
+    public static void DeleteForEpisode(SqliteConnection connection, SqliteTransaction? transaction, int episodeId) =>
+        Delete(connection, transaction,
+            ratingSql: "DELETE FROM personal_ratings WHERE media_kind = 'EPISODE' AND media_id = $id;",
+            localizedSql: "DELETE FROM localized_metadata WHERE entity_type = 'episode' AND entity_id = $id;",
+            id: episodeId);
+
+    private static void Delete(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        string ratingSql,
+        string localizedSql,
+        int id)
+    {
+        if (TableExists(connection, transaction, "personal_ratings"))
+        {
+            Execute(connection, transaction, ratingSql, id);
+        }
+
+        if (TableExists(connection, transaction, "localized_metadata"))
+        {
+            Execute(connection, transaction, localizedSql, id);
+        }
+    }
+
+    private static bool TableExists(SqliteConnection connection, SqliteTransaction? transaction, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;";
+        command.Parameters.AddWithValue("$name", table);
+        return Convert.ToInt64(command.ExecuteScalar()) > 0;
+    }
+
+    private static void Execute(SqliteConnection connection, SqliteTransaction? transaction, string sql, int id)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$id", id);
+        command.ExecuteNonQuery();
+    }
 }
 
 public sealed class MovieRepository : IMovieRepository
@@ -311,6 +462,8 @@ public sealed class MovieRepository : IMovieRepository
 
     public void Delete(int id)
     {
+        // C-M1: polymorphic rating/localized rows go with the entity.
+        PolymorphicEntityCleanup.DeleteForMovie(_connection, _transaction, id);
         using var command = Command("DELETE FROM movies WHERE id = $id;");
         command.Parameters.AddWithValue("$id", id);
         if (command.ExecuteNonQuery() != 1) throw new KeyNotFoundException($"Movie {id} was not found.");
@@ -400,7 +553,7 @@ public sealed class MovieRepository : IMovieRepository
 
     internal static Movie Map(SqliteDataReader reader)
     {
-        var genres = JsonSerializer.Deserialize<string[]>(reader.GetString(13)) ?? [];
+        var genres = ParseGenres(reader.IsDBNull(13) ? null : reader.GetString(13));
         var data = new MovieCatalogData(
             reader.IsDBNull(1) ? null : reader.GetString(1),
             reader.IsDBNull(2) ? null : reader.GetString(2),
@@ -412,7 +565,7 @@ public sealed class MovieRepository : IMovieRepository
             reader.IsDBNull(7) ? null : reader.GetInt32(7),
             reader.IsDBNull(8) ? null : reader.GetDouble(8),
             reader.IsDBNull(9) ? null : reader.GetString(9),
-            EnumText.ParseMetadataStatus(reader.GetString(14)),
+            EnumText.ParseMetadataStatusOrPending(reader.IsDBNull(14) ? null : reader.GetString(14)),
             reader.IsDBNull(15) ? null : reader.GetString(15),
             reader.IsDBNull(16) ? null : reader.GetString(16),
             reader.FieldCount > 20 && !reader.IsDBNull(20) ? reader.GetInt32(20) : null,
@@ -420,16 +573,55 @@ public sealed class MovieRepository : IMovieRepository
         return new Movie(
             reader.GetInt32(0),
             data,
-            ParseTimestamp(reader.GetString(10)),
-            ParseTimestamp(reader.GetString(11)),
-            ParseTimestamp(reader.GetString(12)),
+            ParseTimestampOrMinValue(reader, 10),
+            ParseTimestampOrMinValue(reader, 11),
+            ParseTimestampOrMinValue(reader, 12),
             reviewMatch: !reader.IsDBNull(17) && reader.GetInt32(17) != 0,
-            lastOpenedAt: reader.IsDBNull(18) ? null : ParseTimestamp(reader.GetString(18)),
+            lastOpenedAt: ParseTimestampOrNull(reader, 18),
             customDisplayTitle: reader.FieldCount > 19 && !reader.IsDBNull(19) ? reader.GetString(19) : null);
     }
 
+    // Audit 2026-12-29: tolerant + invariant. One corrupt/legacy timestamp
+    // degrades that row to MinValue instead of killing whole list reads
+    // (diary, pending queues, history), matching ParseTimestampOrNull.
     internal static DateTimeOffset ParseTimestamp(string value) =>
-        DateTimeOffset.Parse(value, null, System.Globalization.DateTimeStyles.RoundtripKind);
+        DateTimeOffset.TryParse(value, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : DateTimeOffset.MinValue;
+
+    // A-M9: one corrupt row (partial metadata write, manual edit, old-shape
+    // drift) must degrade that row, not kill whole catalog reads.
+    internal static string[] ParseGenres(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return [];
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<string[]>(raw);
+            return parsed is null
+                ? []
+                : parsed.Where(genre => !string.IsNullOrWhiteSpace(genre)).ToArray();
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    internal static DateTimeOffset ParseTimestampOrMinValue(SqliteDataReader reader, int ordinal) =>
+        ParseTimestampOrNull(reader, ordinal) ?? DateTimeOffset.MinValue;
+
+    internal static DateTimeOffset? ParseTimestampOrNull(SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal))
+            return null;
+        return DateTimeOffset.TryParse(
+            reader.GetString(ordinal), null,
+            System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
+    }
 }
 
 public sealed class MediaFileRepository : IMediaFileRepository
@@ -551,6 +743,25 @@ public sealed class MediaFileRepository : IMediaFileRepository
         return GetById(id)!;
     }
 
+    public bool MarkMissingIfPathUnchanged(int id, string expectedPath, DateTimeOffset observedAt)
+    {
+        string expectedKey;
+        try
+        {
+            expectedKey = PathKey(expectedPath);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        using var command = Command(
+            "UPDATE media_files SET status = 'MISSING' WHERE id = $id AND path_key = $key;");
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$key", expectedKey);
+        return command.ExecuteNonQuery() == 1;
+    }
+
     public MediaFile Relink(int id, string expectedPath, VerifiedMediaFileFacts facts)
     {
         using var command = Command("""
@@ -632,8 +843,8 @@ public sealed class MediaFileRepository : IMediaFileRepository
         reader.IsDBNull(offset + 6) ? null : reader.GetString(offset + 6),
         reader.IsDBNull(offset + 7) ? null : reader.GetString(offset + 7),
         reader.GetString(offset + 8) == "PRESENT" ? MediaFileStatus.Present : MediaFileStatus.Missing,
-        MovieRepository.ParseTimestamp(reader.GetString(offset + 9)),
-        MovieRepository.ParseTimestamp(reader.GetString(offset + 10)));
+        MovieRepository.ParseTimestampOrMinValue(reader, offset + 9),
+        MovieRepository.ParseTimestampOrMinValue(reader, offset + 10));
 }
 
 internal static class EnumText
@@ -654,5 +865,15 @@ internal static class EnumText
         "FAILED" => TBDMovies.Domain.Library.Movies.MetadataStatus.Failed,
         "NEEDS_MATCH" => TBDMovies.Domain.Library.Movies.MetadataStatus.NeedsMatch,
         _ => throw new InvalidDataException($"Unknown metadata status '{value}'.")
+    };
+
+    // A-M9: catalog Map paths degrade an unknown status to Pending (the row
+    // will be re-matched) instead of failing the whole read.
+    internal static MetadataStatus ParseMetadataStatusOrPending(string? value) => value switch
+    {
+        "READY" => TBDMovies.Domain.Library.Movies.MetadataStatus.Ready,
+        "FAILED" => TBDMovies.Domain.Library.Movies.MetadataStatus.Failed,
+        "NEEDS_MATCH" => TBDMovies.Domain.Library.Movies.MetadataStatus.NeedsMatch,
+        _ => TBDMovies.Domain.Library.Movies.MetadataStatus.Pending
     };
 }

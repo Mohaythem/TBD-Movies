@@ -18,7 +18,7 @@ public sealed partial class AddMediaPage
 
     private void LocalOnlyBox_Changed(object sender, RoutedEventArgs e)
     {
-        if (Root is null || _isScanning || _isAdding || _isReviewingMetadata || _rows.Count == 0) return;
+        if (Root is null || _isScanning || _isAdding || _isReviewingMetadata || _isCorrectingTv || _rows.Count == 0) return;
         BeginMetadataReview();
     }
 
@@ -69,7 +69,7 @@ public sealed partial class AddMediaPage
         {
             if (!row.IsTv) { _visibleRows.Add(row); continue; }
             if (!emitted.Add(row.TvGroupKey)) continue;
-            var allMembers = _rows.Where(r => r.IsTv && r.TvGroupKey == row.TvGroupKey).ToArray();
+            var allMembers = _rows.Where(r => r.IsTv && string.Equals(r.TvGroupKey, row.TvGroupKey, StringComparison.OrdinalIgnoreCase)).ToArray();
             var series = Header("show|" + row.TvGroupKey, row.Title, null,
                 allMembers.Where(r => _visibleMembers.Contains(r)).ToArray(), allMembers);
             _visibleRows.Add(series);
@@ -120,7 +120,7 @@ public sealed partial class AddMediaPage
 
     private async void CorrectTv_Click(object sender, RoutedEventArgs e)
     {
-        if (_isAdding || _isReviewingMetadata) return;
+        if (_isAdding || _isReviewingMetadata || _isCorrectingTv) return;
         var item = (sender as FrameworkElement)?.Tag;
         // Correction applies to the whole group, including filter-hidden members; only the
         // group checkbox is scoped to visible rows.
@@ -131,7 +131,13 @@ public sealed partial class AddMediaPage
 
     private async Task CorrectTvRowsAsync(IReadOnlyList<DetectedMediaDisplayRecord> members, bool singleFile)
     {
-        if (members.Count == 0 || _isAdding || _isReviewingMetadata) return;
+        // In-flight flag set synchronously at entry (slice C AddMedia M3):
+        // without it a double-click queued two dialogs (the second built
+        // from pre-save values overwrote the first correction), and Add /
+        // scan could start during the load/dialog and the save then
+        // corrected rows mid-import or detached rows.
+        if (members.Count == 0 || _isAdding || _isReviewingMetadata || _isCorrectingTv) return;
+        _isCorrectingTv = true;
         try
         {
             if (singleFile && members[0].Item.Classification == DiscoveryClassification.TvEpisodeUnsupported)
@@ -152,6 +158,7 @@ public sealed partial class AddMediaPage
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(episode, "TvCorrectionEpisode");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(target, "TvCorrectionTarget");
             var shows = await Task.Run(() => AppServices.Tv.ListShows());
+            if (_isAdding || members.Any(member => !_rows.Contains(member))) return;
             target.Items.Add(new TvTargetChoice(null, LocalizationService.Text("TvBatchLocalIdentity")));
             foreach (var show in shows) target.Items.Add(new TvTargetChoice(show.Id,
                 show.Year is int year ? show.Title + " (" + LocalizationService.Number(year) + ")" : show.Title));
@@ -181,6 +188,7 @@ public sealed partial class AddMediaPage
                 }
             };
             if (await ContentDialogCoordinator.ShowAsync(dialog) != ContentDialogResult.Primary) return;
+            if (_isAdding || members.Any(member => !_rows.Contains(member))) return;
             CancelMetadataReview();
             _batchPresentation = true;
             try
@@ -194,11 +202,12 @@ public sealed partial class AddMediaPage
                     var wasSelected = row.IsSelected;
                     var candidate = row.TvAnalysis ?? new TvBatchFileCandidate(row.Item, row.Item, row.Title, null, null,
                         TvEvidenceSource.Filename, TvEvidenceSource.None, TvEvidenceSource.None, [], false, true, false, row.FileName);
-                    var corrected = candidate.WithCorrection(title.Text,
+                    var corrected = candidate.WithCorrection(title.Text.Trim(),
                         singleFile || oneSeason ? (int)season.Value : candidate.SeasonNumber,
                         singleFile ? (int)episode.Value : candidate.EpisodeNumber);
                     row.CorrectTv(corrected, (target.SelectedItem as TvTargetChoice)?.Id);
-                    row.IsSelected = wasCanAdd ? wasSelected : row.CanAdd;
+                    row.IsSelected = wasCanAdd ? wasSelected
+                        : row.CanAdd && row.TvAnalysis?.RequiresReview != true;
                 }
             }
             finally { _batchPresentation = false; }
@@ -212,6 +221,11 @@ public sealed partial class AddMediaPage
             // async void caller: the error dialog itself must never throw out of here.
             try { await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error)); }
             catch { /* page/dialog already gone */ }
+        }
+        finally
+        {
+            _isCorrectingTv = false;
+            Refresh();
         }
     }
 

@@ -163,62 +163,157 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             && snapshot.Value.Catalog != AppServices.LibrarySnapshot.Catalog;
     }
 
+    /// <summary>Clears one scan kind's results without touching the other kind.</summary>
+    private void DiscardCleanupScanKind(bool deep)
+    {
+        if (deep)
+        {
+            _hasDeepDuplicateScan = false;
+            _deepScanSnapshot = null;
+            _exactDuplicates = Array.Empty<DuplicateGroup>();
+        }
+        else
+        {
+            _hasCleanupScan = false;
+            _cleanupScanSnapshot = null;
+            _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
+        }
+    }
+
     /// <summary>
     /// Discards whichever scan's results no longer match the catalog (per kind, so a
     /// fresh deep scan survives a stale cleanup scan and vice versa), reloads the
-    /// catalog duplicates fresh, and returns true when anything was discarded.
+    /// catalog duplicates fresh, and returns true when a checked kind was discarded.
+    /// A delete handler is only blocked by staleness of the kind it acts on: the
+    /// orphan delete passes <paramref name="checkDeep"/> false so a stale deep scan
+    /// (discarded here, but not blocking) cannot silently eat its first click
+    /// (slice C CheckLibrary M2). <paramref name="notify"/> surfaces the discard
+    /// at click/claim time instead of silently doing nothing after the user
+    /// confirmed a destructive dialog (M1).
     /// </summary>
-    private bool DiscardStaleCleanupScan()
+    private bool DiscardStaleCleanupScan(
+        bool notify = false,
+        bool checkCleanup = true,
+        bool checkDeep = true)
     {
         if (_isDeletingCleanup)
         {
             return false;
         }
 
-        var discarded = false;
+        var discardedChecked = false;
+        var discardedAny = false;
         if (CleanupScanIsStale(deep: false))
         {
-            _hasCleanupScan = false;
-            _cleanupScanSnapshot = null;
-            _orphanedSubtitles = Array.Empty<OrphanedSubtitleInfo>();
-            discarded = true;
+            DiscardCleanupScanKind(deep: false);
+            discardedAny = true;
+            discardedChecked |= checkCleanup;
         }
 
         if (CleanupScanIsStale(deep: true))
         {
-            _hasDeepDuplicateScan = false;
-            _deepScanSnapshot = null;
-            _exactDuplicates = Array.Empty<DuplicateGroup>();
-            discarded = true;
+            DiscardCleanupScanKind(deep: true);
+            discardedAny = true;
+            discardedChecked |= checkDeep;
         }
 
-        if (!discarded)
+        if (!discardedAny)
         {
             return false;
         }
 
         ReloadStorageAnalysisFromCatalog();
         RefreshSmartCleanupSection();
-        return true;
+        if (notify && discardedChecked)
+        {
+            ShowScanStatus(InfoBarSeverity.Warning,
+                LocalizationService.FlowDirection == FlowDirection.RightToLeft
+                    ? "اتغيّرت المكتبة من آخر فحص، فاتلغت النتيجة القديمة. اعمل فحص تاني قبل الحذف."
+                    : "The library changed since the last scan, so the stale results were discarded. Scan again before deleting.");
+        }
+        return discardedChecked;
     }
 
     /// <summary>
-    /// After this page's own delete pruned the catalog and the duplicate lists were
-    /// reloaded fresh, re-baseline the scan snapshots: otherwise the catalog bump
-    /// from our own delete makes the next delete click discard the whole list.
+    /// Catalog revision captured when a cleanup delete claimed its slot, used
+    /// to attribute the revision delta after the delete (see
+    /// <see cref="PruneDeletedAndRebaselineAsync"/>).
     /// </summary>
-    private void RebaselineCleanupScanSnapshots()
+    private long? _catalogRevisionAtDeleteClaim;
+
+    /// <summary>
+    /// Prunes deleted duplicate files from the catalog and re-baselines the
+    /// scan snapshots ONLY when the whole catalog-revision delta since the
+    /// delete claimed its slot is attributable to this prune. The prune
+    /// bumps Catalog exactly once when it removes rows and not at all
+    /// otherwise, so any other delta means something else changed the
+    /// catalog during the delete window (an import registering an "orphan"
+    /// subtitle as a sidecar, a relink, another scan): re-baselining then
+    /// would stamp stale orphan/duplicate lists fresh and make a
+    /// now-registered file deletable as an orphan (audit 2026-12-28
+    /// CheckLibrary H1). In that case both scans are discarded instead and
+    /// a rescan is required. Returns the pruned row count (-1 when the
+    /// prune threw) so the caller can surface a deleted-vs-pruned mismatch
+    /// instead of reporting plain success (M4).
+    /// </summary>
+    private async Task<int> PruneDeletedAndRebaselineAsync(IReadOnlyList<string> deletedPaths)
     {
-        var current = AppServices.LibrarySnapshot;
-        if (_hasCleanupScan)
+        var claimRevision = _catalogRevisionAtDeleteClaim;
+        _catalogRevisionAtDeleteClaim = null;
+        var revisionBeforePrune = AppServices.LibrarySnapshot.Catalog;
+        var removed = 0;
+        var pruneFailed = false;
+        if (deletedPaths.Count > 0)
         {
-            _cleanupScanSnapshot = current;
+            try
+            {
+                removed = await Task.Run(
+                    () => AppServices.RemoveDeletedMediaFilesFromCatalog(deletedPaths),
+                    CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                pruneFailed = true;
+                removed = -1;
+                System.Diagnostics.Trace.WriteLine(
+                    $"[CheckLibraryPage.Prune] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
         }
 
-        if (_hasDeepDuplicateScan)
+        // Stamp with this exact snapshot (review 2026-12-28 R1): re-reading
+        // LibrarySnapshot after the attribution check let a catalog bump
+        // landing between the two reads stamp stale orphan/duplicate lists
+        // fresh — the H1 false-accept in a narrow window. A bump after this
+        // read instead makes the scans stale, which is the safe direction.
+        var snapshotAfterPrune = AppServices.LibrarySnapshot;
+        var revisionAfterPrune = snapshotAfterPrune.Catalog;
+        var expectedOwnDelta = removed > 0 ? 1 : 0;
+        var attributable = !pruneFailed
+            && claimRevision.HasValue
+            && revisionBeforePrune == claimRevision.Value
+            && revisionAfterPrune - revisionBeforePrune == expectedOwnDelta;
+        if (attributable)
         {
-            _deepScanSnapshot = current;
+            if (_hasCleanupScan)
+            {
+                _cleanupScanSnapshot = snapshotAfterPrune;
+            }
+
+            if (_hasDeepDuplicateScan)
+            {
+                _deepScanSnapshot = snapshotAfterPrune;
+            }
         }
+        else if (_hasCleanupScan || _hasDeepDuplicateScan)
+        {
+            // Unattributed catalog change during the delete: the scan lists
+            // may name files that are no longer orphans/duplicates. Discard
+            // them rather than stamping them fresh.
+            DiscardCleanupScanKind(deep: false);
+            DiscardCleanupScanKind(deep: true);
+        }
+
+        return removed;
     }
 
     /// <summary>
@@ -226,20 +321,47 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
     /// pass the entry guard and await dialogs; only the first to confirm may delete, and the
     /// scan results are re-checked for staleness at claim time, not just at click time.
     /// </summary>
-    private bool TryClaimCleanupDelete(bool requireFreshScan)
+    private bool TryClaimCleanupDelete(
+        bool requireFreshScan,
+        bool checkCleanup = true,
+        bool checkDeep = true)
     {
         if (_isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates)
         {
             return false;
         }
 
-        if (requireFreshScan && DiscardStaleCleanupScan())
+        if (requireFreshScan
+            && DiscardStaleCleanupScan(notify: true, checkCleanup, checkDeep))
         {
             return false;
         }
 
         _isDeletingCleanup = true;
+        _catalogRevisionAtDeleteClaim = AppServices.LibrarySnapshot.Catalog;
         return true;
+    }
+
+    /// <summary>
+    /// Appends the cleanup error count and the first error's reason to a
+    /// status line. Count-only reporting left the user unable to tell
+    /// keep-protection from an offline root or a permission failure — the
+    /// distinction that decides whether to rescan or reconnect (M11).
+    /// </summary>
+    private static string AppendCleanupErrors(string status, IReadOnlyList<string> errors)
+    {
+        if (errors.Count == 0)
+        {
+            return status;
+        }
+
+        var first = errors[0].Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (first.Length > 160)
+        {
+            first = first[..160] + "…";
+        }
+        return status + " " + LocalizationService.Format("CleanupErrorsFormat", errors.Count)
+            + " " + first;
     }
 
     public void ApplyLocalization()
@@ -672,30 +794,50 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         }
     }
 
+    private bool _isFixingMatch;
+
     private async void FixIssueMatch_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: LibraryIssueDisplayRecord { MovieId: int movieId } record } || !AppServices.IsAvailable)
+        // One fix-match at a time, routed through the action request
+        // lifetime Deactivate cancels: previously two clicks queued two
+        // dialogs applying sequentially, and navigating away mid-match
+        // still applied and announced from the hidden page (M6).
+        if (_isFixingMatch
+            || sender is not Button { Tag: LibraryIssueDisplayRecord { MovieId: int movieId } record }
+            || !AppServices.IsAvailable)
         {
             return;
         }
 
+        _isFixingMatch = true;
+        var request = _actionRequests.Begin();
         try
         {
             var candidate = await MatchMediaDialog.ShowForMovieAsync(this, record.Item, initialYear: null);
-            if (candidate is null)
+            if (candidate is null || !request.IsCurrent)
             {
                 return;
             }
 
             await AppServices.MediaFolderScanner.FixMatchAsync(movieId, candidate, reviewMatch: false, CancellationToken.None);
             _resolvedIssueMovieIds.Add(movieId);
-            Refresh();
-            ShowScanStatus(InfoBarSeverity.Success, LocalizationService.Text("FixMatchUpdated"));
             MediaRegistered?.Invoke(this, EventArgs.Empty);
+            if (request.IsCurrent)
+            {
+                Refresh();
+                ShowScanStatus(InfoBarSeverity.Success, LocalizationService.Text("FixMatchUpdated"));
+            }
         }
         catch (Exception error)
         {
-            await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            if (request.IsCurrent)
+            {
+                await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+            }
+        }
+        finally
+        {
+            _isFixingMatch = false;
         }
     }
 
@@ -1041,9 +1183,22 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 Refresh();
             }
 
-            ShowScanStatus(
-                InfoBarSeverity.Success,
-                LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount));
+            // Partial/total failure must not read as success (M3).
+            if (result.FailedCount > 0)
+            {
+                ShowScanStatus(
+                    InfoBarSeverity.Warning,
+                    LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount)
+                    + " " + (LocalizationService.FlowDirection == FlowDirection.RightToLeft
+                        ? $"وفشل ربط {result.FailedCount} ملف."
+                        : $"{result.FailedCount} file(s) could not be relinked."));
+            }
+            else
+            {
+                ShowScanStatus(
+                    InfoBarSeverity.Success,
+                    LocalizationService.Format("BatchRelinkSuccess", result.RelinkedCount));
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -1516,6 +1671,160 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         return extras.ToArray();
     }
 
+    // Cleanup deletes go through DeleteCandidatesSafelyAsync with the identity the
+    // scan recorded, so a file replaced between scan and delete (same path,
+    // different content) is refused instead of deleted. Bare-path
+    // DeleteFilesSafelyAsync would skip that check entirely.
+    private static SmartCleanupService.CleanupCandidate OrphanCleanupCandidate(OrphanedSubtitleInfo subtitle) =>
+        new(
+            subtitle.FilePath,
+            // Scan stat failure records SizeBytes=0 with no mtime; mapping that
+            // sentinel to a real size would refuse every non-empty file whose
+            // stat failed. A genuinely empty subtitle has an mtime and keeps 0.
+            subtitle.SizeBytes == 0 && subtitle.LastWriteTimeUtc is null ? null : subtitle.SizeBytes,
+            subtitle.LastWriteTimeUtc);
+
+    private static SmartCleanupService.CleanupCandidate TempCleanupCandidate(
+        Domain.Core.Operations.StaleTempFileInfo temp) =>
+        new(temp.FilePath, temp.SizeBytes, temp.LastModifiedUtc.UtcDateTime);
+
+    private static SmartCleanupService.CleanupCandidate DuplicateCleanupCandidate(DuplicateFileCandidate file) =>
+        // Duplicates carry no scan mtime, so size is the identity. A non-positive
+        // catalog size means "unknown", not a real empty media file.
+        new(file.FilePath, file.FileSizeBytes > 0 ? file.FileSizeBytes : null);
+
+    private static SmartCleanupService.CleanupCandidate DuplicateCleanupCandidate(DuplicateFileRow row) =>
+        new(row.FilePath, row.FileSizeBytes > 0 ? row.FileSizeBytes : null);
+
+    /// <summary>
+    /// Revalidates duplicate extras at delete time: an extra is only deletable
+    /// while every group containing it still has a recommended-keep file on
+    /// disk AND that keep is still the scanned copy (size matches the
+    /// recorded <see cref="DuplicateFileCandidate.FileSizeBytes"/>; a
+    /// truncated/replaced keep must not let the last intact extras be
+    /// deleted — audit 2026-12-28 CheckLibrary H2). An extra that is itself
+    /// the recommended keep of another (merged) group is never deleted by
+    /// the single-row path (D-A4), and an extra with no recorded size has no
+    /// identity to check, so it is refused instead of deleting whatever now
+    /// sits at its path. Runs off the UI thread (File.Exists on a dead share
+    /// can block). Group membership is indexed once by normalized path
+    /// instead of rescanning every group per extra (D-A7).
+    /// </summary>
+    private static (SmartCleanupService.CleanupCandidate[] Candidates, string[] SkippedErrors)
+        KeepOnlyExtrasWithSurvivingKeep(
+            IReadOnlyList<DuplicateGroup> groups,
+            IReadOnlyList<SmartCleanupService.CleanupCandidate> extras)
+    {
+        // normalized path -> (containing group indices, is keep in any group)
+        var membership = new Dictionary<string, (List<int> Groups, bool IsKeep)>(
+            StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < groups.Count; i++)
+        {
+            foreach (var file in groups[i].Files)
+            {
+                var key = NormalizePathForCompare(file.FilePath);
+                if (key.Length == 0)
+                {
+                    continue;
+                }
+                if (!membership.TryGetValue(key, out var entry))
+                {
+                    entry = (new List<int>(), false);
+                    membership[key] = entry;
+                }
+                if (!entry.Groups.Contains(i))
+                {
+                    entry.Groups.Add(i);
+                }
+                if (file.IsRecommendedToKeep && !entry.IsKeep)
+                {
+                    membership[key] = (entry.Groups, true);
+                }
+            }
+        }
+
+        var keepSurvives = new bool?[groups.Count];
+        bool GroupKeepSurvives(int index)
+        {
+            if (keepSurvives[index] is { } cached)
+            {
+                return cached;
+            }
+
+            var survives = groups[index].Files.Any(file =>
+                file.IsRecommendedToKeep
+                && file.IsPresent
+                && !string.IsNullOrWhiteSpace(file.FilePath)
+                && KeepFileMatchesScan(file));
+            keepSurvives[index] = survives;
+            return survives;
+        }
+
+        var candidates = new List<SmartCleanupService.CleanupCandidate>();
+        var skippedErrors = new List<string>();
+        foreach (var extra in extras)
+        {
+            var key = NormalizePathForCompare(extra.Path);
+            if (!membership.TryGetValue(key, out var entry) || entry.Groups.Count == 0)
+            {
+                skippedErrors.Add(
+                    $"Keep file no longer exists, duplicate not deleted: {extra.Path}");
+                continue;
+            }
+
+            if (entry.IsKeep)
+            {
+                skippedErrors.Add(
+                    $"File is the recommended keep of another duplicate group, not deleted: {extra.Path}");
+                continue;
+            }
+
+            if (extra.SizeBytes is null)
+            {
+                skippedErrors.Add(
+                    $"Duplicate size was not recorded at scan time, identity cannot be verified, not deleted: {extra.Path}");
+                continue;
+            }
+
+            if (entry.Groups.Any(groupIndex => !GroupKeepSurvives(groupIndex)))
+            {
+                skippedErrors.Add(
+                    $"Keep file no longer exists or no longer matches the scan, duplicate not deleted: {extra.Path}");
+                continue;
+            }
+
+            candidates.Add(extra);
+        }
+
+        return (candidates.ToArray(), skippedErrors.ToArray());
+    }
+
+    /// <summary>
+    /// The keep copy still is the scanned copy: it exists and its current
+    /// length equals the size recorded at scan time. A non-positive recorded
+    /// size means the scan never knew the keep's identity, so survival
+    /// cannot be proven and the extras stay.
+    /// </summary>
+    private static bool KeepFileMatchesScan(DuplicateFileCandidate keep)
+    {
+        if (keep.FileSizeBytes <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var info = new FileInfo(keep.FilePath);
+            return info.Exists && info.Length == keep.FileSizeBytes;
+        }
+        catch
+        {
+            // Unreachable/invalid keep path counts as not surviving: skip the
+            // extras rather than risk deleting the last copy.
+            return false;
+        }
+    }
+
     private void RefreshMissingEpisodeGapsSection()
     {
         if (_missingEpisodeGaps.Count == 0)
@@ -1733,6 +2042,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         try
         {
             var targets = _staleTemps.Select(t => t.FilePath).ToArray();
+            var candidates = _staleTemps.Select(TempCleanupCandidate).ToArray();
             var allSupportRecycleBin = targets.All(RecycleBinFileDeleter.IsRecycleBinSupportedPath);
 
             var dialog = new ContentDialog
@@ -1775,33 +2085,31 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     verifyDirectoryExists: true),
                 request.Token);
 
-            var result = allSupportRecycleBin
-                ? await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
-                    approvedRoots,
-                    RecycleBinFileDeleter.RecycleFiles,
-                    CancellationToken.None)
-                : await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
-                    approvedRoots,
-                    CancellationToken.None);
+            Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter =
+                allSupportRecycleBin ? RecycleBinFileDeleter.RecycleFiles : null;
+            var result = await SmartCleanupService.DeleteCandidatesSafelyAsync(
+                candidates,
+                approvedRoots,
+                batchDeleter,
+                CancellationToken.None);
+
+            // In-memory pruning is page state, not UI: apply it even when
+            // the user navigated away mid-delete, or already-deleted temps
+            // are listed (and re-deletable) on return (M5).
+            var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
+            _staleTemps = _staleTemps.Where(t => !deletedSet.Contains(t.FilePath)).ToArray();
+            _lastStorageSnapshot = null;
             if (!request.IsCurrent)
             {
                 return;
             }
-
-            var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
-            _staleTemps = _staleTemps.Where(t => !deletedSet.Contains(t.FilePath)).ToArray();
-            _lastStorageSnapshot = null;
             Refresh();
 
-            var status = LocalizationService.Format(
-                allSupportRecycleBin ? "TempFilesRecycled" : "TempFilesDeleted",
-                result.DeletedCount);
-            if (result.Errors.Count > 0)
-            {
-                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
-            }
+            var status = AppendCleanupErrors(
+                LocalizationService.Format(
+                    allSupportRecycleBin ? "TempFilesRecycled" : "TempFilesDeleted",
+                    result.DeletedCount),
+                result.Errors);
 
             ShowScanStatus(
                 result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
@@ -1866,6 +2174,12 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _libraryDuplicates = libraryDuplicates;
             _hasCleanupScan = true;
             _cleanupScanSnapshot = snapshotAtStart;
+            // A stale deep scan must not merge its exact groups into this
+            // fresh result as if current (M2).
+            if (CleanupScanIsStale(deep: true))
+            {
+                DiscardCleanupScanKind(deep: true);
+            }
             RebuildMergedDuplicates();
         }
         catch (OperationCanceledException) { }
@@ -1940,6 +2254,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
             _exactDuplicates = exactGroups;
             _hasDeepDuplicateScan = true;
             _deepScanSnapshot = snapshotAtStart;
+            if (CleanupScanIsStale(deep: false))
+            {
+                DiscardCleanupScanKind(deep: false);
+            }
             RebuildMergedDuplicates();
 
             var addedExactCount = _mergedDuplicates.Count(g => g.Kind == DuplicateGroupKind.ExactBinaryMatch);
@@ -1969,7 +2287,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void CleanRecommendedDuplicatesButton_Click(object sender, RoutedEventArgs e)
     {
-        if (DiscardStaleCleanupScan())
+        if (DiscardStaleCleanupScan(notify: true))
         {
             return;
         }
@@ -1989,10 +2307,44 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         var claimedDelete = false;
         try
         {
-            var targets = extras.Select(f => f.FilePath).ToArray();
-            var totalBytes = extras.Sum(f => Math.Max(0L, f.FileSizeBytes));
+            // Run the keep-survival/identity filter BEFORE the confirm dialog
+            // so its count/size describe what will actually be deleted, not
+            // extras the delete step will definitely skip (M9). The delete
+            // step revalidates again after the dialog.
+            var groupsAtClick = _mergedDuplicates;
+            var (surviving, skippedAtClick) = await Task.Run(
+                () => KeepOnlyExtrasWithSurvivingKeep(
+                    groupsAtClick,
+                    extras.Select(DuplicateCleanupCandidate).ToArray()),
+                CancellationToken.None);
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+            var survivingPaths = surviving
+                .Select(c => NormalizePathForCompare(c.Path))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var deletableExtras = extras
+                .Where(f => survivingPaths.Contains(NormalizePathForCompare(f.FilePath)))
+                .ToArray();
+            if (deletableExtras.Length == 0)
+            {
+                ShowScanStatus(InfoBarSeverity.Warning,
+                    AppendCleanupErrors(
+                        LocalizationService.Format("DuplicatesDeletedStatusFormat", 0),
+                        skippedAtClick));
+                return;
+            }
+
+            var targets = deletableExtras.Select(f => f.FilePath).ToArray();
+            var totalBytes = deletableExtras.Sum(f => Math.Max(0L, f.FileSizeBytes));
             var formattedSize = StorageAnalysisService.FormatBytes(totalBytes);
             var allSupportRecycleBin = targets.All(RecycleBinFileDeleter.IsRecycleBinSupportedPath);
+            var skippedNote = skippedAtClick.Length == 0
+                ? string.Empty
+                : "\n\n" + (LocalizationService.FlowDirection == FlowDirection.RightToLeft
+                    ? $"هيتخطّى {skippedAtClick.Length} ملف لأن نسخة الحفظ بتاعته مش موجودة أو اتغيّرت."
+                    : $"{skippedAtClick.Length} file(s) will be skipped because their keep copy is missing or changed.");
 
             var dialog = new ContentDialog
             {
@@ -2000,11 +2352,12 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 RequestedTheme = ThemeService.ElementTheme,
                 FlowDirection = LocalizationService.FlowDirection,
                 Title = LocalizationService.Text("CleanDuplicatesTitle"),
-                Content = allSupportRecycleBin
+                Content = (allSupportRecycleBin
                     ? LocalizationService.Format("CleanDuplicatesRecycleConfirmFormat", targets.Length, formattedSize)
                     : LocalizationService.Format("CleanDuplicatesPermanentConfirmFormat", targets.Length, formattedSize)
                       + "\n\n"
-                      + LocalizationService.Text("DeleteNetworkPermanentNote"),
+                      + LocalizationService.Text("DeleteNetworkPermanentNote"))
+                    + skippedNote,
                 PrimaryButtonText = LocalizationService.Text(allSupportRecycleBin ? "MoveToRecycleBin" : "Delete"),
                 CloseButtonText = LocalizationService.Text("Cancel"),
                 DefaultButton = ContentDialogButton.Close,
@@ -2031,33 +2384,39 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     verifyDirectoryExists: true),
                 request.Token);
 
-            var result = allSupportRecycleBin
-                ? await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
+            // Identity-checked candidates, minus extras whose group's keep copy
+            // no longer exists on disk (revalidated now, off the UI thread).
+            var groupsSnapshot = _mergedDuplicates;
+            var (candidates, skippedErrors) = await Task.Run(
+                () => KeepOnlyExtrasWithSurvivingKeep(
+                    groupsSnapshot,
+                    deletableExtras.Select(DuplicateCleanupCandidate).ToArray()),
+                CancellationToken.None);
+            Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter =
+                allSupportRecycleBin ? RecycleBinFileDeleter.RecycleFiles : null;
+            var result = candidates.Length == 0
+                ? new SmartCleanupDeleteResult(0, Array.Empty<string>(), Array.Empty<string>())
+                : await SmartCleanupService.DeleteCandidatesSafelyAsync(
+                    candidates,
                     approvedRoots,
-                    RecycleBinFileDeleter.RecycleFiles,
-                    CancellationToken.None)
-                : await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
-                    approvedRoots,
+                    batchDeleter,
                     CancellationToken.None);
+            var errors = result.Errors.Concat(skippedErrors).ToList();
 
-            if (result.DeletedPaths.Count > 0)
+            // Prune + re-baseline with revision attribution (H1); a prune
+            // that removed fewer rows than files deleted is surfaced, not
+            // reported as plain success (M4). In-memory state is updated
+            // even when the user navigated away mid-delete (M5).
+            var pruned = await PruneDeletedAndRebaselineAsync(result.DeletedPaths);
+            if (result.DeletedPaths.Count > 0 && pruned < result.DeletedPaths.Count)
             {
-                await Task.Run(
-                    () => AppServices.RemoveDeletedMediaFilesFromCatalog(result.DeletedPaths),
-                    CancellationToken.None);
+                errors.Add(pruned < 0
+                    ? "Catalog prune failed after deleting files; run a library check to reconcile."
+                    : $"Catalog still holds {result.DeletedPaths.Count - pruned} row(s) for deleted files; run a library check to reconcile.");
             }
-
-            if (!request.IsCurrent)
-            {
-                return;
-            }
-
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
             _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
-            RebaselineCleanupScanSnapshots();
             RefreshSmartCleanupSection();
 
             if (result.DeletedCount > 0)
@@ -2065,16 +2424,19 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 MediaRegistered?.Invoke(this, EventArgs.Empty);
             }
 
-            var status = LocalizationService.Format(
-                allSupportRecycleBin ? "DuplicatesRecycledStatusFormat" : "DuplicatesDeletedStatusFormat",
-                result.DeletedCount);
-            if (result.Errors.Count > 0)
+            if (!request.IsCurrent)
             {
-                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
+                return;
             }
 
+            var status = AppendCleanupErrors(
+                LocalizationService.Format(
+                    allSupportRecycleBin ? "DuplicatesRecycledStatusFormat" : "DuplicatesDeletedStatusFormat",
+                    result.DeletedCount),
+                errors);
+
             ShowScanStatus(
-                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
                 status);
         }
         catch (OperationCanceledException) { }
@@ -2097,7 +2459,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void RecycleSingleDuplicate_Click(object sender, RoutedEventArgs e)
     {
-        if (DiscardStaleCleanupScan()
+        if (DiscardStaleCleanupScan(notify: true)
             || _isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates || sender is not Button { Tag: DuplicateFileRow row } || string.IsNullOrWhiteSpace(row.FilePath))
         {
             return;
@@ -2107,6 +2469,28 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         var claimedDelete = false;
         try
         {
+            // Pre-check keep survival/identity so a definitely-skipped file
+            // gets an explanation instead of a confirm dialog followed by a
+            // silent skip (M9). Revalidated again at delete time.
+            var groupsAtClick = _mergedDuplicates;
+            var (_, skippedAtClick) = await Task.Run(
+                () => KeepOnlyExtrasWithSurvivingKeep(
+                    groupsAtClick,
+                    new[] { DuplicateCleanupCandidate(row) }),
+                CancellationToken.None);
+            if (!request.IsCurrent)
+            {
+                return;
+            }
+            if (skippedAtClick.Length > 0)
+            {
+                ShowScanStatus(InfoBarSeverity.Warning,
+                    AppendCleanupErrors(
+                        LocalizationService.Format("DuplicatesDeletedStatusFormat", 0),
+                        skippedAtClick));
+                return;
+            }
+
             var supportsRecycleBin = RecycleBinFileDeleter.IsRecycleBinSupportedPath(row.FilePath);
             var formattedSize = StorageAnalysisService.FormatBytes(Math.Max(0L, row.FileSizeBytes));
 
@@ -2146,34 +2530,35 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     verifyDirectoryExists: true),
                 request.Token);
 
-            var targets = new[] { row.FilePath };
-            var result = supportsRecycleBin
-                ? await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
+            // Same keep revalidation as the batch path: never delete what may
+            // now be the last copy.
+            var groupsSnapshot = _mergedDuplicates;
+            var (candidates, skippedErrors) = await Task.Run(
+                () => KeepOnlyExtrasWithSurvivingKeep(
+                    groupsSnapshot,
+                    new[] { DuplicateCleanupCandidate(row) }),
+                CancellationToken.None);
+            Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter =
+                supportsRecycleBin ? RecycleBinFileDeleter.RecycleFiles : null;
+            var result = candidates.Length == 0
+                ? new SmartCleanupDeleteResult(0, Array.Empty<string>(), Array.Empty<string>())
+                : await SmartCleanupService.DeleteCandidatesSafelyAsync(
+                    candidates,
                     approvedRoots,
-                    RecycleBinFileDeleter.RecycleFiles,
-                    CancellationToken.None)
-                : await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
-                    approvedRoots,
+                    batchDeleter,
                     CancellationToken.None);
+            var errors = result.Errors.Concat(skippedErrors).ToList();
 
-            if (result.DeletedPaths.Count > 0)
+            var pruned = await PruneDeletedAndRebaselineAsync(result.DeletedPaths);
+            if (result.DeletedPaths.Count > 0 && pruned < result.DeletedPaths.Count)
             {
-                await Task.Run(
-                    () => AppServices.RemoveDeletedMediaFilesFromCatalog(result.DeletedPaths),
-                    CancellationToken.None);
+                errors.Add(pruned < 0
+                    ? "Catalog prune failed after deleting the file; run a library check to reconcile."
+                    : "Catalog still holds a row for the deleted file; run a library check to reconcile.");
             }
-
-            if (!request.IsCurrent)
-            {
-                return;
-            }
-
             PruneDeletedFromExactDuplicates(result.DeletedPaths);
             _lastStorageSnapshot = null;
             ReloadStorageAnalysisFromCatalog();
-            RebaselineCleanupScanSnapshots();
             RefreshSmartCleanupSection();
 
             if (result.DeletedCount > 0)
@@ -2181,16 +2566,19 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 MediaRegistered?.Invoke(this, EventArgs.Empty);
             }
 
-            var status = LocalizationService.Format(
-                supportsRecycleBin ? "DuplicatesRecycledStatusFormat" : "DuplicatesDeletedStatusFormat",
-                result.DeletedCount);
-            if (result.Errors.Count > 0)
+            if (!request.IsCurrent)
             {
-                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
+                return;
             }
 
+            var status = AppendCleanupErrors(
+                LocalizationService.Format(
+                    supportsRecycleBin ? "DuplicatesRecycledStatusFormat" : "DuplicatesDeletedStatusFormat",
+                    result.DeletedCount),
+                errors);
+
             ShowScanStatus(
-                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
                 status);
         }
         catch (OperationCanceledException) { }
@@ -2213,7 +2601,10 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
 
     private async void DeleteOrphanedSubtitlesButton_Click(object sender, RoutedEventArgs e)
     {
-        if (DiscardStaleCleanupScan() || _isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates || _orphanedSubtitles.Count == 0)
+        // Only the cleanup (orphan) scan's staleness blocks this delete; a
+        // stale deep scan is discarded but must not eat the first click (M2).
+        if (DiscardStaleCleanupScan(notify: true, checkDeep: false)
+            || _isDeletingCleanup || _isScanningCleanup || _isScanningDeepDuplicates || _orphanedSubtitles.Count == 0)
         {
             return;
         }
@@ -2222,8 +2613,31 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
         var claimedDelete = false;
         try
         {
-            var targets = _orphanedSubtitles.Select(s => s.FilePath).ToArray();
+            // Orphans whose scan stat failed carry no size/mtime identity:
+            // deleting them would delete whatever now sits at the path with
+            // no identity check at all (H2). They are skipped and reported;
+            // a rescan records their identity.
+            var allCandidates = _orphanedSubtitles.Select(OrphanCleanupCandidate).ToArray();
+            var candidates = allCandidates
+                .Where(c => c.SizeBytes is not null || c.LastWriteTimeUtc is not null)
+                .ToArray();
+            var identitySkipped = allCandidates.Length - candidates.Length;
+            if (candidates.Length == 0)
+            {
+                ShowScanStatus(InfoBarSeverity.Warning,
+                    AppendCleanupErrors(
+                        LocalizationService.Format("OrphanedSubtitlesDeleted", 0),
+                        new[] { "Subtitle identity was not recorded at scan time; scan again before deleting." }));
+                return;
+            }
+
+            var targets = candidates.Select(c => c.Path).ToArray();
             var allSupportRecycleBin = targets.All(RecycleBinFileDeleter.IsRecycleBinSupportedPath);
+            var skippedNote = identitySkipped == 0
+                ? string.Empty
+                : "\n\n" + (LocalizationService.FlowDirection == FlowDirection.RightToLeft
+                    ? $"هيتخطّى {identitySkipped} ملف لأن هويته ما اتسجلتش وقت الفحص."
+                    : $"{identitySkipped} file(s) will be skipped because their identity was not recorded at scan time.");
 
             var dialog = new ContentDialog
             {
@@ -2231,11 +2645,12 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 RequestedTheme = ThemeService.ElementTheme,
                 FlowDirection = LocalizationService.FlowDirection,
                 Title = LocalizationService.Text("DeleteOrphanedSubtitles"),
-                Content = allSupportRecycleBin
+                Content = (allSupportRecycleBin
                     ? LocalizationService.Format("MoveOrphanedSubtitlesToRecycleBinConfirm", targets.Length)
                     : LocalizationService.Format("DeleteOrphanedSubtitlesConfirm", targets.Length)
                       + "\n\n"
-                      + LocalizationService.Text("DeleteNetworkPermanentNote"),
+                      + LocalizationService.Text("DeleteNetworkPermanentNote"))
+                    + skippedNote,
                 PrimaryButtonText = LocalizationService.Text(allSupportRecycleBin ? "MoveToRecycleBin" : "Delete"),
                 CloseButtonText = LocalizationService.Text("Cancel"),
                 DefaultButton = ContentDialogButton.Close,
@@ -2247,7 +2662,7 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                 return;
             }
 
-            if (!TryClaimCleanupDelete(requireFreshScan: true))
+            if (!TryClaimCleanupDelete(requireFreshScan: true, checkDeep: false))
             {
                 return;
             }
@@ -2262,36 +2677,43 @@ public sealed partial class CheckLibraryPage : Page, ILocalizableView, IActivata
                     verifyDirectoryExists: true),
                 request.Token);
 
-            var result = allSupportRecycleBin
-                ? await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
-                    approvedRoots,
-                    RecycleBinFileDeleter.RecycleFiles,
-                    CancellationToken.None)
-                : await SmartCleanupService.DeleteFilesSafelyAsync(
-                    targets,
-                    approvedRoots,
-                    CancellationToken.None);
+            Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter =
+                allSupportRecycleBin ? RecycleBinFileDeleter.RecycleFiles : null;
+            var result = await SmartCleanupService.DeleteCandidatesSafelyAsync(
+                candidates,
+                approvedRoots,
+                batchDeleter,
+                CancellationToken.None);
+            var errors = result.Errors.ToList();
+            if (identitySkipped > 0)
+            {
+                errors.Add($"{identitySkipped} orphaned subtitle(s) skipped: identity not recorded at scan time; scan again.");
+            }
+
+            // Prune in-memory state even when navigated away mid-delete (M5):
+            // orphan deletion does not bump the catalog, so Activate would
+            // otherwise keep listing already-deleted subtitles.
+            var deletedSet = new HashSet<string>(
+                result.DeletedPaths.Select(NormalizePathForCompare),
+                StringComparer.OrdinalIgnoreCase);
+            _orphanedSubtitles = _orphanedSubtitles
+                .Where(s => !deletedSet.Contains(NormalizePathForCompare(s.FilePath)))
+                .ToArray();
+            _lastStorageSnapshot = null;
             if (!request.IsCurrent)
             {
                 return;
             }
-
-            var deletedSet = new HashSet<string>(result.DeletedPaths, StringComparer.OrdinalIgnoreCase);
-            _orphanedSubtitles = _orphanedSubtitles.Where(s => !deletedSet.Contains(s.FilePath)).ToArray();
-            _lastStorageSnapshot = null;
             RefreshSmartCleanupSection();
 
-            var status = LocalizationService.Format(
-                allSupportRecycleBin ? "OrphanedSubtitlesRecycled" : "OrphanedSubtitlesDeleted",
-                result.DeletedCount);
-            if (result.Errors.Count > 0)
-            {
-                status += " " + LocalizationService.Format("CleanupErrorsFormat", result.Errors.Count);
-            }
+            var status = AppendCleanupErrors(
+                LocalizationService.Format(
+                    allSupportRecycleBin ? "OrphanedSubtitlesRecycled" : "OrphanedSubtitlesDeleted",
+                    result.DeletedCount),
+                errors);
 
             ShowScanStatus(
-                result.Errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
+                errors.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success,
                 status);
         }
         catch (OperationCanceledException) { }

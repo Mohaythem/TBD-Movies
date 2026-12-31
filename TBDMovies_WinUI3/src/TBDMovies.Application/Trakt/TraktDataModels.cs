@@ -228,24 +228,52 @@ public static class TraktDataProjections
         return new TraktAccountProfile(uuid, username, name, isPrivate, isVip, root);
     }
 
-    public static IReadOnlyList<TraktCustomList> ParseLists(JsonElement root)
+    public static IReadOnlyList<TraktCustomList> ParseLists(JsonElement root) =>
+        ParseListsWithRawIds(root).Lists;
+
+    /// <summary>
+    /// Audit 2026-12-30 review MF1: also returns every raw
+    /// <c>ids.trakt &gt; 0</c> in the payload — including entries skipped
+    /// as malformed — plus the raw entry count and whether the payload
+    /// was an array at all. The remotely-deleted sweep must key on the
+    /// raw ids: a list whose entry was skipped (e.g. blank name) still
+    /// exists remotely, and sweeping on parsed lists alone
+    /// cascade-deleted the local list and its memberships.
+    /// </summary>
+    public static (IReadOnlyList<TraktCustomList> Lists, IReadOnlySet<long> RawTraktIds,
+        int RawEntryCount, bool IsArray) ParseListsWithRawIds(JsonElement root)
     {
         var list = new List<TraktCustomList>();
-        if (root.ValueKind != JsonValueKind.Array) return list;
+        var rawTraktIds = new HashSet<long>();
+        if (root.ValueKind != JsonValueKind.Array) return (list, rawTraktIds, 0, false);
+        var rawEntryCount = root.GetArrayLength();
 
         foreach (var item in root.EnumerateArray())
         {
+            // Audit 2026-12-30 (A-S1): one malformed entry (missing/invalid
+            // ids.trakt or blank name) must not wedge all custom-list
+            // reconciliation — UpsertTraktCustomList throws on such rows,
+            // and the cached payload would re-throw identically every sync.
+            // Skip the bad entry; the repository throw stays as backstop.
+            if (item.ValueKind != JsonValueKind.Object) continue;
+
             long traktId = 0;
             string slug = "";
-            if (item.TryGetProperty("ids", out var idsEl))
+            if (item.TryGetProperty("ids", out var idsEl) && idsEl.ValueKind == JsonValueKind.Object)
             {
                 if (idsEl.TryGetProperty("trakt", out var tProp) && tProp.ValueKind == JsonValueKind.Number && tProp.TryGetInt64(out var tid)) traktId = tid;
-                if (idsEl.TryGetProperty("slug", out var sProp)) slug = sProp.GetString() ?? "";
+                if (idsEl.TryGetProperty("slug", out var sProp) && sProp.ValueKind == JsonValueKind.String) slug = sProp.GetString() ?? "";
             }
 
-            var name = item.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "" : "";
-            var desc = item.TryGetProperty("description", out var dProp) ? dProp.GetString() : null;
-            var priv = item.TryGetProperty("privacy", out var pProp) ? pProp.GetString() : null;
+            if (traktId > 0) rawTraktIds.Add(traktId);
+
+            var name = item.TryGetProperty("name", out var nProp) && nProp.ValueKind == JsonValueKind.String
+                ? nProp.GetString() ?? ""
+                : "";
+            if (traktId <= 0 || string.IsNullOrWhiteSpace(name)) continue;
+
+            var desc = item.TryGetProperty("description", out var dProp) && dProp.ValueKind == JsonValueKind.String ? dProp.GetString() : null;
+            var priv = item.TryGetProperty("privacy", out var pProp) && pProp.ValueKind == JsonValueKind.String ? pProp.GetString() : null;
             var count = item.TryGetProperty("item_count", out var cProp) && cProp.ValueKind == JsonValueKind.Number && cProp.TryGetInt32(out var cVal) ? cVal : 0;
             var created = TryGetDateTimeOffset(item, "created_at");
             var updated = TryGetDateTimeOffset(item, "updated_at");
@@ -253,7 +281,7 @@ public static class TraktDataProjections
             list.Add(new TraktCustomList(traktId, slug, name, desc, priv, count, created, updated, item));
         }
 
-        return list;
+        return (list, rawTraktIds, rawEntryCount, true);
     }
 
     public static IReadOnlyList<TraktListItem> ParseListItems(JsonElement root)

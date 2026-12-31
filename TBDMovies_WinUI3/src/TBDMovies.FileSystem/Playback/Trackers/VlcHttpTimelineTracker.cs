@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -19,10 +20,15 @@ public sealed class VlcHttpTimelineTracker : IPlayerTimelineTracker
     private readonly AuthenticationHeaderValue _authHeader;
     private bool _disposed;
 
-    public VlcHttpTimelineTracker(int port = 8088, string password = "tbd_internal")
+    // Audit 2026-12-30 L1: no default password. The only production
+    // caller passes a random per-session password; a known fallback
+    // would let any local process authenticate to a VLC instance that
+    // was launched expecting the random one. Fail closed instead.
+    public VlcHttpTimelineTracker(int port, string password)
     {
         if (port <= 0 || port > 65535) port = 8088;
-        if (string.IsNullOrWhiteSpace(password)) password = "tbd_internal";
+        if (string.IsNullOrWhiteSpace(password))
+            throw new ArgumentException("A non-empty VLC HTTP password is required.", nameof(password));
 
         _url = $"http://127.0.0.1:{port}/requests/status.json";
         var rawAuth = $":{password}";
@@ -44,13 +50,44 @@ public sealed class VlcHttpTimelineTracker : IPlayerTimelineTracker
             using var response = await SharedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
 
-            var json = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            // Audit 2026-12-31 D-M3: bounded body read (was ReadAsStringAsync,
+            // which buffered the whole response from a possibly-squatted port).
+            var json = await ReadBoundedStringAsync(response.Content, cts.Token).ConfigureAwait(false);
+            if (json is null) return null;
             return ParseStatusJson(json);
         }
         catch
         {
             return null;
         }
+    }
+
+    // Audit 2026-12-31 D-M3: hard cap on the response body; status.json is
+    // a few KB, anything larger fails the poll (null) instead of buffering.
+    internal const int MaxResponseBytes = 256 * 1024;
+
+    internal static async Task<string?> ReadBoundedStringAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is { } length && length > MaxResponseBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     public static PlayerTimelineSnapshot? ParseStatusJson(string json)

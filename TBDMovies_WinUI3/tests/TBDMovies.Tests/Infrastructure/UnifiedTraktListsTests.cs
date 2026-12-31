@@ -80,8 +80,8 @@ public sealed class UnifiedTraktListsTests : IDisposable
         var traktListId = 123456L;
         var listId = repo.UpsertTraktCustomList("Watchlist", traktListId, "watchlist", Now);
 
-        // Add cloud movie
-        repo.AddCloudMediaToCustomList(listId, CustomListMediaKind.Movie, 550, Now, "Fight Club", 1999);
+        // Add cloud movie (as if pulled from Trakt: no pending ADD, D-B6)
+        repo.AddCloudMediaToCustomList(listId, CustomListMediaKind.Movie, 550, Now, "Fight Club", 1999, recordPending: false);
         Assert.Single(repo.ListCustomListItems(listId));
 
         // Remove cloud movie
@@ -427,8 +427,8 @@ public sealed class UnifiedTraktListsTests : IDisposable
         var traktListId = 777888L;
         var listId = repo.UpsertTraktCustomList("Direct Remove Test", traktListId, "direct-remove-test", Now);
 
-        // Add a cloud item
-        repo.AddCloudMediaToCustomList(listId, CustomListMediaKind.Movie, 550, Now, "Fight Club", 1999);
+        // Add a cloud item (as if pulled from Trakt: no pending ADD, D-B6)
+        repo.AddCloudMediaToCustomList(listId, CustomListMediaKind.Movie, 550, Now, "Fight Club", 1999, recordPending: false);
         Assert.Single(repo.ListCustomListItems(listId));
 
         // Use RemoveMemberByTmdbDirect

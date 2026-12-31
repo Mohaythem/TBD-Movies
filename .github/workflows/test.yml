@@ -8,6 +8,9 @@ on:
   pull_request:
     branches:
       - main
+      # codex is the authoritative branch; PRs targeting it previously got
+      # no CI at all (only pushes to codex ran).
+      - codex
   workflow_dispatch:
 
 permissions:
@@ -31,6 +34,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Later steps build/test repository code; do not leave the job
+          # token in .git/config for that code to read. Nothing here pushes.
+          persist-credentials: false
 
       - name: Verify version consistency across canonical files
         shell: pwsh
@@ -64,11 +71,16 @@ jobs:
           }
           Write-Host "All canonical version markers match: $unique"
 
+      # global.json lives at the repo root (moved from TBDMovies_WinUI3/ on
+      # 2026-12-30): every dotnet command below runs from the root, where
+      # SDK resolution never saw the nested file, and installing both
+      # '10.0.x' and the pinned SDK let dotnet pick the highest installed
+      # instead of the pin. Local runs from TBDMovies_WinUI3 still find the
+      # root file by upward search.
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
-          global-json-file: TBDMovies_WinUI3/global.json
+          global-json-file: global.json
 
       - name: Resolve WinUI AppxMSBuildToolsPath via vswhere
         shell: pwsh
@@ -98,7 +110,35 @@ jobs:
         run: dotnet build TBDMovies_WinUI3/TBDMovies.slnx --no-restore -c Release
 
       - name: Run full test suite (Release)
-        run: dotnet test TBDMovies_WinUI3/tests/TBDMovies.Tests/TBDMovies.Tests.csproj --no-build -c Release --logger "trx;LogFileName=test-results.trx"
+        # --blame-hang-timeout: one hung test fails with blame info after
+        # 5m instead of burning the whole 25m job timeout with no TRX.
+        run: dotnet test TBDMovies_WinUI3/tests/TBDMovies.Tests/TBDMovies.Tests.csproj --no-build -c Release --logger "trx;LogFileName=test-results.trx" --blame-hang-timeout 5m
+
+      - name: Verify test discovery floor (TRX)
+        shell: pwsh
+        run: |
+          $trx = Get-ChildItem -Path . -Recurse -Filter "test-results.trx" -File | Select-Object -First 1
+          if (-not $trx) {
+            Write-Error "test-results.trx not found; cannot verify tests were discovered/run."
+            exit 1
+          }
+          [xml]$doc = Get-Content -Raw $trx.FullName
+          $counters = $doc.TestRun.ResultSummary.Counters
+          if (-not $counters) {
+            Write-Error "TRX has no ResultSummary/Counters: $($trx.FullName)"
+            exit 1
+          }
+          $executed = [int]$counters.executed
+          Write-Host "TRX counters: total=$($counters.total) executed=$executed passed=$($counters.passed) failed=$($counters.failed) notExecuted=$($counters.notExecuted)"
+          # Floor guard against a broken adapter/glob silently running
+          # (almost) nothing while staying green: the tree had 1,845
+          # [Fact]/[Theory] methods on 2026-12-30 (plus theory rows), so
+          # 1,500 executed is well below the real count and only trips on
+          # a discovery collapse. Raise it as the suite grows.
+          if ($executed -lt 1500) {
+            Write-Error "Only $executed tests executed (< 1500 floor); test discovery may be broken."
+            exit 1
+          }
 
       - name: Build WinUI desktop payload (Release win-x64)
         run: |
@@ -108,8 +148,9 @@ jobs:
       # Compile the Inno Setup script against the payload built above so .iss errors
       # (the exact artifact the in-app updater depends on) surface in CI instead of
       # during a manual release. windows-latest normally preinstalls Inno Setup 6;
-      # if ISCC is absent the step warns and skips rather than breaking CI.
-      - name: Build Inno Setup installer (if ISCC available)
+      # if ISCC is absent the step FAILS (2026-12-30): warn-and-skip let CI go
+      # green with no installer compiled if a future runner image drops it.
+      - name: Build Inno Setup installer
         shell: pwsh
         run: |
           $isccCandidates = @(
@@ -118,8 +159,11 @@ jobs:
           )
           $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $iscc) {
-            Write-Warning "ISCC.exe not found on this runner; skipping installer compile."
-            exit 0
+            $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
+          }
+          if (-not $iscc) {
+            Write-Error "ISCC.exe not found on this runner; installer was not compiled. Install Inno Setup 6 explicitly in this workflow if the runner image dropped it."
+            exit 1
           }
           $payloadExe = "TBDMovies_WinUI3/src/TBDMovies.UI/bin/x64/Release/net10.0-windows10.0.22621/win-x64/TBD-Movies.exe"
           if (-not (Test-Path $payloadExe)) {
@@ -140,7 +184,7 @@ jobs:
         with:
           name: tbdmovies-installer
           path: 'TBDMovies_WinUI3/artifacts/release/**/TBDMoviesSetup.exe'
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       - name: Upload TRX test report
         if: always()

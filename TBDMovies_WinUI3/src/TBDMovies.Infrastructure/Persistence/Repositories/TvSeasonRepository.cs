@@ -84,6 +84,8 @@ public sealed class TvSeasonRepository(SqliteConnection connection, SqliteTransa
 
     public void Delete(int id)
     {
+        // C-M1: see PolymorphicEntityCleanup.
+        PolymorphicEntityCleanup.DeleteForSeason(connection, transaction, id);
         using var command = Command("DELETE FROM tv_seasons WHERE id = $id;");
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
@@ -121,8 +123,8 @@ public sealed class TvSeasonRepository(SqliteConnection connection, SqliteTransa
         reader.GetInt32(2),
         reader.IsDBNull(3) ? null : reader.GetString(3),
         reader.IsDBNull(4) ? null : reader.GetString(4),
-        MovieRepository.ParseTimestamp(reader.GetString(5)),
-        MovieRepository.ParseTimestamp(reader.GetString(6)),
+        MovieRepository.ParseTimestampOrMinValue(reader, 5),
+        MovieRepository.ParseTimestampOrMinValue(reader, 6),
         posterReference: reader.IsDBNull(7) ? null : reader.GetString(7),
         airDate: reader.IsDBNull(8) ? null : reader.GetString(8),
         externalId: reader.IsDBNull(9) ? null : reader.GetString(9));

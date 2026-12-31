@@ -215,7 +215,35 @@ public static class RecycleBinFileDeleter
             return false;
         }
 
-        return !HasShellRedirectingSegment(candidate);
+        if (HasShellRedirectingSegment(candidate))
+        {
+            return false;
+        }
+
+        // Audit 2026-12-29 D: a mapped network drive (Z:\ -> \\NAS\share)
+        // spells like a local drive but has no Recycle Bin; it must take
+        // the same path as a UNC path in callers (explicit permanent-delete
+        // confirmation) instead of being promised as recyclable. SUBST
+        // drives still report as Fixed and are not detected here.
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                if (new DriveInfo(candidate[..2]).DriveType == DriveType.Network)
+                {
+                    return false;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                                  or ArgumentException)
+            {
+                // Drive type undeterminable: the shell item creation would
+                // fail anyway; refuse rather than promise recycling.
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>

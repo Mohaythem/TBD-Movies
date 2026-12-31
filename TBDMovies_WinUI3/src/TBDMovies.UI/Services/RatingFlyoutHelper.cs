@@ -132,8 +132,11 @@ public static class RatingFlyoutHelper
         {
             saveBtn.Style = s;
         }
+        var delivered = false;
         saveBtn.Click += (sender, args) =>
         {
+            if (delivered) return;
+            delivered = true;
             int chosen = (int)Math.Clamp(Math.Round(slider.Value * 2.0), 1, 10);
             flyout.Hide();
             onSelected(chosen);
@@ -150,6 +153,8 @@ public static class RatingFlyoutHelper
             };
             clearBtn.Click += (sender, args) =>
             {
+                if (delivered) return;
+                delivered = true;
                 flyout.Hide();
                 onSelected(null);
             };

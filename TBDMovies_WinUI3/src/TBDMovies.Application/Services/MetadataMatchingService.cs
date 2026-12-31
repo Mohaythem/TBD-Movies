@@ -175,7 +175,14 @@ public sealed class MetadataMatchingService
         uow.Commit();
         // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
         uow.Dispose();
-        TryUpsertLocalized(() => _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText));
+        // Audit 2026-12-29: on identity change, clear the previous match's
+        // localized rows first — the upsert coalesce would otherwise keep
+        // its Arabic text on the new identity indefinitely.
+        TryUpsertLocalized(() =>
+        {
+            if (!keepExisting) _localizedStore?.ClearForEntity("movie", movieId);
+            _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
+        });
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(candidate.Provider, metadata.PosterReference, CancellationToken.None);
@@ -264,7 +271,14 @@ public sealed class MetadataMatchingService
         uow.Commit();
         // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
         uow.Dispose();
-        TryUpsertLocalized(() => _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText));
+        // Audit 2026-12-29: on identity change, clear the previous match's
+        // localized rows first — the upsert coalesce would otherwise keep
+        // its Arabic text on the new identity indefinitely.
+        TryUpsertLocalized(() =>
+        {
+            if (!keepExisting) _localizedStore?.ClearForEntity("movie", movieId);
+            _localizedStore?.UpsertBilingual("movie", movieId, metadata.OriginalLanguage, metadata.EnglishText, metadata.ArabicText);
+        });
         if (!string.IsNullOrWhiteSpace(metadata.PosterReference) && _posterService != null)
         {
             _ = _posterService.EnsurePosterCachedAsync(provider, metadata.PosterReference, CancellationToken.None);
@@ -593,13 +607,18 @@ public sealed class MetadataMatchingService
                 var dbSeason = uow.TvSeasons.GetByNumber(showId, season.SeasonNumber)
                     ?? uow.TvSeasons.Create(showId, season.SeasonNumber, NullIfBlank(season.Title), NullIfBlank(season.Overview), now);
 
+                // Same partial-payload guard as the show level (audit 2026-12-26
+                // C-M1): on a same-identity refresh, blank season fields (e.g. the
+                // show-level stub after a tolerated failed season fetch) coalesce
+                // with stored values instead of wiping them. A rematch to a
+                // different identity keeps overwrite/clear semantics.
                 dbSeason = uow.TvSeasons.UpdateMetadata(
                     dbSeason.Id,
-                    NullIfBlank(season.Title),
-                    NullIfBlank(season.Overview),
-                    NullIfBlank(season.PosterReference),
-                    NullIfBlank(season.AirDate),
-                    NullIfBlank(season.ExternalId),
+                    NullIfBlank(season.Title) ?? (keepExistingShow ? dbSeason.Title : null),
+                    NullIfBlank(season.Overview) ?? (keepExistingShow ? dbSeason.Overview : null),
+                    NullIfBlank(season.PosterReference) ?? (keepExistingShow ? dbSeason.PosterReference : null),
+                    NullIfBlank(season.AirDate) ?? (keepExistingShow ? dbSeason.AirDate : null),
+                    NullIfBlank(season.ExternalId) ?? (keepExistingShow ? dbSeason.ExternalId : null),
                     now);
 
                 if (season.EnglishText is not null)
@@ -630,15 +649,18 @@ public sealed class MetadataMatchingService
 
                         if (dbEpisode != null)
                         {
+                            // C-M1 coalesce, as for seasons above.
                             uow.TvEpisodes.UpdateMetadata(
                                 dbEpisode.Id,
-                                NullIfBlank(episode.Title),
-                                NullIfBlank(episode.Overview),
-                                episode.RuntimeMinutes,
-                                NullIfBlank(episode.AirDate),
-                                episode.Rating,
-                                NullIfBlank(episode.StillReference),
-                                NullIfBlank(episode.ExternalId),
+                                NullIfBlank(episode.Title) ?? (keepExistingShow ? dbEpisode.Title : null),
+                                NullIfBlank(episode.Overview) ?? (keepExistingShow ? dbEpisode.Overview : null),
+                                episode.RuntimeMinutes ?? (keepExistingShow ? dbEpisode.RuntimeMinutes : null),
+                                NullIfBlank(episode.AirDate) ?? (keepExistingShow
+                                    ? dbEpisode.AirDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                                    : null),
+                                episode.Rating ?? (keepExistingShow ? dbEpisode.Rating : null),
+                                NullIfBlank(episode.StillReference) ?? (keepExistingShow ? dbEpisode.StillReference : null),
+                                NullIfBlank(episode.ExternalId) ?? (keepExistingShow ? dbEpisode.ExternalId : null),
                                 now);
                             if (episode.EnglishText is not null)
                             {
@@ -702,7 +724,11 @@ public sealed class MetadataMatchingService
         uow.Commit();
         // Release DatabaseWriteGate before _localizedStore acquires it to prevent re-entrant deadlock.
         uow.Dispose();
-        TryUpsertLocalized(() => _localizedStore?.UpsertBatch(localizedBatch));
+        TryUpsertLocalized(() =>
+        {
+            if (!keepExistingShow) _localizedStore?.ClearForShow(showId);
+            _localizedStore?.UpsertBatch(localizedBatch);
+        });
 
         if (!string.IsNullOrWhiteSpace(showMetadata.PosterReference) && _posterService != null)
         {

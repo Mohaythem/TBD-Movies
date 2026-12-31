@@ -12,13 +12,27 @@ public sealed class PathPolicy
     public PathPolicy(IEnumerable<string> approvedRoots)
     {
         ArgumentNullException.ThrowIfNull(approvedRoots);
-        _approvedRoots = approvedRoots.Select(Canonical).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (_approvedRoots.Length == 0) throw new ArgumentException("At least one approved root is required.");
-        foreach (var root in _approvedRoots)
+        // H2: do NOT probe every root here. One dead NAS folder (or a root that has
+        // become a junction) must not break undo/recovery of unrelated local files,
+        // and Directory.Exists on a dead share can block for the SMB timeout.
+        // Roots are only probed in AssertApproved, and only the ones that actually
+        // contain the candidate path. A root that cannot even be canonicalized is
+        // dropped (fail-safe: it approves nothing) instead of poisoning the list.
+        var roots = new List<string>();
+        foreach (var root in approvedRoots)
         {
-            AssertNoReparseComponents(root);
-            if (!Directory.Exists(root)) throw new UnsafePathException($"Approved root is unavailable: {root}");
+            try
+            {
+                roots.Add(Canonical(root));
+            }
+            catch (FileSafetyException)
+            {
+                // Invalid/unsafe root spelling: approves nothing, skip it.
+            }
         }
+
+        _approvedRoots = roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (_approvedRoots.Length == 0) throw new ArgumentException("At least one approved root is required.");
     }
 
     public IReadOnlyList<string> ApprovedRoots => _approvedRoots;
@@ -86,15 +100,38 @@ public sealed class PathPolicy
 
     private static readonly HashSet<string> ProtectedFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "library.db", "library.db-wal", "library.db-shm",
-        "operations.db", "operations.db-wal", "operations.db-shm"
+        "library.db", "library.db-wal", "library.db-shm", "library.db-journal",
+        "operations.db", "operations.db-wal", "operations.db-shm", "operations.db-journal"
     };
 
     private static void AssertNotProtectedDatabaseFile(string path)
     {
-        var fileName = Path.GetFileName(path);
-        if (ProtectedFileNames.Contains(fileName))
+        // Win32 strips trailing dots/spaces, so "library.db." is the protected file.
+        var fileName = Path.GetFileName(path).TrimEnd('.', ' ');
+        if (ProtectedFileNames.Contains(fileName) || IsShortNameDatabaseAlias(fileName))
             throw new UnsafePathException($"Operation cannot target protected database file: {fileName}");
+    }
+
+    // 8.3 short-name alias of a protected database (LIBRAR~1.DB, OPERAT~1.DB-WAL):
+    // Path.GetFullPath does not expand short names, so the name check above is
+    // bypassed by the alias spelling. Any "~<digits>" stem with a .db* suffix is
+    // refused — no legitimate media file is named that way. (Final-path-by-handle
+    // expansion remains the stronger fix; this closes the lexical bypass.)
+    private static bool IsShortNameDatabaseAlias(string fileName)
+    {
+        var dot = fileName.IndexOf('.');
+        if (dot <= 0) return false;
+        var extension = fileName[dot..];
+        if (!extension.StartsWith(".db", StringComparison.OrdinalIgnoreCase)) return false;
+        var stem = fileName[..dot];
+        var tilde = stem.IndexOf('~');
+        if (tilde <= 0 || tilde == stem.Length - 1) return false;
+        for (var i = tilde + 1; i < stem.Length; i++)
+        {
+            if (!char.IsAsciiDigit(stem[i])) return false;
+        }
+
+        return true;
     }
 
     public static SourceIdentity Identity(string path) => WindowsNative.Identity(Canonical(path));
@@ -115,22 +152,43 @@ public sealed class PathPolicy
 
     private void AssertApproved(string candidate)
     {
+        var contained = false;
+        string? unavailableRoot = null;
         foreach (var root in _approvedRoots)
         {
             var relative = Path.GetRelativePath(root, candidate);
-            if (relative == "." ||
-                (!relative.Equals("..", StringComparison.Ordinal) &&
-                 !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
-                 !Path.IsPathRooted(relative)))
-                return;
+            if (relative != "." &&
+                (relative.Equals("..", StringComparison.Ordinal) ||
+                 relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) ||
+                 Path.IsPathRooted(relative)))
+                continue;
+
+            contained = true;
+            // Only a root that contains this candidate is probed (H2): an
+            // unavailable/reparse root elsewhere in the list is irrelevant, and
+            // if another containing root is healthy the path is approved.
+            try
+            {
+                AssertNoReparseComponents(root);
+                if (Directory.Exists(root)) return;
+                unavailableRoot ??= root;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                unavailableRoot ??= root;
+            }
         }
+
+        if (contained)
+            throw new UnsafePathException($"Approved root is unavailable: {unavailableRoot}");
         throw new UnsafePathException($"Path is outside approved roots: {candidate}");
     }
 
     private static readonly HashSet<string> ReservedDosDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 

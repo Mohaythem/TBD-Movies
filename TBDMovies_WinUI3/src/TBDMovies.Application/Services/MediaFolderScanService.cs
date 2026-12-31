@@ -111,13 +111,18 @@ public sealed class MediaFolderScanService
         var unregistered = new List<DiscoveredMedia>();
         var errors = new List<DiscoveredMedia>();
 
+        // Audit 2026-12-29 B: overlapping enabled folders (a parent and its child both
+        // configured) discover the same file twice; without dedupe it is validated,
+        // metadata-previewed and offered for import twice.
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenUnregisteredPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var partial = await ScanFolderAsync(entry, recursive, progress, cancellationToken).ConfigureAwait(false);
-            confident.AddRange(partial.ConfidentMatches);
-            needsReview.AddRange(partial.NeedsReview);
-            unregistered.AddRange(partial.UnregisteredFiles);
+            confident.AddRange(partial.ConfidentMatches.Where(item => seenPaths.Add(NormalizePathKey(item.Item.Path))));
+            needsReview.AddRange(partial.NeedsReview.Where(item => seenPaths.Add(NormalizePathKey(item.Item.Path))));
+            unregistered.AddRange(partial.UnregisteredFiles.Where(item => seenUnregisteredPaths.Add(NormalizePathKey(item.Path))));
             errors.AddRange(partial.DiscoveryErrors);
         }
 
@@ -219,6 +224,8 @@ public sealed class MediaFolderScanService
         }
 
         var registeredPaths = _importService.GetRegisteredMediaPathKeys();
+        // Audit 2026-12-29 B: overlapping enabled folders must not list a file twice.
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -229,7 +236,8 @@ public sealed class MediaFolderScanService
             {
                 if (item.Classification != DiscoveryClassification.Error
                     && MatchesFolderKind(item.Classification, entry.Kind)
-                    && !ImportService.IsMediaFileRegistered(item.Path, registeredPaths))
+                    && !ImportService.IsMediaFileRegistered(item.Path, registeredPaths)
+                    && seenPaths.Add(NormalizePathKey(item.Path)))
                 {
                     results.Add(new UnregisteredFileEntry(item, entry));
                 }
@@ -419,6 +427,18 @@ public sealed class MediaFolderScanService
         }
 
         return false;
+    }
+
+    private static string NormalizePathKey(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path.Trim());
+        }
+        catch
+        {
+            return path.Trim();
+        }
     }
 
     private static FolderScanResult EmptyResult() =>

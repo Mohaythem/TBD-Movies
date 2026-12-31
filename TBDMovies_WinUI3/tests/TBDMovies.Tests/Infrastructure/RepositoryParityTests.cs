@@ -104,8 +104,10 @@ public sealed class RepositoryParityTests : IDisposable
         var personal = new PersonalLibraryRepository(_connectionString);
         personal.AddToWatchlist(movieId, Now);
         personal.SetPreference(movieId, PersonalPreference.Liked, Now);
-        var later = personal.AddWatchEvent(movieId, Now.AddDays(2), Now);
-        var earlier = personal.AddWatchEvent(movieId, Now.AddDays(1), Now);
+        // Audit 2026-12-26 A-H1: future-dated watches are rejected, so the
+        // creation stamp follows the watch instant (as a real log would).
+        var later = personal.AddWatchEvent(movieId, Now.AddDays(2), Now.AddDays(2));
+        var earlier = personal.AddWatchEvent(movieId, Now.AddDays(1), Now.AddDays(1));
 
         var history = personal.GetWatchEvents(movieId);
         Assert.Equal([earlier.Id, later.Id], history.Select(item => item.Id));

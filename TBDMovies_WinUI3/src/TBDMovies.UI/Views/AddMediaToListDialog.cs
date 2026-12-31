@@ -175,6 +175,8 @@ internal sealed class AddMediaToListDialog
     private void Render()
     {
         _suppress = true;
+        try
+        {
         _list.Items.Clear();
         var badgeBg = ThemeService.ResolveThemeBrush("SubtleFillColorSecondaryBrush");
         var badgeBorderBrush = ThemeService.ResolveThemeBrush("CardStrokeColorDefaultBrush");
@@ -239,7 +241,12 @@ internal sealed class AddMediaToListDialog
         var hasResults = _list.Items.Count > 0;
         _list.Visibility = hasResults ? Visibility.Visible : Visibility.Collapsed;
         _emptyStatePanel.Visibility = hasResults ? Visibility.Collapsed : Visibility.Visible;
-        _suppress = false;
+        }
+        finally
+        {
+            // A throw mid-render must not leave selection permanently suppressed.
+            _suppress = false;
+        }
     }
 
     private bool Matches(MediaPickerEntry entry)

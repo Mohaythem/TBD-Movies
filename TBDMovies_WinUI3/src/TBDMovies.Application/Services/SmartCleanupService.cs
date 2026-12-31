@@ -16,7 +16,10 @@ public sealed record OrphanedSubtitleInfo(
     string FilePath,
     string FileName,
     string DirectoryPath,
-    long SizeBytes);
+    long SizeBytes,
+    // Identity captured at scan time so deletion can refuse a file that was
+    // replaced after the scan (same path, different content).
+    DateTime? LastWriteTimeUtc = null);
 
 public sealed record DuplicateMediaItem(
     string Kind,
@@ -311,20 +314,24 @@ public static class SmartCleanupService
             }
 
             long sizeBytes = 0;
+            DateTime? lastWriteUtc = null;
             try
             {
-                sizeBytes = new FileInfo(subPath).Length;
+                var info = new FileInfo(subPath);
+                sizeBytes = info.Length;
+                lastWriteUtc = info.LastWriteTimeUtc;
             }
             catch
             {
-                // Best effort size read.
+                // Best effort identity read; deletion revalidates regardless.
             }
 
             orphans.Add(new OrphanedSubtitleInfo(
                 subPath,
                 Path.GetFileName(subPath),
                 directory,
-                sizeBytes));
+                sizeBytes,
+                lastWriteUtc));
         }
     }
 
@@ -485,6 +492,9 @@ public static class SmartCleanupService
         return true;
     }
 
+    /// <summary>Identity a cleanup candidate had when it was scanned.</summary>
+    public sealed record CleanupCandidate(string Path, long? SizeBytes = null, DateTime? LastWriteTimeUtc = null);
+
     /// <summary>
     /// Validates each path against <paramref name="approvedRoots"/> (canonicalization, extension
     /// allowlist, reparse-point check, protected DB file guard, and root containment) before
@@ -509,9 +519,27 @@ public static class SmartCleanupService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
+        return DeleteCandidatesSafelyAsync(
+            paths.Select(path => new CleanupCandidate(path)).ToArray(),
+            approvedRoots, batchDeleter, ct);
+    }
+
+    /// <summary>
+    /// Identity-checked variant: a candidate whose size/mtime no longer matches
+    /// what the scan recorded (replaced after scanning) is refused, and every
+    /// file is revalidated (roots, reparse, identity) immediately before the
+    /// delete / batch deleter runs, narrowing the validate-to-delete window.
+    /// </summary>
+    public static Task<SmartCleanupDeleteResult> DeleteCandidatesSafelyAsync(
+        IEnumerable<CleanupCandidate> candidates,
+        IReadOnlyList<string> approvedRoots,
+        Func<IReadOnlyList<string>, SmartCleanupDeleteResult>? batchDeleter = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(approvedRoots);
 
-        var pathList = paths.ToArray();
+        var candidateList = candidates.ToArray();
         var rootList = approvedRoots.ToArray();
 
         return Task.Run(() =>
@@ -519,27 +547,42 @@ public static class SmartCleanupService
             var normalizedRoots = NormalizeApprovedRoots(rootList);
             var deleted = new List<string>();
             var errors = new List<string>();
-            var validatedPaths = new List<string>();
+            var validated = new List<(string Path, long Size, DateTime LastWriteUtc)>();
             var seenValidated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var rawPath in pathList)
+            foreach (var candidate in candidateList)
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (!TryValidatePathForDeletion(rawPath, normalizedRoots, out var canonicalPath, out var reason))
+                if (!TryValidatePathForDeletion(candidate.Path, normalizedRoots, out var canonicalPath, out var reason))
                 {
                     errors.Add(reason);
                     continue;
                 }
 
-                if (!File.Exists(canonicalPath))
+                if (!TryStat(canonicalPath, out var size, out var lastWriteUtc))
                 {
                     errors.Add($"File not found: {canonicalPath}");
                     continue;
                 }
 
+                if (!IdentityMatches(candidate, size, lastWriteUtc))
+                {
+                    errors.Add($"File changed since it was scanned, not deleted: {canonicalPath}");
+                    continue;
+                }
+
                 if (batchDeleter is null)
                 {
+                    // Revalidate immediately before deleting: the path must
+                    // still be inside the roots, reparse-free, and the same
+                    // file (size+mtime) that was just validated.
+                    if (!StillSameFile(canonicalPath, normalizedRoots, size, lastWriteUtc))
+                    {
+                        errors.Add($"File changed before deletion, not deleted: {canonicalPath}");
+                        continue;
+                    }
+
                     try
                     {
                         File.Delete(canonicalPath);
@@ -552,43 +595,85 @@ public static class SmartCleanupService
                 }
                 else if (seenValidated.Add(canonicalPath))
                 {
-                    validatedPaths.Add(canonicalPath);
+                    validated.Add((canonicalPath, size, lastWriteUtc));
                 }
             }
 
-            if (batchDeleter is not null && validatedPaths.Count > 0)
+            if (batchDeleter is not null && validated.Count > 0)
             {
                 ct.ThrowIfCancellationRequested();
 
-                try
+                var stillValid = new List<string>(validated.Count);
+                foreach (var (path, size, lastWriteUtc) in validated)
                 {
-                    var batchResult = batchDeleter(validatedPaths.ToArray());
-                    if (batchResult is not null)
-                    {
-                        if (batchResult.DeletedPaths is not null)
-                        {
-                            deleted.AddRange(batchResult.DeletedPaths);
-                        }
+                    if (StillSameFile(path, normalizedRoots, size, lastWriteUtc))
+                        stillValid.Add(path);
+                    else
+                        errors.Add($"File changed before deletion, not deleted: {path}");
+                }
 
-                        if (batchResult.Errors is not null)
+                if (stillValid.Count > 0)
+                {
+                    try
+                    {
+                        var batchResult = batchDeleter(stillValid.ToArray());
+                        if (batchResult is not null)
                         {
-                            errors.AddRange(batchResult.Errors);
+                            if (batchResult.DeletedPaths is not null)
+                            {
+                                deleted.AddRange(batchResult.DeletedPaths);
+                            }
+
+                            if (batchResult.Errors is not null)
+                            {
+                                errors.AddRange(batchResult.Errors);
+                            }
                         }
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    errors.Add($"Batch delete failed: {ex.Message}");
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        errors.Add($"Batch delete failed: {ex.Message}");
+                    }
                 }
             }
 
             return new SmartCleanupDeleteResult(deleted.Count, deleted.ToArray(), errors.ToArray());
         }, ct);
     }
+
+    private static bool IdentityMatches(CleanupCandidate candidate, long size, DateTime lastWriteUtc) =>
+        (candidate.SizeBytes is null || candidate.SizeBytes.Value == size) &&
+        (candidate.LastWriteTimeUtc is null || candidate.LastWriteTimeUtc.Value == lastWriteUtc);
+
+    private static bool TryStat(string path, out long size, out DateTime lastWriteUtc)
+    {
+        size = 0;
+        lastWriteUtc = default;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+                return false;
+            size = info.Length;
+            lastWriteUtc = info.LastWriteTimeUtc;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool StillSameFile(string canonicalPath, string[] normalizedRoots, long size, DateTime lastWriteUtc) =>
+        TryValidatePathForDeletion(canonicalPath, normalizedRoots, out var revalidated, out _) &&
+        StringComparer.OrdinalIgnoreCase.Equals(revalidated, canonicalPath) &&
+        TryStat(canonicalPath, out var currentSize, out var currentWriteUtc) &&
+        currentSize == size &&
+        currentWriteUtc == lastWriteUtc;
 
     /// <summary>
     /// Finds movies with more than one registered media file from preloaded maps.
@@ -783,22 +868,32 @@ public static class SmartCleanupService
 
     private static bool HasReparseComponents(string fullPath)
     {
-        var root = Path.GetPathRoot(fullPath);
-        if (string.IsNullOrEmpty(root))
-            return false;
-
-        var current = root;
-        foreach (var part in fullPath[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        // Fail closed: an access-denied / raced component must skip this path,
+        // never abort the whole scan or delete batch (and lose the results
+        // already collected) with an uncaught GetAttributes throw.
+        try
         {
-            current = Path.Combine(current, part);
-            if (!File.Exists(current) && !Directory.Exists(current))
-                break;
-
-            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+            var root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrEmpty(root))
                 return true;
-        }
 
-        return false;
+            var current = root;
+            foreach (var part in fullPath[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                if (!File.Exists(current) && !Directory.Exists(current))
+                    break;
+
+                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    return true;
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     private static bool HasDosDeviceName(string path)

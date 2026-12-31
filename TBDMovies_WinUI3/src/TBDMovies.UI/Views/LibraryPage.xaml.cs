@@ -2,8 +2,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Tasks;
 using TBDMovies.Application.Diagnostics;
+using TBDMovies.Application.Dto;
 using TBDMovies.Application.Repositories;
 using TBDMovies.Application.Services;
+using TBDMovies.Application.Trakt;
 using TBDMovies.UI.Controls;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
@@ -72,6 +74,30 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private int _viewSwitchGeneration;
     private bool _recentMovieOpened;
     private bool _recentShowOpened;
+
+    /// <summary>
+    /// 1 while any batch action (watched, favorites, watchlist, exclude,
+    /// add-to-list) is running; a second batch click is ignored. The name
+    /// predates the generalization (audit 2026-12-28 Library H1: only the
+    /// watched batch was guarded, so the opposite favorites/watchlist batch
+    /// could run concurrently and interleave per-item writes and pushes).
+    /// </summary>
+    private int _batchWatchedBusy;
+
+    /// <summary>
+    /// Serializes this page's batch Trakt pushes in click order (audit
+    /// 2026-12-28 Library H2, same pattern as MyLists/MovieDetails): each
+    /// push chains onto the previous one instead of racing on the thread
+    /// pool, so a rapid add→remove batch cannot land reversed on Trakt.
+    /// </summary>
+    private Task _traktPushChain = Task.CompletedTask;
+
+    /// <summary>
+    /// Bumped on every Activate/Deactivate so a batch continuation can tell
+    /// it is landing on a later visit and must not clear that visit's
+    /// selection or show its toast there (slice C Library M4).
+    /// </summary>
+    private int _activationGeneration;
     private readonly Dictionary<int, ShowCardItem> _showCards = new();
 
     /// <summary>The catalog rows for this visit, or null when they still have to be read.</summary>
@@ -242,6 +268,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     public void Activate()
     {
         _isActivated = true;
+        _activationGeneration++;
         EnsureGridScrollViewerHooked();
         TraktSync.UpdateSyncStatus();
         var currentSnapshot = AppServices.LibrarySnapshot;
@@ -358,7 +385,21 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     public void Deactivate()
     {
         _isActivated = false;
+        _activationGeneration++;
+        // Apply a pending debounced search text before stopping the timer,
+        // or _query disagrees with the visible SearchBox text on return
+        // (slice C Library L3).
+        if (_searchDebounceTimer is { IsRunning: true })
+        {
+            _query = SearchBox.Text?.Trim() ?? string.Empty;
+        }
         _searchDebounceTimer?.Stop();
+        // Leaving mid-marquee must not return to a stuck rectangle/drag
+        // state (slice C Library M12).
+        _isPointerDown = false;
+        _isDraggingMarquee = false;
+        _justFinishedMarquee = false;
+        SelectionRectangle.Visibility = Visibility.Collapsed;
         SetSkeletonCardsAnimating(false);
         ClearSelection();
     }
@@ -425,18 +466,43 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
     public void PatchMovieFileChanged(int movieId)
     {
-        if (_movies is not null)
+        if (_movies is not null && _movies.Any(m => m.Id == movieId))
         {
             try
             {
                 var updatedItem = AppServices.Library.GetMovieItem(movieId);
-                var updatedRecord = LibraryProjection.ToCard(updatedItem);
+                // Localize like every other load path, or the patched movie
+                // reverts to unlocalized title/genres next to localized
+                // neighbors (slice C Library M10). Keep the runtime/
+                // collection filter maps in step with the patched row.
+                var updatedRecord = AppServices.LocalizeMovie(LibraryProjection.ToCard(updatedItem));
+                _movieRuntimeById[movieId] = updatedItem.RuntimeMinutes;
+                _movieCollectionById[movieId] = updatedItem.CollectionName;
                 var list = _movies.Select(m => m.Id == movieId ? updatedRecord : m).ToList();
                 _movies = list;
-                if (_cachedMovieCards.TryGetValue(movieId, out var oldCard)) oldCard.Dispose();
-                _cachedMovieCards[movieId] = new LibraryCardItem(updatedRecord);
+                var wasSelected = false;
+                int? userRating = null;
+                if (_cachedMovieCards.TryGetValue(movieId, out var oldCard))
+                {
+                    wasSelected = oldCard.IsSelected;
+                    userRating = oldCard.UserRating;
+                    oldCard.Dispose();
+                }
+                _cachedMovieCards[movieId] = new LibraryCardItem(updatedRecord, userRating)
+                {
+                    IsSelected = wasSelected,
+                };
                 _lastSnapshot = AppServices.LibrarySnapshot;
-                PopulateLibrary();
+                if (_isActivated && _state == LibraryViewState.Ready)
+                {
+                    PopulateLibrary();
+                }
+                else
+                {
+                    // Do not rewrite ItemsSource under the error UI or while
+                    // deactivated; the next Activate repaints from the cache.
+                    _needsRefreshOnActivate = true;
+                }
                 return;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -446,7 +512,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
 
         InvalidateCatalog();
-        Refresh();
+        if (_isActivated)
+        {
+            Refresh();
+        }
+        else
+        {
+            _needsRefreshOnActivate = true;
+        }
     }
 
     /// <summary>Entry point for a future library backend to report load progress or failure.</summary>
@@ -1057,13 +1130,29 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         var currentCatalogRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Catalog : 0;
         if (_filterGenresRevision != currentCatalogRevision)
         {
-            _filterGenresRevision = currentCatalogRevision;
-            PopulateAdvancedFilterCombos();
+            // Consume the revision only after the combos actually rebuilt;
+            // assigning first meant a throw poisoned the filter combos until
+            // the next catalog change (slice C Library M2).
+            try
+            {
+                PopulateAdvancedFilterCombos();
+                _filterGenresRevision = currentCatalogRevision;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
         }
         var currentPersonalRevision = AppServices.IsAvailable ? AppServices.LibrarySnapshot.Personal : -1;
         if (_personalStateRevision != currentPersonalRevision)
         {
-            _personalStateRevision = currentPersonalRevision;
+            // The revision is consumed only when every read below succeeds.
+            // Assigning it first (and substituting empty sets on failure)
+            // poisoned favorites/watchlist/blacklist/ratings until the next
+            // unrelated personal change — excluded movies reappeared and
+            // stayed actionable (slice C Library M2). A failed read keeps
+            // the previous cached set and retries on the next populate.
+            var personalReadFailed = false;
             if (AppServices.IsAvailable)
             {
                 try
@@ -1076,7 +1165,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _blacklistedMovieIds = new HashSet<int>();
+                    personalReadFailed = true;
                 }
 
                 try
@@ -1086,7 +1175,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _cachedMovieRatings = new Dictionary<int, int>();
+                    personalReadFailed = true;
                 }
 
                 try
@@ -1099,7 +1188,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _favoriteMovieIds = new HashSet<int>();
+                    personalReadFailed = true;
                 }
 
                 try
@@ -1112,7 +1201,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _watchlistMovieIds = new HashSet<int>();
+                    personalReadFailed = true;
                 }
 
                 try
@@ -1125,7 +1214,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _favoriteShowIds = new HashSet<int>();
+                    personalReadFailed = true;
                 }
 
                 try
@@ -1138,7 +1227,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _watchlistShowIds = new HashSet<int>();
+                    personalReadFailed = true;
                 }
 
                 try
@@ -1148,7 +1237,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Trace.WriteLine($"[LibraryPage.PopulateLibrary] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
-                    _cachedShowRatings = new Dictionary<int, int>();
+                    personalReadFailed = true;
                 }
             }
             else
@@ -1160,6 +1249,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 _watchlistShowIds = new HashSet<int>();
                 _cachedMovieRatings = new Dictionary<int, int>();
                 _cachedShowRatings = new Dictionary<int, int>();
+            }
+
+            if (!personalReadFailed)
+            {
+                _personalStateRevision = currentPersonalRevision;
             }
         }
 
@@ -1173,8 +1267,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 int? ur = movieRatings.TryGetValue(m.Id, out var r) ? r : null;
                 if (!_cachedMovieCards.TryGetValue(m.Id, out var card) || card.Movie != m || card.UserRating != ur)
                 {
+                    // A record/rating change replaces the card object; carry
+                    // the selection over instead of silently deselecting
+                    // mid-selection (slice C Library M3).
+                    var wasSelected = card?.IsSelected ?? false;
                     if (card is not null) card.Dispose();
-                    card = new LibraryCardItem(m, ur);
+                    card = new LibraryCardItem(m, ur) { IsSelected = wasSelected };
                     _cachedMovieCards[m.Id] = card;
                 }
                 return card;
@@ -1186,10 +1284,12 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 int? ur = showRatings.TryGetValue(s.Id, out var r) ? r : null;
                 if (!_cachedShowCards.TryGetValue(s.Id, out var card) || card.Show != s || card.UserRating != ur)
                 {
+                    var wasSelected = card?.IsSelected ?? false;
                     if (card is not null) card.Dispose();
                     card = new LibraryCardItem(s, GetShowCard(s, s.SeasonCount == 1
                         ? LocalizationService.Format("SeasonAvailableFormat", s.LocalEpisodeCount, s.EpisodeCount)
-                        : LocalizationService.Format("SeasonsAvailableFormat", s.SeasonCount, s.LocalEpisodeCount, s.EpisodeCount)), ur);
+                        : LocalizationService.Format("SeasonsAvailableFormat", s.SeasonCount, s.LocalEpisodeCount, s.EpisodeCount)), ur)
+                    { IsSelected = wasSelected };
                     _cachedShowCards[s.Id] = card;
                 }
                 return card;
@@ -1327,6 +1427,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             Trace.WriteLine($"[LibraryPage.LoadShows] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             _shows = null;
+            // Same contract as LoadMovies: a failed read is the page's error
+            // state, not a silently empty shows library (slice C Library M1).
+            _state = LibraryViewState.Error;
             return [];
         }
     }
@@ -1994,7 +2097,11 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
 
             if (clickedCard is not null && clickedCard.IsSelected)
             {
-                ShowBatchContextMenu(grid, e, selectedItems);
+                e.Handled = true;
+                var options = e.TryGetPosition(grid, out var position)
+                    ? new FlyoutShowOptions { Position = position }
+                    : new FlyoutShowOptions();
+                _ = ShowBatchContextMenuAsync(grid, options, selectedItems);
                 return;
             }
         }
@@ -2003,34 +2110,90 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             onChanged: () =>
             {
                 ReconcileLocalSnapshotChanges();
-                if (_filterWatched != LibraryTriFilter.All || _filterExcluded != LibraryTriFilter.All) Refresh();
+                // Always refresh: favorites/watchlist/rated/genre filters
+                // also make a changed card stop matching, and the old
+                // watched/excluded-only condition left it displayed and
+                // batch-actionable with its stale record (slice C M9).
+                Refresh();
             },
             onOpenMovie: movie => MovieSelected?.Invoke(this, movie),
             onOpenShow: show => ShowSelected?.Invoke(this, show));
     }
 
-    private void ShowBatchContextMenu(GridView grid, ContextRequestedEventArgs e, List<LibraryCardItem> selectedItems)
+    private async Task ShowBatchContextMenuAsync(
+        GridView grid, FlyoutShowOptions options, List<LibraryCardItem> selectedItems)
     {
+        // The direction labels need per-item personal state and the custom
+        // lists: synchronous DB reads on the UI thread froze Select-All
+        // right-clicks, and a stale card whose row was deleted threw out of
+        // the ContextRequested handler uncaught (slice C Library M5). Read
+        // off-thread, tolerate per-item failures (a deleted row counts as
+        // "not favorite / not watchlisted" for label purposes; the batch
+        // itself isolates and reports it), then show the menu. The menu
+        // acts on this exact snapshot, so its labels describe the set that
+        // will actually be mutated (M4).
+        var generation = _activationGeneration;
+        bool anyNotFav;
+        bool anyNotWatchlist;
+        IReadOnlyList<CustomList> customLists;
+        try
+        {
+            (anyNotFav, anyNotWatchlist, customLists) = await Task.Run(() =>
+            {
+                var notFav = false;
+                var notWatchlist = false;
+                foreach (var item in selectedItems)
+                {
+                    try
+                    {
+                        if (item.IsShow)
+                        {
+                            var state = AppServices.ShowPersonal.GetState(item.Id);
+                            notFav |= !state.IsFavorite;
+                            notWatchlist |= !state.WatchLater;
+                        }
+                        else
+                        {
+                            var snapshot = AppServices.Personal.GetPersonalSnapshot(item.Id);
+                            notFav |= snapshot.Preference != PersonalPreference.Liked;
+                            notWatchlist |= !snapshot.Watchlisted;
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        Trace.WriteLine($"[LibraryPage.ShowBatchContextMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                        notFav = true;
+                        notWatchlist = true;
+                    }
+                }
+
+                IReadOnlyList<CustomList> lists;
+                try
+                {
+                    lists = AppServices.Personal.ListCustomLists();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[LibraryPage.ShowBatchContextMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                    lists = [];
+                }
+
+                return (notFav, notWatchlist, lists);
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+            return;
+        }
+
+        if (generation != _activationGeneration || !_isActivated)
+        {
+            return;
+        }
+
         var menu = new MenuFlyout();
-        var options = e.TryGetPosition(grid, out var position)
-            ? new FlyoutShowOptions { Position = position }
-            : new FlyoutShowOptions();
-
         int count = selectedItems.Count;
-
-        bool anyNotFav = selectedItems.Any(item =>
-        {
-            if (item.IsShow)
-                return !AppServices.ShowPersonal.GetState(item.Id).IsFavorite;
-            return AppServices.Personal.GetPersonalSnapshot(item.Id).Preference != PersonalPreference.Liked;
-        });
-
-        bool anyNotWatchlist = selectedItems.Any(item =>
-        {
-            if (item.IsShow)
-                return !AppServices.ShowPersonal.GetState(item.Id).WatchLater;
-            return !AppServices.Personal.GetPersonalSnapshot(item.Id).Watchlisted;
-        });
 
         var favItem = new MenuFlyoutItem
         {
@@ -2043,7 +2206,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             try
             {
-                await SetSelectedFavoritesAsync(anyNotFav);
+                await SetSelectedFavoritesAsync(anyNotFav, selectedItems);
             }
             catch (Exception ex)
             {
@@ -2063,7 +2226,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             try
             {
-                await SetSelectedWatchlistAsync(anyNotWatchlist);
+                await SetSelectedWatchlistAsync(anyNotWatchlist, selectedItems);
             }
             catch (Exception ex)
             {
@@ -2082,7 +2245,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         };
         watchedItem.Click += async (_, _) =>
         {
-            try { await SetSelectedWatchedAsync(anyUnwatched); }
+            try { await SetSelectedWatchedAsync(anyUnwatched, selectedItems); }
             catch (Exception ex) { ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false); }
         };
         menu.Items.Add(watchedItem);
@@ -2100,7 +2263,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             };
             excludeItem.Click += async (_, _) =>
             {
-                try { await SetSelectedExcludedAsync(anyNotExcluded); }
+                try { await SetSelectedExcludedAsync(anyNotExcluded, selectedItems); }
                 catch (Exception ex) { ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false); }
             };
             menu.Items.Add(excludeItem);
@@ -2112,49 +2275,41 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             Icon = new FontIcon { Glyph = "\uE710" }
         };
 
-        try
+        if (customLists.Count > 0)
         {
-            var customLists = AppServices.Personal.ListCustomLists();
-            if (customLists.Count > 0)
+            foreach (var list in customLists)
             {
-                foreach (var list in customLists)
+                var listItem = new MenuFlyoutItem
                 {
-                    var listItem = new MenuFlyoutItem
+                    Text = list.Name,
+                    Icon = new FontIcon { Glyph = "\uE8B7" }
+                };
+                listItem.Click += async (_, _) =>
+                {
+                    try
                     {
-                        Text = list.Name,
-                        Icon = new FontIcon { Glyph = "\uE8B7" }
-                    };
-                    listItem.Click += async (_, _) =>
+                        await AddSelectedToCustomListAsync(list.Id, list.Name, selectedItems);
+                    }
+                    catch (Exception ex)
                     {
-                        try
-                        {
-                            await AddSelectedToCustomListAsync(list.Id, list.Name);
-                        }
-                        catch (Exception ex)
-                        {
-                            ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
-                        }
-                    };
-                    addToListSub.Items.Add(listItem);
-                }
-                addToListSub.Items.Add(new MenuFlyoutSeparator());
+                        ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+                    }
+                };
+                addToListSub.Items.Add(listItem);
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Trace.WriteLine($"[LibraryPage.ShowBatchContextMenu] {ex.GetType().Name}: {ex.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            addToListSub.Items.Add(new MenuFlyoutSeparator());
         }
 
         var createNewItem = new MenuFlyoutItem
         {
-            Text = LocalizationService.Text("NewList") ?? "New list…",
+            Text = LocalizationService.Text("NewList") ?? "New list\u2026",
             Icon = new FontIcon { Glyph = "\uE710" }
         };
         createNewItem.Click += async (_, _) =>
         {
             try
             {
-                await CreateNewListAndAddSelectedAsync();
+                await CreateNewListAndAddSelectedAsync(selectedItems);
             }
             catch (Exception ex)
             {
@@ -2184,122 +2339,419 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         };
         menu.Items.Add(clearItem);
 
-        e.Handled = true;
         menu.ShowAt(grid, options);
     }
 
-    private async Task SetSelectedFavoritesAsync(bool setFavorite)
+    // ---------------------------------------------------------------------
+    // Batch actions (audit 2026-12-28 Library H1/H2 + D-A2).
+    //
+    // Every batch action shares one busy guard, per-item failure isolation
+    // (one bad item must not abandon the rest half-applied with no Trakt
+    // push, no refresh and a generic toast), tmdb resolution BEFORE the
+    // local mutation, honest applied-only counting (a no-op item is never
+    // pushed to Trakt — pushing it with "now" fabricated a play), and
+    // click-order Trakt pushes: the pending action is registered
+    // synchronously as each item is applied, and the push itself runs on
+    // the ordered chain instead of a fire-and-forget Task.Run, so an
+    // opposite batch cannot land first and exiting before the push runs
+    // still leaves the durable pending row for the next sync to drain.
+    // ---------------------------------------------------------------------
+
+    private bool TryClaimBatch() =>
+        System.Threading.Interlocked.Exchange(ref _batchWatchedBusy, 1) == 0;
+
+    private void ReleaseBatch() =>
+        System.Threading.Volatile.Write(ref _batchWatchedBusy, 0);
+
+    private void EnqueueTraktPush(Func<Task> push)
     {
-        var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
-        if (selected.Count == 0) return;
-
-        int count = selected.Count;
-        var movieTmdbIds = new List<long>();
-        var showTmdbIds = new List<long>();
-
-        await Task.Run(() =>
-        {
-            foreach (var item in selected)
+        // Called on the UI thread in click order; chaining preserves that
+        // order end to end. Pending registration already happened per item
+        // inside the batch loop (RegisterPendingQuietly), in click order
+        // because the shared batch guard admits one batch at a time — the
+        // MyLists/MovieDetails register-then-chain pattern, adapted to
+        // batches whose applied set is only known item by item.
+        _traktPushChain = _traktPushChain.ContinueWith(
+            async _ =>
             {
-                if (item.IsShow)
-                {
-                    AppServices.ShowPersonal.SetFavorite(item.Id, setFavorite);
-                    var tmdbId = AppServices.GetShowTmdbId(item.Id);
-                    if (tmdbId is > 0) showTmdbIds.Add(tmdbId.Value);
-                }
-                else
-                {
-                    if (setFavorite)
-                        AppServices.Personal.SetPersonalPreference(item.Id, PersonalPreference.Liked);
-                    else
-                        AppServices.Personal.ClearPersonalPreference(item.Id);
-
-                    var tmdbId = AppServices.GetMovieTmdbId(item.Id);
-                    if (tmdbId is > 0) movieTmdbIds.Add(tmdbId.Value);
-                }
-            }
-        });
-
-        if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await trakt.PushBatchFavoritesAsync(movieTmdbIds, showTmdbIds, setFavorite).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    AppDiagnosticsLog.Record("LibraryBatch", $"PushBatchFavoritesAsync failed: {ex.Message}");
-                }
-            });
-        }
-
-        ClearSelection();
-        ReconcileLocalSnapshotChanges();
-        Refresh();
-
-        string msg = setFavorite
-            ? LocalizationService.Format("AddedToFavoritesFormat", count)
-            : LocalizationService.Format("RemovedFromFavoritesFormat", count);
-        ShowHeaderNotification(msg, isSuccess: true);
+                try { await push().ConfigureAwait(false); }
+                catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"Trakt push failed: {ex.Message}"); }
+            },
+            System.Threading.CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default).Unwrap();
     }
 
-    private async Task SetSelectedWatchlistAsync(bool setWatchlist)
+    /// <summary>
+    /// Registers one applied item's pending Trakt action from inside the
+    /// batch loop, so an exit mid-batch still leaves a durable pending row
+    /// for every item already changed locally. A registration failure is
+    /// logged, not fatal to the item: the batch push's own upfront queueing
+    /// covers items with no registration outstanding.
+    /// </summary>
+    private static void RegisterPendingQuietly(Action<TraktSyncService> register)
     {
-        var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
-        if (selected.Count == 0) return;
-
-        int count = selected.Count;
-        var movieTmdbIds = new List<long>();
-        var showTmdbIds = new List<long>();
-
-        await Task.Run(() =>
+        if (AppServices.Trakt is not TraktSyncService service)
         {
-            foreach (var item in selected)
+            return;
+        }
+
+        try
+        {
+            register(service);
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("LibraryBatch", $"Trakt pending registration failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Shared batch continuation: clear only the batch's own selection
+    /// (a selection made while the batch ran survives), reconcile, refresh,
+    /// and re-select items that failed before changing anything so they can
+    /// be retried alone. Landing on a later visit (generation changed)
+    /// touches neither that visit's selection nor its UI — unless the user
+    /// has already returned, in which case the cards are refreshed now
+    /// instead of staying stale until the next leave/return.
+    /// </summary>
+    private void FinishBatch(
+        HashSet<(bool IsShow, int Id)> batchKeys,
+        HashSet<(bool IsShow, int Id)> failedKeys,
+        int generation)
+    {
+        if (generation != _activationGeneration)
+        {
+            if (_isActivated)
             {
-                if (item.IsShow)
+                ReconcileLocalSnapshotChanges();
+                Refresh();
+            }
+            else
+            {
+                _needsRefreshOnActivate = true;
+            }
+            return;
+        }
+
+        ClearSelectionFor(batchKeys);
+        ReconcileLocalSnapshotChanges();
+        Refresh();
+        if (failedKeys.Count > 0)
+        {
+            foreach (var card in GetDisplayedItems())
+            {
+                if (failedKeys.Contains((card.IsShow, card.Id)))
                 {
-                    AppServices.ShowPersonal.SetWatchLater(item.Id, setWatchlist);
-                    var tmdbId = AppServices.GetShowTmdbId(item.Id);
-                    if (tmdbId is > 0) showTmdbIds.Add(tmdbId.Value);
+                    card.IsSelected = true;
+                }
+            }
+            UpdateSelectionState();
+        }
+    }
+
+    private async Task SetSelectedFavoritesAsync(
+        bool setFavorite,
+        IReadOnlyList<LibraryCardItem>? snapshot = null)
+    {
+        if (!TryClaimBatch())
+        {
+            return;
+        }
+
+        try
+        {
+            var selected = snapshot ?? GetDisplayedItems().Where(item => item.IsSelected).ToList();
+            if (selected.Count == 0) return;
+
+            var generation = _activationGeneration;
+            var batchKeys = selected.Select(item => (item.IsShow, item.Id)).ToHashSet();
+            var movieTmdbIds = new List<long>();
+            var showTmdbIds = new List<long>();
+            var registeredMovieTmdb = new HashSet<int>();
+            var registeredShowTmdb = new HashSet<int>();
+            var completed = 0;
+            Exception? failure = null;
+            var failedKeys = new HashSet<(bool IsShow, int Id)>();
+
+            await Task.Run(() =>
+            {
+                foreach (var item in selected)
+                {
+                    int? tmdbId = null;
+                    var applied = false;
+                    var mutationAttempted = false;
+                    var collected = false;
+
+                    void CollectApplied()
+                    {
+                        if (collected) return;
+                        collected = true;
+                        completed++;
+                        if (tmdbId is > 0
+                            && (item.IsShow ? registeredShowTmdb : registeredMovieTmdb).Add(tmdbId.Value))
+                        {
+                            (item.IsShow ? showTmdbIds : movieTmdbIds).Add(tmdbId.Value);
+                            var id = tmdbId.Value;
+                            RegisterPendingQuietly(service =>
+                            {
+                                if (item.IsShow) service.RegisterPendingShowFavorite(id, setFavorite);
+                                else service.RegisterPendingMovieFavorite(id, setFavorite);
+                            });
+                        }
+                    }
+
+                    bool IsNowAtTarget()
+                    {
+                        try
+                        {
+                            return item.IsShow
+                                ? AppServices.ShowPersonal.GetState(item.Id).IsFavorite == setFavorite
+                                : (AppServices.Personal.GetPersonalSnapshot(item.Id).Preference
+                                    == PersonalPreference.Liked) == setFavorite;
+                        }
+                        catch
+                        {
+                            return false;
+                        }
+                    }
+
+                    try
+                    {
+                        tmdbId = item.IsShow
+                            ? AppServices.GetShowTmdbId(item.Id)
+                            : AppServices.GetMovieTmdbId(item.Id);
+                        if (item.IsShow)
+                        {
+                            if (AppServices.ShowPersonal.GetState(item.Id).IsFavorite != setFavorite)
+                            {
+                                mutationAttempted = true;
+                                AppServices.ShowPersonal.SetFavorite(item.Id, setFavorite);
+                                applied = true;
+                            }
+                        }
+                        else
+                        {
+                            var preference = AppServices.Personal.GetPersonalSnapshot(item.Id).Preference;
+                            if (setFavorite && preference != PersonalPreference.Liked)
+                            {
+                                mutationAttempted = true;
+                                AppServices.Personal.SetPersonalPreference(item.Id, PersonalPreference.Liked);
+                                applied = true;
+                            }
+                            else if (!setFavorite && preference == PersonalPreference.Liked)
+                            {
+                                // Only clear a Liked value: clearing blindly
+                                // also wiped a Blacklisted (excluded) state
+                                // that appeared after the menu snapshot.
+                                mutationAttempted = true;
+                                AppServices.Personal.ClearPersonalPreference(item.Id);
+                                applied = true;
+                            }
+                        }
+
+                        if (applied)
+                        {
+                            CollectApplied();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Throw after the local mutation landed (review
+                        // 2026-12-28 R1): retry would see the item already
+                        // at target, applied=false, and never push it.
+                        // Re-read the state; if it landed, collect/register/
+                        // push it now instead of stranding it as a failure.
+                        if (mutationAttempted && IsNowAtTarget())
+                        {
+                            AppDiagnosticsLog.Record("LibraryBatch",
+                                $"SetSelectedFavorites item {item.Id} threw after applying ({ex.Message}); state re-read confirms it landed, pushing it.");
+                            CollectApplied();
+                        }
+                        else
+                        {
+                            failure ??= ex;
+                            failedKeys.Add((item.IsShow, item.Id));
+                        }
+                    }
+                }
+            });
+
+            if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
+            {
+                EnqueueTraktPush(
+                    () => trakt.PushBatchFavoritesAsync(movieTmdbIds, showTmdbIds, setFavorite));
+            }
+
+            FinishBatch(batchKeys, failedKeys, generation);
+            if (generation == _activationGeneration)
+            {
+                if (failure is not null)
+                {
+                    AppDiagnosticsLog.Record("LibraryBatch",
+                        $"SetSelectedFavorites partial failure ({completed}/{completed + failedKeys.Count}): {failure.Message}");
+                    ShowHeaderNotification(
+                        LocalizationService.Format("BatchWatchedPartialFormat", completed, completed + failedKeys.Count),
+                        isSuccess: false);
                 }
                 else
                 {
-                    if (setWatchlist)
-                        AppServices.Personal.AddToWatchlist(item.Id);
-                    else
-                        AppServices.Personal.RemoveFromWatchlist(item.Id);
-
-                    var tmdbId = AppServices.GetMovieTmdbId(item.Id);
-                    if (tmdbId is > 0) movieTmdbIds.Add(tmdbId.Value);
+                    ShowHeaderNotification(
+                        LocalizationService.Format(
+                            setFavorite ? "AddedToFavoritesFormat" : "RemovedFromFavoritesFormat", completed),
+                        isSuccess: true);
                 }
             }
-        });
-
-        if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
+        }
+        finally
         {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await trakt.PushBatchWatchlistAsync(movieTmdbIds, showTmdbIds, setWatchlist).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    AppDiagnosticsLog.Record("LibraryBatch", $"PushBatchWatchlistAsync failed: {ex.Message}");
-                }
-            });
+            ReleaseBatch();
+        }
+    }
+
+    private async Task SetSelectedWatchlistAsync(
+        bool setWatchlist,
+        IReadOnlyList<LibraryCardItem>? snapshot = null)
+    {
+        if (!TryClaimBatch())
+        {
+            return;
         }
 
-        ClearSelection();
-        ReconcileLocalSnapshotChanges();
-        Refresh();
+        try
+        {
+            var selected = snapshot ?? GetDisplayedItems().Where(item => item.IsSelected).ToList();
+            if (selected.Count == 0) return;
 
-        string msg = setWatchlist
-            ? LocalizationService.Format("AddedToWatchlistFormat", count)
-            : LocalizationService.Format("RemovedFromWatchlistFormat", count);
-        ShowHeaderNotification(msg, isSuccess: true);
+            var generation = _activationGeneration;
+            var batchKeys = selected.Select(item => (item.IsShow, item.Id)).ToHashSet();
+            var movieTmdbIds = new List<long>();
+            var showTmdbIds = new List<long>();
+            var registeredMovieTmdb = new HashSet<int>();
+            var registeredShowTmdb = new HashSet<int>();
+            var completed = 0;
+            Exception? failure = null;
+            var failedKeys = new HashSet<(bool IsShow, int Id)>();
+
+            await Task.Run(() =>
+            {
+                foreach (var item in selected)
+                {
+                    int? tmdbId = null;
+                    var applied = false;
+                    var mutationAttempted = false;
+                    var collected = false;
+
+                    void CollectApplied()
+                    {
+                        if (collected) return;
+                        collected = true;
+                        completed++;
+                        if (tmdbId is > 0
+                            && (item.IsShow ? registeredShowTmdb : registeredMovieTmdb).Add(tmdbId.Value))
+                        {
+                            (item.IsShow ? showTmdbIds : movieTmdbIds).Add(tmdbId.Value);
+                            var id = tmdbId.Value;
+                            RegisterPendingQuietly(service =>
+                            {
+                                if (item.IsShow) service.RegisterPendingShowWatchlist(id, setWatchlist);
+                                else service.RegisterPendingMovieWatchlist(id, setWatchlist);
+                            });
+                        }
+                    }
+
+                    bool IsNowAtTarget()
+                    {
+                        try
+                        {
+                            return item.IsShow
+                                ? AppServices.ShowPersonal.GetState(item.Id).WatchLater == setWatchlist
+                                : AppServices.Personal.GetPersonalSnapshot(item.Id).Watchlisted == setWatchlist;
+                        }
+                        catch
+                        {
+                            return false;
+                        }
+                    }
+
+                    try
+                    {
+                        tmdbId = item.IsShow
+                            ? AppServices.GetShowTmdbId(item.Id)
+                            : AppServices.GetMovieTmdbId(item.Id);
+                        if (item.IsShow)
+                        {
+                            if (AppServices.ShowPersonal.GetState(item.Id).WatchLater != setWatchlist)
+                            {
+                                mutationAttempted = true;
+                                AppServices.ShowPersonal.SetWatchLater(item.Id, setWatchlist);
+                                applied = true;
+                            }
+                        }
+                        else if (AppServices.Personal.GetPersonalSnapshot(item.Id).Watchlisted != setWatchlist)
+                        {
+                            mutationAttempted = true;
+                            if (setWatchlist)
+                                AppServices.Personal.AddToWatchlist(item.Id);
+                            else
+                                AppServices.Personal.RemoveFromWatchlist(item.Id);
+                            applied = true;
+                        }
+
+                        if (applied)
+                        {
+                            CollectApplied();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Throw after the local mutation landed (R1): retry
+                        // would see the item at target and never push it.
+                        if (mutationAttempted && IsNowAtTarget())
+                        {
+                            AppDiagnosticsLog.Record("LibraryBatch",
+                                $"SetSelectedWatchlist item {item.Id} threw after applying ({ex.Message}); state re-read confirms it landed, pushing it.");
+                            CollectApplied();
+                        }
+                        else
+                        {
+                            failure ??= ex;
+                            failedKeys.Add((item.IsShow, item.Id));
+                        }
+                    }
+                }
+            });
+
+            if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
+            {
+                EnqueueTraktPush(
+                    () => trakt.PushBatchWatchlistAsync(movieTmdbIds, showTmdbIds, setWatchlist));
+            }
+
+            FinishBatch(batchKeys, failedKeys, generation);
+            if (generation == _activationGeneration)
+            {
+                if (failure is not null)
+                {
+                    AppDiagnosticsLog.Record("LibraryBatch",
+                        $"SetSelectedWatchlist partial failure ({completed}/{completed + failedKeys.Count}): {failure.Message}");
+                    ShowHeaderNotification(
+                        LocalizationService.Format("BatchWatchedPartialFormat", completed, completed + failedKeys.Count),
+                        isSuccess: false);
+                }
+                else
+                {
+                    ShowHeaderNotification(
+                        LocalizationService.Format(
+                            setWatchlist ? "AddedToWatchlistFormat" : "RemovedFromWatchlistFormat", completed),
+                        isSuccess: true);
+                }
+            }
+        }
+        finally
+        {
+            ReleaseBatch();
+        }
     }
 
     private async void BatchMarkWatchedButton_Click(object sender, RoutedEventArgs e)
@@ -2309,7 +2761,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
             if (selected.Count == 0) return;
             bool anyUnwatched = selected.Any(item => !item.Watched);
-            await SetSelectedWatchedAsync(anyUnwatched);
+            await SetSelectedWatchedAsync(anyUnwatched, selected);
         }
         catch (Exception ex)
         {
@@ -2317,99 +2769,372 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    private async Task SetSelectedWatchedAsync(bool setWatched)
+    private async Task SetSelectedWatchedAsync(
+        bool setWatched,
+        IReadOnlyList<LibraryCardItem>? snapshot = null)
     {
-        var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
-        if (selected.Count == 0) return;
-
-        int count = selected.Count;
-        var movieTmdbIds = new List<int>();
-        var showTmdbIds = new List<int>();
-
-        await Task.Run(() =>
+        // Reentrancy guard: the batch button and the batch context menu both
+        // land here, and a double-click used to run two concurrent batches
+        // whose watched-direction "no events yet" check raced itself into
+        // duplicate watch events. The guard now covers every batch action.
+        if (!TryClaimBatch())
         {
-            foreach (var item in selected)
-            {
-                if (item.IsShow)
-                {
-                    if (setWatched)
-                    {
-                        AppServices.WatchHistory.RecordShowWatch(item.Id);
-                    }
-                    else
-                    {
-                        var details = AppServices.Tv.GetShowDetails(item.Id);
-                        foreach (var season in details.Seasons)
-                        {
-                            AppServices.WatchHistory.RemoveSeasonWatch(item.Id, season.Number);
-                        }
-                    }
-                    var tmdbId = AppServices.GetShowTmdbId(item.Id);
-                    if (tmdbId is > 0) showTmdbIds.Add(tmdbId.Value);
-                }
-                else
-                {
-                    if (setWatched)
-                    {
-                        if (AppServices.Personal.ListWatchEvents(item.Id).Count == 0)
-                            AppServices.Personal.RecordWatch(item.Id);
-                    }
-                    else
-                    {
-                        foreach (var ev in AppServices.Personal.ListWatchEvents(item.Id))
-                            AppServices.Personal.RemoveWatchEvent(ev.Id);
-                    }
-                    var tmdbId = AppServices.GetMovieTmdbId(item.Id);
-                    if (tmdbId is > 0) movieTmdbIds.Add(tmdbId.Value);
-                }
-            }
-        });
-
-        if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
-        {
-            var now = DateTimeOffset.UtcNow;
-            _ = Task.Run(async () =>
-            {
-                foreach (var tmdbId in movieTmdbIds)
-                {
-                    try { await trakt.PushMovieWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
-                    catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"PushMovieWatchedAsync failed: {ex.Message}"); }
-                }
-                foreach (var tmdbId in showTmdbIds)
-                {
-                    try { await trakt.PushShowWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
-                    catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"PushShowWatchedAsync failed: {ex.Message}"); }
-                }
-            });
+            return;
         }
 
-        ClearSelection();
-        ReconcileLocalSnapshotChanges();
-        Refresh();
-        ShowHeaderNotification(
-            LocalizationService.Format(setWatched ? "BatchMarkedWatchedFormat" : "BatchMarkedUnwatchedFormat", count),
-            isSuccess: true);
+        try
+        {
+            var selected = snapshot ?? GetDisplayedItems().Where(item => item.IsSelected).ToList();
+            if (selected.Count == 0) return;
+
+            // Unwatched is destructive (every watch date deleted, removal
+            // pushed to Trakt, no undo), so it confirms first; marking
+            // watched stays one click.
+            if (!setWatched
+                && !await MarkUnwatchedConfirm.ForBatchAsync(XamlRoot, selected.Count))
+            {
+                return;
+            }
+
+            var generation = _activationGeneration;
+            var batchKeys = selected.Select(item => (item.IsShow, item.Id)).ToHashSet();
+            // One click-time timestamp for every item: the pending
+            // registration fingerprint and the push must carry the same
+            // watched-at or the push cannot claim its registration.
+            var now = DateTimeOffset.UtcNow;
+            var movieTmdbIds = new List<int>();
+            var showTmdbIds = new List<int>();
+            var registeredMovieTmdb = new HashSet<int>();
+            var registeredShowTmdb = new HashSet<int>();
+            var completed = 0;
+            Exception? failure = null;
+            // Items that failed (including partly-applied ones) stay
+            // selected after the refresh so the user can retry just those.
+            var failedKeys = new HashSet<(bool IsShow, int Id)>();
+
+            await Task.Run(() =>
+            {
+                foreach (var item in selected)
+                {
+                    // Resolve the Trakt id BEFORE mutating: resolving after
+                    // the local change meant a throw there (or mid-loop)
+                    // left a changed item with no id collected, so its
+                    // change was never pushed and the next pull resurrected it.
+                    int? tmdbId = null;
+                    var applied = false;
+                    var mutationAttempted = false;
+                    var collected = false;
+
+                    void CollectApplied()
+                    {
+                        if (collected) return;
+                        collected = true;
+                        completed++;
+                        if (tmdbId is > 0
+                            && (item.IsShow ? registeredShowTmdb : registeredMovieTmdb).Add(tmdbId.Value))
+                        {
+                            (item.IsShow ? showTmdbIds : movieTmdbIds).Add(tmdbId.Value);
+                            var id = tmdbId.Value;
+                            RegisterPendingQuietly(service =>
+                            {
+                                if (item.IsShow) service.RegisterPendingShowWatched(id, now, setWatched);
+                                else service.RegisterPendingMovieWatched(id, now, setWatched);
+                            });
+                        }
+                    }
+
+                    bool IsNowAtTarget()
+                    {
+                        try
+                        {
+                            if (item.IsShow)
+                            {
+                                var details = AppServices.Tv.GetShowDetails(item.Id);
+                                var episodeCount = details.Seasons.Sum(season => season.Episodes.Count);
+                                var watchedCount = details.Seasons.Sum(
+                                    season => season.Episodes.Count(episode => episode.Watched));
+                                return setWatched
+                                    ? episodeCount > 0 && watchedCount >= episodeCount
+                                    : watchedCount == 0;
+                            }
+
+                            var eventCount = AppServices.Personal.ListWatchEvents(item.Id).Count;
+                            return setWatched ? eventCount > 0 : eventCount == 0;
+                        }
+                        catch
+                        {
+                            return false;
+                        }
+                    }
+
+                    try
+                    {
+                        tmdbId = item.IsShow
+                            ? AppServices.GetShowTmdbId(item.Id)
+                            : AppServices.GetMovieTmdbId(item.Id);
+                        if (item.IsShow)
+                        {
+                            var details = AppServices.Tv.GetShowDetails(item.Id);
+                            var episodeCount = details.Seasons.Sum(season => season.Episodes.Count);
+                            var watchedCount = details.Seasons.Sum(
+                                season => season.Episodes.Count(episode => episode.Watched));
+                            if (setWatched)
+                            {
+                                // Honest applied: an already-fully-watched
+                                // show inserts 0 events and must not be
+                                // pushed with "now" (fabricated play, D-A2).
+                                if (episodeCount > 0 && watchedCount < episodeCount)
+                                {
+                                    mutationAttempted = true;
+                                    // 28-S17: stamp the batch `now`, not a fresh
+                                    // clock read, so local and Trakt agree.
+                                    applied = AppServices.WatchHistory.RecordShowWatch(item.Id, now) > 0;
+                                }
+                            }
+                            else if (watchedCount > 0)
+                            {
+                                mutationAttempted = true;
+                                foreach (var season in details.Seasons)
+                                {
+                                    applied |= AppServices.WatchHistory.RemoveSeasonWatch(item.Id, season.Number) > 0;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            if (setWatched)
+                            {
+                                if (AppServices.Personal.ListWatchEvents(item.Id).Count == 0)
+                                {
+                                    mutationAttempted = true;
+                                    AppServices.Personal.RecordWatch(item.Id, now);
+                                    applied = true;
+                                }
+                            }
+                            else
+                            {
+                                var watchEvents = AppServices.Personal.ListWatchEvents(item.Id);
+                                if (watchEvents.Count > 0)
+                                {
+                                    mutationAttempted = true;
+                                }
+                                foreach (var ev in watchEvents)
+                                {
+                                    AppServices.Personal.RemoveWatchEvent(ev.Id);
+                                    applied = true;
+                                }
+                            }
+                        }
+
+                        // Only items that actually changed locally are
+                        // counted, registered and pushed. A no-op in a mixed
+                        // batch previously still pushed: watched fabricated
+                        // an extra play today, unwatched sent the
+                        // timestamp-less remove that deletes Trakt-only plays.
+                        if (applied)
+                        {
+                            CollectApplied();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // One bad item must not abandon the rest of the batch
+                        // half-applied with no Trakt push and no refresh.
+                        // A partly-applied destructive item is NOT counted
+                        // or pushed: the timestamp-less remove would wipe
+                        // every Trakt play while local seasons/events
+                        // remain (slice C Library M7). It stays selected
+                        // for retry; the retry's remove then matches a
+                        // fully-removed local state.
+                        // But a throw AFTER the mutation fully landed
+                        // (review 2026-12-28 R1) must not strand the item:
+                        // retry would see it at target, applied=false, and
+                        // never push it. Re-read the state; only a fully
+                        // landed mutation is collected/registered/pushed.
+                        if (mutationAttempted && IsNowAtTarget())
+                        {
+                            AppDiagnosticsLog.Record("LibraryBatch",
+                                $"SetSelectedWatched item {item.Id} threw after applying ({ex.Message}); state re-read confirms it landed, pushing it.");
+                            CollectApplied();
+                        }
+                        else
+                        {
+                            failure ??= ex;
+                            failedKeys.Add((item.IsShow, item.Id));
+                        }
+                    }
+                }
+            });
+
+            if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
+            {
+                EnqueueTraktPush(async () =>
+                {
+                    foreach (var tmdbId in movieTmdbIds)
+                    {
+                        try { await trakt.PushMovieWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
+                        catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"PushMovieWatchedAsync failed: {ex.Message}"); }
+                    }
+                    foreach (var tmdbId in showTmdbIds)
+                    {
+                        try { await trakt.PushShowWatchedAsync(tmdbId, now, setWatched).ConfigureAwait(false); }
+                        catch (Exception ex) { AppDiagnosticsLog.Record("LibraryBatch", $"PushShowWatchedAsync failed: {ex.Message}"); }
+                    }
+                });
+            }
+
+            FinishBatch(batchKeys, failedKeys, generation);
+            if (generation == _activationGeneration)
+            {
+                if (failure is not null)
+                {
+                    AppDiagnosticsLog.Record("LibraryBatch",
+                        $"SetSelectedWatched partial failure ({completed}/{completed + failedKeys.Count}): {failure.Message}");
+                    ShowHeaderNotification(
+                        LocalizationService.Format("BatchWatchedPartialFormat", completed, completed + failedKeys.Count),
+                        isSuccess: false);
+                }
+                else
+                {
+                    ShowHeaderNotification(
+                        LocalizationService.Format(
+                            setWatched ? "BatchMarkedWatchedFormat" : "BatchMarkedUnwatchedFormat", completed),
+                        isSuccess: true);
+                }
+            }
+        }
+        finally
+        {
+            ReleaseBatch();
+        }
     }
 
-    private async Task SetSelectedExcludedAsync(bool exclude)
+    private async Task SetSelectedExcludedAsync(
+        bool exclude,
+        IReadOnlyList<LibraryCardItem>? snapshot = null)
     {
-        var selectedMovies = GetDisplayedItems().Where(item => item.IsSelected && !item.IsShow).ToList();
-        if (selectedMovies.Count == 0) return;
-
-        await Task.Run(() =>
+        if (!TryClaimBatch())
         {
-            foreach (var item in selectedMovies)
-            {
-                if (exclude)
-                    AppServices.Personal.SetPersonalPreference(item.Id, PersonalPreference.Blacklisted);
-                else
-                    AppServices.Personal.ClearPersonalPreference(item.Id);
-            }
-        });
+            return;
+        }
 
-        ClearSelection();
-        ReconcileLocalSnapshotChanges();
-        Refresh();
+        try
+        {
+            var selectedMovies = (snapshot ?? GetDisplayedItems().Where(item => item.IsSelected).ToList())
+                .Where(item => !item.IsShow)
+                .ToList();
+            if (selectedMovies.Count == 0) return;
+
+            var generation = _activationGeneration;
+            var batchKeys = selectedMovies.Select(item => (item.IsShow, item.Id)).ToHashSet();
+            // Excluding a favorited movie overwrites Liked with Blacklisted
+            // (one preference slot): the favorite is gone locally, so its
+            // Trakt favorite is removed too instead of diverging silently.
+            var favoriteRemovalTmdbIds = new List<long>();
+            var registeredTmdb = new HashSet<int>();
+            var completed = 0;
+            Exception? failure = null;
+            var failedKeys = new HashSet<(bool IsShow, int Id)>();
+
+            await Task.Run(() =>
+            {
+                foreach (var item in selectedMovies)
+                {
+                    int? tmdbId = null;
+                    var mutationAttempted = false;
+                    var collected = false;
+
+                    void CollectApplied()
+                    {
+                        if (collected) return;
+                        collected = true;
+                        completed++;
+                        if (exclude && tmdbId is > 0 && registeredTmdb.Add(tmdbId.Value))
+                        {
+                            favoriteRemovalTmdbIds.Add(tmdbId.Value);
+                            var id = tmdbId.Value;
+                            RegisterPendingQuietly(service =>
+                                service.RegisterPendingMovieFavorite(id, isFavorite: false));
+                        }
+                    }
+
+                    bool IsNowAtTarget()
+                    {
+                        try
+                        {
+                            var preference = AppServices.Personal
+                                .GetPersonalSnapshot(item.Id).Preference;
+                            return exclude
+                                ? preference == PersonalPreference.Blacklisted
+                                : preference != PersonalPreference.Blacklisted;
+                        }
+                        catch
+                        {
+                            return false;
+                        }
+                    }
+
+                    try
+                    {
+                        var preference = AppServices.Personal.GetPersonalSnapshot(item.Id).Preference;
+                        if (exclude && preference != PersonalPreference.Blacklisted)
+                        {
+                            tmdbId = preference == PersonalPreference.Liked
+                                ? AppServices.GetMovieTmdbId(item.Id)
+                                : null;
+                            mutationAttempted = true;
+                            AppServices.Personal.SetPersonalPreference(item.Id, PersonalPreference.Blacklisted);
+                            CollectApplied();
+                        }
+                        else if (!exclude && preference == PersonalPreference.Blacklisted)
+                        {
+                            // Only clear a Blacklisted value; un-excluding
+                            // must not wipe a Liked state (slice C M8).
+                            mutationAttempted = true;
+                            AppServices.Personal.ClearPersonalPreference(item.Id);
+                            CollectApplied();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Throw after the local mutation landed (R1): retry
+                        // would see the item at target and the favorite
+                        // removal would never be pushed.
+                        if (mutationAttempted && IsNowAtTarget())
+                        {
+                            AppDiagnosticsLog.Record("LibraryBatch",
+                                $"SetSelectedExcluded item {item.Id} threw after applying ({ex.Message}); state re-read confirms it landed, pushing it.");
+                            CollectApplied();
+                        }
+                        else
+                        {
+                            failure ??= ex;
+                            failedKeys.Add((item.IsShow, item.Id));
+                        }
+                    }
+                }
+            });
+
+            if (AppServices.Trakt is { } trakt && favoriteRemovalTmdbIds.Count > 0)
+            {
+                EnqueueTraktPush(
+                    () => trakt.PushBatchFavoritesAsync(favoriteRemovalTmdbIds, [], isFavorite: false));
+            }
+
+            FinishBatch(batchKeys, failedKeys, generation);
+            if (generation == _activationGeneration && failure is not null)
+            {
+                AppDiagnosticsLog.Record("LibraryBatch",
+                    $"SetSelectedExcluded partial failure ({completed}/{completed + failedKeys.Count}): {failure.Message}");
+                ShowHeaderNotification(
+                    LocalizationService.Format("BatchWatchedPartialFormat", completed, completed + failedKeys.Count),
+                    isSuccess: false);
+            }
+        }
+        finally
+        {
+            ReleaseBatch();
+        }
     }
 
     #region Batch Selection & Marquee
@@ -2445,6 +3170,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         if (modeActive)
         {
             SelectionCommandBar.Visibility = Visibility.Visible;
+            // The button marks unwatched when everything selected is already
+            // watched; label it for the action it will actually run (L2).
+            BatchMarkWatchedButtonText.Text = LocalizationService.Text(
+                items.Any(i => i.IsSelected && !i.Watched) ? "MarkWatched" : "MarkUnwatched");
             SelectedCountText.Text = LocalizationService.Format("SelectedItemsFormat", selectedCount);
             SelectAllButtonText.Text = (selectedCount == items.Count && items.Count > 0)
                 ? LocalizationService.Text("DeselectAll")
@@ -2462,6 +3191,47 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             item.IsSelected = false;
             item.IsSelectionModeActive = false;
+        }
+        // Selection lives on the cached cards, which survive filtering:
+        // clearing only the displayed items left filter-hidden items
+        // selected, and the selection (and batch actions) resurrected when
+        // the filter cleared (slice C Library M3).
+        foreach (var card in _cachedMovieCards.Values)
+        {
+            card.IsSelected = false;
+            card.IsSelectionModeActive = false;
+        }
+        foreach (var card in _cachedShowCards.Values)
+        {
+            card.IsSelected = false;
+            card.IsSelectionModeActive = false;
+        }
+        UpdateSelectionState();
+    }
+
+    /// <summary>
+    /// Clears selection only for the items a finished batch acted on, so a
+    /// selection the user made while the batch ran is not wiped by its
+    /// continuation (slice C Library M4).
+    /// </summary>
+    private void ClearSelectionFor(IReadOnlyCollection<(bool IsShow, int Id)> keys)
+    {
+        if (keys.Count == 0) return;
+        var keySet = keys as HashSet<(bool IsShow, int Id)> ?? keys.ToHashSet();
+        foreach (var item in GetDisplayedItems())
+        {
+            if (keySet.Contains((item.IsShow, item.Id)))
+            {
+                item.IsSelected = false;
+            }
+        }
+        foreach (var (id, card) in _cachedMovieCards)
+        {
+            if (keySet.Contains((false, id))) card.IsSelected = false;
+        }
+        foreach (var (id, card) in _cachedShowCards)
+        {
+            if (keySet.Contains((true, id))) card.IsSelected = false;
         }
         UpdateSelectionState();
     }
@@ -2767,6 +3537,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
     private void AddToListFlyout_Opening(object? sender, object? e)
     {
         AddToListFlyout.Items.Clear();
+        // Act on the selection as it was when the flyout opened, not
+        // whatever is selected when the click lands (slice C Library M4).
+        var snapshot = GetDisplayedItems().Where(item => item.IsSelected).ToList();
 
         try
         {
@@ -2785,7 +3558,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                     {
                         try
                         {
-                            await AddSelectedToCustomListAsync(list.Id, list.Name);
+                            await AddSelectedToCustomListAsync(list.Id, list.Name, snapshot);
                         }
                         catch (Exception ex)
                         {
@@ -2812,7 +3585,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         {
             try
             {
-                await CreateNewListAndAddSelectedAsync();
+                await CreateNewListAndAddSelectedAsync(snapshot);
             }
             catch (Exception ex)
             {
@@ -2822,11 +3595,37 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         AddToListFlyout.Items.Add(createNewItem);
     }
 
-    private async Task AddSelectedToCustomListAsync(int listId, string listName)
+    private async Task AddSelectedToCustomListAsync(
+        int listId,
+        string listName,
+        IReadOnlyList<LibraryCardItem>? snapshot = null)
     {
-        var selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
+        if (!TryClaimBatch())
+        {
+            return;
+        }
+
+        try
+        {
+            await AddSelectedToCustomListCoreAsync(listId, listName, snapshot);
+        }
+        finally
+        {
+            ReleaseBatch();
+        }
+    }
+
+    /// <summary>Batch-guarded body of add-to-list; the caller holds the batch claim.</summary>
+    private async Task AddSelectedToCustomListCoreAsync(
+        int listId,
+        string listName,
+        IReadOnlyList<LibraryCardItem>? snapshot)
+    {
+        var selected = snapshot ?? GetDisplayedItems().Where(item => item.IsSelected).ToList();
         if (selected.Count == 0) return;
 
+        var generation = _activationGeneration;
+        var batchKeys = selected.Select(item => (item.IsShow, item.Id)).ToHashSet();
         try
         {
             var existingItems = await Task.Run(() => AppServices.Personal.ListCustomListItems(listId));
@@ -2852,44 +3651,72 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 }
             }
 
+            var addedItems = new List<LibraryCardItem>();
+            Exception? failure = null;
+            var failedKeys = new HashSet<(bool IsShow, int Id)>();
             if (itemsToAdd.Count > 0)
             {
                 var movieTmdbIds = new List<long>();
                 var showTmdbIds = new List<long>();
+                var seenMovieTmdb = new HashSet<int>();
+                var seenShowTmdb = new HashSet<int>();
 
                 await Task.Run(() =>
                 {
                     foreach (var item in itemsToAdd)
                     {
-                        if (item.IsShow)
+                        try
                         {
-                            AppServices.Personal.AddShowToCustomList(listId, item.Id);
-                            var tmdb = AppServices.GetShowTmdbId(item.Id);
-                            if (tmdb is > 0) showTmdbIds.Add(tmdb.Value);
+                            // Resolve the Trakt id before mutating, and
+                            // isolate per item: one throw used to abandon
+                            // the count/message/selection handling for the
+                            // items already added (slice C Library H1).
+                            var tmdb = item.IsShow
+                                ? AppServices.GetShowTmdbId(item.Id)
+                                : AppServices.GetMovieTmdbId(item.Id);
+                            if (item.IsShow)
+                                AppServices.Personal.AddShowToCustomList(listId, item.Id);
+                            else
+                                AppServices.Personal.AddMovieToCustomList(listId, item.Id);
+                            addedItems.Add(item);
+                            if (tmdb is > 0
+                                && (item.IsShow ? seenShowTmdb : seenMovieTmdb).Add(tmdb.Value))
+                            {
+                                (item.IsShow ? showTmdbIds : movieTmdbIds).Add(tmdb.Value);
+                            }
                         }
-                        else
+                        catch (Exception ex)
                         {
-                            AppServices.Personal.AddMovieToCustomList(listId, item.Id);
-                            var tmdb = AppServices.GetMovieTmdbId(item.Id);
-                            if (tmdb is > 0) movieTmdbIds.Add(tmdb.Value);
+                            failure ??= ex;
+                            failedKeys.Add((item.IsShow, item.Id));
                         }
                     }
                 });
 
                 if (AppServices.Trakt is { } trakt && (movieTmdbIds.Count > 0 || showTmdbIds.Count > 0))
                 {
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            await trakt.PushBatchCustomListItemsAsync(listId, movieTmdbIds, showTmdbIds, isAdd: true).ConfigureAwait(false);
-                        }
-                        catch (Exception ex)
-                        {
-                            AppDiagnosticsLog.Record("LibraryBatch", $"PushBatchCustomListItemsAsync failed: {ex.Message}");
-                        }
-                    });
+                    // No click-time registration: the repository already
+                    // records the pending ADD in the add transaction. The
+                    // push still goes through the ordered chain (H2).
+                    EnqueueTraktPush(
+                        () => trakt.PushBatchCustomListItemsAsync(listId, movieTmdbIds, showTmdbIds, isAdd: true));
                 }
+            }
+
+            FinishBatch(batchKeys, failedKeys, generation);
+            if (generation != _activationGeneration)
+            {
+                return;
+            }
+
+            if (failure is not null)
+            {
+                AppDiagnosticsLog.Record("LibraryBatch",
+                    $"AddSelectedToCustomList partial failure ({addedItems.Count}/{itemsToAdd.Count}): {failure.Message}");
+                ShowHeaderNotification(
+                    LocalizationService.Format("BatchWatchedPartialFormat", addedItems.Count, itemsToAdd.Count),
+                    isSuccess: false);
+                return;
             }
 
             bool isRtl = LocalizationService.FlowDirection == FlowDirection.RightToLeft;
@@ -2902,8 +3729,8 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
             }
             else
             {
-                int moviesCount = itemsToAdd.Count(i => !i.IsShow);
-                int showsCount = itemsToAdd.Count(i => i.IsShow);
+                int moviesCount = addedItems.Count(i => !i.IsShow);
+                int showsCount = addedItems.Count(i => i.IsShow);
 
                 string duplicateNote = string.Empty;
                 if (alreadyPresentCount > 0)
@@ -2933,12 +3760,14 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
                 }
             }
 
-            ShowHeaderNotification(message, isSuccess: itemsToAdd.Count > 0);
-            ClearSelection();
+            ShowHeaderNotification(message, isSuccess: addedItems.Count > 0);
         }
         catch (Exception ex)
         {
-            ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+            if (generation == _activationGeneration)
+            {
+                ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+            }
         }
     }
 
@@ -2960,15 +3789,44 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         return $"{count} مسلسلاً";
     }
 
-    private async Task CreateNewListAndAddSelectedAsync()
+    private async Task CreateNewListAndAddSelectedAsync(
+        IReadOnlyList<LibraryCardItem>? snapshot = null)
     {
-        var name = await PromptListNameAsync(LocalizationService.Text("NewList"), string.Empty);
-        if (string.IsNullOrWhiteSpace(name)) return;
+        // Claim the batch slot before prompting and verify the selection
+        // still exists before creating anything: creating first (which also
+        // queues a Trakt CREATE_LIST) and then discovering the selection
+        // was cleared while the prompt was open left an empty synced list
+        // the user never asked to keep (slice C Library M11).
+        var selected = snapshot ?? GetDisplayedItems().Where(item => item.IsSelected).ToList();
+        if (selected.Count == 0 || !TryClaimBatch())
+        {
+            return;
+        }
 
+        var generation = _activationGeneration;
         try
         {
-            var created = AppServices.Personal.CreateCustomList(name);
-            await AddSelectedToCustomListAsync(created.Id, created.Name);
+            var name = await PromptListNameAsync(LocalizationService.Text("NewList"), string.Empty);
+            if (string.IsNullOrWhiteSpace(name)) return;
+
+            // Re-verify after the prompt (review should-fix): a selection
+            // cleared (or a navigation away) while the dialog was open must
+            // not create and sync an empty list.
+            if (generation != _activationGeneration)
+            {
+                return;
+            }
+            if (snapshot is null)
+            {
+                selected = GetDisplayedItems().Where(item => item.IsSelected).ToList();
+                if (selected.Count == 0)
+                {
+                    return;
+                }
+            }
+
+            var created = await Task.Run(() => AppServices.Personal.CreateCustomList(name));
+            await AddSelectedToCustomListCoreAsync(created.Id, created.Name, selected);
         }
         catch (TBDMovies.Application.DuplicateCustomListNameException)
         {
@@ -2977,6 +3835,10 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         catch (Exception ex)
         {
             ShowHeaderNotification(MetadataErrorText.For(ex), isSuccess: false);
+        }
+        finally
+        {
+            ReleaseBatch();
         }
     }
 
@@ -3070,6 +3932,9 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         EnsureGridScrollViewerHooked();
         if (XamlRoot?.Content is UIElement rootContent)
         {
+            // Remove first: a Loaded-without-Unloaded cycle (reparenting)
+            // stacked duplicate handlers and double-raised navigation (L5).
+            rootContent.RemoveHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnRootPreviewKeyDown));
             rootContent.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnRootPreviewKeyDown), handledEventsToo: true);
         }
     }

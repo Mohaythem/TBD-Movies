@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using TBDMovies.Application.Subtitles;
 using TBDMovies.Domain.Core.Safety;
 using TBDMovies.Domain.Media;
+using TBDMovies.FileSystem.Inspection;
 
 namespace TBDMovies.FileSystem.Subtitles;
 
@@ -41,6 +42,28 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
         string mediaFilePath,
         int? seasonNumber = null,
         int? episodeNumber = null)
+    {
+        // Audit 2026-12-29 D: this ran Directory.Exists/enumeration and a
+        // content probe synchronously with no network bound — a dead NAS
+        // share froze the caller (playback/UI) for the full SMB timeout.
+        // Route through NetworkReadGuard like the other filesystem reads;
+        // on timeout report "no subtitles found" rather than hang.
+        if (string.IsNullOrWhiteSpace(mediaFilePath) ||
+            !NetworkReadGuard.IsNetworkPath(mediaFilePath))
+        {
+            return DetectSubtitlesCore(mediaFilePath, seasonNumber, episodeNumber);
+        }
+
+        return NetworkReadGuard.Shared.Execute(
+            mediaFilePath,
+            () => DetectSubtitlesCore(mediaFilePath, seasonNumber, episodeNumber),
+            () => Array.Empty<DetectedSubtitle>());
+    }
+
+    private IReadOnlyList<DetectedSubtitle> DetectSubtitlesCore(
+        string mediaFilePath,
+        int? seasonNumber,
+        int? episodeNumber)
     {
         if (string.IsNullOrWhiteSpace(mediaFilePath) || PathSafetyGuards.HasAlternateDataStream(mediaFilePath))
         {
@@ -169,7 +192,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
 
                 if (IsMatch(subFileName, subBaseName, mediaBaseName, episodeCode, isSingleVideoDirectory, seasonNumber, episodeNumber))
                 {
-                    var subtitle = ParseSubtitleInfo(subPath, subFileName, ext, subBaseName);
+                    var subtitle = ParseSubtitleInfo(subPath, subFileName, ext, subBaseName, mediaBaseName);
                     detected.Add(subtitle);
                 }
             }
@@ -184,7 +207,7 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
                 "EN" => 1,
                 _ => 2
             })
-            .ThenBy(s => ExtractDuplicateOrdinal(s.FileName))
+            .ThenBy(s => s.DuplicateOrdinal ?? ExtractDuplicateOrdinal(s.FileName))
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
@@ -206,25 +229,59 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
                 ? (s.LanguageCode switch { "EN" => 0, "AR" => 1, _ => 2 })
                 : (s.LanguageCode switch { "AR" => 0, "EN" => 1, _ => 2 }))
             .ThenBy(s => s.IsForced ? 1 : 0)
-            .ThenBy(s => ExtractDuplicateOrdinal(s.FileName))
+            .ThenBy(s => s.DuplicateOrdinal ?? ExtractDuplicateOrdinal(s.FileName))
             .ThenBy(s => s.FileName, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
 
         return best?.FilePath;
     }
 
+    // Duplicate ordinal only in the trailing duplicate slot the downloader
+    // writes: {base}.{n}.{lang} / {base}.{n}.{lang}.forced / {base}.{lang}.{n}
+    // / {base}.{n}, with n small (2..99). Scanning every numeric segment made
+    // a release year the "ordinal" (Movie.2024.ar.srt -> 2024), so the actual
+    // duplicate Movie.2024.2.ar.srt sorted BEFORE the primary and was
+    // auto-selected. Years/resolutions (2024, 720, 1080) are never ordinals.
     private static int ExtractDuplicateOrdinal(string fileName)
     {
         var baseName = Path.GetFileNameWithoutExtension(fileName);
         var parts = baseName.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        for (var i = parts.Length - 1; i >= 1; i--)
+        var i = parts.Length - 1;
+        // Skip trailing language/qualifier tokens (ar, en, forced, sdh, ...).
+        while (i >= 1 && IsLanguageOrQualifierToken(parts[i]))
+            i--;
+        if (i < 1)
+            return 0;
+        return int.TryParse(parts[i], System.Globalization.NumberStyles.None,
+                   System.Globalization.CultureInfo.InvariantCulture, out var ordinal)
+               && ordinal is >= 2 and <= 99
+            ? ordinal
+            : 0;
+    }
+
+    private static bool IsLanguageOrQualifierToken(string token)
+    {
+        if (token.Length is < 2 or > 7)
+            return false;
+        foreach (var c in token)
         {
-            if (int.TryParse(parts[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var ordinal) && ordinal > 1)
-            {
-                return ordinal;
-            }
+            if (!char.IsAsciiLetter(c))
+                return false;
         }
-        return 0;
+
+        // 2-3 letter language codes plus the known qualifier words; longer
+        // title words (Bluray, Remux) stop the scan so a number before them
+        // is not mistaken for a duplicate ordinal.
+        return token.Length <= 3
+               || token.Equals("forced", StringComparison.OrdinalIgnoreCase)
+               || token.Equals("arabic", StringComparison.OrdinalIgnoreCase)
+               || token.Equals("english", StringComparison.OrdinalIgnoreCase)
+               || token.Equals("default", StringComparison.OrdinalIgnoreCase)
+               // Audit 2026-12-27 S9: Movie.2.full.ar.srt / Movie.2.signs.ar.srt
+               // must not stop the scan at the qualifier (ordinal read as 0,
+               // duplicate then won the filename tie-break over the primary).
+               || token.Equals("full", StringComparison.OrdinalIgnoreCase)
+               || token.Equals("signs", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsMatch(
@@ -317,7 +374,13 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
 
     private static bool MatchesEpisodeCode(string filename, int season, int episode)
     {
-        var pattern = $@"(?i)(^|[^a-z0-9])S{season:D2}E{episode:D2}([^a-z0-9]|$)";
+        // Audit 2026-12-29 D: accept the unpadded spellings too (S1E5,
+        // S01E005) — HasDifferentEpisodeCode already parsed them, so an
+        // S1E5 subtitle was recognized as "an episode code" but never as
+        // THIS episode. 0* padding cannot cross into another number: the
+        // trailing boundary rejects S1E50 for episode 5, and S10E05 does
+        // not match season 1 because 'E' must follow the season digits.
+        var pattern = $@"(?i)(^|[^a-z0-9])S0*{season}E0*{episode}([^a-z0-9]|$)";
         return Regex.IsMatch(filename, pattern, RegexOptions.CultureInvariant);
     }
 
@@ -336,7 +399,70 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
         return Regex.IsMatch(filename, @"(?i)(?:^|[^a-z0-9])S\d{1,2}E\d{1,3}(?:[^a-z0-9]|$)", RegexOptions.CultureInvariant);
     }
 
-    private static DetectedSubtitle ParseSubtitleInfo(string fullPath, string fileName, string ext, string baseName)
+    // Audit 2026-12-27 S9: the ordinal segment must sit immediately after the
+    // media stem. Parsing the subtitle name alone read Apollo.13.ar.srt as
+    // ordinal 13, so the duplicate Apollo.13.2.ar.srt (ordinal 2) sorted
+    // first and was auto-selected. Only the suffix after the stem is scanned.
+    // Review 2026-12-27 #12: the ordinal may sit anywhere among the suffix
+    // tokens ({stem}.ar.2.forced, {stem}.forced.2.ar) as long as it is the
+    // single ordinal and every other suffix token is a language/qualifier
+    // token — the token order SmartCleanupService also accepts.
+    // Subtitles that do not carry the stem (standalone ar.srt in a
+    // single-video folder, episode-code matches) keep the name-only parse.
+    private static int ComputeDuplicateOrdinal(string subBaseName, string mediaBaseName, string fileName)
+    {
+        if (!subBaseName.StartsWith(mediaBaseName, StringComparison.OrdinalIgnoreCase))
+        {
+            return ExtractDuplicateOrdinal(fileName);
+        }
+
+        if (subBaseName.Length == mediaBaseName.Length)
+        {
+            return 0;
+        }
+
+        var separator = subBaseName[mediaBaseName.Length];
+        if (separator is not ('.' or '_' or '-' or ' ' or '[' or '('))
+        {
+            return ExtractDuplicateOrdinal(fileName);
+        }
+
+        var suffixTokens = subBaseName[mediaBaseName.Length..]
+            .Split(TokenDelimiters, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (suffixTokens.Length == 0)
+        {
+            return 0;
+        }
+
+        // Exactly one ordinal token, every other token a language/qualifier.
+        // Any other token (a release tag, a year, a second number) means the
+        // number is part of a longer suffix, not a duplicate ordinal.
+        var ordinal = 0;
+        foreach (var token in suffixTokens)
+        {
+            if (TryParseOrdinal(token, out var parsed))
+            {
+                if (ordinal != 0)
+                {
+                    return 0;
+                }
+                ordinal = parsed;
+            }
+            else if (!IsLanguageOrQualifierToken(token))
+            {
+                return 0;
+            }
+        }
+
+        return ordinal;
+    }
+
+    private static bool TryParseOrdinal(string token, out int ordinal) =>
+        int.TryParse(token, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out ordinal)
+        && ordinal is >= 2 and <= 99;
+
+    private static DetectedSubtitle ParseSubtitleInfo(string fullPath, string fileName, string ext, string baseName, string mediaBaseName)
     {
         var tokens = baseName.Split(TokenDelimiters, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -381,7 +507,8 @@ public sealed class SubtitleDiscoveryService : ISubtitleDiscoveryService
             LanguageCode: languageCode,
             LanguageName: languageName,
             IsForced: isForced,
-            IsSdh: isSdh);
+            IsSdh: isSdh,
+            DuplicateOrdinal: ComputeDuplicateOrdinal(baseName, mediaBaseName, fileName));
     }
 
     private static bool ProbeFirst2KbForArabic(string filePath)

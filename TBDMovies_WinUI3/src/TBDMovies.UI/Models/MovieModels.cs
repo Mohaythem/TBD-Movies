@@ -101,6 +101,8 @@ public sealed record MovieRecord(
         PosterReference = posterReference;
         _posterSource = null;
         _posterRequested = false;
+        _posterRetryAfterUtc = default;
+        _posterFailedPath = null;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
     }
@@ -143,6 +145,42 @@ public sealed record MovieRecord(
     private ImageSource? _posterSource;
     private bool _posterRequested;
     private ArtworkLoader? _horizontalArtwork;
+
+    /// <summary>Earliest retry after a failed poster download (transient failures must not
+    /// leave the card posterless until the model is recreated, but must not spin either).</summary>
+    private DateTime _posterRetryAfterUtc;
+
+    /// <summary>Cached file that failed to decode (corrupt/truncated); treated as missing for
+    /// a while instead of recreating the same broken bitmap on every bind.</summary>
+    private string? _posterFailedPath;
+    private DateTime _posterFailedAtUtc;
+
+    private BitmapImage CreatePosterImage(string path)
+    {
+        var image = new BitmapImage(new Uri(path))
+        {
+            DecodePixelWidth = 360,
+            DecodePixelType = DecodePixelType.Logical,
+        };
+        image.ImageFailed += (_, _) =>
+        {
+            if (!ReferenceEquals(_posterSource, image))
+            {
+                return;
+            }
+            _posterSource = null;
+            _posterRequested = false;
+            _posterFailedPath = path;
+            _posterFailedAtUtc = DateTime.UtcNow;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
+        };
+        return image;
+    }
+
+    private bool IsRecentlyFailedPoster(string path) =>
+        string.Equals(_posterFailedPath, path, StringComparison.OrdinalIgnoreCase)
+        && DateTime.UtcNow - _posterFailedAtUtc < TimeSpan.FromMinutes(5);
 
     /// <summary>
     /// Year · runtime · rating, with the parts the catalog does not know yet left out: a movie
@@ -210,15 +248,15 @@ public sealed record MovieRecord(
             var cachedPath = AppServices.TryGetCachedPosterPathInMemory("TMDB", PosterReference);
             if (cachedPath != null)
             {
-                _posterSource = new BitmapImage(new Uri(cachedPath))
+                if (IsRecentlyFailedPoster(cachedPath))
                 {
-                    DecodePixelWidth = 360,
-                    DecodePixelType = DecodePixelType.Logical,
-                };
+                    return null;
+                }
+                _posterSource = CreatePosterImage(cachedPath);
                 return _posterSource;
             }
 
-            if (!_posterRequested)
+            if (!_posterRequested && DateTime.UtcNow >= _posterRetryAfterUtc)
             {
                 _posterRequested = true;
                 var posterRef = PosterReference;
@@ -231,24 +269,21 @@ public sealed record MovieRecord(
                         _posterRequested = false;
                         return;
                     }
+                    var succeeded = false;
                     try
                     {
                         var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef).ConfigureAwait(false);
-                        if (downloaded != null && File.Exists(downloaded))
+                        if (downloaded != null && File.Exists(downloaded) && !IsRecentlyFailedPoster(downloaded))
                         {
-                            AppServices.UiDispatcherQueue?.TryEnqueue(() =>
+                            succeeded = AppServices.UiDispatcherQueue?.TryEnqueue(() =>
                             {
                                 if (PosterReference == posterRef)
                                 {
-                                    _posterSource = new BitmapImage(new Uri(downloaded))
-                                    {
-                                        DecodePixelWidth = 360,
-                                        DecodePixelType = DecodePixelType.Logical,
-                                    };
+                                    _posterSource = CreatePosterImage(downloaded);
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
                                 }
-                            });
+                            }) == true;
                         }
                     }
                     catch (OperationCanceledException) { }
@@ -259,6 +294,13 @@ public sealed record MovieRecord(
                     finally
                     {
                         ArtworkLoader.DownloadSemaphore.Release();
+                        if (!succeeded)
+                        {
+                            // Reset the requested flag (with a cooldown) so a transient
+                            // failure retries on a later bind instead of never.
+                            _posterRequested = false;
+                            _posterRetryAfterUtc = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+                        }
                     }
                 });
             }
@@ -267,7 +309,7 @@ public sealed record MovieRecord(
         }
     }
 
-    public bool IsPosterMissing => _posterSource is null && (string.IsNullOrWhiteSpace(PosterReference) || !AppServices.IsAvailable || AppServices.TryGetCachedPosterPathInMemory("TMDB", PosterReference) is null);
+    public bool IsPosterMissing => _posterSource is null && (string.IsNullOrWhiteSpace(PosterReference) || !AppServices.IsAvailable || AppServices.TryGetCachedPosterPathInMemory("TMDB", PosterReference) is not { } cached || IsRecentlyFailedPoster(cached));
 
     /// <summary>Landscape artwork for horizontal Library cards, with the existing poster as view fallback.</summary>
     public ImageSource? HorizontalArtworkSource => HorizontalArtwork.Source;

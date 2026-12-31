@@ -13,6 +13,17 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private const int MaxSkippedLinesPerQuery = 64;
 
+    // Audit 2026-12-31 D-M3: max chars per IPC line. ReadLineAsync buffered
+    // a whole line unbounded; a hostile/broken pipe peer could stream one
+    // endless line inside the poll deadline. Real mpv replies are < 1 KB.
+    internal const int MaxLineChars = 256 * 1024;
+
+    // Leftover chars from the last chunk read (a chunk can hold more than
+    // one line); cleared whenever the connection resets.
+    private readonly char[] _lineChunk = new char[4096];
+    private int _lineChunkPos;
+    private int _lineChunkCount;
+
     private readonly Func<CancellationToken, Task<Stream>> _connectAsync;
     private Stream? _pipe;
     private StreamReader? _reader;
@@ -118,7 +129,7 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
 
         for (var i = 0; i < MaxSkippedLinesPerQuery; i++)
         {
-            var line = await _reader!.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            var line = await ReadLineBoundedAsync(cancellationToken).ConfigureAwait(false);
             if (line is null)
             {
                 ResetConnection();
@@ -135,6 +146,72 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
 
         ResetConnection();
         return null;
+    }
+
+    /// <summary>
+    /// Audit 2026-12-31 D-M3: ReadLineAsync with a hard length cap. Returns
+    /// null on EOF with nothing buffered (same as ReadLineAsync) and also
+    /// when a line exceeds <see cref="MaxLineChars"/> — in that case the
+    /// connection is reset, since the stream position inside the oversized
+    /// line is unrecoverable and the peer is not speaking mpv IPC anyway.
+    /// A final unterminated line at EOF is returned, matching ReadLineAsync.
+    /// </summary>
+    private async Task<string?> ReadLineBoundedAsync(CancellationToken cancellationToken)
+    {
+        StringBuilder? line = null;
+        while (true)
+        {
+            if (_lineChunkPos >= _lineChunkCount)
+            {
+                _lineChunkCount = await _reader!
+                    .ReadAsync(_lineChunk.AsMemory(), cancellationToken)
+                    .ConfigureAwait(false);
+                _lineChunkPos = 0;
+                if (_lineChunkCount == 0)
+                {
+                    return line?.ToString();
+                }
+            }
+
+            var start = _lineChunkPos;
+            var newline = Array.IndexOf(_lineChunk, '\n', start, _lineChunkCount - start);
+            var end = newline >= 0 ? newline : _lineChunkCount;
+            var segmentLength = end - start;
+            if ((line?.Length ?? 0) + segmentLength > MaxLineChars)
+            {
+                ResetConnection();
+                return null;
+            }
+
+            if (newline >= 0)
+            {
+                _lineChunkPos = newline + 1;
+                if (line is null)
+                {
+                    // Fast path: whole line inside one chunk. Strip a
+                    // trailing CR like ReadLineAsync does for CRLF.
+                    var length = segmentLength;
+                    if (length > 0 && _lineChunk[start + length - 1] == '\r')
+                    {
+                        length--;
+                    }
+
+                    return new string(_lineChunk, start, length);
+                }
+
+                line.Append(_lineChunk, start, segmentLength);
+                if (line.Length > 0 && line[^1] == '\r')
+                {
+                    line.Length--;
+                }
+
+                return line.ToString();
+            }
+
+            line ??= new StringBuilder();
+            line.Append(_lineChunk, start, segmentLength);
+            _lineChunkPos = _lineChunkCount;
+        }
     }
 
     public static bool TryMatchResponseRequestId(string? json, int expectedRequestId)
@@ -164,6 +241,8 @@ public sealed class MpvPipeTimelineTracker : IPlayerTimelineTracker
         _reader = null;
         _writer = null;
         _pipe = null;
+        _lineChunkPos = 0;
+        _lineChunkCount = 0;
     }
 
     public static double? ExtractDoubleProperty(string? json)

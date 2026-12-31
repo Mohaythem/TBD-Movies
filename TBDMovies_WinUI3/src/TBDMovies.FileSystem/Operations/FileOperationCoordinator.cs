@@ -120,8 +120,26 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
         if (record.State is OperationState.Committed or OperationState.Failed)
             return Inspection(record, RecoverySituation.NotRequired, false, "Operation is terminal.");
 
-        var sourceExists = EntryExists(record.Source);
-        var destinationExists = EntryExists(record.Destination);
+        var sourceState = ProbeEntry(record.Source);
+        var destinationState = ProbeEntry(record.Destination);
+        if (sourceState == EntryState.Unknown || destinationState == EntryState.Unknown)
+        {
+            // Access denied / IO error / dead share: existence is unknown, which
+            // must never be read as "missing" (that could mark a live operation
+            // failed or reconcile against a destination we could not see), and
+            // must not abort the whole recovery sweep either.
+            return new RecoveryInspection(
+                record.Id,
+                record.State,
+                RecoverySituation.NotActionable,
+                sourceState == EntryState.Exists,
+                destinationState == EntryState.Exists,
+                false,
+                "Could not determine whether source/destination exist (access denied or storage unavailable); automatic recovery is unsafe.");
+        }
+
+        var sourceExists = sourceState == EntryState.Exists;
+        var destinationExists = destinationState == EntryState.Exists;
 
         if (record.State is OperationState.Planned or OperationState.Validated)
         {
@@ -245,9 +263,11 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
     {
         var current = Require(operationId);
         if (current.State is OperationState.Committed or OperationState.Failed) return;
-        var sourceExists = EntryExists(current.Source);
-        var destinationExists = EntryExists(current.Destination);
-        var target = current.State == OperationState.Executing && sourceExists && !destinationExists
+        // Unknown existence (denied/dead share) goes to RecoveryRequired, never
+        // Failed: Failed asserts the source is intact and destination absent.
+        var target = current.State == OperationState.Executing
+                     && ProbeEntry(current.Source) == EntryState.Exists
+                     && ProbeEntry(current.Destination) == EntryState.Missing
             ? OperationState.Failed
             : OperationState.RecoveryRequired;
         try
@@ -281,15 +301,37 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
         return CryptographicOperations.FixedTimeEquals(actual, Convert.FromHexString(record.DestinationSha256));
     }
 
-    private static bool EntryExists(string path)
+    internal enum EntryState { Exists, Missing, Unknown }
+
+    // Tri-state existence probe. Routed through NetworkReadGuard so a dead share
+    // answers Unknown within the guard timeout instead of hanging recovery
+    // unbounded; local paths run inline as before.
+    internal static EntryState ProbeEntry(string path) => ProbeEntry(path, File.GetAttributes);
+
+    internal static EntryState ProbeEntry(string path, Func<string, FileAttributes> probe)
     {
         try
         {
-            _ = File.GetAttributes(path);
-            return true;
+            return NetworkReadGuard.Shared.Execute(
+                path,
+                () =>
+                {
+                    try
+                    {
+                        _ = probe(path);
+                        return EntryState.Exists;
+                    }
+                    catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+                    {
+                        return EntryState.Missing;
+                    }
+                },
+                () => EntryState.Unknown);
         }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            return EntryState.Unknown;
+        }
     }
 
     private static RecoveryInspection Inspection(
@@ -297,7 +339,10 @@ public sealed class FileOperationCoordinator : IFileOperationCoordinator, IDispo
         RecoverySituation situation,
         bool canReconcile,
         string message) =>
-        new(record.Id, record.State, situation, EntryExists(record.Source), EntryExists(record.Destination), canReconcile, message);
+        new(record.Id, record.State, situation,
+            ProbeEntry(record.Source) == EntryState.Exists,
+            ProbeEntry(record.Destination) == EntryState.Exists,
+            canReconcile, message);
 
     private static RecoveryInspection UnsafeDestination(FileOperationRecord record) =>
         new(record.Id, record.State, RecoverySituation.DestinationUnsafeOrChanged, false, true, false,

@@ -11,6 +11,14 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
     private readonly string _connectionString;
     private readonly Func<DateTimeOffset> _clock;
 
+    // Explicit column list (audit 2026-12-29): SELECT * made the ordinal Map
+    // silently wrong if a future migration rebuilds the table in another order.
+    private const string Columns =
+        "id, operation_type, source_path, destination_path, state, media_file_id, " +
+        "reverses_operation_id, source_size, source_mtime_ns, source_dev, source_ino, " +
+        "destination_size, destination_mtime_ns, destination_dev, destination_ino, " +
+        "destination_sha256, strategy, error_code, error_message, created_at, updated_at";
+
     private static readonly IReadOnlyDictionary<OperationState, HashSet<OperationState>> AllowedTransitions =
         new Dictionary<OperationState, HashSet<OperationState>>
         {
@@ -61,7 +69,7 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         return WithReadConnection(connection =>
         {
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT * FROM file_operations ORDER BY datetime(created_at) DESC, id DESC LIMIT $limit OFFSET $offset;";
+            command.CommandText = $"SELECT {Columns} FROM file_operations ORDER BY datetime(created_at) DESC, id DESC LIMIT $limit OFFSET $offset;";
             command.Parameters.AddWithValue("$limit", limit);
             command.Parameters.AddWithValue("$offset", offset);
             return ReadMany(command);
@@ -72,7 +80,7 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         WithReadConnection(connection =>
         {
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT * FROM file_operations WHERE state NOT IN ('COMMITTED', 'FAILED') ORDER BY datetime(created_at), id;";
+            command.CommandText = $"SELECT {Columns} FROM file_operations WHERE state NOT IN ('COMMITTED', 'FAILED') ORDER BY datetime(created_at), id;";
             return ReadMany(command);
         });
 
@@ -88,7 +96,9 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
             {
                 using var check = connection.CreateCommand();
                 check.Transaction = transaction;
-                check.CommandText = "SELECT id FROM file_operations WHERE reverses_operation_id = $reversed LIMIT 1;";
+                // A-M3: a FAILED reverse journal must not block retrying the undo
+                // forever; only a live/completed reverse does.
+                check.CommandText = "SELECT id FROM file_operations WHERE reverses_operation_id = $reversed AND state <> 'FAILED' LIMIT 1;";
                 check.Parameters.AddWithValue("$reversed", plan.ReversesOperationId);
                 if (check.ExecuteScalar() is not null)
                     throw new InvalidOperationException($"Operation {plan.ReversesOperationId} already has a reverse journal.");
@@ -130,29 +140,86 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Operation ID is required.", nameof(id));
         // CommitVerified also updates media_files, so it must serialize with catalog writers to that
         // same table; the gate covers the whole transaction and is released after commit/rollback.
-        return WithWriteTransaction((connection, transaction) =>
+        string? conflict = null;
+        var record = WithWriteTransaction((connection, transaction) =>
         {
             var current = GetById(connection, id, transaction) ?? throw new KeyNotFoundException($"Operation {id} was not found.");
             if (current.State != OperationState.FsVerified)
                 throw new InvalidOperationException($"Expected FsVerified, got {current.State}.");
             if (current.MediaFileId is not null)
             {
+                string destinationKey;
+                try { destinationKey = MediaFileRepository.PathKey(current.Destination); }
+                catch (ArgumentException)
+                {
+                    // Audit 2026-12-29: a legacy/journal row with a non-absolute
+                    // destination wedged in FS_VERIFIED forever (every recovery
+                    // retry hit the same throw before any state transition).
+                    // Surface it as RecoveryRequired like the path-conflict case.
+                    conflict = $"Destination path '{current.Destination}' is not fully qualified; operation {id} needs recovery.";
+                    return Transition(connection, id, OperationState.RecoveryRequired,
+                        new OperationUpdate(ErrorCode: "CommitPathInvalid", ErrorMessage: conflict), transaction);
+                }
+                string? sourceKey = null;
+                try { sourceKey = MediaFileRepository.PathKey(current.Source); }
+                catch (ArgumentException) { /* legacy non-absolute source: destination guard still applies */ }
+
+                // A-M2: if another row now owns the destination path_key, the
+                // UPDATE below would throw a unique-index violation and wedge the
+                // operation in FS_VERIFIED on every recovery retry.
+                using (var owner = connection.CreateCommand())
+                {
+                    owner.Transaction = transaction;
+                    owner.CommandText = "SELECT id FROM media_files WHERE path_key = $key AND id <> $id LIMIT 1;";
+                    owner.Parameters.AddWithValue("$key", destinationKey);
+                    owner.Parameters.AddWithValue("$id", current.MediaFileId.Value);
+                    if (owner.ExecuteScalar() is not null)
+                    {
+                        conflict = $"Destination path is now owned by another media file row; operation {id} needs recovery.";
+                        return Transition(connection, id, OperationState.RecoveryRequired,
+                            new OperationUpdate(ErrorCode: "CommitPathConflict", ErrorMessage: conflict), transaction);
+                    }
+                }
+
                 using var updatePath = connection.CreateCommand();
                 updatePath.Transaction = transaction;
+                // A-M2 source-path guard: only commit over the row if it still
+                // points at this operation's source (or already at the
+                // destination). A row relinked elsewhere since FS_VERIFIED is
+                // newer state and must not be clobbered back to the stale path.
                 updatePath.CommandText = """
                     UPDATE media_files
                        SET current_path = $path, path_key = $key, status = 'PRESENT', last_seen_at = $updated
-                     WHERE id = $id;
+                     WHERE id = $id
+                       AND (path_key = $key OR ($sourceKey IS NOT NULL AND path_key = $sourceKey));
                     """;
                 updatePath.Parameters.AddWithValue("$path", current.Destination);
-                updatePath.Parameters.AddWithValue("$key", MediaFileRepository.PathKey(current.Destination));
+                updatePath.Parameters.AddWithValue("$key", destinationKey);
+                updatePath.Parameters.AddWithValue("$sourceKey", (object?)sourceKey ?? DBNull.Value);
                 updatePath.Parameters.AddWithValue("$updated", _clock().ToString("O"));
                 updatePath.Parameters.AddWithValue("$id", current.MediaFileId.Value);
                 if (updatePath.ExecuteNonQuery() != 1)
-                    throw new KeyNotFoundException($"Media file {current.MediaFileId.Value} was not found.");
+                {
+                    using var exists = connection.CreateCommand();
+                    exists.Transaction = transaction;
+                    exists.CommandText = "SELECT 1 FROM media_files WHERE id = $id;";
+                    exists.Parameters.AddWithValue("$id", current.MediaFileId.Value);
+                    if (exists.ExecuteScalar() is null)
+                        throw new KeyNotFoundException($"Media file {current.MediaFileId.Value} was not found.");
+
+                    conflict = $"Media file {current.MediaFileId.Value} was relinked after verification; operation {id} needs recovery.";
+                    return Transition(connection, id, OperationState.RecoveryRequired,
+                        new OperationUpdate(ErrorCode: "CommitPathConflict", ErrorMessage: conflict), transaction);
+                }
             }
             return Transition(connection, id, OperationState.Committed, new OperationUpdate(), transaction);
         });
+
+        // The RecoveryRequired transition above is committed; still surface the
+        // conflict as a failure so callers do not treat the commit as success.
+        if (conflict is not null)
+            throw new InvalidOperationException(conflict);
+        return record;
     }
 
     public void Dispose()
@@ -247,8 +314,11 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         command.Parameters.AddWithValue("$destinationIno", DbText(update.DestinationIno ?? current.DestinationIno));
         command.Parameters.AddWithValue("$sha", Db(update.DestinationSha256 ?? current.DestinationSha256));
         command.Parameters.AddWithValue("$strategy", Db(update.Strategy ?? current.Strategy));
-        command.Parameters.AddWithValue("$errorCode", Db(update.ErrorCode));
-        command.Parameters.AddWithValue("$errorMessage", Db(update.ErrorMessage));
+        // Audit 2026-12-29: a transition into Failed/RecoveryRequired that
+        // omits the error must not erase the previously recorded cause.
+        var keepError = newState is OperationState.Failed or OperationState.RecoveryRequired;
+        command.Parameters.AddWithValue("$errorCode", Db(update.ErrorCode ?? (keepError ? current.ErrorCode : null)));
+        command.Parameters.AddWithValue("$errorMessage", Db(update.ErrorMessage ?? (keepError ? current.ErrorMessage : null)));
         command.Parameters.AddWithValue("$updated", _clock().ToString("O"));
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$oldState", ToText(current.State));
@@ -262,7 +332,7 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Operation ID is required.", nameof(id));
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT * FROM file_operations WHERE id = $id;";
+        command.CommandText = $"SELECT {Columns} FROM file_operations WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         using var reader = command.ExecuteReader();
         return reader.Read() ? Map(reader) : null;
@@ -276,28 +346,80 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         return records;
     }
 
+    // Audit 2026-12-29: one malformed journal row (non-numeric dev/ino,
+    // corrupt timestamp, unknown state/type, wrong storage type) must degrade
+    // that row, not kill ListNonterminal/ListHistory for every operation —
+    // startup recovery depends on the list. Unknown state surfaces as
+    // RecoveryRequired so recovery handles it visibly instead of looping.
     private static FileOperationRecord Map(SqliteDataReader reader) => new(
-        reader.GetString(0),
-        ParseOperationType(reader.GetString(1)),
-        reader.GetString(2),
-        reader.GetString(3),
-        ParseOperationState(reader.GetString(4)),
-        reader.IsDBNull(5) ? null : reader.GetInt32(5),
-        reader.IsDBNull(6) ? null : reader.GetString(6),
-        reader.IsDBNull(7) ? null : reader.GetInt64(7),
-        reader.IsDBNull(8) ? null : reader.GetInt64(8),
-        reader.IsDBNull(9) ? null : ulong.Parse(reader.GetString(9), System.Globalization.CultureInfo.InvariantCulture),
-        reader.IsDBNull(10) ? null : ulong.Parse(reader.GetString(10), System.Globalization.CultureInfo.InvariantCulture),
-        reader.IsDBNull(11) ? null : reader.GetInt64(11),
-        reader.IsDBNull(12) ? null : reader.GetInt64(12),
-        reader.IsDBNull(13) ? null : ulong.Parse(reader.GetString(13), System.Globalization.CultureInfo.InvariantCulture),
-        reader.IsDBNull(14) ? null : ulong.Parse(reader.GetString(14), System.Globalization.CultureInfo.InvariantCulture),
-        reader.IsDBNull(15) ? null : reader.GetString(15),
-        reader.IsDBNull(16) ? null : reader.GetString(16),
-        reader.IsDBNull(17) ? null : reader.GetString(17),
-        reader.IsDBNull(18) ? null : reader.GetString(18),
-        MovieRepository.ParseTimestamp(reader.GetString(19)),
-        MovieRepository.ParseTimestamp(reader.GetString(20)));
+        TextOrEmpty(reader, 0),
+        ParseOperationType(TextOrEmpty(reader, 1)),
+        TextOrEmpty(reader, 2),
+        TextOrEmpty(reader, 3),
+        ParseOperationState(TextOrEmpty(reader, 4)),
+        IntOrNull(reader, 5),
+        TextOrNull(reader, 6),
+        LongOrNull(reader, 7),
+        LongOrNull(reader, 8),
+        ULongOrNull(reader, 9),
+        ULongOrNull(reader, 10),
+        LongOrNull(reader, 11),
+        LongOrNull(reader, 12),
+        ULongOrNull(reader, 13),
+        ULongOrNull(reader, 14),
+        TextOrNull(reader, 15),
+        TextOrNull(reader, 16),
+        TextOrNull(reader, 17),
+        TextOrNull(reader, 18),
+        TimestampOrMinValue(reader, 19),
+        TimestampOrMinValue(reader, 20));
+
+    private static string? TextOrNull(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal)
+            ? null
+            : Convert.ToString(reader.GetValue(ordinal), System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string TextOrEmpty(SqliteDataReader reader, int ordinal) =>
+        TextOrNull(reader, ordinal) ?? string.Empty;
+
+    private static int? IntOrNull(SqliteDataReader reader, int ordinal) =>
+        LongOrNull(reader, ordinal) is { } value && value is >= int.MinValue and <= int.MaxValue
+            ? (int)value
+            : null;
+
+    private static long? LongOrNull(SqliteDataReader reader, int ordinal)
+    {
+        if (reader.IsDBNull(ordinal)) return null;
+        var raw = reader.GetValue(ordinal);
+        return raw switch
+        {
+            long l => l,
+            int i => i,
+            string text when long.TryParse(text, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => null
+        };
+    }
+
+    private static ulong? ULongOrNull(SqliteDataReader reader, int ordinal)
+    {
+        var text = TextOrNull(reader, ordinal);
+        return text is not null &&
+               ulong.TryParse(text, System.Globalization.NumberStyles.Integer,
+                   System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static DateTimeOffset TimestampOrMinValue(SqliteDataReader reader, int ordinal)
+    {
+        var text = TextOrNull(reader, ordinal);
+        return text is not null &&
+               DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture,
+                   System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : DateTimeOffset.MinValue;
+    }
 
     private static object Db(object? value) => value ?? DBNull.Value;
     private static object DbText(ulong? value) =>
@@ -312,9 +434,10 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
 
     private static OperationType ParseOperationType(string value) => value switch
     {
-        "MOVE" => OperationType.Move,
         "RENAME" => OperationType.Rename,
-        _ => throw new InvalidDataException($"Unknown operation type '{value}'.")
+        // Unknown/legacy type degrades to Move (see Map); recovery revalidates
+        // source/destination identity before acting either way.
+        _ => OperationType.Move
     };
 
     private static string ToText(OperationState state) => state switch
@@ -338,6 +461,8 @@ public sealed class FileOperationStore : IFileOperationStore, IDisposable
         "COMMITTED" => OperationState.Committed,
         "FAILED" => OperationState.Failed,
         "RECOVERY_REQUIRED" => OperationState.RecoveryRequired,
-        _ => throw new InvalidDataException($"Unknown operation state '{value}'.")
+        // Unknown/legacy state surfaces for recovery instead of killing the
+        // whole journal read (see Map).
+        _ => OperationState.RecoveryRequired
     };
 }

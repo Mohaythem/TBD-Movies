@@ -133,7 +133,14 @@ public interface IWatchHistoryUiActions
     /// </summary>
     IReadOnlyDictionary<int, int> GetEpisodeRuntimeMinutes() => new Dictionary<int, int>();
 
-    void RecordShowWatch(int showId, DateTimeOffset? watchedAt = null);
+    /// <summary>
+    /// Marks every unwatched episode of the show watched and returns how many
+    /// watch events were actually inserted (0 when the show was already fully
+    /// watched). Callers toast/Trakt-push only when the count is positive —
+    /// pushing a no-op with "now" fabricates a play on Trakt (audit
+    /// 2026-12-28 D-A2). Existing statement-style callers are unaffected.
+    /// </summary>
+    int RecordShowWatch(int showId, DateTimeOffset? watchedAt = null);
     int RecordSeasonWatch(int showId, int seasonNumber, DateTimeOffset? watchedAt = null) => 0;
     int RemoveEpisodeWatch(int episodeId);
     int RemoveSeasonWatch(int showId, int seasonNumber) => 0;

@@ -86,8 +86,15 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
     public OperationDetails GetOperationDetails(string operationId)
     {
         var record = Require(operationId);
-        var reversedBy = _store.ListHistory(int.MaxValue, 0)
-            .FirstOrDefault(item => item.ReversesOperationId == record.Id)?.Id;
+        // A FAILED reversal attempt does not count as "reversed by" (undo may
+        // be retried); prefer the live/committed reversal when one exists.
+        var reversals = _store.ListHistory(int.MaxValue, 0)
+            .Where(item => item.ReversesOperationId == record.Id)
+            .ToList();
+        // Audit 2026-12-27 S15: no fallback to a FAILED reversal — details
+        // must not claim "reversed by" an operation that failed (and undo
+        // can be retried, so that state is reachable and visible).
+        var reversedBy = reversals.FirstOrDefault(item => item.State != OperationState.Failed)?.Id;
         return new OperationDetails(record, ResolveMovieTitle(record), reversedBy);
     }
 
@@ -97,13 +104,13 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
         var record = Require(operationId);
         if (record.State != OperationState.Committed) throw new InvalidOperationException("Only committed operations can be reversed.");
         if (record.MediaFileId is null) throw new InvalidOperationException("Operation is not linked to a media file.");
-        if (_store.ListHistory(int.MaxValue, 0).Any(item => item.ReversesOperationId == record.Id))
+        if (HasLiveReversal(record.Id))
             throw new InvalidOperationException("Operation has already been reversed.");
         var media = _mediaFiles?.GetById(record.MediaFileId.Value)
             ?? throw new InvalidOperationException("Current media-file state is unavailable.");
         if (!StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(media.CurrentPath), Path.GetFullPath(record.Destination)))
             throw new InvalidOperationException("Catalog path no longer matches the committed destination.");
-        var roots = GetApprovedRoots();
+        var roots = GetApprovedRoots(record);
         var identity = new SourceIdentity(
             record.DestinationSize ?? throw new InvalidOperationException("Destination verification is incomplete."),
             record.DestinationMTimeNs ?? throw new InvalidOperationException("Destination verification is incomplete."),
@@ -136,7 +143,7 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
         {
             var current = Require(prepared.OriginalOperationId);
             if (current.State != OperationState.Committed || current.MediaFileId is null ||
-                _store.ListHistory(int.MaxValue, 0).Any(item => item.ReversesOperationId == current.Id))
+                HasLiveReversal(current.Id))
                 throw new InvalidOperationException("Undo preview became stale.");
             // Re-validate everything PrepareUndo checked: the catalog row may have been
             // relinked/moved, the record's destination identity may have changed, and the
@@ -155,7 +162,7 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
                 !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(current.Destination), Path.GetFullPath(prepared.Plan.Source)) ||
                 !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(current.Source), Path.GetFullPath(prepared.Plan.Destination)))
                 throw new InvalidOperationException("Undo preview became stale.");
-            var roots = GetApprovedRoots();
+            var roots = GetApprovedRoots(current);
             var (plan, _) = coordinator.Plan(
                 current.OperationType,
                 current.Destination,
@@ -173,6 +180,15 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
                 if (reversePlans.Count > 0)
                 {
                     restoredSidecars = SidecarSubtitlePlanner.ExecuteSidecarMoves(reversePlans, roots);
+                    // Ledger the undo's own sidecar moves under the undo record
+                    // (mirroring OrganizationService), or undo-of-undo would
+                    // restore the video only and silently strand the subtitles.
+                    // Restored count vs preview-planned count stays visible to
+                    // the caller via UndoResult.RestoredSidecarSubtitles.
+                    if (restoredSidecars.Count > 0)
+                    {
+                        SidecarOperationLedger.RecordMoves(_sidecarLedgerDirectory, record.Id, restoredSidecars);
+                    }
                 }
             }
             var result = new UndoResult(record, restoredSidecars);
@@ -209,7 +225,7 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
     {
         var coordinator = RequireCoordinator();
         var record = Require(operationId);
-        var inspection = coordinator.InspectRecovery(operationId, GetApprovedRoots());
+        var inspection = coordinator.InspectRecovery(operationId, GetApprovedRoots(record));
         return new RecoveryAssessment(record, inspection.Situation, inspection.Message);
     }
 
@@ -217,7 +233,7 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
     {
         var coordinator = RequireCoordinator();
         var record = Require(operationId);
-        var recovered = coordinator.Recover(operationId, GetApprovedRoots());
+        var recovered = coordinator.Recover(operationId, GetApprovedRoots(record));
         _tracker?.IncrementAll();
         return new RecoveryResult(recovered, recovered.State);
     }
@@ -254,6 +270,41 @@ public sealed class OperationHistoryService : IOperationHistoryUiActions
 
     private IReadOnlyList<string> GetApprovedRoots() =>
         _approvedRootsProvider?.Invoke() ?? Array.Empty<string>();
+
+    // A reversal that FAILED (source intact, destination absent — the only
+    // way a reverse journal reaches Failed) must not block retrying the undo
+    // forever. Nonterminal or Committed/RecoveryRequired reversals still block.
+    private bool HasLiveReversal(string operationId) =>
+        _store.ListHistory(int.MaxValue, 0).Any(item =>
+            item.ReversesOperationId == operationId && item.State != OperationState.Failed);
+
+    // H1: organize may move a file into a folder the user picked that is not a
+    // configured media folder; undo roots built only from configured folders
+    // then reject the destination and the file can never be undone. The undo
+    // of a committed journal operation approves exactly that operation's own
+    // source/destination directories in addition to the configured roots —
+    // scoped to reversing this recorded move (identity + catalog path are
+    // still verified), with no side effect of registering/scanning the folder
+    // as a media root. This also un-strands moves made before this fix.
+    private IReadOnlyList<string> GetApprovedRoots(FileOperationRecord record)
+    {
+        var roots = new List<string>(GetApprovedRoots());
+        foreach (var path in new[] { record.Source, record.Destination })
+        {
+            try
+            {
+                var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+                if (!string.IsNullOrEmpty(directory))
+                    roots.Add(directory);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // Malformed journal path: configured roots alone decide.
+            }
+        }
+
+        return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
 
     private sealed record PreparedUndo(
         string OriginalOperationId,

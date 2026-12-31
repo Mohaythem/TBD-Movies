@@ -108,6 +108,7 @@ public static class DatabaseSafetyBackup
 
         if (Directory.Exists(backupDirectory))
         {
+            string? newestWeeklyPath = null;
             DateTimeOffset? newestWeekly = null;
             try
             {
@@ -125,9 +126,18 @@ public static class DatabaseSafetyBackup
                         ? parsed
                         : new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
 
+                    // A-H3: a future-dated name (clock skew / planted file) must not
+                    // suppress weekly backups until filename-date + interval. Allow
+                    // only a small skew for a clock that moved backwards slightly.
+                    if (ts > effectiveNow.AddHours(1))
+                    {
+                        continue;
+                    }
+
                     if (!newestWeekly.HasValue || ts > newestWeekly.Value)
                     {
                         newestWeekly = ts;
+                        newestWeeklyPath = path;
                     }
                 }
             }
@@ -136,7 +146,14 @@ public static class DatabaseSafetyBackup
                 // Best-effort enumeration; fall through to create a fresh backup if unreadable.
             }
 
-            if (newestWeekly.HasValue && (effectiveNow - newestWeekly.Value) < effectiveInterval)
+            // A-H3: freshness by filename alone is not enough — a corrupt/truncated
+            // weekly (crash mid-copy, disk error) would otherwise suppress every
+            // subsequent weekly while looking healthy. Verify the newest candidate
+            // before deciding no backup is due.
+            if (newestWeekly.HasValue
+                && newestWeeklyPath is not null
+                && (effectiveNow - newestWeekly.Value) < effectiveInterval
+                && VerifyBackup(newestWeeklyPath, out _))
             {
                 return null;
             }
@@ -558,6 +575,11 @@ public static class DatabaseSafetyBackup
         // Stage the replacement, then swap it in atomically on the same volume. Removing a stale WAL/SHM
         // sidecar is fatal before any swap, so the swapped-in file is authoritative.
         DeleteFileAndSidecarsOrThrow(incoming);
+        // A-M4: remember whether a live DB existed at all. With no original and no
+        // .pre-restore snapshot, rollback means removing the swapped-in file again,
+        // not leaving an unverified restore behind as the library.
+        var targetExistedBeforeSwap = File.Exists(target);
+        var swappedIn = false;
         try
         {
             if (IsReparsePoint(incoming) || HasReparseSidecar(incoming))
@@ -579,6 +601,7 @@ public static class DatabaseSafetyBackup
                 File.Replace(incoming, target, destinationBackupFileName: null);
             else
                 File.Move(incoming, target);
+            swappedIn = true;
 
             if (!IsRestorableDatabase(target, out _))
                 throw new DatabaseBackupException("The restored database failed verification.");
@@ -600,6 +623,13 @@ public static class DatabaseSafetyBackup
         {
             TryDelete(incoming);
             var rollbackOk = !File.Exists(preRestore);
+            if (swappedIn && !targetExistedBeforeSwap && !File.Exists(preRestore))
+            {
+                // A-M4: there was no original database to roll back to, so restore
+                // the original absence instead of keeping the unverified file.
+                TryDelete(target);
+                rollbackOk = !File.Exists(target);
+            }
             if (!IsReparsePoint(preRestore) && File.Exists(preRestore) && !IsReparsePoint(target))
             {
                 try
@@ -1090,7 +1120,13 @@ public static class DatabaseSafetyBackup
         string[] backupFiles;
         try
         {
-            backupFiles = Directory.GetFiles(backupDirectory, "library.*.db");
+            // A-H2: retained pre-restore copies (library.*.db.retained) are exactly
+            // the snapshots of a corrupt/newer-schema live DB and can carry the same
+            // legacy secret rows; they must be scrubbed too, not only *.db backups.
+            backupFiles = Directory.GetFiles(backupDirectory, "library.*.db")
+                .Concat(Directory.GetFiles(backupDirectory, "library.*.db.retained"))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         }
         catch (Exception ex)
         {
@@ -1108,6 +1144,38 @@ public static class DatabaseSafetyBackup
                 continue;
             }
 
+            // Review 2026-12-26: a retained copy that is not a SQLite file at
+            // all can never be scrubbed; failing forever would re-VACUUM and
+            // rewrite every backup on each startup. Quarantine-rename it
+            // (preserved, no longer matched by the scrub glob) and continue.
+            // Review 2026-12-27 #27: only quarantine when the header was
+            // actually read and is wrong. A read failure (locked/unreadable)
+            // may be a valid retained copy — renaming it would clear the
+            // pending scrub while secret rows survive unscanned — so it is
+            // a blocking failure with no rename, retried next scrub.
+            if (backupPath.EndsWith(".db.retained", StringComparison.OrdinalIgnoreCase))
+            {
+                var header = ReadSqliteHeaderState(backupPath);
+                if (header == SqliteHeaderState.Unreadable)
+                {
+                    SecurityDiagnostics.Record(
+                        "DatabaseSafetyBackup",
+                        $"Cannot read retained copy '{Path.GetFileName(backupPath)}' to verify its header; not quarantining, scrub remains pending.",
+                        dataFolder);
+                    allSucceeded = false;
+                    continue;
+                }
+
+                if (header == SqliteHeaderState.Invalid)
+                {
+                    if (!QuarantineInvalidRetainedCopy(backupPath, dataFolder))
+                    {
+                        allSucceeded = false;
+                    }
+                    continue;
+                }
+            }
+
             if (!ScrubSingleBackupFile(backupPath, forceVacuumReclaim, dataFolder))
             {
                 allSucceeded = false;
@@ -1117,12 +1185,129 @@ public static class DatabaseSafetyBackup
         return allSucceeded;
     }
 
+    private enum SqliteHeaderState
+    {
+        Valid,
+        // Header bytes were read successfully and are not SQLite's
+        // (including a file too short to hold a header).
+        Invalid,
+        // The header could not be read at all (locked, ACL, IO error):
+        // the file may still be a valid SQLite copy.
+        Unreadable,
+    }
+
+    private static SqliteHeaderState ReadSqliteHeaderState(string path)
+    {
+        try
+        {
+            Span<byte> header = stackalloc byte[16];
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            // Read may return short reads; loop until full or EOF so a
+            // valid header is never misread as invalid.
+            var read = 0;
+            while (read < header.Length)
+            {
+                var chunk = stream.Read(header[read..]);
+                if (chunk == 0)
+                {
+                    break;
+                }
+                read += chunk;
+            }
+
+            if (read < header.Length)
+            {
+                return SqliteHeaderState.Invalid;
+            }
+
+            return header.SequenceEqual("SQLite format 3\0"u8)
+                ? SqliteHeaderState.Valid
+                : SqliteHeaderState.Invalid;
+        }
+        catch
+        {
+            return SqliteHeaderState.Unreadable;
+        }
+    }
+
+    // #27: quarantine name carries a GUID so two quarantines in the same
+    // second (or a leftover from an earlier one) can never collide, and the
+    // retained copy's sidecars move with it — an orphaned -wal beside the
+    // original name could pair with a future file or leak secret pages.
+    // Sidecars move first; any failure rolls them back and reports failure
+    // with the original pairing intact.
+    private static bool QuarantineInvalidRetainedCopy(string backupPath, string? dataFolder)
+    {
+        var quarantine = backupPath + ".invalid-"
+            + DateTime.UtcNow.ToString("yyyyMMddHHmmss")
+            + "-" + Guid.NewGuid().ToString("N");
+        var movedSidecars = new List<(string Quarantined, string Original)>();
+        try
+        {
+            if (IsReparsePoint(backupPath) || HasReparseSidecar(backupPath))
+            {
+                SecurityDiagnostics.Record(
+                    "DatabaseSafetyBackup",
+                    $"Refusing to quarantine retained copy '{Path.GetFileName(backupPath)}' because it or a sidecar is a reparse point.",
+                    dataFolder);
+                return false;
+            }
+
+            foreach (var suffix in SqliteSidecarSuffixes)
+            {
+                var sidecar = backupPath + suffix;
+                if (File.Exists(sidecar))
+                {
+                    File.Move(sidecar, quarantine + suffix);
+                    movedSidecars.Add((quarantine + suffix, sidecar));
+                }
+            }
+
+            File.Move(backupPath, quarantine);
+            SecurityDiagnostics.Record(
+                "DatabaseSafetyBackup",
+                $"Quarantined non-SQLite retained copy '{Path.GetFileName(backupPath)}' (cannot be secret-scrubbed).",
+                dataFolder);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            for (var i = movedSidecars.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    if (File.Exists(movedSidecars[i].Quarantined)
+                        && !File.Exists(movedSidecars[i].Original))
+                    {
+                        File.Move(movedSidecars[i].Quarantined, movedSidecars[i].Original);
+                    }
+                }
+                catch
+                {
+                    // Best effort: the quarantined sidecar name is inert and
+                    // the failure below keeps the scrub pending.
+                }
+            }
+
+            SecurityDiagnostics.Record(
+                "DatabaseSafetyBackup",
+                $"Failed to quarantine non-SQLite retained copy: {ex.GetType().Name}: {ex.Message}",
+                dataFolder);
+            return false;
+        }
+    }
+
     private static bool SweepStaleScrubTempFiles(string backupDirectory, string? dataFolder)
     {
         string[] staleScrubFiles;
         try
         {
-            staleScrubFiles = Directory.GetFiles(backupDirectory, "*.scrub.tmp*");
+            // S7: also sweep *.scrub-aside sidecars left by a crash between
+            // rename-aside and aside deletion (inert beside the scrubbed
+            // main file, but they may hold pre-scrub secret WAL pages).
+            staleScrubFiles = Directory.GetFiles(backupDirectory, "*.scrub.tmp*")
+                .Concat(Directory.GetFiles(backupDirectory, "*.scrub-aside"))
+                .ToArray();
         }
         catch (Exception ex)
         {
@@ -1134,8 +1319,17 @@ public static class DatabaseSafetyBackup
         }
 
         var allDeleted = true;
+        // A-M10: age-gate exactly like PruneOldBackups — a fresh *.scrub.tmp may
+        // belong to a scrub running right now in another call; deleting it
+        // mid-rewrite destroys that scrub's only complete copy.
+        var staleThresholdUtc = DateTime.UtcNow - StaleScrubTempMaxAge;
         foreach (var stalePath in staleScrubFiles)
         {
+            if (!IsStaleScrubTempFile(stalePath, staleThresholdUtc))
+            {
+                continue;
+            }
+
             if (!TryDeleteFileAndSidecarsStrict(stalePath, dataFolder, "stale scrub temp"))
             {
                 allDeleted = false;
@@ -1306,15 +1500,44 @@ public static class DatabaseSafetyBackup
                 return false;
             }
 
-            if (!DeleteSidecarsStrict(backupPath, dataFolder))
+            // A-M10: move the verified scrubbed copy over the backup BEFORE
+            // deleting the backup's sidecars. Deleting sidecars first leaves a
+            // crash window where the main file is missing its WAL pages and the
+            // only complete copy sits in *.scrub.tmp awaiting the sweep.
+            // Audit 2026-12-27 S7: moving first alone left the opposite
+            // window — scrubbed main beside the pre-scrub -wal/-shm, whose
+            // replay on the next read-write open resurrects secret rows.
+            // Rename the sidecars aside first (SQLite ignores the
+            // *.scrub-aside suffix, so every crash point leaves an inert
+            // pairing), then move, then delete the asides.
+            ClearReadOnlyBestEffort(backupPath);
+            if (!RenameSidecarsAside(backupPath, dataFolder, out var renamedSidecars))
             {
                 TryDelete(tempScrubPath);
                 return false;
             }
 
-            ClearReadOnlyBestEffort(backupPath);
-            File.Move(tempScrubPath, backupPath, overwrite: true);
+            try
+            {
+                File.Move(tempScrubPath, backupPath, overwrite: true);
+            }
+            catch
+            {
+                // The original main file is still in place; put its
+                // sidecars back so the backup stays complete.
+                RollbackSidecarRenames(renamedSidecars, dataFolder);
+                throw;
+            }
+
             TryDeleteSidecarsOnly(tempScrubPath);
+            if (!DeleteScrubAsides(renamedSidecars, dataFolder))
+            {
+                // The scrubbed main file is already in place and the asides
+                // are inert; still report failure so the next scrub/sweep
+                // retries removing the pre-scrub sidecar copies.
+                return false;
+            }
+
             return true;
         }
         catch (Exception ex)
@@ -1346,7 +1569,8 @@ public static class DatabaseSafetyBackup
         try
         {
             var staleThresholdUtc = DateTime.UtcNow - StaleScrubTempMaxAge;
-            foreach (var staleScrub in Directory.GetFiles(backupDirectory, "*.scrub.tmp*"))
+            foreach (var staleScrub in Directory.GetFiles(backupDirectory, "*.scrub.tmp*")
+                         .Concat(Directory.GetFiles(backupDirectory, "*.scrub-aside")))
             {
                 if (IsStaleScrubTempFile(staleScrub, staleThresholdUtc))
                 {
@@ -1471,6 +1695,128 @@ public static class DatabaseSafetyBackup
         if (!DeleteSidecarsStrict(path, dataFolder))
         {
             ok = false;
+        }
+
+        return ok;
+    }
+
+    // S7: rename each existing sidecar to {sidecar}.{guid}.scrub-aside.
+    // On any failure, already-renamed sidecars are rolled back so the
+    // original backup+sidecar pairing is restored untouched.
+    private static bool RenameSidecarsAside(
+        string backupPath,
+        string? dataFolder,
+        out List<(string Aside, string Original)> renamed)
+    {
+        renamed = new List<(string Aside, string Original)>();
+        foreach (var suffix in SqliteSidecarSuffixes)
+        {
+            var sidecar = backupPath + suffix;
+            if (!File.Exists(sidecar) && !Directory.Exists(sidecar) && !IsReparsePoint(sidecar))
+            {
+                continue;
+            }
+
+            var aside = $"{sidecar}.{Guid.NewGuid():N}.scrub-aside";
+            if (IsReparsePoint(sidecar) || IsReparsePoint(aside))
+            {
+                SecurityDiagnostics.Record(
+                    "DatabaseSafetyBackup",
+                    $"Refusing to scrub backup '{Path.GetFileName(backupPath)}' because sidecar '{Path.GetFileName(sidecar)}' is a reparse point.",
+                    dataFolder);
+                RollbackSidecarRenames(renamed, dataFolder);
+                renamed.Clear();
+                return false;
+            }
+
+            try
+            {
+                ClearReadOnlyBestEffort(sidecar);
+                File.Move(sidecar, aside);
+                renamed.Add((aside, sidecar));
+                // Review 2026-12-27 M3: File.Move preserves the sidecar's
+                // last-write time, and a backup WAL is typically hours/days
+                // old — without this the aside is instantly "stale" to the
+                // age-gated sweep, which could delete the rollback copy
+                // mid-scrub or right after a crash. Stamp it fresh; on
+                // failure the catch rolls the rename back.
+                File.SetLastWriteTimeUtc(aside, DateTime.UtcNow);
+            }
+            catch (Exception ex)
+            {
+                SecurityDiagnostics.Record(
+                    "DatabaseSafetyBackup",
+                    $"Failed to rename sidecar '{Path.GetFileName(sidecar)}' aside before scrub replace: {ex.GetType().Name}: {ex.Message}",
+                    dataFolder);
+                RollbackSidecarRenames(renamed, dataFolder);
+                renamed.Clear();
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void RollbackSidecarRenames(
+        List<(string Aside, string Original)> renamed,
+        string? dataFolder)
+    {
+        for (var i = renamed.Count - 1; i >= 0; i--)
+        {
+            var (aside, original) = renamed[i];
+            try
+            {
+                if (File.Exists(aside) && !File.Exists(original) && !IsReparsePoint(aside))
+                {
+                    File.Move(aside, original);
+                }
+            }
+            catch (Exception ex)
+            {
+                // The aside is inert (SQLite ignores the suffix) and the
+                // sweep removes it; the backup may be missing WAL pages,
+                // which the next scrub detects via verification failure.
+                SecurityDiagnostics.Record(
+                    "DatabaseSafetyBackup",
+                    $"Failed to restore sidecar '{Path.GetFileName(original)}' after scrub replace failure: {ex.GetType().Name}: {ex.Message}",
+                    dataFolder);
+            }
+        }
+    }
+
+    private static bool DeleteScrubAsides(
+        List<(string Aside, string Original)> renamed,
+        string? dataFolder)
+    {
+        var ok = true;
+        foreach (var (aside, _) in renamed)
+        {
+            if (IsReparsePoint(aside))
+            {
+                SecurityDiagnostics.Record(
+                    "DatabaseSafetyBackup",
+                    $"Refusing to delete reparse-point scrub aside '{Path.GetFileName(aside)}'.",
+                    dataFolder);
+                ok = false;
+                continue;
+            }
+
+            try
+            {
+                if (File.Exists(aside))
+                {
+                    ClearReadOnlyBestEffort(aside);
+                    File.Delete(aside);
+                }
+            }
+            catch (Exception ex)
+            {
+                SecurityDiagnostics.Record(
+                    "DatabaseSafetyBackup",
+                    $"Failed to delete scrub aside '{Path.GetFileName(aside)}': {ex.GetType().Name}: {ex.Message}",
+                    dataFolder);
+                ok = false;
+            }
         }
 
         return ok;

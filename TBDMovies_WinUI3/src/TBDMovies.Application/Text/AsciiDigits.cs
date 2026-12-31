@@ -22,6 +22,23 @@ public static class AsciiDigits
             return value ?? string.Empty;
         }
 
+        // Fast path: most titles/queries have no Arabic-Indic/Persian
+        // digits; return the original instead of allocating per call
+        // (search folds every title per keystroke).
+        var needsFolding = false;
+        foreach (var c in value)
+        {
+            if (c is (>= '٠' and <= '٩') or (>= '۰' and <= '۹'))
+            {
+                needsFolding = true;
+                break;
+            }
+        }
+        if (!needsFolding)
+        {
+            return value;
+        }
+
         var chars = value.ToCharArray();
         for (var i = 0; i < chars.Length; i++)
         {

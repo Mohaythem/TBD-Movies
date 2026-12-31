@@ -3,6 +3,8 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using TBDMovies.Application.External;
@@ -30,6 +32,14 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     private readonly long _maxPosterSizeBytes;
     private int _downloadsSincePrune;
     private long _indexGeneration;
+    // Audit 2026-12-27 C-M3: downloads are generation-stamped; Clear/Dispose
+    // bump the generation and cancel in-flight entries so a download that
+    // lands afterwards cannot resurrect a cleared poster or race a fresh
+    // download of the same reference. _cacheMutationLock serializes the
+    // final move+index against Clear's file deletion.
+    private readonly object _cacheMutationLock = new();
+    private long _downloadGeneration;
+    private int _disposed;
 
     public DiskPosterCache(
         string cacheDirectory,
@@ -48,12 +58,28 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
             throw new ArgumentOutOfRangeException(nameof(maxPosterSizeBytes), "maxPosterSizeBytes must be greater than zero.");
         }
 
+        // Audit 2026-12-30 L6: mirror SubDlClient — poster fetches must
+        // never downgrade to cleartext or a userinfo-bearing base URL if a
+        // future caller/settings knob supplies one. Null/blank keeps the
+        // default, as before. Validated before any directory is created.
+        var candidateImageBase = string.IsNullOrWhiteSpace(imageBaseUrl) ? "https://image.tmdb.org/t/p/" : imageBaseUrl.Trim();
+        if (!Uri.TryCreate(candidateImageBase, UriKind.Absolute, out var imageBaseUri) ||
+            !string.Equals(imageBaseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(imageBaseUri.UserInfo) ||
+            // Review S7: reject hostless (https:foo) and query/fragment bases.
+            string.IsNullOrEmpty(imageBaseUri.Host) ||
+            !string.IsNullOrEmpty(imageBaseUri.Query) ||
+            !string.IsNullOrEmpty(imageBaseUri.Fragment))
+        {
+            throw new ArgumentException("Poster image base URL must be a valid HTTPS URL.", nameof(imageBaseUrl));
+        }
+
         _cacheDirectory = cacheDirectory;
         _fullCacheRoot = Path.GetFullPath(_cacheDirectory);
         _fullCacheRootWithSep = _fullCacheRoot.EndsWith(Path.DirectorySeparatorChar) || _fullCacheRoot.EndsWith(Path.AltDirectorySeparatorChar)
             ? _fullCacheRoot
             : _fullCacheRoot + Path.DirectorySeparatorChar;
-        _imageBaseUrl = imageBaseUrl ?? "https://image.tmdb.org/t/p/";
+        _imageBaseUrl = candidateImageBase;
         _defaultPosterSize = defaultPosterSize ?? "w500";
         _maxPosterSizeBytes = maxPosterSizeBytes;
 
@@ -91,13 +117,22 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
             return null;
         }
 
-        var path = GetTargetPath(reference);
+        var path = GetTargetPath(provider, reference);
         if (path == null)
         {
             return null;
         }
 
-        return _pathIndex.TryGetValue(path, out var indexedPath) ? indexedPath : null;
+        if (_pathIndex.TryGetValue(path, out var indexedPath))
+        {
+            return indexedPath;
+        }
+
+        // Legacy (pre-hash) file name, indexed by WarmPathIndex.
+        var legacyPath = GetLegacyTargetPath(reference);
+        return legacyPath is not null && _pathIndex.TryGetValue(legacyPath, out var legacyIndexed)
+            ? legacyIndexed
+            : null;
     }
 
     /// <summary>
@@ -129,14 +164,19 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                     break;
                 }
 
-                if (file.Name.StartsWith('.') || IsReparsePoint(file))
+                if (!file.Name.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase)
+                    || IsReparsePoint(file))
                 {
                     continue;
                 }
 
                 try
                 {
-                    if (file.Length <= 0)
+                    // Review 2026-12-31: skip oversized files too — the
+                    // in-memory index is returned unchecked to UI cards,
+                    // so warming an over-cap file bypassed the D-M2 size
+                    // cap until GetCachedPosterPath happened to prune it.
+                    if (file.Length <= 0 || file.Length > _maxPosterSizeBytes)
                     {
                         continue;
                     }
@@ -174,37 +214,47 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
             return null;
         }
 
-        var path = GetTargetPath(reference);
+        var path = GetTargetPath(provider, reference);
         if (path == null)
         {
             return null;
         }
 
-        if (_pathIndex.TryGetValue(path, out var indexedPath))
+        // Current hashed name first, then the legacy name so posters cached
+        // before the C-L4 rename keep resolving instead of re-downloading.
+        foreach (var candidate in new[] { path, GetLegacyTargetPath(reference) })
         {
-            // The index can outlive the file (external delete, racing prune/clear
-            // from another instance): returning a stale path here makes
-            // EnsurePosterCachedAsync report "cached" forever and never
-            // re-download. Verify and evict instead.
-            try
+            if (candidate is null)
             {
-                if (File.Exists(indexedPath) && new FileInfo(indexedPath).Length > 0)
+                continue;
+            }
+
+            if (_pathIndex.TryGetValue(candidate, out var indexedPath))
+            {
+                // The index can outlive the file (external delete, racing prune/clear
+                // from another instance): returning a stale path here makes
+                // EnsurePosterCachedAsync report "cached" forever and never
+                // re-download. Verify and evict instead.
+                try
                 {
-                    return indexedPath;
+                    if (IsUsableCachedFile(indexedPath))
+                    {
+                        return indexedPath;
+                    }
                 }
+                catch
+                {
+                    // Fall through to eviction + disk check below.
+                }
+
+                _pathIndex.TryRemove(candidate, out _);
             }
-            catch
+
+            if (IsUsableCachedFile(candidate))
             {
-                // Fall through to eviction + disk check below.
+                _pathIndex[candidate] = candidate;
+                return candidate;
             }
-
-            _pathIndex.TryRemove(path, out _);
-        }
-
-        if (File.Exists(path) && new FileInfo(path).Length > 0)
-        {
-            _pathIndex[path] = path;
-            return path;
         }
 
         return null;
@@ -212,7 +262,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
     public Task<string?> EnsurePosterCachedAsync(string provider, string reference, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(reference))
+        if (string.IsNullOrWhiteSpace(reference) || Volatile.Read(ref _disposed) != 0)
         {
             return Task.FromResult<string?>(null);
         }
@@ -227,6 +277,11 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         InFlightDownload entry;
         lock (_inFlight)
         {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return Task.FromResult<string?>(null);
+            }
+
             if (_inFlight.TryGetValue(cacheKey, out var existing))
             {
                 if (cancellationToken.IsCancellationRequested)
@@ -242,7 +297,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                 // Publish the operation before starting it. An already-cancelled token can
                 // otherwise make the async method complete synchronously and remove the key
                 // before it has been inserted, poisoning all subsequent retries.
-                entry = new InFlightDownload();
+                entry = new InFlightDownload
+                {
+                    Generation = Interlocked.Read(ref _downloadGeneration),
+                };
                 if (cancellationToken.IsCancellationRequested)
                 {
                     entry.Cts.Cancel();
@@ -304,7 +362,7 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         Exception? failure = null;
         try
         {
-            result = await DownloadPosterInternalAsync(provider, reference, entry.Cts.Token).ConfigureAwait(false);
+            result = await DownloadPosterInternalAsync(provider, reference, entry).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -347,19 +405,41 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         public TaskCompletionSource<string?> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationTokenSource Cts { get; } = new();
+        public long Generation;
         public int ActiveWaiters;
         public bool IsCompleted;
     }
 
-    private async Task<string?> DownloadPosterInternalAsync(string provider, string reference, CancellationToken cancellationToken)
+    // C-M3: bump the generation and cancel every in-flight download.
+    // Entries are collected under _inFlight but cancelled outside it
+    // (cancellation callbacks must not run under our locks).
+    private void CancelInFlightDownloads()
     {
+        Interlocked.Increment(ref _downloadGeneration);
+        InFlightDownload[] entries;
+        lock (_inFlight)
+        {
+            entries = _inFlight.Values.ToArray();
+            _inFlight.Clear();
+        }
+
+        foreach (var entry in entries)
+        {
+            try { entry.Cts.Cancel(); }
+            catch (ObjectDisposedException) { /* already completed */ }
+        }
+    }
+
+    private async Task<string?> DownloadPosterInternalAsync(string provider, string reference, InFlightDownload entry)
+    {
+        var cancellationToken = entry.Cts.Token;
         var cached = GetCachedPosterPath(provider, reference);
             if (cached != null)
             {
                 return cached;
             }
 
-            var targetPath = GetTargetPath(reference);
+            var targetPath = GetTargetPath(provider, reference);
             if (targetPath == null)
             {
                 return null;
@@ -428,8 +508,26 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                         return null;
                     }
 
-                    File.Move(tempPath, targetPath, overwrite: true);
-                    _pathIndex[targetPath] = targetPath;
+                    // C-M3: a Clear/Dispose since this download started
+                    // bumped the generation (and cancelled the entry); the
+                    // move must not resurrect the cleared poster. The lock
+                    // serializes move+index against Clear's deletion sweep:
+                    // either the file lands first and Clear deletes it, or
+                    // Clear's generation bump is visible here and we skip.
+                    lock (_cacheMutationLock)
+                    {
+                        if (entry.Generation != Interlocked.Read(ref _downloadGeneration)
+                            || Volatile.Read(ref _disposed) != 0
+                            || cancellationToken.IsCancellationRequested)
+                        {
+                            TryDeleteFile(tempPath);
+                            return null;
+                        }
+
+                        File.Move(tempPath, targetPath, overwrite: true);
+                        _pathIndex[targetPath] = targetPath;
+                    }
+
                     if (Interlocked.Increment(ref _downloadsSincePrune) % 25 == 0)
                     {
                         PruneToSize();
@@ -531,8 +629,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                 return 0;
             }
 
+            // C-L6: only files this cache owns count toward its size.
             return dir.EnumerateFiles("*", SearchOption.TopDirectoryOnly)
-                .Where(f => !f.Name.StartsWith('.') && !IsReparsePoint(f))
+                .Where(f => f.Name.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase)
+                            && !IsReparsePoint(f))
                 .Sum(f => f.Length);
         }
         catch
@@ -572,8 +672,11 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                 }
             }
 
+            // C-L6: prune only files this cache owns, never anything else
+            // the user may have placed in the folder.
             var files = dir.EnumerateFiles("*", SearchOption.TopDirectoryOnly)
-                .Where(f => !f.Name.StartsWith('.') && !IsReparsePoint(f))
+                .Where(f => f.Name.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase)
+                            && !IsReparsePoint(f))
                 .ToList();
 
             var totalBytes = files.Sum(f => f.Length);
@@ -614,11 +717,11 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
     {
         // Drop the in-memory in-flight and path index maps so a poster requested again after a library reset
         // re-downloads fresh, instead of resolving to a stale path or completed task pointing at a deleted file.
+        // C-M3: also cancel in-flight downloads and bump their generation, so
+        // one landing after the sweep cannot resurrect a cleared poster (or
+        // race the fresh download a later request starts for the same ref).
         Interlocked.Increment(ref _indexGeneration);
-        lock (_inFlight)
-        {
-            _inFlight.Clear();
-        }
+        CancelInFlightDownloads();
         _pathIndex.Clear();
 
         var dataFolder = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(_cacheDirectory)));
@@ -641,6 +744,10 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         int failed = 0;
         Exception? firstFailure = null;
 
+        // Serialize the deletion sweep against a download's final
+        // move+index (C-M3). Monitor (not lock {}) to avoid reindenting
+        // the sweep; released in the finally below.
+        System.Threading.Monitor.Enter(_cacheMutationLock);
         try
         {
             foreach (var subDir in dir.EnumerateDirectories("*", SearchOption.TopDirectoryOnly))
@@ -659,6 +766,15 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
             foreach (var file in dir.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
             {
+                // C-L6: delete only files this cache owns (posters + its
+                // download temps), never unrelated files in the folder.
+                if (!file.Name.StartsWith("tmdb_", StringComparison.OrdinalIgnoreCase)
+                    && !(file.Name.StartsWith(".tmp_", StringComparison.OrdinalIgnoreCase)
+                         && file.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
                 if (IsReparsePoint(file))
                 {
                     failed++;
@@ -684,6 +800,15 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                 }
                 catch (Exception ex)
                 {
+                    // A download temp may still be locked by the download
+                    // Clear just cancelled (C-M3) while it unwinds; that is
+                    // best-effort cleanup (prune sweeps stale temps), not a
+                    // Clear failure.
+                    if (file.Name.StartsWith(".tmp_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
                     failed++;
                     firstFailure ??= ex;
                     TBDMovies.Application.Diagnostics.SecurityDiagnostics.Record(
@@ -701,6 +826,14 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
                 dataFolder);
             throw;
         }
+        finally
+        {
+            // A download that moved just before the sweep may have re-added
+            // its index entry after the initial clear; drop it again now
+            // that its file is deleted (C-M3).
+            _pathIndex.Clear();
+            System.Threading.Monitor.Exit(_cacheMutationLock);
+        }
 
         if (failed > 0)
         {
@@ -712,9 +845,60 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
     private static bool IsReparsePoint(FileSystemInfo info) => PathSafetyGuards.IsReparsePoint(info);
 
-    private string? GetTargetPath(string? reference)
+    // Audit 2026-12-27 C-L5: a corrupt/imported reference of unbounded
+    // length must never reach Path.GetFullPath on the UI binding path
+    // (TryGetCachedPosterPathInMemory) and throw PathTooLongException.
+    private const int MaxReferenceLength = 2048;
+
+    private string? GetTargetPath(string? provider, string? reference)
     {
-        if (string.IsNullOrWhiteSpace(reference))
+        if (string.IsNullOrWhiteSpace(reference) || reference.Length > MaxReferenceLength)
+        {
+            return null;
+        }
+
+        var cleanRef = reference.Trim().TrimStart('/', '\\');
+        if (cleanRef.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).Any(seg => seg is ".." or "."))
+        {
+            return null;
+        }
+
+        // Audit 2026-12-27 C-L4: sanitizing alone collapsed distinct
+        // references (differing only in '/', '_', ':' etc., or the same
+        // reference from two providers) onto one file. Hash provider +
+        // reference into the name; keep a truncated sanitized tail for
+        // human recognizability. Separators are always flattened (on
+        // Linux they are not in InvalidFileNameChars).
+        var sanitized = new string(cleanRef
+            .Select(c => c is '/' or '\\' || InvalidFileNameChars.Contains(c) ? '_' : c)
+            .ToArray());
+        if (string.IsNullOrWhiteSpace(sanitized))
+        {
+            return null;
+        }
+
+        if (sanitized.Length > 80)
+        {
+            sanitized = sanitized[..80];
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{provider?.Trim().ToLowerInvariant()}\n{cleanRef}")))[..16]
+            .ToLowerInvariant();
+
+        var fullTarget = Path.GetFullPath(Path.Combine(_fullCacheRoot, $"tmdb_{hash}_{sanitized}"));
+        if (!fullTarget.StartsWith(_fullCacheRootWithSep, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return fullTarget;
+    }
+
+    // Pre-C-L4 file name, for resolving posters cached before the rename.
+    private string? GetLegacyTargetPath(string? reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference) || reference.Length > MaxReferenceLength)
         {
             return null;
         }
@@ -732,21 +916,55 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
         }
 
         var fullTarget = Path.GetFullPath(Path.Combine(_fullCacheRoot, $"tmdb_{sanitized}"));
-        if (!fullTarget.StartsWith(_fullCacheRootWithSep, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return fullTarget;
+        return fullTarget.StartsWith(_fullCacheRootWithSep, StringComparison.OrdinalIgnoreCase)
+            ? fullTarget
+            : null;
     }
 
-    private static bool IsValidImage(string filePath, out string mimeType)
+    /// <summary>
+    /// Audit 2026-12-31 D-M2: a cached file larger than the download cap can
+    /// never be a poster this cache fetched (downloads stream to a temp file
+    /// and move into place only when complete and within the cap), so it is
+    /// pruned and reported unusable — GetCachedPosterPath then misses and
+    /// EnsurePosterCachedAsync re-downloads instead of the oversized file
+    /// being read whole into memory or blocking re-download forever.
+    /// </summary>
+    private bool IsUsableCachedFile(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length == 0)
+            {
+                return false;
+            }
+
+            if (info.Length > _maxPosterSizeBytes)
+            {
+                _pathIndex.TryRemove(path, out _);
+                TryDeleteFile(path);
+                return false;
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Audit 2026-12-31 D-M2: instance method so the size cap applies.
+    // Downloads were capped while streaming, but a pre-existing cache file
+    // (planted, corrupted-grown, older build) was read whole into a byte[]
+    // by LoadPosterAsync/LoadPoster with no upper bound.
+    private bool IsValidImage(string filePath, out string mimeType)
     {
         mimeType = "image/jpeg";
         try
         {
             var info = new FileInfo(filePath);
-            if (!info.Exists || info.Length < 100)
+            if (!info.Exists || info.Length < 100 || info.Length > _maxPosterSizeBytes)
             {
                 return false;
             }
@@ -806,6 +1024,14 @@ public sealed class DiskPosterCache : IPosterService, IPosterCacheMaintenance, I
 
     public void Dispose()
     {
+        // C-M3: cancel in-flight downloads so none lands (and re-indexes a
+        // poster) after disposal; later Ensure calls return null.
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        CancelInFlightDownloads();
         _pathIndex.Clear();
         if (_ownsHttpClient)
         {

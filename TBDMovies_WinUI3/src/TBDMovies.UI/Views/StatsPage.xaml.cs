@@ -331,9 +331,15 @@ public sealed partial class StatsPage : Page, ILocalizableView, IActivatableView
             _ => LocalizationService.Text("StatsLastTwelveMonths")
         };
 
+        // E-M1: the all-time fallback is only honest under the AllTime
+        // scope. For Last30Days/Year an empty scoped series means "nothing
+        // watched in scope" — falling back showed all-time bars under a
+        // scoped subtitle (mislabeled data).
         var monthlyActivity = _scopedSummary.MonthlyActivity.Count > 0
             ? _scopedSummary.MonthlyActivity
-            : _stats.MonthlyActivity;
+            : isAllTime
+                ? _stats.MonthlyActivity
+                : Array.Empty<MonthlyWatchStatItem>();
         if (monthlyActivity.Count > 0 && monthlyActivity.Any(m => m.Count > 0))
         {
             NoMonthlyActivityEmptyState.Visibility = Visibility.Collapsed;

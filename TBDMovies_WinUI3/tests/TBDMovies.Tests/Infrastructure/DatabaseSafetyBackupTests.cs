@@ -434,6 +434,10 @@ public sealed class DatabaseSafetyBackupTests : IDisposable
         var staleTmpWal = staleTmp + "-wal";
         File.WriteAllText(staleTmp, residualSecret);
         File.WriteAllText(staleTmpWal, residualSecret);
+        // Audit 2026-12-26 A-M10: fresh scrub temps are age-gated (another
+        // process may be mid-scrub); age them past the gate to plant "stale".
+        File.SetLastWriteTimeUtc(staleTmp, DateTime.UtcNow.AddMinutes(-11));
+        File.SetLastWriteTimeUtc(staleTmpWal, DateTime.UtcNow.AddMinutes(-11));
         File.SetAttributes(staleTmp, File.GetAttributes(staleTmp) | FileAttributes.ReadOnly);
 
         Assert.True(DatabaseSafetyBackup.ScrubLegacySecretsFromBackups(_connectionString, forceVacuumReclaim: true));

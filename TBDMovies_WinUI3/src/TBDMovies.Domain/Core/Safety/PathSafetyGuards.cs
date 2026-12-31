@@ -70,7 +70,12 @@ public static class PathSafetyGuards
         }
         catch
         {
-            return false;
+            // Audit 2026-12-29 D: fail closed. Callers use this as a safety
+            // gate (backup restore, poster cache eviction, CSV import,
+            // sidecar planning); "could not determine" must read as
+            // "treat as a link", not as "safe regular file". A simply
+            // nonexistent path does not throw above and still returns false.
+            return true;
         }
     }
 
@@ -93,7 +98,8 @@ public static class PathSafetyGuards
         }
         catch
         {
-            return false;
+            // Fail closed; see the string overload.
+            return true;
         }
     }
 }

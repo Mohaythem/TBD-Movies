@@ -33,6 +33,13 @@ public sealed class WatchDiaryDialog : ContentDialog
     private WatchEventMediaKind? _selectedKind;
     private int? _selectedYear;
     private bool _suppressYearSelection;
+    private bool _suppressKindSelection;
+    private bool _openedDetails;
+
+    // Two-step delete confirm state (see OnDeleteEntryClicked).
+    private long? _armedDeleteEventId;
+    private Button? _armedDeleteButton;
+    private DispatcherTimer? _disarmDeleteTimer;
 
     // Page size stays 500 so a long history never builds thousands of rows
     // at once; each fetch asks for one extra row as a "more exist" sentinel.
@@ -93,6 +100,7 @@ public sealed class WatchDiaryDialog : ContentDialog
         });
         kindSelector.SelectionChanged += (sender, _) =>
         {
+            if (_suppressKindSelection) return;
             _selectedKind = sender.SelectedItem?.Tag switch
             {
                 "movies" => WatchEventMediaKind.Movie,
@@ -140,7 +148,12 @@ public sealed class WatchDiaryDialog : ContentDialog
         Content = root;
 
         PopulateYearFilter();
-        kindSelector.SelectedItem = kindSelector.Items[0];
+        // Selecting the initial tab fires SelectionChanged, which rebuilds;
+        // suppress it so the constructor's explicit rebuild is the only
+        // (synchronous, up-to-500-row) build at open.
+        _suppressKindSelection = true;
+        try { kindSelector.SelectedItem = kindSelector.Items[0]; }
+        finally { _suppressKindSelection = false; }
         RebuildEntries();
     }
 
@@ -218,6 +231,9 @@ public sealed class WatchDiaryDialog : ContentDialog
 
     private void RebuildEntries()
     {
+        // Rebuilt rows get fresh delete buttons; a stale armed id must not make
+        // the first click on a rebuilt row delete immediately.
+        DisarmDelete();
         _entriesPanel.Children.Clear();
         _loadedCount = 0;
         _hasMoreEntries = false;
@@ -464,7 +480,7 @@ public sealed class WatchDiaryDialog : ContentDialog
         var deleteLabel = LocalizationService.Text("WatchDiaryDeleteEntry");
         ToolTipService.SetToolTip(deleteBtn, deleteLabel);
         AutomationProperties.SetName(deleteBtn, deleteLabel);
-        deleteBtn.Click += (_, _) => DeleteEntry(entry);
+        deleteBtn.Click += (_, _) => OnDeleteEntryClicked(entry, deleteBtn);
         actionsRow.Children.Add(deleteBtn);
 
         Grid.SetColumn(actionsRow, 2);
@@ -532,11 +548,12 @@ public sealed class WatchDiaryDialog : ContentDialog
 
     private void OpenEntryDetails(WatchDiaryEntry entry)
     {
-        if (entry.MediaId is not > 0)
+        if (entry.MediaId is not > 0 || _openedDetails)
         {
             return;
         }
 
+        _openedDetails = true;
         Hide();
         if (entry.Kind == WatchEventMediaKind.Movie)
         {
@@ -546,6 +563,66 @@ public sealed class WatchDiaryDialog : ContentDialog
         {
             _onOpenShow?.Invoke(entry.MediaId.Value);
         }
+    }
+
+    /// <summary>
+    /// Deleting a diary entry is destructive and, when it was the last local
+    /// event, wipes the item's whole Trakt play history — so it confirms first,
+    /// like every other mark-unwatched surface. The confirm is inline two-step
+    /// (trash icon → localized "Delete" button → click again) because this
+    /// dialog itself holds the ContentDialogCoordinator gate: a nested confirm
+    /// dialog would queue behind the diary and never show (WinUI allows one
+    /// ContentDialog per XamlRoot). The armed state disarms after a few seconds,
+    /// when another row is armed, and on every rebuild.
+    /// </summary>
+    private void OnDeleteEntryClicked(WatchDiaryEntry entry, Button button)
+    {
+        if (_armedDeleteEventId == entry.EventId)
+        {
+            DisarmDelete();
+            DeleteEntry(entry);
+            return;
+        }
+
+        DisarmDelete();
+        _armedDeleteEventId = entry.EventId;
+        _armedDeleteButton = button;
+        button.Content = new TextBlock
+        {
+            Text = LocalizationService.Text("Delete"),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeService.ResolveThemeBrush("SystemFillColorCriticalBrush"),
+        };
+        var confirmLabel = $"{LocalizationService.Text("WatchDiaryDeleteEntry")}: {FormatEntryTitle(entry)}";
+        ToolTipService.SetToolTip(button, confirmLabel);
+        AutomationProperties.SetName(button, confirmLabel);
+
+        _disarmDeleteTimer ??= CreateDisarmDeleteTimer();
+        _disarmDeleteTimer.Stop();
+        _disarmDeleteTimer.Start();
+    }
+
+    private DispatcherTimer CreateDisarmDeleteTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        timer.Tick += (_, _) => DisarmDelete();
+        return timer;
+    }
+
+    private void DisarmDelete()
+    {
+        _disarmDeleteTimer?.Stop();
+        if (_armedDeleteButton is { } button)
+        {
+            button.Content = new FontIcon { Glyph = "\uE74D", FontSize = 13 };
+            var deleteLabel = LocalizationService.Text("WatchDiaryDeleteEntry");
+            ToolTipService.SetToolTip(button, deleteLabel);
+            AutomationProperties.SetName(button, deleteLabel);
+        }
+
+        _armedDeleteEventId = null;
+        _armedDeleteButton = null;
     }
 
     private void DeleteEntry(WatchDiaryEntry entry)
@@ -596,45 +673,58 @@ public sealed class WatchDiaryDialog : ContentDialog
 
         var mediaId = deleteResult.MediaId.Value;
         var watchedAt = deleteResult.WatchedAt;
-        if (deleteResult.Kind == WatchEventMediaKind.Movie)
-        {
-            var tmdbId = AppServices.GetMovieTmdbId(mediaId);
-            if (tmdbId is not > 0)
-            {
-                return;
-            }
+        var kind = deleteResult.Kind;
+        var seasonNumber = entry.SeasonNumber;
+        var episodeNumber = entry.EpisodeNumber;
 
-            _ = Task.Run(async () =>
+        // D-A8: resolve the TMDB id INSIDE the background task. Resolving it
+        // synchronously here meant a throw (DB hiccup) escaped into
+        // DeleteEntry's catch after the local delete had already committed —
+        // the unwatch was never pushed or queued and the next Trakt pull
+        // resurrected the entry. Inside the task a resolution failure is
+        // retried once and logged instead of silently dropping the push.
+        _ = Task.Run(async () =>
+        {
+            try
             {
-                try
+                if (kind == WatchEventMediaKind.Movie)
                 {
-                    await trakt.PushMovieWatchedAsync(tmdbId.Value, watchedAt, isWatched: false).ConfigureAwait(false);
+                    var tmdbId = ResolveTmdbIdWithRetry(() => AppServices.GetMovieTmdbId(mediaId));
+                    if (tmdbId is > 0)
+                    {
+                        await trakt.PushMovieWatchedAsync(tmdbId.Value, watchedAt, isWatched: false).ConfigureAwait(false);
+                    }
                 }
-                catch (Exception ex)
+                else if (seasonNumber is int season && episodeNumber is int episode)
                 {
-                    System.Diagnostics.Debug.WriteLine($"[WatchDiaryDialog] Trakt PushMovieWatchedAsync(false) failed: {ex.Message}");
+                    var showTmdbId = ResolveTmdbIdWithRetry(() => AppServices.GetShowTmdbId(mediaId));
+                    if (showTmdbId is > 0)
+                    {
+                        await trakt.PushEpisodeWatchedAsync(showTmdbId.Value, season, episode, watchedAt, isWatched: false).ConfigureAwait(false);
+                    }
                 }
-            });
+            }
+            catch (Exception ex)
+            {
+                TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record(
+                    "WatchDiaryDialog.TraktUnwatch",
+                    $"Trakt unwatch push after diary delete failed: {ex.Message}");
+            }
+        });
+    }
+
+    private static int? ResolveTmdbIdWithRetry(Func<int?> resolve)
+    {
+        try
+        {
+            return resolve();
         }
-        else if (entry.SeasonNumber is int seasonNumber && entry.EpisodeNumber is int episodeNumber)
+        catch (Exception first)
         {
-            var showTmdbId = AppServices.GetShowTmdbId(mediaId);
-            if (showTmdbId is not > 0)
-            {
-                return;
-            }
-
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await trakt.PushEpisodeWatchedAsync(showTmdbId.Value, seasonNumber, episodeNumber, watchedAt, isWatched: false).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[WatchDiaryDialog] Trakt PushEpisodeWatchedAsync(false) failed: {ex.Message}");
-                }
-            });
+            TBDMovies.Application.Diagnostics.AppDiagnosticsLog.Record(
+                "WatchDiaryDialog.TraktUnwatch",
+                $"TMDB id resolution failed, retrying once: {first.Message}");
+            return resolve();
         }
     }
 }

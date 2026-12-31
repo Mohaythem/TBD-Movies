@@ -330,43 +330,6 @@ public static class GlobalSearchService
         return containsMatch is not null ? (containsRank, containsMatch) : (int.MaxValue, null);
     }
 
-    private static (int Rank, GlobalSearchMatchReason Reason, string? MatchedValue) MatchFilePaths(
-        IReadOnlyList<string>? filePaths,
-        string query)
-    {
-        if (filePaths is null || filePaths.Count == 0)
-        {
-            return (int.MaxValue, GlobalSearchMatchReason.FileName, null);
-        }
-
-        string? fileNameContains = null;
-        string? fullPathContains = null;
-
-        foreach (var path in filePaths)
-        {
-            if (string.IsNullOrWhiteSpace(path)) continue;
-            var fileName = ExtractFileName(path);
-
-            if (StartsWith(fileName, query))
-            {
-                return (9, GlobalSearchMatchReason.FileName, path);
-            }
-
-            if (fileNameContains is null && Contains(fileName, query))
-            {
-                fileNameContains = path;
-            }
-            else if (fullPathContains is null && Contains(path, query))
-            {
-                fullPathContains = path;
-            }
-        }
-
-        if (fileNameContains is not null) return (10, GlobalSearchMatchReason.FileName, fileNameContains);
-        if (fullPathContains is not null) return (11, GlobalSearchMatchReason.FilePath, fullPathContains);
-        return (int.MaxValue, GlobalSearchMatchReason.FileName, null);
-    }
-
     private static bool StartsWith(string? candidate, string normalizedQuery) =>
         !string.IsNullOrWhiteSpace(candidate) &&
         NormalizeForSearch(candidate).StartsWith(normalizedQuery, StringComparison.CurrentCultureIgnoreCase);

@@ -80,8 +80,7 @@ public sealed partial class TraktDataClient
             "application/json");
 
         HttpResponseMessage response;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_httpClient.Timeout);
+        using var timeout = CreateRequestTimeoutCts(cancellationToken);
         try
         {
             response = await _httpClient.SendAsync(
