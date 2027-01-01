@@ -114,7 +114,17 @@ All animations run purely on the **GPU Composition layer** (`ElementCompositionP
 
 ---
 
-## 7. Locked Scope Guardrails (Never Violate)
+## 7. Iconography, Keyboard, Dialogs & States
+
+- **Iconography Discipline:** Use **Segoe Fluent Icons** (`FontIcon` / `SymbolIcon`) exclusively — never raw emoji glyphs for UI chrome. Standard sizes: `14px` (inline badges/captions), `16px` (buttons and navigation items), `20px` (section headers and floating Back-to-Top). Every icon-only button must set both `AutomationProperties.Name` and `ToolTipService.ToolTip`.
+- **Keyboard Focus & Navigation:** Preserve native WinUI focus visuals (`UseSystemFocusVisuals="True"`); never strip focus rings. Keep full keyboard navigation (`Tab`, `Esc`, `Ctrl + K` Quick Search, and `NavigationView.BackRequested`) working across every page.
+- **Serialized Modal Dialogs:** All modal confirmations and inputs use `ContentDialog` serialized through `ContentDialogCoordinator` (never raw `await dialog.ShowAsync()` or custom overlay panels) so competing dialogs can never crash WinUI.
+- **Offline Drives, Destructive Spacing & Feedback:** Clearly distinguish **Offline External Drives** (amber caution badge, non-destructive) from **Missing Files** (critical state). Maintain at least `8px` spacing between destructive actions and primary CTAs, and surface file-producing or error outcomes inline via `InfoBar` (with actionable buttons such as `Open Folder` or `Retry`) inside the originating card.
+- **Accessibility Verification:** Run **Accessibility Insights for Windows** (FastPass) on new or redesigned pages to verify contrast, keyboard reachability, and HighContrast parity.
+
+---
+
+## 8. Locked Scope Guardrails (Never Violate)
 
 - **Permanently Excluded Features:** Never introduce Cast/Director, Trailers, Age Rating / Content Certification, "Where to Watch" streaming providers, or Similar / Recommended titles.
 - **Rating Scales:** Personal ratings are edited/displayed on a `0.5–5.0` `Slider` (stored as `1..10` integers for Trakt parity); TMDB community ratings remain `/ 10`.
