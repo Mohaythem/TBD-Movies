@@ -197,9 +197,10 @@ jobs:
 
           $topPatterns = @(
             "TBD-Movies.exe",
+            "TBD-Movies.dll",
+            "TBD-Movies.deps.json",
+            "TBD-Movies.runtimeconfig.json",
             "TBDMovies.*.dll",
-            "TBDMovies.UI.deps.json",
-            "TBDMovies.UI.runtimeconfig.json",
             "resources.pri",
             "*.xbf"
           )
@@ -220,10 +221,10 @@ jobs:
             }
           }
 
-          $uiDll = Join-Path $deltaPayload "TBDMovies.UI.dll"
+          $uiDll = Join-Path $deltaPayload "TBD-Movies.dll"
           $exeFile = Join-Path $deltaPayload "TBD-Movies.exe"
           if (-not (Test-Path $uiDll) -or -not (Test-Path $exeFile)) {
-            Write-Error "Delta payload missing TBD-Movies.exe or TBDMovies.UI.dll"
+            Write-Error "Delta payload missing TBD-Movies.exe or TBD-Movies.dll"
             exit 1
           }
           $uiHash = (Get-FileHash -Algorithm SHA256 -Path $uiDll).Hash.ToLowerInvariant()
@@ -265,9 +266,9 @@ jobs:
             'echo.',
             'echo [OK] Created: "%OUT%\TBD-Movies.exe"',
             'echo Expected SHA256:',
-            "echo $uiHash  TBDMovies.UI.dll",
+            "echo $uiHash  TBD-Movies.dll",
             'echo Actual SHA256:',
-            'for /f "skip=1 delims=" %%H in (''certutil -hashfile "%OUT%\TBDMovies.UI.dll" SHA256 ^| findstr /v /c:"CertUtil"'') do (',
+            'for /f "skip=1 delims=" %%H in (''certutil -hashfile "%OUT%\TBD-Movies.dll" SHA256 ^| findstr /v /c:"CertUtil"'') do (',
             '  set "ACTUAL=%%H"',
             '  goto :got_hash',
             ')',
@@ -278,7 +279,7 @@ jobs:
             'pause'
           )
           [System.IO.File]::WriteAllText((Join-Path $deltaRoot "apply-delta.bat"), ($batLines -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
-          [System.IO.File]::WriteAllText((Join-Path $deltaRoot "SHA256SUMS.txt"), "$uiHash  TBDMovies.UI.dll`r`n$exeHash  TBD-Movies.exe`r`n", [System.Text.Encoding]::ASCII)
+          [System.IO.File]::WriteAllText((Join-Path $deltaRoot "SHA256SUMS.txt"), "$uiHash  TBD-Movies.dll`r`n$exeHash  TBD-Movies.exe`r`n", [System.Text.Encoding]::ASCII)
 
           $count = (Get-ChildItem -Path $deltaPayload -Recurse -File).Count
           $bytes = (Get-ChildItem -Path $deltaPayload -Recurse -File | Measure-Object -Property Length -Sum).Sum
