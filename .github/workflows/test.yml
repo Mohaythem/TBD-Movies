@@ -186,6 +186,111 @@ jobs:
           path: 'TBDMovies_WinUI3/artifacts/release/**/TBDMoviesSetup.exe'
           if-no-files-found: error
 
+      - name: Build lightweight delta test package (apply-delta.bat)
+        shell: pwsh
+        run: |
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $payloadDir = Resolve-Path "TBDMovies_WinUI3/src/TBDMovies.UI/bin/x64/Release/net10.0-windows10.0.22621/win-x64"
+          $deltaRoot = Join-Path "TBDMovies_WinUI3/artifacts/delta" "tbd-movies-delta-$shortSha"
+          $deltaPayload = Join-Path $deltaRoot "payload"
+          New-Item -ItemType Directory -Force -Path $deltaPayload | Out-Null
+
+          $topPatterns = @(
+            "TBD-Movies.exe",
+            "TBDMovies.*.dll",
+            "TBDMovies.UI.deps.json",
+            "TBDMovies.UI.runtimeconfig.json",
+            "resources.pri",
+            "*.xbf"
+          )
+          foreach ($pattern in $topPatterns) {
+            Get-ChildItem -Path $payloadDir -Filter $pattern -File -ErrorAction SilentlyContinue | ForEach-Object {
+              Copy-Item $_.FullName -Destination $deltaPayload -Force
+            }
+          }
+          foreach ($sub in @("Views", "Controls", "Resources")) {
+            $srcSub = Join-Path $payloadDir $sub
+            if (Test-Path $srcSub) {
+              Get-ChildItem -Path $srcSub -Filter "*.xbf" -Recurse -File | ForEach-Object {
+                $rel = [System.IO.Path]::GetRelativePath($payloadDir, $_.FullName)
+                $dest = Join-Path $deltaPayload $rel
+                New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+                Copy-Item $_.FullName -Destination $dest -Force
+              }
+            }
+          }
+
+          $uiDll = Join-Path $deltaPayload "TBDMovies.UI.dll"
+          $exeFile = Join-Path $deltaPayload "TBD-Movies.exe"
+          if (-not (Test-Path $uiDll) -or -not (Test-Path $exeFile)) {
+            Write-Error "Delta payload missing TBD-Movies.exe or TBDMovies.UI.dll"
+            exit 1
+          }
+          $uiHash = (Get-FileHash -Algorithm SHA256 -Path $uiDll).Hash.ToLowerInvariant()
+          $exeHash = (Get-FileHash -Algorithm SHA256 -Path $exeFile).Hash.ToLowerInvariant()
+
+          $batLines = @(
+            '@echo off',
+            'setlocal EnableDelayedExpansion',
+            "set `"SHA=$shortSha`"",
+            'set "SRC=%~1"',
+            'if "%SRC%"=="" (',
+            '  if exist "%LOCALAPPDATA%\Programs\TBD Movies\TBD-Movies.exe" (',
+            '    set "SRC=%LOCALAPPDATA%\Programs\TBD Movies"',
+            '  ) else if exist "%ProgramFiles%\TBD Movies\TBD-Movies.exe" (',
+            '    set "SRC=%ProgramFiles%\TBD Movies"',
+            '  )',
+            ')',
+            'if "%SRC%"=="" (',
+            '  echo [ERROR] Could not find installed TBD Movies folder.',
+            '  echo Pass your installed folder path: apply-delta.bat "C:\Path\To\TBD Movies"',
+            '  pause',
+            '  exit /b 1',
+            ')',
+            'set "OUT=%~dp0TBD-Movies-%SHA%"',
+            'echo Applying delta patch from "%SRC%" ...',
+            'if exist "%OUT%" rmdir /s /q "%OUT%"',
+            'robocopy "%SRC%" "%OUT%" /E /NFL /NDL /NJH /NJS /NC /NS >nul',
+            'if errorlevel 8 (',
+            '  echo [ERROR] Failed to copy installed app folder.',
+            '  pause',
+            '  exit /b 1',
+            ')',
+            'robocopy "%~dp0payload" "%OUT%" /E /NFL /NDL /NJH /NJS /NC /NS >nul',
+            'if errorlevel 8 (',
+            '  echo [ERROR] Failed to overlay delta files.',
+            '  pause',
+            '  exit /b 1',
+            ')',
+            'echo.',
+            'echo [OK] Created: "%OUT%\TBD-Movies.exe"',
+            'echo Expected SHA256:',
+            "echo $uiHash  TBDMovies.UI.dll",
+            'echo Actual SHA256:',
+            'for /f "skip=1 delims=" %%H in (''certutil -hashfile "%OUT%\TBDMovies.UI.dll" SHA256 ^| findstr /v /c:"CertUtil"'') do (',
+            '  set "ACTUAL=%%H"',
+            '  goto :got_hash',
+            ')',
+            ':got_hash',
+            'echo %ACTUAL%',
+            'echo.',
+            'echo Your installed app was NOT modified. Double-click TBD-Movies-%SHA%\TBD-Movies.exe to test',
+            'pause'
+          )
+          [System.IO.File]::WriteAllText((Join-Path $deltaRoot "apply-delta.bat"), ($batLines -join "`r`n") + "`r`n", [System.Text.Encoding]::ASCII)
+          [System.IO.File]::WriteAllText((Join-Path $deltaRoot "SHA256SUMS.txt"), "$uiHash  TBDMovies.UI.dll`r`n$exeHash  TBD-Movies.exe`r`n", [System.Text.Encoding]::ASCII)
+
+          $count = (Get-ChildItem -Path $deltaPayload -Recurse -File).Count
+          $bytes = (Get-ChildItem -Path $deltaPayload -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          Write-Host "Delta package ready: $count files, $([math]::Round($bytes / 1MB, 2)) MB uncompressed"
+
+      - name: Upload delta test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: tbdmovies-delta
+          path: 'TBDMovies_WinUI3/artifacts/delta/tbd-movies-delta-*'
+          if-no-files-found: error
+
       - name: Upload TRX test report
         if: always()
         uses: actions/upload-artifact@v4
