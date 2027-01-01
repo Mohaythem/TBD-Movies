@@ -13,7 +13,7 @@
             x:Name="FramedState"
             MaxWidth="{StaticResource EmptyStateMaxWidth}"
             Style="{StaticResource CardBorderStyle}">
-            <Grid ColumnSpacing="12">
+            <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -87,7 +87,7 @@
                     </Grid>
                 </Border>
 
-                <StackPanel Grid.Column="1" Spacing="12">
+                <StackPanel Grid.Column="1" Spacing="16">
                     <StackPanel Spacing="4">
                         <TextBlock
                             Style="{StaticResource BodyStrongTextBlockStyle}"
@@ -122,7 +122,7 @@
                 HorizontalAlignment="Center"
                 Background="{ThemeResource BadgeAccentBackgroundBrush}"
                 BorderBrush="{ThemeResource BadgeAccentBorderBrush}"
-                BorderThickness="1"
+                BorderThickness="0"
                 CornerRadius="36">
                 <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                     <!-- 1. Empty Library: Cinema Film Reel & Poster Outline with Subtle Theme Stroke -->

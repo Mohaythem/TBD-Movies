@@ -11,6 +11,7 @@ using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -577,6 +578,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         DeleteListMenuItem.Text = LocalizationService.Text("Delete") ?? "Delete";
         var moreOptionsLabel = LocalizationService.Text("MoreOptions");
         ToolTipService.SetToolTip(ListMoreOptionsButton, moreOptionsLabel);
+        AutomationProperties.SetName(ListMoreOptionsButton, moreOptionsLabel);
         ListMoreOptionsButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
         ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
@@ -585,9 +587,11 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         UnwatchedOnlyToggleText.Text = LocalizationService.Text("UnwatchedOnly");
         var randomLabel = LocalizationService.Text("PickRandomUnwatched");
         ToolTipService.SetToolTip(RandomPickerButton, randomLabel);
+        AutomationProperties.SetName(RandomPickerButton, randomLabel);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomLabel);
         var backToTopLabel = LocalizationService.Text("BackToTop");
         ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        AutomationProperties.SetName(ScrollToTopButton, backToTopLabel);
         ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         SortOrderItem.Text = LocalizationService.Text("SortListOrder");
         SortTitleItem.Text = LocalizationService.Text("Title");

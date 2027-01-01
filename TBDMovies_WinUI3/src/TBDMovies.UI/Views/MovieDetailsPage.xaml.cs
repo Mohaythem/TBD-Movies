@@ -1450,7 +1450,9 @@ public sealed partial class MovieDetailsPage : Page, ILocalizableView, IActivata
         MoveToSeriesItem.Text = LocalizationService.Text("AddOrMoveToSeries");
         RemoveFromLibraryItem.Text = LocalizationService.Text("RemoveFromLibrary");
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
-        ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
+        var moreOptionsLabel = LocalizationService.Text("MoreOptions");
+        ToolTipService.SetToolTip(MoreButton, moreOptionsLabel);
+        AutomationProperties.SetName(MoreButton, moreOptionsLabel);
         OpenOnTmdbItem.Text = LocalizationService.Text("OpenOnTmdb");
         OpenOnLetterboxdItem.Text = LocalizationService.Text("OpenOnLetterboxd");
         CloudOnlyNoticeText.Text = LocalizationService.Text("CloudOnlyDetailsNotice");

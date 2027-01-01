@@ -6,6 +6,7 @@ using TBDMovies.FileSystem.Safety;
 using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -86,6 +87,7 @@ public sealed partial class OperationsLogPage : Page, ILocalizableView, IActivat
         EmptyState.IsActionVisible = false;
         var backToTopLabel = LocalizationService.Text("BackToTop");
         ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        AutomationProperties.SetName(ScrollToTopButton, backToTopLabel);
         ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         Refresh();
     }

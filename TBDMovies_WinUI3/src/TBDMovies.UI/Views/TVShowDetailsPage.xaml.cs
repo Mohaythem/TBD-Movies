@@ -902,7 +902,9 @@ public sealed partial class TVShowDetailsPage : Page, ILocalizableView, IActivat
         UpdateShowPersonalVisuals();
         UpdateNextAirDateVisuals();
         MoreButton.SetValue(AutomationProperties.NameProperty, LocalizationService.Text("MoreOptions"));
-        ToolTipService.SetToolTip(MoreButton, LocalizationService.Text("MoreOptions"));
+        var moreOptionsLabel = LocalizationService.Text("MoreOptions");
+        ToolTipService.SetToolTip(MoreButton, moreOptionsLabel);
+        AutomationProperties.SetName(MoreButton, moreOptionsLabel);
         UpdateMarkShowWatchedItem();
         RemoveShowFromLibraryItem.Text = LocalizationService.Text("RemoveFromLibrary");
         RemoveShowFromLibraryItem.IsEnabled = _show.Id > 0;

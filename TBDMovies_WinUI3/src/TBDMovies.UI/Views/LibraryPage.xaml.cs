@@ -11,6 +11,7 @@ using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -574,6 +575,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         AddToListButtonText.Text = LocalizationService.Text("AddToList");
         var cancelLabel = LocalizationService.Text("Cancel");
         ToolTipService.SetToolTip(ClearSelectionButton, cancelLabel);
+        AutomationProperties.SetName(ClearSelectionButton, cancelLabel);
         ClearSelectionButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, cancelLabel);
         var edgePlacement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedLeft
@@ -585,6 +587,7 @@ public sealed partial class LibraryPage : Page, ILocalizableView, IActivatableVi
         ActiveFiltersClearButton.Content = LocalizationService.Text("FilterClearAll");
         var randomTooltip = LocalizationService.Text("PickRandomTooltip");
         ToolTipService.SetToolTip(RandomPickerButton, randomTooltip);
+        AutomationProperties.SetName(RandomPickerButton, randomTooltip);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomTooltip);
         UpdateViewModeToggleButtonVisuals();
         foreach (var card in _cachedMovieCards.Values) card.Dispose();
