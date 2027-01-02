@@ -180,7 +180,7 @@ jobs:
           }
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tbdmovies-installer
           path: 'TBDMovies_WinUI3/artifacts/release/**/TBDMoviesSetup.exe'
@@ -286,7 +286,7 @@ jobs:
           Write-Host "Delta package ready: $count files, $([math]::Round($bytes / 1MB, 2)) MB uncompressed"
 
       - name: Upload delta test package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tbdmovies-delta
           path: 'TBDMovies_WinUI3/artifacts/delta/tbd-movies-delta-*'
@@ -294,7 +294,7 @@ jobs:
 
       - name: Upload TRX test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-windows
           path: '**/TestResults/test-results.trx'
