@@ -100,7 +100,12 @@ public sealed class TitleInteractionController : IDisposable
 
     private ITimerToken? _pendingClickToken;
     private ITimerToken? _pendingFeedbackToken;
-    private long _interactionGeneration;
+    // Audit 2026-12-29 B: click and feedback timers have separate generations. Sharing
+    // one meant a second single-click cancelled the copy badge's auto-dismiss timer
+    // (and invalidated its callback), leaving the badge stuck visible when the
+    // follow-up copy failed.
+    private long _clickGeneration;
+    private long _feedbackGeneration;
 
     public TimeSpan SingleClickDelay => _doubleClickTimeProvider.GetDoubleClickTime();
 
@@ -135,21 +140,32 @@ public sealed class TitleInteractionController : IDisposable
         CancelPendingTimers();
         CanonicalTitle = canonicalTitle?.Trim() ?? string.Empty;
         CustomTitle = string.IsNullOrWhiteSpace(customTitle) ? null : customTitle.Trim();
-        IsEditing = false;
-        IsCopyBadgeVisible = false;
+        // Notify resets too: re-initializing for another title while the badge/edit
+        // mode was up otherwise leaves the UI showing the previous title's state.
+        if (IsEditing)
+        {
+            IsEditing = false;
+            RunOnUi(() => OnEditModeChanged?.Invoke(false));
+        }
+
+        if (IsCopyBadgeVisible)
+        {
+            IsCopyBadgeVisible = false;
+            RunOnUi(() => OnCopyBadgeVisibilityChanged?.Invoke(false));
+        }
     }
 
     public void HandleSingleClick()
     {
         if (IsEditing) return;
 
-        CancelPendingTimers();
-        var currentGen = Volatile.Read(ref _interactionGeneration);
+        CancelPendingClick();
+        var currentGen = Volatile.Read(ref _clickGeneration);
         _pendingClickToken = _scheduler.Schedule(SingleClickDelay, () =>
         {
             RunOnUi(() =>
             {
-                if (Volatile.Read(ref _interactionGeneration) != currentGen) return;
+                if (Volatile.Read(ref _clickGeneration) != currentGen) return;
                 if (IsEditing) return;
                 ExecuteCopy(currentGen);
             });
@@ -160,7 +176,7 @@ public sealed class TitleInteractionController : IDisposable
     {
         if (IsEditing) return;
 
-        CancelPendingTimers();
+        CancelPendingClick();
         DismissFeedback();
 
         IsEditing = true;
@@ -176,7 +192,7 @@ public sealed class TitleInteractionController : IDisposable
     public void HandleKeyCtrlC()
     {
         if (IsEditing) return;
-        var currentGen = Volatile.Read(ref _interactionGeneration);
+        var currentGen = Volatile.Read(ref _clickGeneration);
         RunOnUi(() => ExecuteCopy(currentGen));
     }
 
@@ -261,7 +277,7 @@ public sealed class TitleInteractionController : IDisposable
 
     private void ExecuteCopy(long expectedGeneration)
     {
-        if (Volatile.Read(ref _interactionGeneration) != expectedGeneration) return;
+        if (Volatile.Read(ref _clickGeneration) != expectedGeneration) return;
         if (IsEditing) return;
 
         var textToCopy = DisplayTitle;
@@ -274,18 +290,17 @@ public sealed class TitleInteractionController : IDisposable
                 IsCopyBadgeVisible = true;
                 RunOnUi(() =>
                 {
-                    if (Volatile.Read(ref _interactionGeneration) != expectedGeneration) return;
+                    if (Volatile.Read(ref _clickGeneration) != expectedGeneration) return;
                     OnCopyBadgeVisibilityChanged?.Invoke(true);
                 });
 
-                _pendingFeedbackToken?.Cancel();
-                _pendingFeedbackToken?.Dispose();
-                var feedbackGen = Volatile.Read(ref _interactionGeneration);
+                CancelPendingFeedback();
+                var feedbackGen = Volatile.Read(ref _feedbackGeneration);
                 _pendingFeedbackToken = _scheduler.Schedule(FeedbackDuration, () =>
                 {
                     RunOnUi(() =>
                     {
-                        if (Volatile.Read(ref _interactionGeneration) != feedbackGen) return;
+                        if (Volatile.Read(ref _feedbackGeneration) != feedbackGen) return;
                         DismissFeedback();
                     });
                 });
@@ -299,20 +314,32 @@ public sealed class TitleInteractionController : IDisposable
 
     private void DismissFeedback()
     {
+        CancelPendingFeedback();
         if (!IsCopyBadgeVisible) return;
         IsCopyBadgeVisible = false;
         RunOnUi(() => OnCopyBadgeVisibilityChanged?.Invoke(false));
     }
 
-    private void CancelPendingTimers()
+    private void CancelPendingClick()
     {
-        Interlocked.Increment(ref _interactionGeneration);
+        Interlocked.Increment(ref _clickGeneration);
         _pendingClickToken?.Cancel();
         _pendingClickToken?.Dispose();
         _pendingClickToken = null;
+    }
+
+    private void CancelPendingFeedback()
+    {
+        Interlocked.Increment(ref _feedbackGeneration);
         _pendingFeedbackToken?.Cancel();
         _pendingFeedbackToken?.Dispose();
         _pendingFeedbackToken = null;
+    }
+
+    private void CancelPendingTimers()
+    {
+        CancelPendingClick();
+        CancelPendingFeedback();
     }
 
     private void RunOnUi(Action action)

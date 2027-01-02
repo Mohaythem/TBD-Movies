@@ -1298,15 +1298,11 @@ public class ImportService : IImportUiActions
             ? uow.MediaFiles.Add(fileFacts, movie.Id)
             : uow.MediaFiles.LinkToMovie(existingFile.Id, movie.Id);
 
-        // Prune any dead missing files for this movie now that a verified file is registered
-        var currentMovieFiles = uow.MediaFiles.GetByMovieId(movie.Id);
-        foreach (var oldFile in currentMovieFiles)
-        {
-            if (oldFile.Id != mediaFile.Id && oldFile.Status == MediaFileStatus.Missing)
-            {
-                uow.MediaFiles.Delete(oldFile.Id);
-            }
-        }
+        // Deliberately no Missing-row prune here (audit 2026-12-26 C-H1): a Missing
+        // row may live on a disconnected drive, and deleting it cascades away its
+        // playback_progress resume position. Guarded cleanup belongs to
+        // ReconciliationService.PruneDeadMissingFiles, which checks storage
+        // availability before pruning.
 
         return new MovieFileIngestionResult(movie, mediaFile);
     }
@@ -1515,16 +1511,10 @@ public class ImportService : IImportUiActions
         var mediaFile = existingFile ?? uow.MediaFiles.Add(facts);
         uow.TvEpisodes.LinkMediaFile(episode.Id, mediaFile.Id, now);
 
-        // Prune any old missing file for this episode now that a replacement is registered
-        var currentEpisodeFiles = uow.TvEpisodes.ListMediaFiles(episode.Id);
-        foreach (var oldFile in currentEpisodeFiles)
-        {
-            if (oldFile.Id != mediaFile.Id && oldFile.Status == MediaFileStatus.Missing)
-            {
-                uow.TvEpisodes.UnlinkMediaFile(oldFile.Id);
-                uow.MediaFiles.Delete(oldFile.Id);
-            }
-        }
+        // Deliberately no Missing-row prune here either (audit 2026-12-26 C-H1):
+        // the missing episode file may be on a disconnected drive, and deleting
+        // its row cascades away resume progress. ReconciliationService prunes
+        // dead Missing rows only when the storage root is available.
 
         return new EpisodeFileIngestionResult(show, season, episode, mediaFile, AlreadyRegistered: false);
     }

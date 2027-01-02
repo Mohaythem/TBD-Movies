@@ -33,7 +33,7 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         Func<TimeSpan, CancellationToken, Task>? delayAsync = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _options = options ?? new TraktDataClientOptions();
+        _options = NormalizeOptions(options ?? new TraktDataClientOptions());
         _delayAsync = delayAsync ?? ((delay, ct) => Task.Delay(delay, ct));
 
         if (httpClient is null)
@@ -58,6 +58,26 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             _ownsHttpClient = false;
         }
     }
+
+    // Audit 2026-12-29: options were accepted unvalidated; a negative retry
+    // count or byte limit would silently disable retries/bounds. Clamp to
+    // sane values instead of throwing (production uses the defaults).
+    private static TraktDataClientOptions NormalizeOptions(TraktDataClientOptions options) => options with
+    {
+        MaxResponseBytesPerPage = options.MaxResponseBytesPerPage > 0
+            ? options.MaxResponseBytesPerPage
+            : TraktDataConfig.DefaultMaxBytesPerPage,
+        MaxCumulativeResponseBytes = options.MaxCumulativeResponseBytes > 0
+            ? options.MaxCumulativeResponseBytes
+            : TraktDataConfig.DefaultMaxCumulativeBytes,
+        MaxAllowedPages = options.MaxAllowedPages > 0
+            ? options.MaxAllowedPages
+            : TraktDataConfig.DefaultMaxAllowedPages,
+        MaxRateLimitRetries = Math.Max(0, options.MaxRateLimitRetries),
+        MaxRateLimitDelay = options.MaxRateLimitDelay is { } delay && delay < TimeSpan.Zero
+            ? TimeSpan.Zero
+            : options.MaxRateLimitDelay
+    };
 
     /// <inheritdoc />
     public async Task<JsonElement> GetAccountAsync(
@@ -147,12 +167,21 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
         int expectedItemCount = 0;
         int expectedLimit = TraktDataConfig.DefaultPaginationLimit;
         bool isPaginationActive = true;
+        // Audit 2026-12-31 A-S2: an unpaginated response of exactly the
+        // requested limit is ambiguous (complete dataset of that size vs a
+        // truncated first page). Probe once with limit+1 instead of
+        // throwing forever on a dataset that genuinely has exactly
+        // DefaultPaginationLimit items.
+        bool probeRequested = false;
+        bool isProbeResponse = false;
 
         while (currentPage <= expectedPageCount)
         {
-            var query = isPaginationActive
-                ? $"?page={currentPage}&limit={TraktDataConfig.DefaultPaginationLimit}"
-                : "";
+            var query = probeRequested
+                ? $"?page=1&limit={TraktDataConfig.DefaultPaginationLimit + 1}"
+                : isPaginationActive
+                    ? $"?page={currentPage}&limit={TraktDataConfig.DefaultPaginationLimit}"
+                    : "";
             if (resource.ResourceType == TraktResourceType.WatchedShows)
                 query += (query.Length == 0 ? "?" : "&") + "extended=progress";
 
@@ -197,6 +226,16 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
                     (headerItemCount == 0 && headerPageCount > 1))))
                 throw new TraktClientException(TraktFailureKind.InvalidResponse,
                     "Invalid or incomplete pagination metadata.", relativePath, response.StatusCode);
+
+            if (isProbeResponse && hasPage && hasLimit && hasPageCount && hasItemCount &&
+                (headerPageCount > 1 || headerItemCount > TraktDataConfig.DefaultPaginationLimit))
+            {
+                throw new TraktClientException(
+                    TraktFailureKind.InvalidResponse,
+                    "Probe response pagination headers advertise more items than returned; completeness cannot be verified.",
+                    relativePath,
+                    response.StatusCode);
+            }
 
             if (currentPage == 1)
             {
@@ -282,6 +321,44 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
                     throw new TraktClientException(
                         TraktFailureKind.InvalidResponse,
                         $"Empty page received at page {currentPage} before advertised {expectedPageCount} pages.",
+                        relativePath,
+                        response.StatusCode);
+                }
+
+                // Audit 2026-12-29 / A-S2 2026-12-31: an optional-header
+                // resource that returned exactly the requested limit with no
+                // pagination headers is ambiguous — a complete dataset of
+                // exactly that size, or a truncated first page. Feeding a
+                // possibly-truncated snapshot to reconcile can prune local
+                // favorites/ratings that merely fell past the cut, so probe
+                // once with limit+1: at most the limit back proves the
+                // dataset is complete; limit+1 back proves truncation and
+                // still fails closed. (More than limit+1 back means the
+                // endpoint ignores limit entirely, so the response is the
+                // whole dataset.)
+                // Inherent limit (review 2026-12-31): header/body mismatch
+                // cannot be fully resolved here. A probe body over limit+1
+                // is accepted as "ignores limit" even if any pagination
+                // headers advertise at most the limit (the header check
+                // above only throws when headers advertise MORE than
+                // returned), and a server that silently clamps limit to
+                // the default is indistinguishable from a complete
+                // exactly-limit dataset — that truncation risk is accepted,
+                // there is no signal left to fail closed on.
+                if (!isPaginationActive && !isProbeResponse &&
+                    pageItems.Count == TraktDataConfig.DefaultPaginationLimit)
+                {
+                    probeRequested = true;
+                    isProbeResponse = true;
+                    continue;
+                }
+
+                if (isProbeResponse &&
+                    pageItems.Count == TraktDataConfig.DefaultPaginationLimit + 1)
+                {
+                    throw new TraktClientException(
+                        TraktFailureKind.InvalidResponse,
+                        $"Unpaginated response exceeded the requested limit ({TraktDataConfig.DefaultPaginationLimit}) on probe with no pagination headers; completeness cannot be verified.",
                         relativePath,
                         response.StatusCode);
                 }
@@ -375,6 +452,12 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                timeoutCts.Dispose();
+                throw;
+            }
+            catch (ObjectDisposedException)
+            {
+                // Shutdown race: retrying a disposed client only stalls.
                 timeoutCts.Dispose();
                 throw;
             }
@@ -663,6 +746,40 @@ public sealed partial class TraktDataClient : ITraktDataClient, ITraktListWriter
 
         value = default;
         return false;
+    }
+
+    // Upper bound for a single accounted count in a sync write response. Real
+    // batches are at most a few hundred items; an absurd server count is a
+    // shape change and must fail closed instead of overflowing merged totals.
+    private const int MaxAccountedCountPerKind = 1_000_000;
+
+    /// <summary>
+    /// Audit 2026-12-29: a present-but-malformed <c>not_found</c> section (not an
+    /// object, or a kind that is not an array) was silently skipped by the write
+    /// validators, so a mixed batch read as full success and the unmatched items'
+    /// pending rows were deleted without retry. Absent is fine; malformed is not.
+    /// </summary>
+    private static bool IsNotFoundSectionWellFormed(JsonElement root)
+    {
+        if (!root.TryGetProperty("not_found", out var notFound))
+        {
+            return true;
+        }
+
+        if (notFound.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        foreach (var kind in new[] { "movies", "shows", "seasons", "episodes" })
+        {
+            if (notFound.TryGetProperty(kind, out var items) && items.ValueKind != JsonValueKind.Array)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string? TryGetStringProperty(JsonElement element, string propertyName)

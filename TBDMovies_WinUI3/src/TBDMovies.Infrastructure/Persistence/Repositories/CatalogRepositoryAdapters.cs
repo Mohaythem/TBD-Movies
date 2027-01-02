@@ -126,6 +126,9 @@ public sealed class UnitOfWorkMediaFileRepository(ICatalogUnitOfWorkFactory fact
     public MediaFile MarkMissing(int id, DateTimeOffset observedAt) =>
         Write(files => files.MarkMissing(id, observedAt));
 
+    public bool MarkMissingIfPathUnchanged(int id, string expectedPath, DateTimeOffset observedAt) =>
+        Write(files => files.MarkMissingIfPathUnchanged(id, expectedPath, observedAt));
+
     public MediaFile Relink(int id, string expectedPath, VerifiedMediaFileFacts facts) =>
         Write(files => files.Relink(id, expectedPath, facts));
 

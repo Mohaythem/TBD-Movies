@@ -266,9 +266,16 @@ public sealed partial class TraktDataClient
         if (tmdbId <= 0) return new TraktSyncWriteResult(false, 0, "Invalid tmdbId");
         if (string.IsNullOrWhiteSpace(token)) return new TraktSyncWriteResult(false, 0, "Missing token");
 
-        object payloadObject = kind == TraktMediaKind.Show
-            ? new { shows = new[] { new { ids = new { tmdb = tmdbId } } } }
-            : new { movies = new[] { new { ids = new { tmdb = tmdbId } } } };
+        // Audit 2026-12-29: any non-Show kind (Season/Episode/invalid cast)
+        // silently became a MOVIE entry with that TMDB id. Fail instead.
+        object payloadObject = kind switch
+        {
+            TraktMediaKind.Show => new { shows = new[] { new { ids = new { tmdb = tmdbId } } } },
+            TraktMediaKind.Movie => new { movies = new[] { new { ids = new { tmdb = tmdbId } } } },
+            _ => null!
+        };
+        if (payloadObject is null)
+            return new TraktSyncWriteResult(false, 0, $"Unsupported media kind: {kind}");
 
         return await SendBatchSyncPayloadAsync(relativePath, payloadObject, token, clientId, ct).ConfigureAwait(false);
     }
@@ -299,8 +306,7 @@ public sealed partial class TraktDataClient
                 Encoding.UTF8,
                 "application/json");
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(_httpClient.Timeout);
+            using var timeout = CreateRequestTimeoutCts(ct);
 
             HttpResponseMessage response;
             try
@@ -349,6 +355,9 @@ public sealed partial class TraktDataClient
                             0,
                             $"Retry delay {delay.TotalSeconds:F1}s for HTTP {(int)response.StatusCode} exceeded maximum allowable {_options.MaxRateLimitDelayOrDefault.TotalSeconds:F1}s.");
                     }
+                    // Audit 2026-12-29: release the response (and its connection)
+                    // before the backoff instead of holding it for up to 60s.
+                    response.Dispose();
                     await _delayAsync(delay, ct).ConfigureAwait(false);
                     attempt++;
                     continue;
@@ -431,13 +440,19 @@ public sealed partial class TraktDataClient
 
                             if (countEl.ValueKind != JsonValueKind.Number ||
                                 !countEl.TryGetInt32(out var value) ||
-                                value < 0)
+                                value < 0 ||
+                                value > MaxAccountedCountPerKind)
                             {
-                                return new TraktSyncWriteResult(false, 0, $"Unrecognized Trakt sync response: '{section}.{kind}' is not a non-negative count.");
+                                return new TraktSyncWriteResult(false, 0, $"Unrecognized Trakt sync response: '{section}.{kind}' is not a plausible count.");
                             }
 
                             count += value;
                         }
+                    }
+
+                    if (!IsNotFoundSectionWellFormed(root))
+                    {
+                        return new TraktSyncWriteResult(false, 0, "Unrecognized Trakt sync response: 'not_found' is malformed.");
                     }
 
                     var hasNotFoundSection = root.TryGetProperty("not_found", out var notFoundRaw) &&

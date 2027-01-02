@@ -654,6 +654,9 @@ public sealed class TonightsPickDialog : ContentDialog
             return next;
         }
 
+        // No fallback to a watched episode (B3-M7): a fully watched show (or one whose
+        // unwatched episodes are all missing) has nothing to play tonight, and Play Now
+        // must say so instead of replaying S01E01.
         return show.Seasons
             .SelectMany(season => season.Episodes.Select(ep => new EpisodeSelectionRecord(
                 show.Id,
@@ -662,6 +665,7 @@ public sealed class TonightsPickDialog : ContentDialog
                 ep)))
             .FirstOrDefault(sel => sel.Episode.HasLocalFile
                 && !sel.Episode.IsFileMissing
+                && !sel.Episode.Watched
                 && !string.IsNullOrWhiteSpace(sel.Episode.FilePath));
     }
 
@@ -702,9 +706,7 @@ public sealed class TonightsPickDialog : ContentDialog
 
     private static async Task ShowPlaybackErrorAsync(XamlRoot? xamlRoot, string? errorCode)
     {
-        var message = string.IsNullOrWhiteSpace(errorCode)
-            ? LocalizationService.Text("PlaybackFailed")
-            : LocalizationService.Text(errorCode);
+        var message = LocalizationService.TextOrDefault(errorCode, "PlaybackFailed");
 
         if (xamlRoot is null)
         {

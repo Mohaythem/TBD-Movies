@@ -111,7 +111,13 @@ public sealed class NetworkReadGuard
                 return unavailable();
             }
 
-            Volatile.Write(ref shareState.LastProbeTimestamp, now);
+            // LastProbeTimestamp is stamped when the probe actually starts
+            // executing (below), or when it gives up waiting for a slot
+            // (audit 2026-12-31 A-M3): stamping at claim time would suppress
+            // recovery for a full interval even if a slot freed immediately,
+            // but never stamping a slot-starved probe made every following
+            // caller a new probe that blocked for the full queue timeout
+            // instead of failing fast.
             isProbe = true;
         }
 
@@ -133,6 +139,19 @@ public sealed class NetworkReadGuard
                 var elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - queueStarted;
                 if (elapsed >= timeoutTicks)
                 {
+                    // Audit 2026-12-31 A-M3: a probe that never got a slot
+                    // (all slots held by hung reads) still counts as the
+                    // probe attempt for this interval. Stamp the give-up
+                    // moment so following callers fail fast until the next
+                    // probe is due — at most one interval later, so recovery
+                    // is never suppressed beyond that.
+                    if (isProbe)
+                    {
+                        Volatile.Write(
+                            ref shareState.LastProbeTimestamp,
+                            System.Diagnostics.Stopwatch.GetTimestamp());
+                    }
+
                     return unavailable();
                 }
 
@@ -151,6 +170,11 @@ public sealed class NetworkReadGuard
                 if (isCancelled?.Invoke() == true) throw new OperationCanceledException();
 
                 var executionStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (isProbe)
+                {
+                    Volatile.Write(ref shareState.LastProbeTimestamp, executionStarted);
+                }
+
                 task = Task.Run(read);
 
                 while (!task.IsCompleted)
@@ -181,23 +205,25 @@ public sealed class NetworkReadGuard
                     }
                 }
 
-                if (isCancelled?.Invoke() == true)
+                if (isProbe && !task.IsCanceled)
                 {
-                    if (task.IsFaulted) _ = task.Exception;
-                    throw new OperationCanceledException();
-                }
-
-                var result = task.GetAwaiter().GetResult();
-                if (isProbe)
-                {
-                    // The share answered a real read: lift the poison. The still-hung
+                    // The share answered a real read — success OR an ordinary fault
+                    // (file deleted, access denied) both prove it is responding, so
+                    // lift the poison either way. Only a probe timeout (handled in
+                    // the loop above) or cancellation keeps it. The still-hung
                     // reads keep holding their semaphore slots until they return, so
                     // concurrency stays bounded; their continuations simply find
                     // nothing left to remove.
                     shareState.HungTasks.Clear();
                 }
 
-                return result;
+                if (isCancelled?.Invoke() == true)
+                {
+                    if (task.IsFaulted) _ = task.Exception;
+                    throw new OperationCanceledException();
+                }
+
+                return task.GetAwaiter().GetResult();
             }
             finally
             {

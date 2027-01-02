@@ -50,12 +50,44 @@ public sealed partial class MainWindow : Window
     private bool _suppressShutdownOnClose;
     private DispatcherTimer? _globalToastTimer;
     private Action? _globalToastAction;
+    // Audit 2026-12-28 M10: AppToastService.Unregister compares delegates by
+    // ReferenceEquals, so the exact instances registered must be kept and
+    // unregistered; fresh method-group delegates never match and the closed
+    // window stayed rooted by the static handler.
+    private Action<string, InfoBarSeverity, string?, Action?>? _toastHandler;
+    private Action<string>? _navigatorHandler;
     private bool _isPlaybackTrackingWired;
 
     internal void PrepareForShellRestart()
     {
         _suppressShutdownOnClose = true;
         SaveWindowBounds();
+    }
+
+    /// <summary>Audit 2026-12-28 M9: persist bounds before the replacement
+    /// window is constructed (it restores them), without yet suppressing
+    /// shutdown on this window.</summary>
+    internal void SaveWindowBoundsForShellRestart() => SaveWindowBounds();
+
+    /// <summary>
+    /// Audit 2026-12-28 M9: shell-restart rollback. If constructing/activating
+    /// the replacement window failed, this window stays the shell: shutdown
+    /// on close is re-enabled and the process globals a half-built window may
+    /// have claimed (dispatcher queue, toast/navigator handlers) point back
+    /// here.
+    /// </summary>
+    internal void RestoreAsActiveShell()
+    {
+        _suppressShutdownOnClose = false;
+        AppServices.UiDispatcherQueue = DispatcherQueue;
+        if (_toastHandler is not null)
+        {
+            AppToastService.Register(_toastHandler);
+        }
+        if (_navigatorHandler is not null)
+        {
+            AppToastService.RegisterNavigator(_navigatorHandler);
+        }
     }
 
     public MainWindow()
@@ -79,8 +111,10 @@ public sealed partial class MainWindow : Window
         GlobalStatusInfoBar.Shadow = globalStatusInfoBarShadow;
         GlobalStatusInfoBar.Translation = new System.Numerics.Vector3(0, 0, 24);
 
-        AppToastService.Register(ShowGlobalToast);
-        AppToastService.RegisterNavigator(NavigateFromService);
+        _toastHandler = ShowGlobalToast;
+        _navigatorHandler = NavigateFromService;
+        AppToastService.Register(_toastHandler);
+        AppToastService.RegisterNavigator(_navigatorHandler);
         TBDMovies.UI.Helpers.MotionHelper.AmbientRainBackdropChanged += OnAmbientRainBackdropChanged;
         ApplyAmbientRainBackdropPreference();
         var settingsShortcut = new KeyboardAccelerator
@@ -362,8 +396,20 @@ public sealed partial class MainWindow : Window
         }
         Closed -= OnWindowClosed;
         Activated -= OnWindowActivated;
-        AppToastService.Unregister(ShowGlobalToast);
-        AppToastService.UnregisterNavigator(NavigateFromService);
+        if (_toastHandler is not null)
+        {
+            AppToastService.Unregister(_toastHandler);
+        }
+        if (_navigatorHandler is not null)
+        {
+            AppToastService.UnregisterNavigator(_navigatorHandler);
+        }
+        // Audit 2026-12-28 L9/L10: stop the toast timer and reset the static
+        // palette flag so a shell-restarted window does not inherit them.
+        _globalToastTimer?.Stop();
+        _globalToastTimer = null;
+        _globalToastAction = null;
+        IsQuickSearchVisible = false;
         TBDMovies.UI.Helpers.MotionHelper.AmbientRainBackdropChanged -= OnAmbientRainBackdropChanged;
         UnwirePlaybackTracking();
         if (!_suppressShutdownOnClose)
@@ -469,6 +515,19 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[Startup] Error during startup sequence: {ex}");
+            SecurityDiagnostics.Record("MainWindow.CompleteStartup", ex, AppServices.DataFolder);
+            if (!_isClosed)
+            {
+                // Never leave the user on a splash (or a blank shell) with no explanation.
+                // If services never came up the app cannot load the library, so the dialog
+                // is fatal; a later-stage failure with services available only warns.
+                var fatal = !AppServices.IsAvailable;
+                await ShowStartupErrorAsync(fatal);
+                if (fatal && !_isClosed)
+                {
+                    Close();
+                }
+            }
         }
         finally
         {
@@ -483,6 +542,35 @@ public sealed partial class MainWindow : Window
                     _currentPage.Opacity = 1.0;
                 }
             }
+        }
+    }
+
+    private async Task ShowStartupErrorAsync(bool fatal)
+    {
+        try
+        {
+            var xamlRoot = Content?.XamlRoot ?? RootGrid.XamlRoot;
+            if (xamlRoot is null)
+            {
+                return;
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = xamlRoot,
+                RequestedTheme = ThemeService.ElementTheme,
+                FlowDirection = LocalizationService.FlowDirection,
+                Title = LocalizationService.Text("StartupFailedTitle"),
+                Content = LocalizationService.Text(fatal ? "StartupFailedBody" : "StartupWarningBody"),
+                PrimaryButtonText = LocalizationService.Text(fatal ? "StartupFailedExit" : "Close"),
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            await ContentDialogCoordinator.ShowAsync(dialog);
+        }
+        catch (Exception dialogError)
+        {
+            // The error surface itself must never take the shell down with it.
+            System.Diagnostics.Debug.WriteLine($"[Startup] Startup error dialog failed: {dialogError.Message}");
         }
     }
 
@@ -1558,6 +1646,10 @@ public sealed partial class MainWindow : Window
         _updateCheckCts = cts;
         var ct = cts.Token;
 
+        // Audit 2026-12-28 M16: do not pass ct to Task.Run — if it is already
+        // cancelled when scheduled, the lambda (and its claim-releasing
+        // finally) never runs and the claim leaks for the session. The
+        // lambda observes ct itself.
         _ = Task.Run(async () =>
         {
             var definitive = false;
@@ -1628,7 +1720,7 @@ public sealed partial class MainWindow : Window
                     System.Threading.Interlocked.Exchange(ref _startupUpdateCheckClaimed, 0);
                 }
             }
-        }, ct);
+        });
     }
 
     private void ShowUpdateAvailableBanner(TBDMovies.Application.Updates.AppUpdateReleaseInfo release)
@@ -1967,6 +2059,25 @@ public sealed partial class MainWindow : Window
     private bool _suppressQuickSearchTextChanged;
     private int _directPlayInFlight;
 
+    /// <summary>Key of the background index build in flight, if any (one at a time).</summary>
+    private QuickSearchCacheKey? _quickSearchBuildKey;
+
+    /// <summary>Serial of the latest index build; older completions are dropped.</summary>
+    private int _quickSearchBuildSerial;
+
+    /// <summary>
+    /// Bumped on every populate/close so a background Continue Watching load can tell whether
+    /// the palette still shows the empty query it was started for.
+    /// </summary>
+    private int _quickSearchGeneration;
+
+    /// <summary>
+    /// Decoded small posters by file path. Typing used to allocate (and re-decode) a fresh
+    /// BitmapImage per result row per keystroke.
+    /// </summary>
+    private readonly Dictionary<string, Microsoft.UI.Xaml.Media.ImageSource> _quickSearchPosterCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private IReadOnlyList<TBDMovies.Application.Services.GlobalSearchEntry> _quickSearchEntries =
         Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
     private Dictionary<(TBDMovies.Application.Services.GlobalSearchEntryKind Kind, int Id), string> _quickSearchPosterPaths = new();
@@ -1974,8 +2085,15 @@ public sealed partial class MainWindow : Window
     private void InvalidateQuickSearchCache()
     {
         _quickSearchCacheKey = null;
+        // A build started before this invalidation must not land afterwards and
+        // repopulate the palette with its pre-invalidation snapshot: bumping the
+        // serial makes its completion drop the result, and clearing the build key
+        // lets the next open start a fresh build instead of joining the stale one.
+        _quickSearchBuildSerial++;
+        _quickSearchBuildKey = null;
         _quickSearchEntries = Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
         _quickSearchPosterPaths = new();
+        _quickSearchPosterCache.Clear();
     }
 
     private async Task ShowDiscoverFeaturesDialogAsync()
@@ -2001,8 +2119,22 @@ public sealed partial class MainWindow : Window
 
         if (_quickSearchCacheKey != currentKey)
         {
-            (_quickSearchEntries, _quickSearchPosterPaths) = BuildQuickSearchEntries(currentKey.Language, currentKey.KeepForeignTitlesInEnglish);
-            _quickSearchCacheKey = currentKey;
+            // Drop the stale index before rebuilding: until the new build lands the
+            // palette must serve quick actions + Continue Watching only, never media
+            // results from before the library/language change that moved the key
+            // (a failed build likewise leaves an empty index, retried next open).
+            _quickSearchEntries = Array.Empty<TBDMovies.Application.Services.GlobalSearchEntry>();
+            _quickSearchPosterPaths = new();
+            _quickSearchPosterCache.Clear();
+            // The cleared index must not keep the old key: if the key reverts before
+            // the build lands (or after it fails), a matching key would serve the
+            // empty index forever instead of rebuilding (review 2026-12-27 #5).
+            _quickSearchCacheKey = null;
+            // The index build is several full-catalog database reads; it used to run here on
+            // the UI thread and freeze the shell on the first open after any library change.
+            // Show the palette immediately (quick actions + Continue Watching work without
+            // the index) and fill media results in when the background build lands.
+            StartQuickSearchIndexBuild(currentKey);
         }
 
         QuickSearchBox.PlaceholderText = LocalizationService.Text("CommandPalettePlaceholder");
@@ -2031,6 +2163,63 @@ public sealed partial class MainWindow : Window
                 QuickSearchBox.Focus(FocusState.Programmatic);
             }
         });
+    }
+
+    private void StartQuickSearchIndexBuild(QuickSearchCacheKey key)
+    {
+        if (_quickSearchBuildKey == key)
+        {
+            return;
+        }
+
+        _quickSearchBuildKey = key;
+        var serial = ++_quickSearchBuildSerial;
+        _ = Task.Run(() => BuildQuickSearchEntries(key.Language, key.KeepForeignTitlesInEnglish))
+            .ContinueWith(task =>
+            {
+                // Marshal back through the dispatcher; it survives a closed window.
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (_quickSearchBuildKey == key && serial == _quickSearchBuildSerial)
+                    {
+                        _quickSearchBuildKey = null;
+                    }
+                    if (_isClosed)
+                    {
+                        return;
+                    }
+                    if (task.IsFaulted)
+                    {
+                        // Leave the cache unset so the next open retries; the palette still
+                        // works for commands and Continue Watching meanwhile.
+                        SecurityDiagnostics.Record(
+                            "MainWindow.QuickSearchIndex",
+                            task.Exception?.GetBaseException() ?? new InvalidOperationException("Quick search index build failed."),
+                            AppServices.DataFolder);
+                        return;
+                    }
+                    if (task.IsCanceled)
+                    {
+                        return;
+                    }
+
+                    // A newer build superseded this one; drop the stale result.
+                    if (serial != _quickSearchBuildSerial)
+                    {
+                        return;
+                    }
+
+                    (_quickSearchEntries, _quickSearchPosterPaths) = task.Result;
+                    _quickSearchCacheKey = key;
+
+                    if (QuickSearchOverlay.Visibility == Visibility.Visible)
+                    {
+                        // Async landing: the user may already have arrowed to a row
+                        // while the index built; never steal that selection.
+                        PopulateQuickSearchResults(QuickSearchBox.Text, preserveSelection: true);
+                    }
+                });
+            }, TaskScheduler.Default);
     }
 
     private static (List<TBDMovies.Application.Services.GlobalSearchEntry> Entries, Dictionary<(TBDMovies.Application.Services.GlobalSearchEntryKind Kind, int Id), string> PosterPaths) BuildQuickSearchEntries(
@@ -2115,6 +2304,7 @@ public sealed partial class MainWindow : Window
 
     private void CloseQuickSearch(bool restoreFocus = true)
     {
+        _quickSearchGeneration++;
         IsQuickSearchVisible = false;
         if (QuickSearchOverlay.Visibility != Visibility.Visible) return;
         QuickSearchOverlay.Visibility = Visibility.Collapsed;
@@ -2143,11 +2333,16 @@ public sealed partial class MainWindow : Window
         PopulateQuickSearchResults(QuickSearchBox.Text);
     }
 
-    private QuickSearchRow[] BuildContinueWatchingPaletteRows()
+    /// <summary>
+    /// Continue Watching data only (database reads, no UI objects), so it can run on a
+    /// background thread; rows are materialized on the UI thread by
+    /// <see cref="BuildContinueWatchingPaletteRows"/>.
+    /// </summary>
+    private static IReadOnlyList<TBDMovies.Application.Services.CommandPaletteContinueItem> LoadContinueWatchingPaletteItems()
     {
         if (!AppServices.IsAvailable)
         {
-            return Array.Empty<QuickSearchRow>();
+            return Array.Empty<TBDMovies.Application.Services.CommandPaletteContinueItem>();
         }
 
         try
@@ -2155,7 +2350,7 @@ public sealed partial class MainWindow : Window
             var activeItems = AppServices.ViewingActivity.ListActive(12);
             if (activeItems.Count == 0)
             {
-                return Array.Empty<QuickSearchRow>();
+                return Array.Empty<TBDMovies.Application.Services.CommandPaletteContinueItem>();
             }
 
             IReadOnlyDictionary<int, (int PositionSeconds, int DurationSeconds)> movieProgress;
@@ -2240,39 +2435,45 @@ public sealed partial class MainWindow : Window
             var topItems = TBDMovies.Application.Services.CommandPaletteCommands.SelectTopContinueWatching(candidates, maxItems: 3);
             if (topItems.Count == 0)
             {
-                return Array.Empty<QuickSearchRow>();
+                return Array.Empty<TBDMovies.Application.Services.CommandPaletteContinueItem>();
             }
 
-            var continueLabel = LocalizationService.Text("ContinueWatching");
-            var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
-            return topItems.Select(item =>
-            {
-                var resumeStamp = item.ResumeSeconds is >= 10.0
-                    ? LocalizationService.Format("ResumeFromFormat", LocalizationService.Digits(AppServices.FormatResumeTimestamp(item.ResumeSeconds.Value)))
-                    : null;
-                var subtitle = TBDMovies.Application.Services.CommandPaletteCommands.FormatContinueSubtitle(item, continueLabel, resumeStamp);
-                string? posterPath = null;
-                if (item.MovieId is int mId && mId > 0)
-                {
-                    _quickSearchPosterPaths.TryGetValue((TBDMovies.Application.Services.GlobalSearchEntryKind.Movie, mId), out posterPath);
-                }
-                else if (item.ShowId is int sId && sId > 0)
-                {
-                    _quickSearchPosterPaths.TryGetValue((TBDMovies.Application.Services.GlobalSearchEntryKind.Show, sId), out posterPath);
-                }
-                return new QuickSearchRow(
-                    Entry: null,
-                    Title: item.Title,
-                    Subtitle: subtitle,
-                    ContinueItem: item,
-                    DirectPlayTooltipText: playTooltip,
-                    PosterSource: CreateSmallPosterImage(posterPath));
-            }).ToArray();
+            return topItems;
         }
         catch
         {
-            return Array.Empty<QuickSearchRow>();
+            return Array.Empty<TBDMovies.Application.Services.CommandPaletteContinueItem>();
         }
+    }
+
+    private QuickSearchRow[] BuildContinueWatchingPaletteRows(
+        IReadOnlyList<TBDMovies.Application.Services.CommandPaletteContinueItem> topItems)
+    {
+        var continueLabel = LocalizationService.Text("ContinueWatching");
+        var playTooltip = LocalizationService.Text("CommandPaletteDirectPlayTooltip");
+        return topItems.Select(item =>
+        {
+            var resumeStamp = item.ResumeSeconds is >= 10.0
+                ? LocalizationService.Format("ResumeFromFormat", LocalizationService.Digits(AppServices.FormatResumeTimestamp(item.ResumeSeconds.Value)))
+                : null;
+            var subtitle = TBDMovies.Application.Services.CommandPaletteCommands.FormatContinueSubtitle(item, continueLabel, resumeStamp);
+            string? posterPath = null;
+            if (item.MovieId is int mId && mId > 0)
+            {
+                _quickSearchPosterPaths.TryGetValue((TBDMovies.Application.Services.GlobalSearchEntryKind.Movie, mId), out posterPath);
+            }
+            else if (item.ShowId is int sId && sId > 0)
+            {
+                _quickSearchPosterPaths.TryGetValue((TBDMovies.Application.Services.GlobalSearchEntryKind.Show, sId), out posterPath);
+            }
+            return new QuickSearchRow(
+                Entry: null,
+                Title: item.Title,
+                Subtitle: subtitle,
+                ContinueItem: item,
+                DirectPlayTooltipText: playTooltip,
+                PosterSource: CreateSmallPosterImage(posterPath));
+        }).ToArray();
     }
 
     private QuickSearchRow[] BuildQuickActionRows()
@@ -2321,26 +2522,65 @@ public sealed partial class MainWindow : Window
         _ => string.Empty,
     };
 
-    private void PopulateQuickSearchResults(string? rawQuery)
+    private void PopulateQuickSearchResults(string? rawQuery, bool preserveSelection = false)
     {
         var trimmed = rawQuery?.Trim() ?? string.Empty;
+        var generation = ++_quickSearchGeneration;
+        // An async landing (index build) repopulates under the user's hands: keep
+        // the row they explicitly arrowed to, matched by identity in the new rows.
+        var preservedRow = preserveSelection
+            ? QuickSearchResultsList.SelectedItem as QuickSearchRow
+            : null;
 
         if (string.IsNullOrEmpty(trimmed))
         {
-            // Continue Watching first, then the quick actions, so the palette
-            // is actionable (sync/settings/random/...) before typing anything.
-            var rows = BuildContinueWatchingPaletteRows()
-                .Concat(BuildQuickActionRows())
-                .ToArray();
-            QuickSearchResultsList.ItemsSource = rows;
-            // Pre-select only a Continue Watching row. With quick actions
-            // alone, leave nothing selected so a bare Ctrl+K → Enter cannot
-            // fire the first quick action (Sync Trakt — network + remote
-            // mutations) without an explicit arrow/click selection; the
-            // Enter handlers no-op when SelectedItem is null.
-            QuickSearchResultsList.SelectedIndex =
-                rows.Length > 0 && rows[0].ContinueItem is not null ? 0 : -1;
-            QuickSearchEmptyText.Visibility = rows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+            // Quick actions immediately; Continue Watching loads in the background (its
+            // database reads used to run on the UI thread on every open) and is prepended
+            // when ready, if the palette still shows this empty query.
+            var quickActionRows = BuildQuickActionRows();
+            QuickSearchResultsList.ItemsSource = quickActionRows;
+            // Nothing pre-selected yet: a bare Ctrl+K → Enter must not fire the first
+            // quick action (Sync Trakt — network + remote mutations) without an explicit
+            // arrow/click selection; the Enter handlers no-op when SelectedItem is null.
+            // A preserved explicit selection is restored instead (a preserved Continue
+            // Watching row is not in this interim list; the CW landing below restores it).
+            QuickSearchResultsList.SelectedIndex = preservedRow is null
+                ? -1
+                : FindQuickSearchRowIndex(quickActionRows, preservedRow);
+            QuickSearchEmptyText.Visibility = quickActionRows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+            _ = Task.Run(LoadContinueWatchingPaletteItems).ContinueWith(task =>
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (_isClosed
+                        || generation != _quickSearchGeneration
+                        || QuickSearchOverlay.Visibility != Visibility.Visible
+                        || !string.IsNullOrWhiteSpace(QuickSearchBox.Text)
+                        || task.IsFaulted
+                        || task.IsCanceled
+                        || task.Result.Count == 0)
+                    {
+                        return;
+                    }
+
+                    // Whatever the user explicitly selected while Continue Watching
+                    // loaded (or before an index-build repopulate) wins over the
+                    // pre-selection: Ctrl+K → arrow → Enter must fire their row,
+                    // not the Continue Watching row that landed underneath it.
+                    var explicitRow = QuickSearchResultsList.SelectedItem as QuickSearchRow
+                        ?? preservedRow;
+                    var rows = BuildContinueWatchingPaletteRows(task.Result)
+                        .Concat(BuildQuickActionRows())
+                        .ToArray();
+                    QuickSearchResultsList.ItemsSource = rows;
+                    QuickSearchResultsList.SelectedIndex = explicitRow is not null
+                        ? FindQuickSearchRowIndex(rows, explicitRow)
+                        // Pre-select only the Continue Watching row (see above).
+                        : rows.Length > 0 && rows[0].ContinueItem is not null ? 0 : -1;
+                    QuickSearchEmptyText.Visibility = rows.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+                });
+            }, TaskScheduler.Default);
             return;
         }
 
@@ -2387,7 +2627,12 @@ public sealed partial class MainWindow : Window
         QuickSearchResultsList.ItemsSource = allRows;
         if (allRows.Length > 0)
         {
-            QuickSearchResultsList.SelectedIndex = 0;
+            // Typing resets to the best match; an async landing instead restores the
+            // explicit selection, and if that row vanished from the new index it
+            // selects nothing rather than letting Enter fire a different row.
+            QuickSearchResultsList.SelectedIndex = preservedRow is null
+                ? 0
+                : FindQuickSearchRowIndex(allRows, preservedRow);
             QuickSearchEmptyText.Visibility = Visibility.Collapsed;
         }
         else
@@ -2395,6 +2640,43 @@ public sealed partial class MainWindow : Window
             QuickSearchResultsList.SelectedIndex = -1;
             QuickSearchEmptyText.Visibility = Visibility.Visible;
         }
+    }
+
+    private static int FindQuickSearchRowIndex(QuickSearchRow[] rows, QuickSearchRow wanted)
+    {
+        for (var i = 0; i < rows.Length; i++)
+        {
+            if (IsSameQuickSearchRow(rows[i], wanted))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsSameQuickSearchRow(QuickSearchRow a, QuickSearchRow b)
+    {
+        if (a.Entry is not null || b.Entry is not null)
+        {
+            return a.Entry is not null && b.Entry is not null
+                && a.Entry.Kind == b.Entry.Kind && a.Entry.Id == b.Entry.Id;
+        }
+
+        if (a.ContinueItem is not null || b.ContinueItem is not null)
+        {
+            return a.ContinueItem is not null && b.ContinueItem is not null
+                && a.ContinueItem.MovieId == b.ContinueItem.MovieId
+                && a.ContinueItem.ShowId == b.ContinueItem.ShowId
+                && a.ContinueItem.EpisodeId == b.ContinueItem.EpisodeId;
+        }
+
+        // Quick actions and filter jumps are identified by command id; the
+        // FilterCommand presence separates a filter jump from a quick action
+        // that happens to share an id.
+        return a.CommandId is not null
+            && string.Equals(a.CommandId, b.CommandId, StringComparison.Ordinal)
+            && (a.FilterCommand is null) == (b.FilterCommand is null);
     }
 
     private QuickSearchRow[] BuildMatchingQuickActionRows(string query)
@@ -2420,20 +2702,33 @@ public sealed partial class MainWindow : Window
         return (ctrlState & Windows.UI.Core.CoreVirtualKeyStates.Down) == Windows.UI.Core.CoreVirtualKeyStates.Down;
     }
 
-    private static Microsoft.UI.Xaml.Media.ImageSource? CreateSmallPosterImage(string? path)
+    private Microsoft.UI.Xaml.Media.ImageSource? CreateSmallPosterImage(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
             return null;
         }
 
+        if (_quickSearchPosterCache.TryGetValue(path, out var cached))
+        {
+            return cached;
+        }
+
         try
         {
-            return new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path))
+            var image = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path))
             {
                 DecodePixelWidth = 56,
                 DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical,
             };
+            // Bounded: a long typing session across a large library must not retain every
+            // decoded poster for the life of the window.
+            if (_quickSearchPosterCache.Count >= 256)
+            {
+                _quickSearchPosterCache.Clear();
+            }
+            _quickSearchPosterCache[path] = image;
+            return image;
         }
         catch
         {
@@ -2612,7 +2907,8 @@ public sealed partial class MainWindow : Window
     {
         CloseQuickSearch(restoreFocus: false);
 
-        var target = BuildDirectPlayTarget(row);
+        // BuildDirectPlayTarget is synchronous database reads; keep them off the UI thread.
+        var target = await Task.Run(() => BuildDirectPlayTarget(row));
         if (target is null || string.IsNullOrWhiteSpace(target.FilePath))
         {
             AppToastService.Show(LocalizationService.Text("PlaybackFailed"), InfoBarSeverity.Warning);
@@ -3149,7 +3445,8 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
-        if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable)
+        if (StartupSplashOverlay.Visibility == Visibility.Visible || !AppServices.IsAvailable
+            || ContentDialogCoordinator.IsOpen)
         {
             e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
             return;
@@ -3177,8 +3474,15 @@ public sealed partial class MainWindow : Window
                 .ToArray();
 
             if (paths.Length == 0) return;
-            CloseQuickSearch(restoreFocus: false);
+            // A drop behind a modal dialog, or while Add Media is busy, used to navigate and
+            // then silently no-op. Say so instead, and stay on the current page.
             var addMediaPage = GetAddMediaPage();
+            if (ContentDialogCoordinator.IsOpen || addMediaPage.IsBusyForDrop)
+            {
+                AppToastService.Show(LocalizationService.Text("AddMediaBusyDrop"), InfoBarSeverity.Warning);
+                return;
+            }
+            CloseQuickSearch(restoreFocus: false);
             addMediaPage.SuppressNextAutoScan();
             Navigate("add");
             await addMediaPage.ImportDroppedPathsAsync(paths);
@@ -3217,10 +3521,17 @@ public sealed partial class MainWindow : Window
             TBDMovies.UI.Helpers.MotionHelper.AnimateToastEntrance(GlobalStatusInfoBar);
 
             _globalToastTimer?.Stop();
-            _globalToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(hasAction ? 5.5 : 3.5) };
-            _globalToastTimer.Tick += (_, _) =>
+            // Audit 2026-12-28 L9: capture this toast's timer; a queued tick
+            // from a replaced timer must not stop/hide the newer toast.
+            var toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(hasAction ? 5.5 : 3.5) };
+            _globalToastTimer = toastTimer;
+            toastTimer.Tick += (_, _) =>
             {
-                _globalToastTimer?.Stop();
+                toastTimer.Stop();
+                if (_isClosed || !ReferenceEquals(_globalToastTimer, toastTimer))
+                {
+                    return;
+                }
                 _globalToastAction = null;
                 if (GlobalStatusActionButton is not null)
                 {
@@ -3232,7 +3543,7 @@ public sealed partial class MainWindow : Window
                     GlobalStatusInfoBar.Visibility = Visibility.Collapsed;
                 }
             };
-            _globalToastTimer.Start();
+            toastTimer.Start();
         }
 
         if (DispatcherQueue.HasThreadAccess)

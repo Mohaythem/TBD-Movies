@@ -94,6 +94,10 @@ public record CustomList(
 /// <summary>
 /// One member of a custom list for the UI: a movie or a TV show, with what a card needs to render and the
 /// id to navigate. <paramref name="IsMissing" /> means no present local file.
+/// <paramref name="Watched" />/<paramref name="Rating" /> carry the same watched/rating state the system
+/// lists project (movie: any watch event; show: watched-episode counts), so Unwatched-only filtering,
+/// Tonight's Pick and rating sort work on custom lists too. They are nullable: null means the producing
+/// query did not populate them (the caller may enrich), never "unwatched"/"unrated".
 /// </summary>
 public record CustomListItem(
     TBDMovies.Domain.Library.Personal.CustomListMediaKind Kind,
@@ -105,7 +109,11 @@ public record CustomListItem(
     string? CustomDisplayTitle = null,
     string? CanonicalTitle = null,
     int? TmdbId = null,
-    bool IsCloudOnly = false);
+    bool IsCloudOnly = false,
+    bool? Watched = null,
+    double? Rating = null,
+    int? WatchedEpisodeCount = null,
+    int? EpisodeCount = null);
 
 public record MovieDetails(
     int Id,

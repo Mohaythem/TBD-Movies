@@ -66,8 +66,7 @@ public sealed partial class TraktDataClient
             "application/json");
 
         HttpResponseMessage response;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_httpClient.Timeout);
+        using var timeout = CreateRequestTimeoutCts(cancellationToken);
         try
         {
             // Mutations are deliberately sent exactly once. No blind retries.
@@ -108,7 +107,7 @@ public sealed partial class TraktDataClient
             {
                 throw new TraktClientException(TraktFailureKind.Network, "Trakt history response timed out; outcome is unknown.", relativePath);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or HttpRequestException)
             {
                 throw new TraktClientException(TraktFailureKind.Network, "Trakt history response could not be read; outcome is unknown.", relativePath);
             }
@@ -119,6 +118,7 @@ public sealed partial class TraktDataClient
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                     throw new TraktClientException(TraktFailureKind.InvalidResponse,
                         "Expected JSON object payload for history mutation.", relativePath, response.StatusCode);
+                ValidateHistoryWriteResponse(document.RootElement, relativePath, response.StatusCode);
                 return document.RootElement.Clone();
             }
             catch (JsonException)
@@ -126,6 +126,82 @@ public sealed partial class TraktDataClient
                 throw new TraktClientException(TraktFailureKind.InvalidResponse,
                     "Malformed JSON received for history mutation.", relativePath, response.StatusCode);
             }
+        }
+    }
+
+    /// <summary>
+    /// Audit 2026-12-29 (High): history writes accepted any JSON object as
+    /// success, so a <c>{}</c> or zero-accounting 2xx body retired the pending
+    /// watched/unwatched row as if the mutation had landed — the play never
+    /// reached Trakt (add) or the remote history survived and later resurrected
+    /// "watched" locally (remove). Same accounting rule as the other sync
+    /// writers: a recognized section with non-negative counts is required, an
+    /// add must account for at least one item (added/existing/not_found — the
+    /// caller still surfaces not_found itself), and a remove may delete zero
+    /// (already absent is the desired end state) but must still be recognized.
+    /// </summary>
+    private static void ValidateHistoryWriteResponse(JsonElement root, string relativePath, HttpStatusCode statusCode)
+    {
+        var isRemove = relativePath.EndsWith("/remove", StringComparison.Ordinal);
+        var recognizedSection = false;
+        var accounted = 0;
+        foreach (var section in new[] { "added", "deleted", "existing" })
+        {
+            if (!root.TryGetProperty(section, out var sectionEl))
+            {
+                continue;
+            }
+
+            if (sectionEl.ValueKind != JsonValueKind.Object)
+            {
+                throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                    $"Unrecognized Trakt history response: '{section}' is not an object.", relativePath, statusCode);
+            }
+
+            recognizedSection = true;
+            foreach (var kind in new[] { "movies", "shows", "seasons", "episodes" })
+            {
+                if (!sectionEl.TryGetProperty(kind, out var countEl))
+                {
+                    continue;
+                }
+
+                if (countEl.ValueKind != JsonValueKind.Number ||
+                    !countEl.TryGetInt32(out var value) ||
+                    value < 0 ||
+                    value > MaxAccountedCountPerKind)
+                {
+                    throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                        $"Unrecognized Trakt history response: '{section}.{kind}' is not a plausible count.", relativePath, statusCode);
+                }
+
+                accounted += value;
+            }
+        }
+
+        if (!IsNotFoundSectionWellFormed(root))
+        {
+            throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                "Unrecognized Trakt history response: 'not_found' is malformed.", relativePath, statusCode);
+        }
+
+        var notFoundCount = 0;
+        if (TryGetObjectProperty(root, "not_found", out var notFoundEl))
+        {
+            recognizedSection = true;
+            foreach (var kind in new[] { "movies", "shows", "seasons", "episodes" })
+            {
+                if (TryGetArrayProperty(notFoundEl, kind, out var items))
+                {
+                    notFoundCount += items.GetArrayLength();
+                }
+            }
+        }
+
+        if (!recognizedSection || (accounted == 0 && notFoundCount == 0 && !isRemove))
+        {
+            throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                "Unrecognized Trakt history response: no item was accounted for.", relativePath, statusCode);
         }
     }
 }

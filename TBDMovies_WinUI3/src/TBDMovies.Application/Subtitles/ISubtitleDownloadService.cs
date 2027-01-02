@@ -16,10 +16,19 @@ public interface ISubtitleDownloadService
     /// <param name="mediaFilePath">The path of the media file the subtitle belongs to.</param>
     /// <param name="languageCode">Language code (e.g. "ar", "en").</param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="season">
+    /// Target season for episode subtitles. When the archive holds several
+    /// subtitles, the entry matching this season/episode and language is chosen;
+    /// an ambiguous archive is rejected instead of taking the first entry.
+    /// Null falls back to parsing SxxExx from the media file name.
+    /// </param>
+    /// <param name="episode">Target episode; see <paramref name="season"/>.</param>
     /// <returns>The path of the saved subtitle file.</returns>
     Task<string> SaveSubtitleAsync(
         byte[] archiveBytes,
         string mediaFilePath,
         string languageCode,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        int? season = null,
+        int? episode = null);
 }

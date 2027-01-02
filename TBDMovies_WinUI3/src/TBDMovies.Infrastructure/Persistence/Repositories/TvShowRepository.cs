@@ -42,10 +42,15 @@ public sealed class TvShowRepository(SqliteConnection connection, SqliteTransact
 
     public TvShow? GetByExternalId(string provider, string externalId)
     {
+        // Mirror MovieRepository.GetByExternalId (audit 2026-12-29): stored
+        // values are trimmed, so an untrimmed lookup missed the existing show
+        // and the caller proceeded to Create and died on the UNIQUE index.
+        if (string.IsNullOrWhiteSpace(provider)) throw new ArgumentException("Provider is required.", nameof(provider));
+        if (string.IsNullOrWhiteSpace(externalId)) throw new ArgumentException("External ID is required.", nameof(externalId));
         using var command = Command(
             $"SELECT {Columns} FROM tv_shows WHERE provider = $provider COLLATE NOCASE AND external_id = $externalId;");
-        command.Parameters.AddWithValue("$provider", provider);
-        command.Parameters.AddWithValue("$externalId", externalId);
+        command.Parameters.AddWithValue("$provider", provider.Trim());
+        command.Parameters.AddWithValue("$externalId", externalId.Trim());
         return ReadOne(command);
     }
 
@@ -211,6 +216,10 @@ public sealed class TvShowRepository(SqliteConnection connection, SqliteTransact
 
     public void Delete(int id)
     {
+        // C-M1: polymorphic rating/localized rows (show + seasons + episodes)
+        // go with the entity, before the cascade removes the child rows the
+        // cleanup subqueries read.
+        PolymorphicEntityCleanup.DeleteForShow(connection, transaction, id);
         using var command = Command("DELETE FROM tv_shows WHERE id = $id;");
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
@@ -269,15 +278,15 @@ public sealed class TvShowRepository(SqliteConnection connection, SqliteTransact
             originalTitle: reader.IsDBNull(5) ? null : reader.GetString(5),
             year: reader.IsDBNull(6) ? null : reader.GetInt32(6),
             overview: reader.IsDBNull(7) ? null : reader.GetString(7),
-            genres: [.. JsonSerializer.Deserialize<string[]>(reader.GetString(8)) ?? []],
+            genres: [.. MovieRepository.ParseGenres(reader.IsDBNull(8) ? null : reader.GetString(8))],
             posterReference: reader.IsDBNull(9) ? null : reader.GetString(9),
-            metadataStatus: EnumText.ParseMetadataStatus(reader.GetString(10)),
+            metadataStatus: EnumText.ParseMetadataStatusOrPending(reader.IsDBNull(10) ? null : reader.GetString(10)),
             rating: reader.IsDBNull(15) ? null : reader.GetDouble(15),
             backdropReference: reader.IsDBNull(14) ? null : reader.GetString(14),
             tagline: reader.IsDBNull(16) ? null : reader.GetString(16)),
-        MovieRepository.ParseTimestamp(reader.GetString(11)),
-        MovieRepository.ParseTimestamp(reader.GetString(12)),
-        MovieRepository.ParseTimestamp(reader.GetString(13)),
-        reader.IsDBNull(17) ? null : MovieRepository.ParseTimestamp(reader.GetString(17)),
+        MovieRepository.ParseTimestampOrMinValue(reader, 11),
+        MovieRepository.ParseTimestampOrMinValue(reader, 12),
+        MovieRepository.ParseTimestampOrMinValue(reader, 13),
+        MovieRepository.ParseTimestampOrNull(reader, 17),
         customDisplayTitle: reader.FieldCount > 18 && !reader.IsDBNull(18) ? reader.GetString(18) : null);
 }

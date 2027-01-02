@@ -62,7 +62,9 @@ public static class CloudShowIdentityPolicy
         // Unmatched row: title alone is not evidence. Require both years known and equal;
         // an unknown year on either side (the common filename-import case) does not adopt.
         var ownerYear = sortTitleOwner.Data.Year;
-        return ownerYear.HasValue && cloudYear.HasValue && ownerYear.Value == cloudYear.Value
+        // Audit 2026-12-29 B: year 0 is "unknown" stored as a number, not evidence -
+        // 0 == 0 must not adopt a possibly different same-title show.
+        return ownerYear is > 0 && cloudYear is > 0 && ownerYear.Value == cloudYear.Value
             ? SortTitleMatch.AdoptUnmatched
             : SortTitleMatch.Reject;
     }

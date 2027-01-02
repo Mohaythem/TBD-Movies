@@ -19,13 +19,13 @@ public static partial class SecurityDiagnostics
     // TMDB_API_KEY=..., legacy_tmdb_read_access_token=... and the x-api-key header are redacted;
     // the previous [^A-Za-z0-9_-] class let exactly those leak. Over-redacting a longer word that
     // merely ends in a key name is harmless for a diagnostic log.
-    [GeneratedRegex(@"(?<![A-Za-z0-9])(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|pwd|secret|token|private[_-]?key|session[_-]?id|cookie)(\s*[:=]\s*|%3D)(?:(?!%26)[^&\s""';,])+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|device[_-]?code|user[_-]?code|pwd|secret|token|private[_-]?key|session[_-]?id|cookie|signature|sig|key)(\s*[:=]\s*|%3D)(?:(?!%26)[^&\s""';,])+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretKeyValueRegex();
 
-    [GeneratedRegex(@"""(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|secret|token|private[_-]?key|session[_-]?id|cookie)""\s*:\s*(?:""(?:\\.|[^""\\])*""|[^\s,}\]]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"""(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|device[_-]?code|user[_-]?code|secret|token|private[_-]?key|session[_-]?id|cookie|signature|sig|key)""\s*:\s*(?:""(?:\\.|[^""\\])*""|[^\s,}\]]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretJsonPropertyRegex();
 
-    [GeneratedRegex(@"\\""(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|secret|token|private[_-]?key|session[_-]?id|cookie)\\""\s*:\s*\\""[^""]*\\""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\\""(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|tmdb_read_access_token|subdl_api_key|password|passwd|device[_-]?code|user[_-]?code|secret|token|private[_-]?key|session[_-]?id|cookie|signature|sig|key)\\""\s*:\s*\\""[^""]*\\""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SecretEscapedJsonPropertyRegex();
 
     [GeneratedRegex(@"\bAuthorization\s*[:=]\s*(?:Bearer|Basic|Token)?\s*[^\s,;]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -43,6 +43,14 @@ public static partial class SecurityDiagnostics
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{2,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex BareJwtRegex();
 
+    // Audit 2026-12-30 L3: bare "Basic <base64>" without an Authorization:
+    // prefix. The digit-or-padding requirement keeps prose such as
+    // "Basic authentication failed" readable; real base64 credentials
+    // virtually always contain a digit or end in '=' padding, and the
+    // Authorization:-prefixed form is covered unconditionally above.
+    [GeneratedRegex(@"\bBasic(?:\s+|%20)(?:(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{8,}={0,2}|[A-Za-z0-9+/]{6,}={1,2})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BareBasicRegex();
+
     public static string Redact(string? text)
     {
         if (string.IsNullOrEmpty(text))
@@ -57,6 +65,7 @@ public static partial class SecurityDiagnostics
         redacted = SecretJsonPropertyRegex().Replace(redacted, @"""$1"":""[REDACTED]""");
         redacted = SecretEscapedJsonPropertyRegex().Replace(redacted, "\\\"$1\\\":\\\"[REDACTED]\\\"");
         redacted = BearerTokenRegex().Replace(redacted, "Bearer [REDACTED]");
+        redacted = BareBasicRegex().Replace(redacted, "Basic [REDACTED]");
         redacted = BareJwtRegex().Replace(redacted, "[REDACTED_JWT]");
         return redacted;
     }

@@ -94,7 +94,7 @@
                                            FlowDirection="LeftToRight" />
                                 </Border>
                                 <Border Background="{ThemeResource LandscapeCardScrimBrush}" />
-                                <Grid Margin="16,64,16,16" ColumnSpacing="12" VerticalAlignment="Bottom">
+                                <Grid Margin="16,64,16,16" ColumnSpacing="16" VerticalAlignment="Bottom">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />

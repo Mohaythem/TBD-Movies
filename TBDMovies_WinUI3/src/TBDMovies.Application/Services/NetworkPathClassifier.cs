@@ -22,35 +22,31 @@ public static class NetworkPathClassifier
 
         var trimmed = path.Trim();
 
-        // Extended UNC checks: \\?\UNC\server\share or //?/UNC/server/share
-        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("//?/UNC/", StringComparison.OrdinalIgnoreCase))
+        // Normalize separators for the prefix checks so mixed-slash spellings
+        // (/\server\share, \/server/share, //?/UNC/...) classify the same as
+        // their canonical forms instead of slipping past as "local".
+        var slashed = trimmed.Replace('/', '\\');
+
+        // Extended / device-namespace UNC: \\?\UNC\server\share, \\.\UNC\...,
+        // and the same redirector reached through the NT object namespace
+        // (GLOBALROOT Mup / LanmanRedirector). \\?\Volume{guid}\... can be a
+        // network volume and cannot be told apart lexically, so it fails closed.
+        if (slashed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\?\GLOBALROOT\Device\Mup\", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\.\GLOBALROOT\Device\Mup\", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\?\GLOBALROOT\Device\LanmanRedirector\", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\.\GLOBALROOT\Device\LanmanRedirector\", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase) ||
+            slashed.StartsWith(@"\\.\Volume{", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        // DOS device-namespace UNC: \\.\UNC\server\share or //./UNC/server/share reaches the same
-        // redirector share as the forms above. It must classify as network, otherwise the read
-        // guard treats a dead share as a local disk and reads it unbounded inline. The
-        // GLOBALROOT Mup form is the same redirector reached through the NT object namespace.
-        if (trimmed.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("//./UNC/", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith(@"\\?\GLOBALROOT\Device\Mup\", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith("//?/GLOBALROOT/Device/Mup/", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        // Standard UNC checks: \\server\share or //server/share
-        var isBackslashUnc = trimmed.StartsWith(@"\\", StringComparison.Ordinal) &&
-                             !trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) &&
-                             !trimmed.StartsWith(@"\\.\", StringComparison.Ordinal);
-
-        var isForwardSlashUnc = trimmed.StartsWith("//", StringComparison.Ordinal) &&
-                               !trimmed.StartsWith("//?/", StringComparison.Ordinal) &&
-                               !trimmed.StartsWith("//./", StringComparison.Ordinal);
-
-        if (isBackslashUnc || isForwardSlashUnc)
+        // Standard UNC: \\server\share (any slash mix after normalization).
+        if (slashed.StartsWith(@"\\", StringComparison.Ordinal) &&
+            !slashed.StartsWith(@"\\?\", StringComparison.Ordinal) &&
+            !slashed.StartsWith(@"\\.\", StringComparison.Ordinal))
         {
             return true;
         }
@@ -62,12 +58,14 @@ public static class NetworkPathClassifier
             {
                 try
                 {
-                    var providerType = driveTypeProvider(driveLetter);
-                    return providerType is DriveType.Network or DriveType.NoRootDirectory;
+                    return IsNetworkDriveType(driveTypeProvider(driveLetter));
                 }
                 catch
                 {
-                    return false;
+                    // Narrow fail-closed: if we cannot tell what this drive is,
+                    // treat it as network so reads stay bounded by the guard
+                    // instead of running unbounded inline on a possible share.
+                    return true;
                 }
             }
 
@@ -77,8 +75,7 @@ public static class NetworkPathClassifier
                 return cached.IsNetwork;
             }
 
-            var driveType = GetSystemDriveType(driveLetter);
-            var isNetwork = driveType is DriveType.Network or DriveType.NoRootDirectory;
+            var isNetwork = IsNetworkDriveType(GetSystemDriveType(driveLetter));
             var expiry = now + (long)(DriveCacheTtl.TotalSeconds * Stopwatch.Frequency);
             _driveTypeCache[driveLetter] = (isNetwork, expiry);
             return isNetwork;
@@ -92,13 +89,12 @@ public static class NetworkPathClassifier
         driveLetter = default;
         if (string.IsNullOrWhiteSpace(path)) return false;
 
-        var span = path.AsSpan().Trim();
+        // Normalize separators so mixed-slash prefixes (\\?/C:\, /\?/C:/) match too.
+        var span = path.Trim().Replace('/', '\\').AsSpan();
 
-        // Check for DOS extended device prefix: \\?\C:\ or //?/C:/ or \\.\C:\ or //./C:/
-        var hasExtendedPrefix = (span.StartsWith(@"\\?\", StringComparison.Ordinal) ||
-                                 span.StartsWith("//?/", StringComparison.Ordinal) ||
-                                 span.StartsWith(@"\\.\", StringComparison.Ordinal) ||
-                                 span.StartsWith("//./", StringComparison.Ordinal));
+        // Check for DOS extended device prefix: \\?\C:\ or \\.\C:\ (any slash mix)
+        var hasExtendedPrefix = span.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+                                span.StartsWith(@"\\.\", StringComparison.Ordinal);
 
         if (hasExtendedPrefix && span.Length >= 6 && span[5] == ':')
         {
@@ -123,6 +119,12 @@ public static class NetworkPathClassifier
 
         return false;
     }
+
+    // Unknown fails closed (bounded reads, probe recovers); known local types
+    // (Fixed/Removable/CDRom/Ram) stay local. NoRootDirectory is how a
+    // disconnected mapped drive reports.
+    private static bool IsNetworkDriveType(DriveType driveType) =>
+        driveType is DriveType.Network or DriveType.NoRootDirectory or DriveType.Unknown;
 
     private static DriveType GetSystemDriveType(char driveLetter)
     {

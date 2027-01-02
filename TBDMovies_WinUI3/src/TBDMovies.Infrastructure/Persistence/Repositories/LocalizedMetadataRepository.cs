@@ -56,7 +56,7 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
 
         using var gate = DatabaseWriteGate.Enter(_connectionString);
         using var conn = SqliteConnections.Open(_connectionString);
-        using var tx = conn.BeginTransaction();
+        using var tx = conn.BeginTransaction(deferred: false);
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -81,10 +81,17 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
 
         foreach (var r in records)
         {
+            // Audit 2026-12-29: skip records that would violate the CHECK
+            // constraints instead of rolling back the whole batch (callers
+            // catch and log, so one bad record silently lost every row).
             if (r.EntityId <= 0) continue;
-            pType.Value = r.EntityType;
+            var entityType = r.EntityType?.Trim().ToLowerInvariant();
+            var lang = r.Lang?.Trim().ToLowerInvariant();
+            if (entityType is not ("movie" or "show" or "season" or "episode")) continue;
+            if (lang is not ("en" or "ar")) continue;
+            pType.Value = entityType;
             pId.Value = r.EntityId;
-            pLang.Value = r.Lang;
+            pLang.Value = lang;
             pOrig.Value = (object?)NullIfBlank(r.OriginalLanguage) ?? DBNull.Value;
             pTitle.Value = (object?)NullIfBlank(r.Title) ?? DBNull.Value;
             pOverview.Value = (object?)NullIfBlank(r.Overview) ?? DBNull.Value;
@@ -263,7 +270,10 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
         cmd.CommandText = """
             SELECT entity_id
             FROM localized_metadata
-            WHERE entity_type = $type AND lang = $lang;
+            WHERE entity_type = $type AND lang = $lang
+              -- A-L2: a blank-title row is not cached metadata; reporting it
+              -- would make callers believe the language is present and never refetch.
+              AND title IS NOT NULL AND TRIM(title) <> '';
             """;
         cmd.Parameters.AddWithValue("$type", entityType);
         cmd.Parameters.AddWithValue("$lang", lang);
@@ -277,10 +287,68 @@ public sealed class LocalizedMetadataRepository : ILocalizedMetadataStore
         return ids;
     }
 
-    private SqliteConnection OpenReadOnly() => SqliteConnections.Open(_connectionString);
+    // Audit 2026-12-29 (M1): the upsert coalesces blanks with stored text, so
+    // without an explicit clear a rematch to a different identity kept the
+    // previous match's Arabic title/overview indefinitely.
+    public void ClearForEntity(string entityType, int entityId)
+    {
+        if (entityId <= 0 || string.IsNullOrWhiteSpace(entityType)) return;
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var conn = SqliteConnections.Open(_connectionString);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM localized_metadata WHERE entity_type = $type AND entity_id = $id;";
+        cmd.Parameters.AddWithValue("$type", entityType.Trim().ToLowerInvariant());
+        cmd.Parameters.AddWithValue("$id", entityId);
+        cmd.ExecuteNonQuery();
+    }
 
-    private static string NormalizeLang(string lang) =>
-        string.Equals(lang, "ar", StringComparison.OrdinalIgnoreCase) ? "ar" : "en";
+    public void ClearForShow(int showId)
+    {
+        if (showId <= 0) return;
+        using var gate = DatabaseWriteGate.Enter(_connectionString);
+        using var conn = SqliteConnections.Open(_connectionString);
+        using var tx = conn.BeginTransaction(deferred: false);
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            DELETE FROM localized_metadata
+             WHERE (entity_type = 'show' AND entity_id = $show)
+                OR (entity_type = 'season' AND entity_id IN
+                    (SELECT id FROM tv_seasons WHERE show_id = $show))
+                OR (entity_type = 'episode' AND entity_id IN
+                    (SELECT e.id FROM tv_episodes e
+                       JOIN tv_seasons s ON s.id = e.season_id
+                      WHERE s.show_id = $show));
+            """;
+        cmd.Parameters.AddWithValue("$show", showId);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
+
+    private SqliteConnection OpenReadOnly()
+    {
+        // Actually read-only (audit 2026-12-29): reads must not create the
+        // database/WAL or take write locks. In-memory keeps its mode, like
+        // CatalogUnitOfWork.ReadOnlyConnectionString.
+        var builder = new SqliteConnectionStringBuilder(_connectionString);
+        if (builder.Mode == SqliteOpenMode.Memory
+            || string.Equals(builder.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
+        {
+            return SqliteConnections.Open(_connectionString);
+        }
+
+        builder.Mode = SqliteOpenMode.ReadOnly;
+        return SqliteConnections.Open(builder.ToString());
+    }
+
+    private static string NormalizeLang(string? lang)
+    {
+        // A-L2: regional tags (ar-EG, ar_EG) are Arabic, not English.
+        if (string.IsNullOrWhiteSpace(lang))
+            return "en";
+        var primary = lang.Trim().Split('-', '_')[0];
+        return string.Equals(primary, "ar", StringComparison.OrdinalIgnoreCase) ? "ar" : "en";
+    }
 
     private static string? NullIfBlank(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();

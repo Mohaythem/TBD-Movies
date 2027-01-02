@@ -64,8 +64,8 @@ public sealed class TraktCacheRepository : ITraktCacheRepository
         while (reader.Read())
         {
             entries.Add(new TraktCacheSummary(reader.GetString(0), reader.GetString(1),
-                reader.IsDBNull(2) ? null : DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture),
-                DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture),
+                reader.IsDBNull(2) ? null : ParseTimestampOrNull(reader.GetString(2)),
+                ParseTimestampOrNull(reader.GetString(3)) ?? DateTimeOffset.MinValue,
                 reader.IsDBNull(4) ? null : reader.GetString(4)));
         }
 
@@ -99,7 +99,12 @@ public sealed class TraktCacheRepository : ITraktCacheRepository
                 payload_json = excluded.payload_json,
                 succeeded_at = excluded.succeeded_at,
                 attempted_at = excluded.attempted_at,
-                error_code = NULL;
+                error_code = NULL
+            -- Audit 2026-12-29: an out-of-order writer must not regress a
+            -- newer snapshot with a stale payload. julianday, not lexical:
+            -- a corrupt stored timestamp must compare as oldest, not freeze
+            -- the cache forever (reads already degrade it to MinValue).
+            WHERE julianday(excluded.attempted_at) >= COALESCE(julianday(trakt_resource_cache.attempted_at), -1e18);
             """;
         command.Parameters.AddWithValue("$account_id", accountId.Trim());
         command.Parameters.AddWithValue("$resource_key", resourceKey.Trim());
@@ -136,7 +141,8 @@ public sealed class TraktCacheRepository : ITraktCacheRepository
             )
             ON CONFLICT(account_id, resource_key) DO UPDATE SET
                 attempted_at = excluded.attempted_at,
-                error_code = excluded.error_code;
+                error_code = excluded.error_code
+            WHERE julianday(excluded.attempted_at) >= COALESCE(julianday(trakt_resource_cache.attempted_at), -1e18);
             """;
         command.Parameters.AddWithValue("$account_id", accountId.Trim());
         command.Parameters.AddWithValue("$resource_key", resourceKey.Trim());
@@ -176,6 +182,10 @@ public sealed class TraktCacheRepository : ITraktCacheRepository
         try
         {
             using var doc = JsonDocument.Parse(payloadJson);
+            // A scalar ("null", 42) is valid JSON but never a resource
+            // snapshot; storing it would overwrite a good payload.
+            if (doc.RootElement.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+                throw new ArgumentException("Payload JSON must be an object or array.", nameof(payloadJson));
         }
         catch (JsonException ex)
         {
@@ -190,10 +200,18 @@ public sealed class TraktCacheRepository : ITraktCacheRepository
         var payloadJson = reader.IsDBNull(2) ? null : reader.GetString(2);
         DateTimeOffset? succeededAt = reader.IsDBNull(3)
             ? null
-            : DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-        var attemptedAt = DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            : ParseTimestampOrNull(reader.GetString(3));
+        var attemptedAt = ParseTimestampOrNull(reader.GetString(4)) ?? DateTimeOffset.MinValue;
         var errorCode = reader.IsDBNull(5) ? null : reader.GetString(5);
 
         return new TraktCacheEntry(accountId, resourceKey, payloadJson, succeededAt, attemptedAt, errorCode);
     }
+
+    // Audit 2026-12-29: one corrupt timestamp must degrade that row, not
+    // kill Get/List for the whole account.
+    private static DateTimeOffset? ParseTimestampOrNull(string value) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
 }

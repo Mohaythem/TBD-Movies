@@ -35,6 +35,13 @@ public sealed class MatchMediaDialog : ContentDialog
     private bool _hasSearched;
     private bool _acceptedViaDoubleClick;
 
+    /// <summary>The exact link text whose candidate is currently applied, if any (B4-M5).</summary>
+    private string? _appliedLinkText;
+
+    /// <summary>Query the displayed candidates belong to; edits away from it stale them (B4-M6).</summary>
+    private string? _searchedTitle;
+    private string? _searchedYearText;
+
     public MovieCandidate? SelectedMovieCandidate { get; private set; }
     public TvCandidate? SelectedTvCandidate { get; private set; }
 
@@ -76,6 +83,7 @@ public sealed class MatchMediaDialog : ContentDialog
             IsTabStop = true,
         };
         _titleBox.KeyDown += OnInputKeyDown;
+        _titleBox.TextChanged += (_, _) => InvalidateStaleResults();
         Grid.SetColumn(_titleBox, 0);
 
         _yearBox = new TextBox
@@ -87,6 +95,7 @@ public sealed class MatchMediaDialog : ContentDialog
             IsTabStop = true,
         };
         _yearBox.KeyDown += OnInputKeyDown;
+        _yearBox.TextChanged += (_, _) => InvalidateStaleResults();
         Grid.SetColumn(_yearBox, 1);
 
         _searchButton = new Button
@@ -168,7 +177,7 @@ public sealed class MatchMediaDialog : ContentDialog
         };
         _candidateList.SelectionChanged += OnCandidateSelectionChanged;
         _candidateList.KeyDown += OnCandidateListKeyDown;
-        _candidateList.DoubleTapped += (_, _) => OnCandidateChosen();
+        _candidateList.DoubleTapped += OnCandidateListDoubleTapped;
         contentStack.Children.Add(_candidateList);
 
         // Manual "Paste TMDB URL" fallback. A themoviedb.org movie/show link is an explicit identity, so it
@@ -187,6 +196,24 @@ public sealed class MatchMediaDialog : ContentDialog
         _urlBox.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; OnUseLinkClick(); }
+        };
+        _urlBox.TextChanged += (_, _) =>
+        {
+            // Editing the link after Use-link invalidates the stored candidate (B4-M5):
+            // Apply must never commit the old TMDB id while the box shows a corrected link.
+            if (_appliedLinkText is not null
+                && !string.Equals(_urlBox.Text, _appliedLinkText, StringComparison.Ordinal))
+            {
+                _appliedLinkText = null;
+                SelectedMovieCandidate = null;
+                SelectedTvCandidate = null;
+                IsPrimaryButtonEnabled = _candidateList?.SelectedItem != null;
+                if (_urlStatus is not null)
+                {
+                    _urlStatus.Text = string.Empty;
+                    _urlStatus.Visibility = Visibility.Collapsed;
+                }
+            }
         };
         Grid.SetColumn(_urlBox, 0);
         var urlButton = new Button
@@ -291,8 +318,56 @@ public sealed class MatchMediaDialog : ContentDialog
         }
     }
 
+    /// <summary>
+    /// Title/year edits stale the displayed candidates (B4-M6): clear the selection and
+    /// disable Apply until a fresh search matches the visible query.
+    /// </summary>
+    // D-A22: the visible query no longer matches the searched one (title OR
+    // year). Results/selection from the old query must not be applicable.
+    private bool IsQueryStale() =>
+        _searchedTitle is not null
+        && (!string.Equals(_titleBox.Text.Trim(), _searchedTitle, StringComparison.Ordinal)
+            || !string.Equals(_yearBox.Text.Trim(), _searchedYearText, StringComparison.Ordinal));
+
+    private void InvalidateStaleResults()
+    {
+        if (!IsQueryStale())
+        {
+            return;
+        }
+
+        _candidateList.SelectedItem = null;
+        IsPrimaryButtonEnabled = _appliedLinkText is not null;
+    }
+
+    private void OnCandidateListDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        // Only a double-tap that actually hits the selected item applies it; double-tapping
+        // the empty area below the candidates must not apply the auto-selected first
+        // candidate (B4-M6).
+        var element = e.OriginalSource as DependencyObject;
+        while (element is not null && element is not ListViewItem)
+        {
+            element = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(element);
+        }
+
+        if (element is ListViewItem item && ReferenceEquals(item, _candidateList.SelectedItem)
+            && !IsQueryStale())
+        {
+            OnCandidateChosen();
+        }
+    }
+
     private void OnCandidateChosen()
     {
+        // Review 2026-12-28 must-fix: guard centrally so EVERY apply path
+        // (Enter in the list, Down+Enter, double-tap) refuses a candidate
+        // from a stale query, not only the paths that remembered to check.
+        if (IsQueryStale())
+        {
+            return;
+        }
+
         if (_candidateList.SelectedItem is ListViewItem item)
         {
             if (_isMovie)
@@ -310,7 +385,13 @@ public sealed class MatchMediaDialog : ContentDialog
 
     private void OnCandidateSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        IsPrimaryButtonEnabled = _candidateList.SelectedItem != null;
+        if (_candidateList.SelectedItem != null)
+        {
+            // A list pick supersedes any link candidate.
+            _appliedLinkText = null;
+        }
+        // D-A22: re-selecting a stale candidate must not re-enable Apply.
+        IsPrimaryButtonEnabled = _candidateList.SelectedItem != null && !IsQueryStale();
         if (_candidateList.SelectedItem != null)
         {
             _urlStatus.Text = string.Empty;
@@ -352,6 +433,7 @@ public sealed class MatchMediaDialog : ContentDialog
         // A link identity overrides any list pick; clearing the selection also disables the primary button,
         // so re-enable it explicitly afterwards.
         _candidateList.SelectedItem = null;
+        _appliedLinkText = _urlBox.Text;
         IsPrimaryButtonEnabled = true;
         ShowUrlStatus(LocalizationService.Text("TmdbLinkReady"));
     }
@@ -364,7 +446,17 @@ public sealed class MatchMediaDialog : ContentDialog
 
     private void OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
-        if (_candidateList.SelectedItem is ListViewItem item)
+        // Same stale-query guard as OnCandidateChosen: Apply must never
+        // commit a list candidate searched for different title/year text.
+        // A link candidate (_appliedLinkText) is query-independent and
+        // stays applicable; without one, keep the dialog open.
+        if (IsQueryStale() && _appliedLinkText is null)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        if (!IsQueryStale() && _candidateList.SelectedItem is ListViewItem item)
         {
             if (_isMovie)
             {
@@ -397,6 +489,8 @@ public sealed class MatchMediaDialog : ContentDialog
 
         int? year = int.TryParse(_yearBox.Text.Trim(), out var parsedYear) && parsedYear > 0 ? parsedYear : null;
 
+        _searchedTitle = title;
+        _searchedYearText = _yearBox.Text.Trim();
         _isSearching = true;
         _searchButton.IsEnabled = false;
         _searchCts?.Cancel();
@@ -418,6 +512,16 @@ public sealed class MatchMediaDialog : ContentDialog
             {
                 var decision = await Task.Run(() => AppServices.Matching.SearchMovieCandidatesAsync(title, year, cancellationToken));
                 if (_closed || cancellationToken.IsCancellationRequested) return;
+                if (IsQueryStale())
+                {
+                    // Query was edited while searching: these results are for
+                    // the old text. Hide the spinner (it spun forever) and say
+                    // so instead of a false "no matches" (D-A22).
+                    _progressRing.IsActive = false;
+                    _progressRing.Visibility = Visibility.Collapsed;
+                    _statusText.Text = LocalizationService.Text("MatchQueryChangedSearchAgain");
+                    return;
+                }
                 _progressRing.IsActive = false;
                 _progressRing.Visibility = Visibility.Collapsed;
 
@@ -451,6 +555,16 @@ public sealed class MatchMediaDialog : ContentDialog
             {
                 var decision = await Task.Run(() => AppServices.Matching.SearchTvCandidatesAsync(title, year, cancellationToken));
                 if (_closed || cancellationToken.IsCancellationRequested) return;
+                if (IsQueryStale())
+                {
+                    // Query was edited while searching: these results are for
+                    // the old text. Hide the spinner (it spun forever) and say
+                    // so instead of a false "no matches" (D-A22).
+                    _progressRing.IsActive = false;
+                    _progressRing.Visibility = Visibility.Collapsed;
+                    _statusText.Text = LocalizationService.Text("MatchQueryChangedSearchAgain");
+                    return;
+                }
                 _progressRing.IsActive = false;
                 _progressRing.Visibility = Visibility.Collapsed;
 
@@ -509,19 +623,14 @@ public sealed class MatchMediaDialog : ContentDialog
                 var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
                 bool userIsEditing = ReferenceEquals(focused, _titleBox) || ReferenceEquals(focused, _yearBox) || ReferenceEquals(focused, _urlBox);
 
-                // Focus results only when user is not actively editing inputs, preserving cursor position.
-                if (_candidateList.Items.Count > 0)
+                // Auto-select the first candidate for Apply, but never steal focus to the
+                // list (B4-M6): after a mouse-initiated search, Enter must re-search, not
+                // apply the auto-selected candidate. Keyboard users reach the list with Down.
+                if (_candidateList.Items.Count > 0 && _candidateList.SelectedIndex < 0 && !IsQueryStale())
                 {
-                    if (_candidateList.SelectedIndex < 0)
-                    {
-                        _candidateList.SelectedIndex = 0;
-                    }
-                    if (!userIsEditing)
-                    {
-                        _candidateList.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
-                    }
+                    _candidateList.SelectedIndex = 0;
                 }
-                else if (!userIsEditing)
+                else if (_candidateList.Items.Count == 0 && !userIsEditing)
                 {
                     _titleBox.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
                 }
@@ -722,7 +831,9 @@ public sealed class MatchMediaDialog : ContentDialog
             XamlRoot = parent.XamlRoot
         };
 
-        var result = await ContentDialogCoordinator.ShowAsync(dialog);
+        // A queued match dialog's captured title goes stale; drop it instead of
+        // popping up later out of context (B4-M7).
+        var result = await ContentDialogCoordinator.ShowAsync(dialog, TimeSpan.FromSeconds(5));
         return (result == ContentDialogResult.Primary || dialog._acceptedViaDoubleClick)
             ? dialog.SelectedMovieCandidate
             : null;
@@ -735,7 +846,9 @@ public sealed class MatchMediaDialog : ContentDialog
             XamlRoot = parent.XamlRoot
         };
 
-        var result = await ContentDialogCoordinator.ShowAsync(dialog);
+        // A queued match dialog's captured title goes stale; drop it instead of
+        // popping up later out of context (B4-M7).
+        var result = await ContentDialogCoordinator.ShowAsync(dialog, TimeSpan.FromSeconds(5));
         return (result == ContentDialogResult.Primary || dialog._acceptedViaDoubleClick)
             ? dialog.SelectedTvCandidate
             : null;

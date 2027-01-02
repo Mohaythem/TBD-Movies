@@ -43,6 +43,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     private readonly object _periodicLock = new();
     private CancellationTokenSource? _activeNetworkCts;
     private CancellationTokenSource? _periodicSyncCts;
+    private Task? _periodicSyncTask;
     private long _generation;
 
     private string? _currentAccountId;
@@ -205,6 +206,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
         // Invalidate active operations before acquiring gate
         var currentGen = CancelActiveNetwork();
+        // Audit 2026-12-31 A-M1: the connect-time auto-sync must start only
+        // after _operationGate is released; spawning it while holding the
+        // gate makes SyncAsync's try-enter abort as Busy (coin-flip drop).
+        var startAutoSyncAfterGateRelease = false;
 
         await _operationGate.WaitAsync(cancellationToken);
         try
@@ -255,17 +260,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 if (authState.IsConnected)
                 {
                     StartPeriodicSync();
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            await SyncAsync(CancellationToken.None).ConfigureAwait(false);
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Auto-sync on connect failed: {ex.Message}");
-                        }
-                    });
+                    startAutoSyncAfterGateRelease = true;
                 }
 
                 return authState;
@@ -285,6 +280,20 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         finally
         {
             _operationGate.Release();
+            if (startAutoSyncAfterGateRelease)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await SyncAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        AppDiagnosticsLog.Record("TraktSync", $"Auto-sync on connect failed: {ex.Message}");
+                    }
+                });
+            }
         }
     }
 
@@ -297,10 +306,427 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     /// </summary>
     private void ClearAllPendingTraktQueues()
     {
+        lock (_pendingRegistrationLock)
+        {
+            _pendingRegistrations.Clear();
+            _latestConsumedSequenceByKey.Clear();
+        }
         _personalLibraryRepository?.ClearTraktPendingActions();
+        // Persisted unprotected members belong to the previous account's
+        // lists; never replay their protective ADDs into another account.
+        SavePersistedUnprotectedListMembers(
+            new HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>());
         SavePendingFavoriteActions(new List<TraktPendingFavoriteAction>());
         ClearLimitBlockedFavorites();
         Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 0);
+    }
+
+    // ---------------------------------------------------------------------
+    // Click-time pending registration (review 2026-12-27 M2)
+    //
+    // The details/lists pages serialize Trakt pushes in click order, so a push
+    // may not start until an earlier push's network call finishes. Pending
+    // registration used to happen inside the push, so closing the app (or the
+    // push being superseded) before its turn lost the last click entirely:
+    // add-to-watchlist (push in flight) -> remove (queued) -> exit left only
+    // the ADD pending, and the next sync resurrected the removed item.
+    //
+    // RegisterPending* writes exactly the pending payload the matching push
+    // would write, synchronously at click time, and records it here. The push
+    // later consumes its registration: it must not re-enqueue (that would
+    // overwrite a newer click's pending row — watchlist/favorite/rating
+    // queues replace per key) and its success cleanup deletes only its own
+    // row (by id / exact favorite tuple), never a newer registration's row.
+    //
+    // Latest click wins (review 2026-12-28 R1): registrations carry a
+    // sequence, and a push whose registration is no longer the newest for
+    // its key is superseded — it skips the network call entirely (the newer
+    // click's pending row/push carries the final state; executing the older
+    // action after the newer one landed would resurrect it). A single push
+    // with NO matching registration (a surface that never registers, e.g.
+    // TV details) is treated as the newest intent: it enqueues its own
+    // pending row instead of being suppressed by someone else's registration
+    // (the old HasOther suppression lost that click entirely), and it
+    // supersedes the outstanding registrations so their queued pushes skip.
+    // Batch items are the opposite: the batch caller always registers, so a
+    // batch item with no matching registration but another outstanding was
+    // overtaken by a newer click and must not overwrite it.
+    // Disconnect/account-change clearing (ClearAllPendingTraktQueues) also
+    // clears this registry, so a queued push cannot resurrect a cleared
+    // queue through onError.
+    // ---------------------------------------------------------------------
+
+    private sealed class PendingRegistration
+    {
+        public required string Key { get; init; }
+        public required string Fingerprint { get; init; }
+        public int? RowId { get; init; }
+        public int? WatchlistRowId { get; init; }
+        public DateTimeOffset? FavoriteCreatedAt { get; init; }
+        // Assigned under _pendingRegistrationLock in AddPendingRegistration.
+        public long Sequence { get; set; }
+        // Set when an unregistered push arrives as the newest intent.
+        public bool Superseded { get; set; }
+    }
+
+    private readonly object _pendingRegistrationLock = new();
+    private readonly List<PendingRegistration> _pendingRegistrations = new();
+    private long _pendingRegistrationSequence;
+    // Newest consumed intent per key: consuming a registration removes the
+    // evidence that a newer click existed, so an older queued push arriving
+    // afterwards compares against this instead of resurrecting its action.
+    private readonly Dictionary<string, long> _latestConsumedSequenceByKey = new();
+
+    private static string WatchlistRegistrationKey(string mediaKind, int tmdbId) =>
+        $"watchlist:{mediaKind}:{tmdbId}";
+
+    private static string FavoriteRegistrationKey(string mediaKind, int tmdbId) =>
+        $"favorite:{mediaKind}:{tmdbId}";
+
+    private static string RatingRegistrationKey(string mediaKind, int tmdbId, int? seasonNumber, int? episodeNumber) =>
+        $"rating:{mediaKind}:{tmdbId}:{seasonNumber}:{episodeNumber}";
+
+    private static string WatchedRegistrationKey(string mediaKind, int tmdbId, int? seasonNumber, int? episodeNumber) =>
+        $"watched:{mediaKind}:{tmdbId}:{seasonNumber}:{episodeNumber}";
+
+    private static string RatingFingerprint(int? rating, DateTimeOffset ratedAt) =>
+        $"{rating?.ToString() ?? "null"}@{ratedAt.UtcTicks}";
+
+    private static string WatchedFingerprint(bool isWatched, DateTimeOffset watchedAt) =>
+        $"{isWatched}@{watchedAt.UtcTicks}";
+
+    private void AddPendingRegistration(PendingRegistration registration)
+    {
+        lock (_pendingRegistrationLock)
+        {
+            registration.Sequence = ++_pendingRegistrationSequence;
+            _pendingRegistrations.Add(registration);
+        }
+    }
+
+    /// <summary>
+    /// Claims the oldest click-time registration matching this push, if any.
+    /// <c>HasOther</c> reports another registration still outstanding for the
+    /// same key. <c>SupersededByNewer</c> means a newer intent for the key
+    /// exists, so this push must not execute (latest click wins, R1):
+    /// either its own registration was overtaken by a newer registration or
+    /// marked superseded by an unregistered push, or — for batch items,
+    /// whose caller always registers (<paramref name="unmatchedIsNewest"/>
+    /// false) — no registration matched while another is outstanding.
+    /// A single push with no matching registration
+    /// (<paramref name="unmatchedIsNewest"/> true) is the newest intent: the
+    /// outstanding registrations are marked superseded so their queued
+    /// pushes skip instead of landing after this one.
+    /// </summary>
+    private (PendingRegistration? Registration, bool HasOther, bool SupersededByNewer) ConsumePendingRegistration(
+        string key, string fingerprint, bool unmatchedIsNewest = true)
+    {
+        lock (_pendingRegistrationLock)
+        {
+            var index = _pendingRegistrations.FindIndex(
+                entry => entry.Key == key && entry.Fingerprint == fingerprint);
+            if (index < 0)
+            {
+                var hasOther = _pendingRegistrations.Any(entry => entry.Key == key);
+                if (unmatchedIsNewest)
+                {
+                    foreach (var entry in _pendingRegistrations)
+                    {
+                        if (entry.Key == key)
+                        {
+                            entry.Superseded = true;
+                        }
+                    }
+
+                    // Virtual sequence for this unregistered intent, so any
+                    // older registration arriving later is superseded even
+                    // if it was not outstanding (hence not marked) above.
+                    _latestConsumedSequenceByKey[key] = ++_pendingRegistrationSequence;
+                }
+
+                return (null, hasOther, hasOther && !unmatchedIsNewest);
+            }
+
+            var registration = _pendingRegistrations[index];
+            _pendingRegistrations.RemoveAt(index);
+            var superseded = registration.Superseded
+                || _pendingRegistrations.Any(entry =>
+                    entry.Key == key && entry.Sequence > registration.Sequence)
+                || (_latestConsumedSequenceByKey.TryGetValue(key, out var latestConsumed)
+                    && latestConsumed > registration.Sequence);
+            if (!_latestConsumedSequenceByKey.TryGetValue(key, out var previous)
+                || registration.Sequence > previous)
+            {
+                _latestConsumedSequenceByKey[key] = registration.Sequence;
+            }
+
+            return (registration,
+                _pendingRegistrations.Any(entry => entry.Key == key),
+                superseded);
+        }
+    }
+
+    /// <summary>
+    /// True when a pending watched row belongs to a still-live registration
+    /// (its push is queued behind the sync gate and will execute it). The
+    /// drain must not replay such a row first or the play lands twice (R1).
+    /// </summary>
+    private bool HasLiveWatchedRegistration(int rowId, string mediaKind, int tmdbId,
+        int? seasonNumber, int? episodeNumber, bool isWatched, DateTimeOffset watchedAt)
+    {
+        var key = WatchedRegistrationKey(mediaKind, tmdbId, seasonNumber, episodeNumber);
+        var fingerprint = WatchedFingerprint(isWatched, watchedAt);
+        lock (_pendingRegistrationLock)
+        {
+            return _pendingRegistrations.Any(entry =>
+                entry.RowId == rowId
+                || (entry.Key == key && entry.Fingerprint == fingerprint));
+        }
+    }
+
+    /// <summary>
+    /// Retires one pending watched row matching this action when the
+    /// registration's row id is unknown (identity lookup failed at register
+    /// time). Deleting exactly one identical row prevents a duplicate replay
+    /// without touching a newer click's different row.
+    /// </summary>
+    private void DeleteOneMatchingPendingWatched(string mediaKind, int tmdbId,
+        bool isWatched, DateTimeOffset watchedAt)
+    {
+        var rowId = _personalLibraryRepository?.ListTraktPendingWatched()
+            .Where(row => row.MediaKind == mediaKind && row.TmdbId == tmdbId
+                && row.SeasonNumber is null && row.EpisodeNumber is null
+                && row.IsWatched == isWatched && row.WatchedAt == watchedAt)
+            .Select(row => (int?)row.Id)
+            .Max();
+        if (rowId is int id)
+        {
+            _personalLibraryRepository?.DeleteTraktPendingWatched(id);
+        }
+    }
+
+    /// <summary>
+    /// A registration that can still claim the pending row for its key.
+    /// Registrations marked superseded by an unregistered newer push cannot:
+    /// that push already replaced the row with its own action.
+    /// </summary>
+    private bool HasLiveRegistration(string key)
+    {
+        lock (_pendingRegistrationLock)
+        {
+            return _pendingRegistrations.Any(entry => entry.Key == key && !entry.Superseded);
+        }
+    }
+
+    /// <summary>
+    /// Success cleanup for a watchlist push whose own row id is unknown
+    /// (unregistered push that enqueued upfront, or identity lookup failed):
+    /// delete the pending row only when it still carries this push's action
+    /// and no registration is live for the key — otherwise the row belongs
+    /// to a newer click and must survive for its push/drain.
+    /// </summary>
+    private void DeleteOwnPendingWatchlistRow(string mediaKind, int tmdbId, string action)
+    {
+        if (HasLiveRegistration(WatchlistRegistrationKey(mediaKind, tmdbId)))
+        {
+            return;
+        }
+
+        var rowId = _personalLibraryRepository?.ListTraktPendingWatchlist()
+            .Where(row => row.MediaKind == mediaKind && row.TmdbId == tmdbId && row.Action == action)
+            .Select(row => (int?)row.Id)
+            .FirstOrDefault();
+        if (rowId is int id)
+        {
+            _personalLibraryRepository?.DeleteTraktPendingWatchlist(id);
+        }
+    }
+
+    /// <summary>
+    /// Registration identity lookups run after the pending row is written; a
+    /// lookup failure must not lose the registration itself, or the push
+    /// would enqueue a second row and the drain would replay it (review
+    /// should-fix, LibraryPage RegisterPendingQuietly). A null identity is
+    /// handled by the push cleanup fallbacks.
+    /// </summary>
+    private static T? RegistrationIdentityOrNull<T>(Func<T?> lookup) where T : struct
+    {
+        try
+        {
+            return lookup();
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("TraktSync",
+                $"Pending registration identity lookup failed; registration kept without row identity: {ex.Message}");
+            return null;
+        }
+    }
+
+    private int? FindPendingWatchlistRowId(string mediaKind, int tmdbId, string action) =>
+        _personalLibraryRepository?.ListTraktPendingWatchlist()
+            .Where(row => row.MediaKind == mediaKind && row.TmdbId == tmdbId && row.Action == action)
+            .Select(row => (int?)row.Id)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// Registers the pending watchlist action for a movie click synchronously,
+    /// before the serialized push runs. Returns false when no Trakt account is
+    /// linked (the push would be a no-op too).
+    /// </summary>
+    public bool RegisterPendingMovieWatchlist(long tmdbId, bool inWatchlist) =>
+        RegisterPendingWatchlist("MOVIE", tmdbId, inWatchlist);
+
+    /// <summary>Show counterpart of <see cref="RegisterPendingMovieWatchlist"/>.</summary>
+    public bool RegisterPendingShowWatchlist(long tmdbId, bool inWatchlist) =>
+        RegisterPendingWatchlist("SHOW", tmdbId, inWatchlist);
+
+    private bool RegisterPendingWatchlist(string mediaKind, long tmdbId, bool inWatchlist)
+    {
+        if (!IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
+        if (!HasLinkedTraktAccount(_authService.GetAuthState())) return false;
+        var action = inWatchlist ? "ADD" : "REMOVE";
+        _personalLibraryRepository?.EnqueueTraktPendingWatchlist(
+            mediaKind, tmdbInt, action, _timeProvider.GetUtcNow());
+        AddPendingRegistration(new PendingRegistration
+        {
+            Key = WatchlistRegistrationKey(mediaKind, tmdbInt),
+            Fingerprint = action,
+            RowId = RegistrationIdentityOrNull(() => FindPendingWatchlistRowId(mediaKind, tmdbInt, action)),
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Registers the pending favorite action for a movie click synchronously,
+    /// before the serialized push runs.
+    /// </summary>
+    public bool RegisterPendingMovieFavorite(long tmdbId, bool isFavorite) =>
+        RegisterPendingFavorite("MOVIE", tmdbId, isFavorite);
+
+    /// <summary>Show counterpart of <see cref="RegisterPendingMovieFavorite"/>.</summary>
+    public bool RegisterPendingShowFavorite(long tmdbId, bool isFavorite) =>
+        RegisterPendingFavorite("SHOW", tmdbId, isFavorite);
+
+    private bool RegisterPendingFavorite(string mediaKind, long tmdbId, bool isFavorite)
+    {
+        if (!IsValidTmdbId(tmdbId)) return false;
+        var tmdbInt = (int)tmdbId;
+        if (!HasLinkedTraktAccount(_authService.GetAuthState())) return false;
+        var action = isFavorite ? "ADD" : "REMOVE";
+        EnqueuePendingFavoriteAction(mediaKind, tmdbInt, action);
+        if (!isFavorite)
+        {
+            RemoveLimitBlockedFavorites(new[] { (mediaKind, tmdbInt) });
+        }
+        AddPendingRegistration(new PendingRegistration
+        {
+            Key = FavoriteRegistrationKey(mediaKind, tmdbInt),
+            Fingerprint = action,
+            FavoriteCreatedAt = RegistrationIdentityOrNull(() => LoadPendingFavoriteActions()
+                .Where(row => row.MediaKind == mediaKind && row.TmdbId == tmdbInt && row.Action == action)
+                .Select(row => (DateTimeOffset?)row.CreatedAt)
+                .FirstOrDefault()),
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Registers the pending rating action for a movie click synchronously,
+    /// before the serialized push runs. The payload (rating + rated-at) is
+    /// exactly what the push would queue offline/on error.
+    /// </summary>
+    public bool RegisterPendingMovieRating(int tmdbId, int? rating, DateTimeOffset ratedAt) =>
+        RegisterPendingRating("MOVIE", tmdbId, rating, ratedAt);
+
+    /// <summary>Show counterpart of <see cref="RegisterPendingMovieRating"/>.</summary>
+    public bool RegisterPendingShowRating(int tmdbId, int? rating, DateTimeOffset ratedAt) =>
+        RegisterPendingRating("SHOW", tmdbId, rating, ratedAt);
+
+    private bool RegisterPendingRating(string mediaKind, int tmdbId, int? rating, DateTimeOffset ratedAt)
+    {
+        if (tmdbId <= 0) return false;
+        if (rating.HasValue && rating.Value is < 1 or > 10) return false;
+        if (!HasLinkedTraktAccount(_authService.GetAuthState())) return false;
+        _personalLibraryRepository?.EnqueueTraktPendingRating(
+            mediaKind, tmdbId, null, null, rating, ratedAt, _timeProvider.GetUtcNow());
+        AddPendingRegistration(new PendingRegistration
+        {
+            Key = RatingRegistrationKey(mediaKind, tmdbId, null, null),
+            Fingerprint = RatingFingerprint(rating, ratedAt),
+            RowId = RegistrationIdentityOrNull(() => _personalLibraryRepository?.ListTraktPendingRatings()
+                .Where(row => row.MediaKind == mediaKind && row.TmdbId == tmdbId
+                    && row.SeasonNumber is null && row.EpisodeNumber is null
+                    && row.Rating == rating && row.RatedAt == ratedAt)
+                .Select(row => (int?)row.Id)
+                .FirstOrDefault()),
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Registers the pending watched action for a movie click synchronously,
+    /// before the serialized push runs — including the watchlist REMOVE a
+    /// watched push queues, so both survive an exit before the push's turn.
+    /// </summary>
+    public bool RegisterPendingMovieWatched(int tmdbId, DateTimeOffset watchedAt, bool isWatched)
+    {
+        if (tmdbId <= 0) return false;
+        if (!HasLinkedTraktAccount(_authService.GetAuthState())) return false;
+        var now = _timeProvider.GetUtcNow();
+        _personalLibraryRepository?.EnqueueTraktPendingWatched(
+            "MOVIE", tmdbId, null, null, watchedAt, isWatched, now);
+        int? watchlistRowId = null;
+        if (isWatched)
+        {
+            _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", now);
+            watchlistRowId = RegistrationIdentityOrNull(() => FindPendingWatchlistRowId("MOVIE", tmdbId, "REMOVE"));
+        }
+        AddPendingRegistration(new PendingRegistration
+        {
+            Key = WatchedRegistrationKey("MOVIE", tmdbId, null, null),
+            Fingerprint = WatchedFingerprint(isWatched, watchedAt),
+            // The watched queue appends, so the newest matching row is this click's.
+            RowId = RegistrationIdentityOrNull(() => _personalLibraryRepository?.ListTraktPendingWatched()
+                .Where(row => row.MediaKind == "MOVIE" && row.TmdbId == tmdbId
+                    && row.SeasonNumber is null && row.EpisodeNumber is null
+                    && row.IsWatched == isWatched && row.WatchedAt == watchedAt)
+                .Select(row => (int?)row.Id)
+                .Max()),
+            WatchlistRowId = watchlistRowId,
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Registers the pending watched action for a show click synchronously,
+    /// before the serialized push runs (audit 2026-12-28 Library H2: batch
+    /// show pushes had no click-time registration at all, so exiting before
+    /// the push task ran lost the change with no pending row to drain).
+    /// Unlike the movie variant there is no watchlist REMOVE to queue —
+    /// <see cref="PushShowWatchedAsync"/> never removes from the watchlist.
+    /// </summary>
+    public bool RegisterPendingShowWatched(int tmdbId, DateTimeOffset watchedAt, bool isWatched)
+    {
+        if (tmdbId <= 0) return false;
+        if (!HasLinkedTraktAccount(_authService.GetAuthState())) return false;
+        var now = _timeProvider.GetUtcNow();
+        _personalLibraryRepository?.EnqueueTraktPendingWatched(
+            "SHOW", tmdbId, null, null, watchedAt, isWatched, now);
+        AddPendingRegistration(new PendingRegistration
+        {
+            Key = WatchedRegistrationKey("SHOW", tmdbId, null, null),
+            Fingerprint = WatchedFingerprint(isWatched, watchedAt),
+            // The watched queue appends, so the newest matching row is this click's.
+            RowId = RegistrationIdentityOrNull(() => _personalLibraryRepository?.ListTraktPendingWatched()
+                .Where(row => row.MediaKind == "SHOW" && row.TmdbId == tmdbId
+                    && row.SeasonNumber is null && row.EpisodeNumber is null
+                    && row.IsWatched == isWatched && row.WatchedAt == watchedAt)
+                .Select(row => (int?)row.Id)
+                .Max()),
+        });
+        return true;
     }
 
     /// <inheritdoc />
@@ -517,9 +943,15 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 // BEFORE fetching users/me/lists and list:{id}:items so the fetched cache reflects all local mutations (C1, C2, H2).
                 EnsureOperationValid(currentGen, uuid, opToken);
                 HashSet<long> newlyCreatedTraktListIds;
+                IReadOnlySet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)> unprotectedListMembers;
                 try
                 {
-                    newlyCreatedTraktListIds = await DrainUpstreamCustomListMutationsAsync(opToken).ConfigureAwait(false);
+                    // Audit 2026-12-31 B-H1: drain failures must fail the sync
+                    // instead of reporting success with a stalled queue.
+                    int customListDrainFailures;
+                    (newlyCreatedTraktListIds, customListDrainFailures, unprotectedListMembers) =
+                        await DrainUpstreamCustomListMutationsAsync(opToken).ConfigureAwait(false);
+                    failedCount += customListDrainFailures;
                 }
                 catch (Exception ex) when (
                     ex is TraktAuthException ||
@@ -623,7 +1055,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 bool watchlistSuccess;
                 try
                 {
-                    await DrainPendingWatchlistActionsAsync(opToken).ConfigureAwait(false);
+                    failedCount += await DrainPendingWatchlistActionsAsync(opToken).ConfigureAwait(false);
                     watchlistSuccess = await SyncResourceAsync(
                         uuid,
                         TraktResourceSpec.Watchlist().ToCacheResourceKey(),
@@ -647,7 +1079,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 EnsureOperationValid(currentGen, uuid, opToken);
                 try
                 {
-                    await DrainPendingWatchedActionsAsync(opToken).ConfigureAwait(false);
+                    failedCount += await DrainPendingWatchedActionsAsync(opToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (
                     ex is TraktAuthException ||
@@ -740,12 +1172,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     // Step 5: Downstream Watched Reconciliation (Trakt -> Local) strictly for available local media
                     EnsureOperationValid(currentGen, uuid, opToken);
                     ReportProgress(3, 8, "Reconciling watch history...");
-                    await ReconcileDownstreamWatchedAsync(uuid, watchedMoviesSuccess, watchedShowsSuccess, opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!await ReconcileDownstreamWatchedAsync(uuid, watchedMoviesSuccess, watchedShowsSuccess, opToken, syncSnapshot).ConfigureAwait(false)) failedCount++;
 
                     // Step 6: Downstream Custom Lists Reconciliation (Trakt -> Local; upstream mutations already drained before Resource A)
                     EnsureOperationValid(currentGen, uuid, opToken);
                     ReportProgress(4, 8, "Synchronizing custom lists...");
-                    var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, newlyCreatedTraktListIds, opToken, syncSnapshot).ConfigureAwait(false);
+                    var step6Success = await ReconcileCustomListsAsync(uuid, userListsSuccess, listItemsFetchSuccess, newlyCreatedTraktListIds, opToken, syncSnapshot, unprotectedListMembers).ConfigureAwait(false);
                     if (!step6Success) failedCount++;
 
                     // Step 7: Favorites Reconciliation (Trakt <-> Local)
@@ -779,7 +1211,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                     // Step 12: Cross-Device Playback Resume Progress (best-effort downstream sync)
                     EnsureOperationValid(currentGen, uuid, opToken);
-                    await ReconcilePlaybackProgressAsync(opToken, syncSnapshot).ConfigureAwait(false);
+                    if (!await ReconcilePlaybackProgressAsync(opToken, syncSnapshot).ConfigureAwait(false)) failedCount++;
                 }
                 catch (Exception ex) when (IsUnauthorizedException(ex))
                 {
@@ -797,7 +1229,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 UpdateState(
                     isSyncing: false,
                     lastSuccess: overallSuccess ? finishTime : _syncState.LastSyncSuccessAt,
-                    error: overallSuccess ? null : $"Sync completed with {failedCount} failed resource(s).",
+                    error: overallSuccess ? null : $"Sync completed with {failedCount} failed item(s)/resource(s).",
                     clearError: overallSuccess,
                     failureKind: overallSuccess ? TraktSyncFailureKind.None : TraktSyncFailureKind.NetworkError);
 
@@ -1261,13 +1693,11 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         try
         {
             using var doc = JsonDocument.Parse(entry.PayloadJson);
-            var lists = TraktDataProjections.ParseLists(doc.RootElement);
-            var set = new HashSet<long>();
-            foreach (var l in lists)
-            {
-                if (l.TraktId > 0) set.Add(l.TraktId);
-            }
-            return set;
+            // MF1: a skipped-but-present entry (blank name) is still an
+            // active remote list; hiding its items as "orphan" is wrong.
+            var (_, rawTraktIds, _, isArray) =
+                TraktDataProjections.ParseListsWithRawIds(doc.RootElement);
+            return isArray ? new HashSet<long>(rawTraktIds) : null;
         }
         catch (JsonException)
         {
@@ -1560,6 +1990,51 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
     /// push queues offline / the drain keeps the row. REMOVE stays exempt: removing
     /// something Trakt does not have is already the desired end state.
     /// </summary>
+    /// <summary>
+    /// Audit 2026-12-30 (A-S5): a create-list response links the local list
+    /// whenever <c>ids.trakt &gt; 0</c>. The slug is optional in the response:
+    /// absent/null/empty/non-string slug falls back to the derived slug
+    /// instead of leaving the list unlinked (which created a duplicate
+    /// remote list on the next sync). Returns false only when there is no
+    /// usable Trakt id to link.
+    /// </summary>
+    internal static bool TryParseCreatedListLink(
+        JsonElement createdElement, string localListName, out long traktListId, out string traktSlug)
+    {
+        traktListId = 0;
+        traktSlug = string.Empty;
+        if (createdElement.ValueKind != JsonValueKind.Object ||
+            !createdElement.TryGetProperty("ids", out var idsObj) ||
+            idsObj.ValueKind != JsonValueKind.Object ||
+            !idsObj.TryGetProperty("trakt", out var traktIdProp) ||
+            traktIdProp.ValueKind != JsonValueKind.Number ||
+            !traktIdProp.TryGetInt64(out traktListId) ||
+            traktListId <= 0)
+        {
+            traktListId = 0;
+            return false;
+        }
+
+        // Review S1: trim a present slug; a derived slug that is still
+        // blank (legacy blank local name) falls back to a stable
+        // id-based slug instead of making LinkTraktCustomList throw and
+        // leaving the list unlinked (duplicate remote list next sync).
+        var presentSlug = idsObj.TryGetProperty("slug", out var slugProp) &&
+                          slugProp.ValueKind == JsonValueKind.String
+            ? slugProp.GetString()?.Trim()
+            : null;
+        if (!string.IsNullOrEmpty(presentSlug))
+        {
+            traktSlug = presentSlug;
+        }
+        else
+        {
+            var derived = (localListName ?? string.Empty).Trim().ToLowerInvariant().Replace(' ', '-');
+            traktSlug = string.IsNullOrWhiteSpace(derived) ? $"list-{traktListId}" : derived;
+        }
+        return true;
+    }
+
     private static void ThrowIfWriteNotFound(JsonElement response)
     {
         if (response.ValueKind != JsonValueKind.Object) return;
@@ -1583,16 +2058,53 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (tmdbId <= 0) return false;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
+
+        // Click-time registration (M2/R1): a matched registration means the
+        // pending rows already exist, so this push must not enqueue
+        // duplicates. No match means this surface never registered (or the
+        // registration is gone): this push is the newest intent and must
+        // enqueue its own row on offline/failure — another registration
+        // outstanding must not suppress it (that lost the click, R1). A
+        // registration overtaken by a newer click is superseded: skip the
+        // network call and retire this click's watched row and its watchlist
+        // REMOVE row (a newer watched click carries its own removal; a
+        // newer unwatched click cancels this click's removal side effect).
+        var (registration, _, supersededByNewer) = ConsumePendingRegistration(
+            WatchedRegistrationKey("MOVIE", tmdbId, null, null),
+            WatchedFingerprint(isWatched, watchedAt));
+        var pendingAlreadyRegistered = registration is not null;
+        if (supersededByNewer)
+        {
+            if (registration?.RowId is int supersededRowId)
+            {
+                _personalLibraryRepository?.DeleteTraktPendingWatched(supersededRowId);
+            }
+            else if (registration is not null)
+            {
+                DeleteOneMatchingPendingWatched("MOVIE", tmdbId, isWatched, watchedAt);
+            }
+            if (registration?.WatchlistRowId is int supersededWatchlistRowId)
+            {
+                _personalLibraryRepository?.DeleteTraktPendingWatchlist(supersededWatchlistRowId);
+            }
+            return true;
+        }
+
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
-            var now = _timeProvider.GetUtcNow();
-            _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, now);
-            if (isWatched)
+            if (!pendingAlreadyRegistered)
             {
-                _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", now);
+                var now = _timeProvider.GetUtcNow();
+                _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, now);
+                if (isWatched)
+                {
+                    _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", now);
+                }
             }
             return false;
         }
+
+        var watchlistRemovalConfirmed = false;
 
         var boundGen = Interlocked.Read(ref _generation);
         var boundAccountId = _currentAccountId ?? auth.AccountId;
@@ -1616,7 +2128,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     try
                     {
                         var removeRes = await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistAsync(tmdbId, TraktMediaKind.Movie, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
-                        if (!removeRes.Success && ShouldQueueOfflineRetry(boundAccountId))
+                        watchlistRemovalConfirmed = removeRes.Success;
+                        if (!removeRes.Success && !pendingAlreadyRegistered && ShouldQueueOfflineRetry(boundAccountId))
                         {
                             _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", _timeProvider.GetUtcNow());
                         }
@@ -1632,7 +2145,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     catch (Exception ex)
                     {
                         System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Best-effort watchlist removal after watch failed: {ex.Message}");
-                        if (ShouldQueueOfflineRetry(boundAccountId))
+                        if (!pendingAlreadyRegistered && ShouldQueueOfflineRetry(boundAccountId))
                         {
                             _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbId, "REMOVE", _timeProvider.GetUtcNow());
                         }
@@ -1644,10 +2157,31 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
                 return true;
             },
-            onSuccess: null,
+            onSuccess: () =>
+            {
+                // Delete only this click's pre-registered rows (by id): a newer
+                // click's pending rows must survive for its own push/drain. The
+                // watchlist REMOVE row stays when the best-effort removal did
+                // not confirm, so the drain retries it.
+                if (registration?.RowId is int watchedRowId)
+                {
+                    _personalLibraryRepository?.DeleteTraktPendingWatched(watchedRowId);
+                }
+                else if (registration is not null)
+                {
+                    // Identity lookup failed at register time: retire one
+                    // identical row so the drain does not replay this play.
+                    DeleteOneMatchingPendingWatched("MOVIE", tmdbId, isWatched, watchedAt);
+                }
+                if (watchlistRemovalConfirmed && registration?.WatchlistRowId is int watchlistRowId)
+                {
+                    _personalLibraryRepository?.DeleteTraktPendingWatchlist(watchlistRowId);
+                }
+            },
             onError: ex =>
             {
                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushMovieWatchedAsync failed, enqueued offline: {ex.Message}");
+                if (pendingAlreadyRegistered) return;
                 var now = _timeProvider.GetUtcNow();
                 _personalLibraryRepository?.EnqueueTraktPendingWatched("MOVIE", tmdbId, null, null, watchedAt, isWatched, now);
                 if (isWatched)
@@ -1892,9 +2426,37 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (showTmdbId <= 0) return false;
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
+
+        // Click-time registration (Library H2/R1): as in PushMovieWatchedAsync
+        // — a matched registration must not enqueue a duplicate (the drain
+        // would replay it as a second play), an unmatched push is the newest
+        // intent and enqueues its own row (context-menu/TV-details pushes
+        // never register; suppressing them behind a Library batch
+        // registration lost the click), and a registration overtaken by a
+        // newer click skips instead of landing after it.
+        var (registration, _, supersededByNewer) = ConsumePendingRegistration(
+            WatchedRegistrationKey("SHOW", showTmdbId, null, null),
+            WatchedFingerprint(isWatched, watchedAt));
+        var pendingAlreadyRegistered = registration is not null;
+        if (supersededByNewer)
+        {
+            if (registration?.RowId is int supersededRowId)
+            {
+                _personalLibraryRepository?.DeleteTraktPendingWatched(supersededRowId);
+            }
+            else if (registration is not null)
+            {
+                DeleteOneMatchingPendingWatched("SHOW", showTmdbId, isWatched, watchedAt);
+            }
+            return true;
+        }
+
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
-            _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            if (!pendingAlreadyRegistered)
+            {
+                _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
+            }
             return false;
         }
 
@@ -1924,10 +2486,23 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
                 return true;
             },
-            onSuccess: null,
+            onSuccess: () =>
+            {
+                // Delete only this click's pre-registered row (by id): a newer
+                // click's pending row must survive for its own push/drain.
+                if (registration?.RowId is int watchedRowId)
+                {
+                    _personalLibraryRepository?.DeleteTraktPendingWatched(watchedRowId);
+                }
+                else if (registration is not null)
+                {
+                    DeleteOneMatchingPendingWatched("SHOW", showTmdbId, isWatched, watchedAt);
+                }
+            },
             onError: ex =>
             {
                 System.Diagnostics.Debug.WriteLine($"[TraktSyncService] PushShowWatchedAsync failed, enqueued offline: {ex.Message}");
+                if (pendingAlreadyRegistered) return;
                 _personalLibraryRepository?.EnqueueTraktPendingWatched("SHOW", showTmdbId, null, null, watchedAt, isWatched, _timeProvider.GetUtcNow());
             },
             ct).ConfigureAwait(false);
@@ -1943,8 +2518,22 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         var action = inWatchlist ? "ADD" : "REMOVE";
         var now = _timeProvider.GetUtcNow();
 
-        // Upfront queueing protects from pruning race while waiting on gate
-        _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbInt, action, now);
+        // Click-time registration (M2/R1): a matched registration already
+        // queued the row; an unmatched push is the newest intent and queues
+        // its own row (replacing an older click's, whose push now skips as
+        // superseded) instead of being suppressed by that registration. A
+        // registration overtaken by a newer click skips entirely.
+        var (registration, _, supersededByNewer) = ConsumePendingRegistration(
+            WatchlistRegistrationKey("MOVIE", tmdbInt), action);
+        if (supersededByNewer)
+        {
+            return true;
+        }
+        if (registration is null)
+        {
+            // Upfront queueing protects from pruning race while waiting on gate
+            _personalLibraryRepository?.EnqueueTraktPendingWatchlist("MOVIE", tmdbInt, action, now);
+        }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
@@ -1971,7 +2560,23 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 return true;
             },
-            onSuccess: () => _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(new[] { ("MOVIE", tmdbInt) }),
+            onSuccess: () =>
+            {
+                // Delete only this click's row: a newer click's pending row
+                // (registered while this push was queued/in flight) must
+                // survive for its own push/drain (M2).
+                if (registration?.RowId is int rowId)
+                {
+                    _personalLibraryRepository?.DeleteTraktPendingWatchlist(rowId);
+                }
+                else
+                {
+                    // Unregistered push (row queued upfront above) or unknown
+                    // row identity: retire the row only if it is still this
+                    // push's action with no live registration behind it.
+                    DeleteOwnPendingWatchlistRow("MOVIE", tmdbInt, action);
+                }
+            },
             onError: ex => AppDiagnosticsLog.Record("TraktWatchlist", $"PushMovieWatchlistAsync error: {ex.Message}"),
             ct).ConfigureAwait(false);
     }
@@ -1986,8 +2591,22 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         var action = inWatchlist ? "ADD" : "REMOVE";
         var now = _timeProvider.GetUtcNow();
 
-        // Upfront queueing protects from pruning race while waiting on gate
-        _personalLibraryRepository?.EnqueueTraktPendingWatchlist("SHOW", tmdbInt, action, now);
+        // Click-time registration (M2/R1): a matched registration already
+        // queued the row; an unmatched push is the newest intent and queues
+        // its own row (replacing an older click's, whose push now skips as
+        // superseded) instead of being suppressed by that registration. A
+        // registration overtaken by a newer click skips entirely.
+        var (registration, _, supersededByNewer) = ConsumePendingRegistration(
+            WatchlistRegistrationKey("SHOW", tmdbInt), action);
+        if (supersededByNewer)
+        {
+            return true;
+        }
+        if (registration is null)
+        {
+            // Upfront queueing protects from pruning race while waiting on gate
+            _personalLibraryRepository?.EnqueueTraktPendingWatchlist("SHOW", tmdbInt, action, now);
+        }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
@@ -2014,7 +2633,23 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 return true;
             },
-            onSuccess: () => _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(new[] { ("SHOW", tmdbInt) }),
+            onSuccess: () =>
+            {
+                // Delete only this click's row: a newer click's pending row
+                // (registered while this push was queued/in flight) must
+                // survive for its own push/drain (M2).
+                if (registration?.RowId is int rowId)
+                {
+                    _personalLibraryRepository?.DeleteTraktPendingWatchlist(rowId);
+                }
+                else
+                {
+                    // Unregistered push (row queued upfront above) or unknown
+                    // row identity: retire the row only if it is still this
+                    // push's action with no live registration behind it.
+                    DeleteOwnPendingWatchlistRow("SHOW", tmdbInt, action);
+                }
+            },
             onError: ex => AppDiagnosticsLog.Record("TraktWatchlist", $"PushShowWatchlistAsync error: {ex.Message}"),
             ct).ConfigureAwait(false);
     }
@@ -2027,7 +2662,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             StopPeriodicSync();
             _periodicSyncCts = new CancellationTokenSource();
             var token = _periodicSyncCts.Token;
-            _ = Task.Run(() => RunPeriodicSyncLoopAsync(token), token);
+            _periodicSyncTask = Task.Run(() => RunPeriodicSyncLoopAsync(token), token);
         }
     }
 
@@ -2037,13 +2672,27 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         {
             if (_periodicSyncCts != null)
             {
-                try
-                {
-                    _periodicSyncCts.Cancel();
-                    _periodicSyncCts.Dispose();
-                }
-                catch { }
+                var cts = _periodicSyncCts;
+                var loop = _periodicSyncTask;
                 _periodicSyncCts = null;
+                _periodicSyncTask = null;
+                try { cts.Cancel(); } catch { }
+                // Audit 2026-12-31: do not dispose the CTS while the loop may
+                // still use its token (e.g. inside SyncAsync(ct) creating
+                // linked sources); dispose once the loop has exited.
+                if (loop is null)
+                {
+                    cts.Dispose();
+                }
+                else
+                {
+                    _ = loop.ContinueWith(
+                        static (_, state) => ((CancellationTokenSource)state!).Dispose(),
+                        cts,
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
             }
         }
     }
@@ -2071,7 +2720,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         }
                         catch (Exception ex)
                         {
-                            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Periodic sync failed: {ex.Message}");
+                            AppDiagnosticsLog.Record("TraktSync", $"Periodic sync failed: {ex.Message}");
                         }
                     }
                 }
@@ -2085,21 +2734,23 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Periodic sync loop error: {ex.Message}");
+            AppDiagnosticsLog.Record("TraktSync", $"Periodic sync loop error: {ex.Message}");
         }
     }
 
-    private async Task ReconcileDownstreamWatchedAsync(string accountId, bool watchedMoviesFetchSucceeded, bool watchedShowsFetchSucceeded, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    // Audit 2026-12-31 B-H1: returns false when the step failed so SyncAsync
+    // does not report success over a silently skipped reconciliation.
+    private async Task<bool> ReconcileDownstreamWatchedAsync(string accountId, bool watchedMoviesFetchSucceeded, bool watchedShowsFetchSucceeded, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
         if (_snapshotBuilder is null || (_personalLibraryRepository is null && _watchHistoryRepository is null))
         {
-            return;
+            return true;
         }
 
         try
         {
             var snapshot = prebuiltSnapshot ?? await _snapshotBuilder.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            if (snapshot is null || snapshot.Candidates.Count == 0) return;
+            if (snapshot is null || snapshot.Candidates.Count == 0) return true;
 
             var now = _timeProvider.GetUtcNow();
 
@@ -2161,7 +2812,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         var events = _personalLibraryRepository.GetWatchEvents(candidate.LocalId);
                         if (events == null || events.Count == 0)
                         {
-                            var watchedAt = remoteMovie.LastWatchedAt ?? now;
+                            // Audit 2026-12-26 A-H1: AddWatchEvent rejects future
+                            // dates; a skewed/future Trakt timestamp must clamp
+                            // to now instead of aborting the whole sync.
+                            var watchedAt = remoteMovie.LastWatchedAt is { } remoteWatched && remoteWatched < now
+                                ? remoteWatched
+                                : now;
                             _personalLibraryRepository.AddWatchEvent(candidate.LocalId, watchedAt, now);
                         }
                     }
@@ -2227,7 +2883,13 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                             {
                                 if (localWatchedEpisodeIds.Add(epCandidate.LocalId))
                                 {
-                                    var watchedAt = ep.LastWatchedAt ?? now;
+                                    // Mirror the movie clamp above: AddEpisodeWatchEvent
+                                    // rejects future dates, so a skewed/future Trakt
+                                    // timestamp must clamp to now instead of aborting
+                                    // watched reconciliation on every sync.
+                                    var watchedAt = ep.LastWatchedAt is { } remoteWatched && remoteWatched < now
+                                        ? remoteWatched
+                                        : now;
                                     _watchHistoryRepository.AddEpisodeWatchEvent(epCandidate.LocalId, watchedAt, now);
                                 }
                             }
@@ -2242,16 +2904,199 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
         catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
-            System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Downstream watched reconciliation failed: {ex.Message}");
+            AppDiagnosticsLog.Record("TraktSync", $"Downstream watched reconciliation failed: {ex.Message}");
+            return false;
+        }
+
+        return true;
+    }
+
+    // Review 2026-12-31 MUST-FIX 2: members whose protective pending ADD
+    // could not be enqueued are persisted (settings JSON, same pattern as
+    // the pending-favorites queue) so protection survives the cycle that
+    // discovered it. Without this the next sync saw a linked list, no
+    // pending row and an empty in-memory set, and pruned the member as
+    // remotely absent — deferring the data loss by one cycle.
+    private const string UnprotectedListMembersSettingsKey = "trakt_unprotected_list_members";
+    private readonly object _unprotectedListMembersLock = new();
+
+    private sealed record PersistedUnprotectedListMember(long TraktListId, string Kind, int TmdbId);
+
+    private HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>
+        LoadPersistedUnprotectedListMembers()
+    {
+        lock (_unprotectedListMembersLock)
+        {
+            var result = new HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>();
+            var raw = _settingsRepository?.Get(UnprotectedListMembersSettingsKey);
+            if (string.IsNullOrWhiteSpace(raw)) return result;
+            try
+            {
+                var loaded = JsonSerializer.Deserialize<List<PersistedUnprotectedListMember>>(raw)
+                             ?? new List<PersistedUnprotectedListMember>();
+                foreach (var entry in loaded)
+                {
+                    if (entry is null || entry.TraktListId <= 0 || entry.TmdbId <= 0) continue;
+                    if (Enum.TryParse<CustomListMediaKind>(entry.Kind, ignoreCase: true, out var kind) &&
+                        Enum.IsDefined(kind))
+                    {
+                        result.Add((entry.TraktListId, kind, entry.TmdbId));
+                    }
+                }
+                return result;
+            }
+            catch
+            {
+                QuarantineCorruptSettingsJson(UnprotectedListMembersSettingsKey, raw);
+                return result;
+            }
         }
     }
 
-    private async Task<HashSet<long>> DrainUpstreamCustomListMutationsAsync(CancellationToken cancellationToken)
+    private void SavePersistedUnprotectedListMembers(
+        IReadOnlySet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)> members)
+    {
+        lock (_unprotectedListMembersLock)
+        {
+            try
+            {
+                if (_settingsRepository is null) return;
+                if (members.Count == 0)
+                {
+                    _settingsRepository.Delete(UnprotectedListMembersSettingsKey);
+                    return;
+                }
+                var persisted = members
+                    .OrderBy(m => m.TraktListId).ThenBy(m => m.Kind).ThenBy(m => m.TmdbId)
+                    .Select(m => new PersistedUnprotectedListMember(m.TraktListId, m.Kind.ToString(), m.TmdbId))
+                    .ToList();
+                _settingsRepository.Set(
+                    UnprotectedListMembersSettingsKey,
+                    JsonSerializer.Serialize(persisted),
+                    _timeProvider.GetUtcNow());
+            }
+            catch (Exception ex)
+            {
+                // Best effort: the in-memory set still protects this cycle,
+                // and a stale persisted entry is re-validated (pending-row /
+                // member / list checks) before it can enqueue anything.
+                AppDiagnosticsLog.Record("TraktSync",
+                    $"Failed to persist unprotected list members: {ex.Message}");
+            }
+        }
+    }
+
+    private void RecordPersistedUnprotectedListMember(
+        (long TraktListId, CustomListMediaKind Kind, int TmdbId) member)
+    {
+        try
+        {
+            var members = LoadPersistedUnprotectedListMembers();
+            if (members.Add(member))
+            {
+                SavePersistedUnprotectedListMembers(members);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.Record("TraktSync",
+                $"Failed to record unprotected list member {member.TmdbId} on list {member.TraktListId}: {ex.Message}");
+        }
+    }
+
+    // Re-attempt the protective enqueue for members persisted by earlier
+    // cycles, BEFORE the pending-action drain below so a recovered enqueue
+    // is pushed in this same cycle. An entry is dropped only when
+    // protection is definitively unnecessary: the list/member is gone
+    // locally, or a pending row already exists for the member (an ADD row
+    // is the persistent protection itself and drains honestly — push
+    // failure keeps the row and counts there; a REMOVE row is newer user
+    // intent that an ADD must not fight). If the enqueue still fails the
+    // entry stays persisted, joins this cycle's prune-skip set, and counts
+    // as a sync failure. Returns (failures, enqueued).
+    private (int Failures, int Enqueued) RetryPersistedUnprotectedListMembers(
+        HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)> unprotectedMembers,
+        CancellationToken cancellationToken)
+    {
+        if (_personalLibraryRepository is null) return (0, 0);
+        var persisted = LoadPersistedUnprotectedListMembers();
+        if (persisted.Count == 0) return (0, 0);
+
+        var failures = 0;
+        var enqueued = 0;
+        var remaining = new HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>();
+        var localLists = _personalLibraryRepository.ListCustomLists();
+
+        foreach (var entry in persisted)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var localList = localLists.FirstOrDefault(l =>
+                l.TraktListId == entry.TraktListId &&
+                !string.Equals(l.SyncStatus, "PENDING_DELETE", StringComparison.OrdinalIgnoreCase));
+            if (localList is null) continue;
+
+            var stillLocalMember = _personalLibraryRepository
+                .ListLocalMembersWithTmdb(localList.Id)
+                .Any(m => m.Kind == entry.Kind && m.TmdbId == entry.TmdbId);
+            if (!stillLocalMember) continue;
+
+            var hasPendingRow = _personalLibraryRepository.ListPendingActions(localList.Id)
+                .Any(a => a.MediaKind == entry.Kind && a.TmdbId == entry.TmdbId);
+            if (hasPendingRow) continue;
+
+            try
+            {
+                _personalLibraryRepository.EnqueuePendingAction(
+                    localList.Id, entry.Kind, entry.TmdbId, "ADD", _timeProvider.GetUtcNow());
+                enqueued++;
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                remaining.Add(entry);
+                unprotectedMembers.Add(entry);
+                AppDiagnosticsLog.Record("TraktSync",
+                    $"Retry of protective pending ADD for member {entry.TmdbId} on list {entry.TraktListId} still failing: {ex.Message}");
+            }
+        }
+
+        if (!remaining.SetEquals(persisted))
+        {
+            SavePersistedUnprotectedListMembers(remaining);
+        }
+        return (failures, enqueued);
+    }
+
+    // Audit 2026-12-31 B-H1: returns the per-item failure count so SyncAsync
+    // folds it into failedCount, plus the members whose protective pending
+    // ADD could not be enqueued — downstream pruning must skip those this
+    // cycle instead of removing them as remotely absent. Review MUST-FIX 2:
+    // those members are also persisted and retried on later cycles (see
+    // RetryPersistedUnprotectedListMembers), so the skip is not one-cycle.
+    private async Task<(HashSet<long> NewlyCreatedTraktListIds, int FailureCount, HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)> UnprotectedMembers)>
+        DrainUpstreamCustomListMutationsAsync(CancellationToken cancellationToken)
     {
         var newlyCreatedTraktListIds = new HashSet<long>();
-        if (_personalLibraryRepository is null || _dataClient is not ITraktListWriter listWriter)
+        var unprotectedMembers = new HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>();
+        var failures = 0;
+        if (_personalLibraryRepository is null)
         {
-            return newlyCreatedTraktListIds;
+            return (newlyCreatedTraktListIds, failures, unprotectedMembers);
+        }
+
+        // Protective-enqueue retry needs no list writer; run it even when
+        // the writer is unavailable so the pending row (prune protection)
+        // exists. Without a writer the row cannot drain this cycle, which
+        // is an undrained queue and counts as failure.
+        var (retryFailures, retryEnqueued) =
+            RetryPersistedUnprotectedListMembers(unprotectedMembers, cancellationToken);
+        failures += retryFailures;
+
+        if (_dataClient is not ITraktListWriter listWriter)
+        {
+            failures += retryEnqueued;
+            return (newlyCreatedTraktListIds, failures, unprotectedMembers);
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -2270,19 +3115,17 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                             unlinked.Name, null, "private", _config.ClientId, token, cancellationToken),
                         cancellationToken).ConfigureAwait(false);
 
-                    if (createdElement.ValueKind == JsonValueKind.Object &&
-                        createdElement.TryGetProperty("ids", out var idsObj) &&
-                        idsObj.TryGetProperty("trakt", out var traktIdProp) &&
-                        idsObj.TryGetProperty("slug", out var slugProp))
+                    // A-S5: link on ids.trakt alone; slug falls back to the
+                    // derived form when absent/empty (see TryParseCreatedListLink).
+                    if (!TryParseCreatedListLink(createdElement, unlinked.Name, out var traktListId, out var traktSlug))
                     {
-                        var traktListId = traktIdProp.GetInt64();
-                        var traktSlug = slugProp.GetString() ?? unlinked.Name.ToLowerInvariant().Replace(' ', '-');
-
+                        failures++;
+                        AppDiagnosticsLog.Record("TraktSync", $"Create-list response for local list {unlinked.Id} '{unlinked.Name}' had no usable ids.trakt; list stays unlinked.");
+                    }
+                    else
+                    {
                         _personalLibraryRepository.LinkTraktCustomList(unlinked.Id, traktListId, traktSlug, now);
-                        if (traktListId > 0)
-                        {
-                            newlyCreatedTraktListIds.Add(traktListId);
-                        }
+                        newlyCreatedTraktListIds.Add(traktListId);
 
                         // Delete any pending CREATE_LIST action for this list
                         var listPending = _personalLibraryRepository.ListPendingActions(unlinked.Id);
@@ -2298,29 +3141,63 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                             cancellationToken.ThrowIfCancellationRequested();
                             try
                             {
+                                // A not_found ADD must not look like success (audit
+                                // 2026-12-26 C-H2): ThrowIfWriteNotFound routes it to
+                                // the catch below, which queues a pending ADD so the
+                                // downstream reconcile keeps the local membership
+                                // instead of pruning it as remotely absent.
                                 if (member.Kind == CustomListMediaKind.Movie)
                                 {
-                                    await MutateWithAuthRetryAsync(
+                                    var addResult = await MutateWithAuthRetryAsync(
                                         token => listWriter.AddMovieToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken),
                                         cancellationToken).ConfigureAwait(false);
+                                    ThrowIfWriteNotFound(addResult);
                                 }
                                 else if (member.Kind == CustomListMediaKind.Show)
                                 {
-                                    await MutateWithAuthRetryAsync(
+                                    var addResult = await MutateWithAuthRetryAsync(
                                         token => listWriter.AddShowToListAsync(traktListId, member.TmdbId, _config.ClientId, token, cancellationToken),
                                         cancellationToken).ConfigureAwait(false);
+                                    ThrowIfWriteNotFound(addResult);
                                 }
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
-                                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to push existing member {member.TmdbId} to Trakt list {traktListId}: {ex.Message}");
+                                failures++;
+                                AppDiagnosticsLog.Record("TraktSync", $"Failed to push existing member {member.TmdbId} to Trakt list {traktListId}: {ex.Message}");
+                                // Keep a pending ADD so reconcile protects the local
+                                // member until the push actually lands. Guarded
+                                // (review 2026-12-26): an enqueue failure must not
+                                // abort the remaining members' pushes.
+                                try
+                                {
+                                    _personalLibraryRepository.EnqueuePendingAction(
+                                        unlinked.Id, member.Kind, member.TmdbId, "ADD", _timeProvider.GetUtcNow());
+                                }
+                                catch (Exception enqueueEx)
+                                {
+                                    // B-H1 worst case: without the protective
+                                    // pending row the downstream reconcile
+                                    // would prune this member as remotely
+                                    // absent. Record it as unprotected so
+                                    // pruning skips it this cycle, and
+                                    // persist it (review MUST-FIX 2) so
+                                    // later cycles retry the enqueue
+                                    // instead of pruning it then.
+                                    failures++;
+                                    unprotectedMembers.Add((traktListId, member.Kind, member.TmdbId));
+                                    RecordPersistedUnprotectedListMember(
+                                        (traktListId, member.Kind, member.TmdbId));
+                                    AppDiagnosticsLog.Record("TraktSync", $"Failed to queue pending ADD for member {member.TmdbId} on list {traktListId}: {enqueueEx.Message}");
+                                }
                             }
                         }
                     }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                 {
-                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to create Trakt list for local list {unlinked.Id} '{unlinked.Name}': {ex.Message}");
+                    failures++;
+                    AppDiagnosticsLog.Record("TraktSync", $"Failed to create Trakt list for local list {unlinked.Id} '{unlinked.Name}': {ex.Message}");
                 }
             }
         }
@@ -2372,17 +3249,35 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         continue;
                     }
 
+                    if (!string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // Unknown action: quarantine the row (keep it, count
+                        // the failure) instead of falling through to the
+                        // delete below as if it had replayed successfully.
+                        failures++;
+                        AppDiagnosticsLog.Record("TraktSync", $"Quarantining pending custom-list action {action.Id}: unknown action '{action.ActionType}'.");
+                        continue;
+                    }
+
                     try
                     {
                         var traktListId = localList.TraktListId.Value;
                         var tmdbId = action.TmdbId.Value;
+                        // ADDs must check not_found (audit 2026-12-26 C-H2): Trakt
+                        // answers an unmatched ADD with HTTP 201 + not_found, and
+                        // deleting the pending row here let the downstream
+                        // reconcile prune the local membership. ThrowIfWriteNotFound
+                        // keeps the pending row (catch below) so the member stays
+                        // protected. REMOVEs stay exempt: already-absent is success.
                         if (action.MediaKind.Value == CustomListMediaKind.Movie)
                         {
                             if (string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase))
                             {
-                                await MutateWithAuthRetryAsync(
+                                var addResult = await MutateWithAuthRetryAsync(
                                     token => listWriter.AddMovieToListAsync(traktListId, tmdbId, _config.ClientId, token, cancellationToken),
                                     cancellationToken).ConfigureAwait(false);
+                                ThrowIfWriteNotFound(addResult);
                             }
                             else if (string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
                             {
@@ -2395,9 +3290,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         {
                             if (string.Equals(action.ActionType, "ADD", StringComparison.OrdinalIgnoreCase))
                             {
-                                await MutateWithAuthRetryAsync(
+                                var addResult = await MutateWithAuthRetryAsync(
                                     token => listWriter.AddShowToListAsync(traktListId, tmdbId, _config.ClientId, token, cancellationToken),
                                     cancellationToken).ConfigureAwait(false);
+                                ThrowIfWriteNotFound(addResult);
                             }
                             else if (string.Equals(action.ActionType, "REMOVE", StringComparison.OrdinalIgnoreCase))
                             {
@@ -2415,7 +3311,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     }
                     catch (Exception ex) when (!IsUnauthorizedException(ex))
                     {
-                        System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Pending action replay failed for action {action.Id}: {ex.Message}");
+                        failures++;
+                        AppDiagnosticsLog.Record("TraktSync", $"Pending action replay failed for action {action.Id}: {ex.Message}");
                     }
                 }
             }
@@ -2449,7 +3346,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
                 catch (Exception ex) when (!IsUnauthorizedException(ex))
                 {
-                    System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to delete remote list {del.TraktListId}: {ex.Message}");
+                    failures++;
+                    AppDiagnosticsLog.Record("TraktSync", $"Failed to delete remote list {del.TraktListId}: {ex.Message}");
                 }
 
                 if (remoteDeletedSuccessfully)
@@ -2459,16 +3357,18 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             }
         }
 
-        return newlyCreatedTraktListIds;
+        return (newlyCreatedTraktListIds, failures, unprotectedMembers);
     }
 
-    private async Task<bool> ReconcileCustomListsAsync(
+    // Internal (not private) so the MF1 reconcile-level regression test can drive it directly.
+    internal async Task<bool> ReconcileCustomListsAsync(
         string accountId,
         bool userListsSuccess,
         IReadOnlyDictionary<long, bool> listItemsFetchSuccess,
         IReadOnlySet<long> newlyCreatedTraktListIds,
         CancellationToken cancellationToken,
-        TraktLocalSnapshot? prebuiltSnapshot = null)
+        TraktLocalSnapshot? prebuiltSnapshot = null,
+        IReadOnlySet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>? unprotectedListMembers = null)
     {
         if (_personalLibraryRepository is null)
         {
@@ -2499,10 +3399,14 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             }
 
             IReadOnlyList<TraktCustomList> remoteLists;
+            IReadOnlySet<long> rawRemoteTraktIds;
+            int rawEntryCount;
+            bool payloadIsArray;
             try
             {
                 using var doc = JsonDocument.Parse(entry.PayloadJson);
-                remoteLists = TraktDataProjections.ParseLists(doc.RootElement.Clone());
+                (remoteLists, rawRemoteTraktIds, rawEntryCount, payloadIsArray) =
+                    TraktDataProjections.ParseListsWithRawIds(doc.RootElement.Clone());
             }
             catch (JsonException ex)
             {
@@ -2510,7 +3414,21 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 return false;
             }
 
-            var remoteTraktIds = remoteLists.Select(l => l.TraktId).ToHashSet();
+            // Audit 2026-12-30 review MF1 (belt-and-braces): a non-array
+            // payload, or a non-empty array where NOTHING parses (payload
+            // shape changed upstream), must not reach the remotely-deleted
+            // sweep below — it would cascade-delete every linked local
+            // list in one sync. An empty array is a genuine "no lists".
+            if (!payloadIsArray || (rawEntryCount > 0 && remoteLists.Count == 0))
+            {
+                System.Diagnostics.Debug.WriteLine("[TraktSyncService] Aborting downstream lists reconciliation: lists payload shape unrecognized.");
+                return false;
+            }
+
+            // MF1: the sweep keys on ids present in the RAW payload,
+            // including skipped malformed entries — a blank-name remote
+            // list still exists and must not delete its local copy.
+            var remoteTraktIds = new HashSet<long>(rawRemoteTraktIds);
             // Preserve lists created earlier in this same sync cycle even if users/me/lists lags momentarily (C1)
             foreach (var createdId in newlyCreatedTraktListIds)
             {
@@ -2529,6 +3447,22 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     _personalLibraryRepository.DeleteCustomListCascade(local.Id);
                 }
             }
+
+            // Review MUST-FIX 2: merge persisted unprotected members (from
+            // earlier cycles whose protective enqueue failed) into this
+            // cycle's prune-skip set, so protection does not depend on the
+            // drain having run — or succeeded — in this same cycle.
+            // Failure accounting stays in the drain (creation/retry), so a
+            // prune-skip here does not double-count.
+            var persistedUnprotected = LoadPersistedUnprotectedListMembers();
+            var effectiveUnprotected =
+                new HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>(persistedUnprotected);
+            if (unprotectedListMembers is not null)
+            {
+                effectiveUnprotected.UnionWith(unprotectedListMembers);
+            }
+            var resolvedPersistedUnprotected =
+                new HashSet<(long TraktListId, CustomListMediaKind Kind, int TmdbId)>();
 
             foreach (var remoteList in remoteLists)
             {
@@ -2584,8 +3518,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                         }
                         else
                         {
+                            // D-B6: pulled FROM Trakt — do not queue a pending ADD back.
                             _personalLibraryRepository.AddCloudMediaToCustomList(
-                                localListId, kind, tmdbId.Value, now, item.Title, item.Year);
+                                localListId, kind, tmdbId.Value, now, item.Title, item.Year,
+                                recordPending: false);
                         }
                     }
                 }
@@ -2603,6 +3539,13 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     {
                         if (pendingKeys.Contains((member.Kind, member.TmdbId))) continue;
 
+                        // B-H1 + review MUST-FIX 2: member whose protective
+                        // pending ADD could not be enqueued (this cycle or
+                        // an earlier persisted one) — never prune it as
+                        // remotely absent.
+                        if (effectiveUnprotected.Contains(
+                                (remoteList.TraktId, member.Kind, member.TmdbId))) continue;
+
                         if (!remoteMediaKeys.Contains((member.Kind, member.TmdbId)))
                         {
                             _personalLibraryRepository.RemoveMemberByTmdbDirect(localListId, member.Kind, member.TmdbId);
@@ -2610,7 +3553,31 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     }
                 }
 
+                // Persisted protection is definitively unnecessary once the
+                // member is remotely present (fresh fetch only) or a pending
+                // ADD row exists to carry the protection itself.
+                foreach (var persistedEntry in persistedUnprotected)
+                {
+                    if (persistedEntry.TraktListId != remoteList.TraktId) continue;
+                    var remotelyPresent = listItemsSuccess &&
+                        remoteMediaKeys.Contains((persistedEntry.Kind, persistedEntry.TmdbId));
+                    var pendingAddExists = pendingActionsForList.Any(a =>
+                        a.MediaKind == persistedEntry.Kind && a.TmdbId == persistedEntry.TmdbId &&
+                        string.Equals(a.ActionType, "ADD", StringComparison.OrdinalIgnoreCase));
+                    if (remotelyPresent || pendingAddExists)
+                    {
+                        resolvedPersistedUnprotected.Add(persistedEntry);
+                    }
+                }
+
                 _personalLibraryRepository.SetListLastSynced(localListId, now);
+            }
+
+            if (resolvedPersistedUnprotected.Count > 0)
+            {
+                var remaining = LoadPersistedUnprotectedListMembers();
+                remaining.ExceptWith(resolvedPersistedUnprotected);
+                SavePersistedUnprotectedListMembers(remaining);
             }
 
             _personalLibraryRepository.DeduplicateCustomListMembers();
@@ -2634,6 +3601,41 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
     private sealed record TraktLimitBlockedFavorite(string MediaKind, int TmdbId);
 
+    /// <summary>
+    /// Audit 2026-12-26 C-M2: an unparseable settings JSON must never be silently
+    /// treated as empty, because the next save would overwrite every queued item
+    /// permanently. Quarantine the raw value under a backup key first; the
+    /// caller still gets an empty list so sync can proceed.
+    /// Audit 2026-12-27 S12: capped at two slots — the first corrupt payload
+    /// under {key}_corrupt_backup and the most recent different one under
+    /// {key}_corrupt_backup_latest (overwritten). The previous timestamped-key
+    /// scheme minted a new settings row + log line on every load once the
+    /// primary slot held a different payload, growing without bound. These
+    /// are diagnostics evidence, not user data, so two slots suffice.
+    /// </summary>
+    private void QuarantineCorruptSettingsJson(string key, string raw)
+    {
+        if (_settingsRepository is null) return;
+        try
+        {
+            var backupKey = key + "_corrupt_backup";
+            var existingBackup = _settingsRepository.Get(backupKey);
+            if (string.Equals(existingBackup, raw, StringComparison.Ordinal)) return;
+            if (!string.IsNullOrWhiteSpace(existingBackup))
+            {
+                backupKey = key + "_corrupt_backup_latest";
+                if (string.Equals(_settingsRepository.Get(backupKey), raw, StringComparison.Ordinal)) return;
+            }
+            _settingsRepository.Set(backupKey, raw, _timeProvider.GetUtcNow());
+            AppDiagnosticsLog.Record("TraktFavorites",
+                $"Corrupt JSON in settings key '{key}' quarantined to '{backupKey}'; queued items in it were not applied.");
+        }
+        catch
+        {
+            // Quarantine is best-effort; never fault sync over diagnostics storage.
+        }
+    }
+
     private List<TraktLimitBlockedFavorite> LoadLimitBlockedFavorites()
     {
         lock (_pendingFavoritesLock)
@@ -2646,6 +3648,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             }
             catch
             {
+                QuarantineCorruptSettingsJson(LimitBlockedFavoritesSettingsKey, raw);
                 return new List<TraktLimitBlockedFavorite>();
             }
         }
@@ -2747,6 +3750,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             }
             catch
             {
+                QuarantineCorruptSettingsJson(PendingFavoriteActionsSettingsKey, raw);
                 return new List<TraktPendingFavoriteAction>();
             }
         }
@@ -2796,6 +3800,55 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
+    /// <summary>
+    /// Removes this push's own pending favorite entry after it lands (or is
+    /// limit-blocked): the exact click-time entry when its identity is
+    /// known; otherwise (unregistered push that queued upfront, or identity
+    /// lookup failed) the entry matching this action only when no
+    /// registration is live for the key — a live registration means the
+    /// entry may be a newer click's and must survive for its push/drain
+    /// (M2/R1). <paramref name="hasOtherRegistration"/> is retained for
+    /// call-site clarity; the live check at cleanup time supersedes it.
+    /// </summary>
+    private void RemoveOwnPendingFavoriteAction(
+        PendingRegistration? registration, bool hasOtherRegistration,
+        string mediaKind, int tmdbInt, string action)
+    {
+        if (registration?.FavoriteCreatedAt is DateTimeOffset createdAt)
+        {
+            // Replace-per-key: while a newer registration is live the sole
+            // pending entry is that click's, and a same-tick CreatedAt with
+            // the same action would make the exact tuple match it. Leave it
+            // for the newer push/drain.
+            if (!HasLiveRegistration(FavoriteRegistrationKey(mediaKind, tmdbInt)))
+            {
+                RemoveDrainedFavoriteActions(new[]
+                {
+                    new TraktPendingFavoriteAction(mediaKind, tmdbInt, action, createdAt),
+                });
+            }
+            return;
+        }
+
+        if (HasLiveRegistration(FavoriteRegistrationKey(mediaKind, tmdbInt)))
+        {
+            return;
+        }
+
+        lock (_pendingFavoritesLock)
+        {
+            var actions = LoadPendingFavoriteActions();
+            var removed = actions.RemoveAll(a =>
+                string.Equals(a.MediaKind.Trim(), mediaKind, StringComparison.OrdinalIgnoreCase)
+                && a.TmdbId == tmdbInt
+                && string.Equals(a.Action.Trim(), action, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0)
+            {
+                SavePendingFavoriteActions(actions);
+            }
+        }
+    }
+
     private void EnqueuePendingFavoriteAction(string mediaKind, int tmdbId, string action)
     {
         EnqueuePendingFavoriteActionsBatch(new[] { (mediaKind, tmdbId, action) });
@@ -2810,11 +3863,24 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = isFavorite ? "ADD" : "REMOVE";
 
-        // Upfront queueing protects from pruning race while waiting on gate
-        EnqueuePendingFavoriteAction("MOVIE", tmdbInt, action);
-        if (!isFavorite)
+        // Click-time registration (M2/R1): as in the watchlist pushes — a
+        // matched registration already queued the action, an unmatched push
+        // is the newest intent and queues its own, and a registration
+        // overtaken by a newer click skips instead of landing after it.
+        var (registration, hasOtherRegistration, supersededByNewer) = ConsumePendingRegistration(
+            FavoriteRegistrationKey("MOVIE", tmdbInt), action);
+        if (supersededByNewer)
         {
-            RemoveLimitBlockedFavorites(new[] { ("MOVIE", tmdbInt) });
+            return true;
+        }
+        if (registration is null)
+        {
+            // Upfront queueing protects from pruning race while waiting on gate
+            EnqueuePendingFavoriteAction("MOVIE", tmdbInt, action);
+            if (!isFavorite)
+            {
+                RemoveLimitBlockedFavorites(new[] { ("MOVIE", tmdbInt) });
+            }
         }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
@@ -2844,7 +3910,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     if (result.IsAccountLimitExceeded && isFavorite && Interlocked.Read(ref _generation) == boundGen)
                     {
                         AddLimitBlockedFavorites(new[] { ("MOVIE", tmdbInt) });
-                        RemovePendingFavoriteActionsBatch(new[] { ("MOVIE", tmdbInt) });
+                        RemoveOwnPendingFavoriteAction(registration, hasOtherRegistration, "MOVIE", tmdbInt, action);
                         UpdateState(favoritesLimitReached: true);
                         AppDiagnosticsLog.Record("TraktFavorites", $"PushMovieFavoriteAsync hit Trakt account limit (HTTP 420) for tmdb={tmdbId}; saved locally only.");
                         return false;
@@ -2858,7 +3924,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             },
             onSuccess: () =>
             {
-                RemovePendingFavoriteActionsBatch(new[] { ("MOVIE", tmdbInt) });
+                RemoveOwnPendingFavoriteAction(registration, hasOtherRegistration, "MOVIE", tmdbInt, action);
                 if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
                 {
                     Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
@@ -2881,11 +3947,24 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = isFavorite ? "ADD" : "REMOVE";
 
-        // Upfront queueing protects from pruning race while waiting on gate
-        EnqueuePendingFavoriteAction("SHOW", tmdbInt, action);
-        if (!isFavorite)
+        // Click-time registration (M2/R1): as in the watchlist pushes — a
+        // matched registration already queued the action, an unmatched push
+        // is the newest intent and queues its own, and a registration
+        // overtaken by a newer click skips instead of landing after it.
+        var (registration, hasOtherRegistration, supersededByNewer) = ConsumePendingRegistration(
+            FavoriteRegistrationKey("SHOW", tmdbInt), action);
+        if (supersededByNewer)
         {
-            RemoveLimitBlockedFavorites(new[] { ("SHOW", tmdbInt) });
+            return true;
+        }
+        if (registration is null)
+        {
+            // Upfront queueing protects from pruning race while waiting on gate
+            EnqueuePendingFavoriteAction("SHOW", tmdbInt, action);
+            if (!isFavorite)
+            {
+                RemoveLimitBlockedFavorites(new[] { ("SHOW", tmdbInt) });
+            }
         }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
@@ -2915,7 +3994,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     if (result.IsAccountLimitExceeded && isFavorite && Interlocked.Read(ref _generation) == boundGen)
                     {
                         AddLimitBlockedFavorites(new[] { ("SHOW", tmdbInt) });
-                        RemovePendingFavoriteActionsBatch(new[] { ("SHOW", tmdbInt) });
+                        RemoveOwnPendingFavoriteAction(registration, hasOtherRegistration, "SHOW", tmdbInt, action);
                         UpdateState(favoritesLimitReached: true);
                         AppDiagnosticsLog.Record("TraktFavorites", $"PushShowFavoriteAsync hit Trakt account limit (HTTP 420) for tmdb={tmdbId}; saved locally only.");
                         return false;
@@ -2929,7 +4008,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             },
             onSuccess: () =>
             {
-                RemovePendingFavoriteActionsBatch(new[] { ("SHOW", tmdbInt) });
+                RemoveOwnPendingFavoriteAction(registration, hasOtherRegistration, "SHOW", tmdbInt, action);
                 if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
                 {
                     Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
@@ -3025,15 +4104,52 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (!HasLinkedTraktAccount(auth)) return false;
         var action = isFavorite ? "ADD" : "REMOVE";
 
-        // Upfront queueing protects from pruning race while waiting on gate
         var batch = new List<(string MediaKind, int TmdbId, string Action)>(movies.Count + shows.Count);
         var keys = new List<(string MediaKind, int TmdbId)>(movies.Count + shows.Count);
         foreach (var m in movies) { batch.Add(("MOVIE", (int)m, action)); keys.Add(("MOVIE", (int)m)); }
         foreach (var s in shows) { batch.Add(("SHOW", (int)s, action)); keys.Add(("SHOW", (int)s)); }
-        EnqueuePendingFavoriteActionsBatch(batch);
+
+        // Click-time registration (audit 2026-12-28 Library H2/R1): the
+        // batch caller registered every item at click time. An item whose
+        // registration was overtaken by a newer click (context menu / TV
+        // details / another batch) is superseded: it is neither re-enqueued
+        // (the replace-per-key queue would overwrite the newer click's
+        // pending action) nor sent in this batch (it would land after the
+        // newer action and resurrect it). Only active items with no
+        // registration (registration failed) get the upfront queueing that
+        // protects from the pruning race while waiting on the gate.
+        var registrations = new Dictionary<(string MediaKind, int TmdbId), (PendingRegistration? Registration, bool HasOther, bool SupersededByNewer)>();
+        foreach (var key in keys)
+        {
+            registrations[key] = ConsumePendingRegistration(
+                FavoriteRegistrationKey(key.MediaKind, key.TmdbId), action,
+                unmatchedIsNewest: false);
+        }
+        var activeKeys = keys
+            .Where(key => !registrations[key].SupersededByNewer)
+            .ToList();
+        if (activeKeys.Count == 0)
+        {
+            // Every item was overtaken by a newer click whose pending
+            // action/push carries the final state.
+            return true;
+        }
+        var activeMovies = activeKeys
+            .Where(key => key.MediaKind == "MOVIE")
+            .Select(key => (long)key.TmdbId)
+            .ToList();
+        var activeShows = activeKeys
+            .Where(key => key.MediaKind == "SHOW")
+            .Select(key => (long)key.TmdbId)
+            .ToList();
+        var unregisteredBatch = batch
+            .Where(item => registrations[(item.MediaKind, item.TmdbId)] is (null, _, false))
+            .ToList();
+        EnqueuePendingFavoriteActionsBatch(unregisteredBatch);
         if (!isFavorite)
         {
-            RemoveLimitBlockedFavorites(keys);
+            RemoveLimitBlockedFavorites(unregisteredBatch
+                .Select(item => (item.MediaKind, item.TmdbId)).ToList());
         }
 
         if (!auth.IsConnected || auth.RequiresReconnect)
@@ -3054,20 +4170,33 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     UpdateState(favoritesLimitReached: false);
                 }
                 var result = isFavorite
-                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoritesBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
-                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoritesBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddFavoritesBatchAsync(activeMovies, activeShows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveFavoritesBatchAsync(activeMovies, activeShows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
 
                 if (!result.Success)
                 {
                     if (result.IsAccountLimitExceeded && isFavorite && Interlocked.Read(ref _generation) == boundGen)
                     {
-                        var blockedMovies = (result.UnprocessedMovieTmdbIds ?? movies).Where(IsValidTmdbId);
-                        var blockedShows = (result.UnprocessedShowTmdbIds ?? shows).Where(IsValidTmdbId);
+                        var blockedMovies = (result.UnprocessedMovieTmdbIds ?? activeMovies).Where(IsValidTmdbId);
+                        var blockedShows = (result.UnprocessedShowTmdbIds ?? activeShows).Where(IsValidTmdbId);
                         var blockedItems = blockedMovies.Select(id => ("MOVIE", (int)id))
                             .Concat(blockedShows.Select(id => ("SHOW", (int)id)))
                             .ToList();
-                        AddLimitBlockedFavorites(blockedItems);
-                        RemovePendingFavoriteActionsBatch(keys);
+                        // Only this click's own pending entries are retired;
+                        // a newer click's entry must survive (Library H2),
+                        // and it must not be marked limit-blocked either —
+                        // the newer click may be a REMOVE.
+                        AddLimitBlockedFavorites(blockedItems
+                            .Where(item => !registrations.TryGetValue(item, out var reg) || !reg.HasOther)
+                            .ToList());
+                        foreach (var item in blockedItems)
+                        {
+                            if (registrations.TryGetValue(item, out var reg))
+                            {
+                                RemoveOwnPendingFavoriteAction(
+                                    reg.Registration, reg.HasOther, item.Item1, item.Item2, action);
+                            }
+                        }
                         UpdateState(favoritesLimitReached: true);
                         AppDiagnosticsLog.Record("TraktFavorites", $"PushBatchFavoritesAsync hit Trakt account limit (HTTP 420); {blockedItems.Count} item(s) saved locally only.");
                         return false;
@@ -3081,12 +4210,19 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             },
             onSuccess: () =>
             {
-                RemovePendingFavoriteActionsBatch(keys);
+                // Delete only this click's own pending entries; a newer
+                // click's entry survives for its own push/drain (Library H2).
+                foreach (var key in activeKeys)
+                {
+                    var reg = registrations[key];
+                    RemoveOwnPendingFavoriteAction(
+                        reg.Registration, reg.HasOther, key.MediaKind, key.TmdbId, action);
+                }
                 if (!isFavorite && LoadLimitBlockedFavorites().Count > 0)
                 {
                     Interlocked.Exchange(ref _favoriteSlotFreedSinceSync, 1);
                 }
-                if (isFavorite && RemoveLimitBlockedFavorites(keys))
+                if (isFavorite && RemoveLimitBlockedFavorites(activeKeys))
                 {
                     UpdateState(favoritesLimitReached: false);
                 }
@@ -3112,8 +4248,37 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         foreach (var m in movies) { batch.Add(("MOVIE", (int)m, action)); keys.Add(("MOVIE", (int)m)); }
         foreach (var s in shows) { batch.Add(("SHOW", (int)s, action)); keys.Add(("SHOW", (int)s)); }
 
-        // Upfront queueing protects from pruning race while waiting on gate
-        _personalLibraryRepository?.EnqueueTraktPendingWatchlistBatch(batch, now);
+        // Click-time registration (audit 2026-12-28 Library H2/R1): as in
+        // PushBatchFavoritesAsync, an item overtaken by a newer click is
+        // superseded — neither re-enqueued (replace-per-key would overwrite
+        // the newer row) nor sent in this batch. Only active unregistered
+        // items get the upfront queueing that protects from the pruning
+        // race while waiting on the gate.
+        var registrations = new Dictionary<(string MediaKind, int TmdbId), (PendingRegistration? Registration, bool HasOther, bool SupersededByNewer)>();
+        foreach (var key in keys)
+        {
+            registrations[key] = ConsumePendingRegistration(
+                WatchlistRegistrationKey(key.MediaKind, key.TmdbId), action,
+                unmatchedIsNewest: false);
+        }
+        var activeKeys = keys
+            .Where(key => !registrations[key].SupersededByNewer)
+            .ToList();
+        if (activeKeys.Count == 0)
+        {
+            return true;
+        }
+        var activeMovies = activeKeys
+            .Where(key => key.MediaKind == "MOVIE")
+            .Select(key => (long)key.TmdbId)
+            .ToList();
+        var activeShows = activeKeys
+            .Where(key => key.MediaKind == "SHOW")
+            .Select(key => (long)key.TmdbId)
+            .ToList();
+        _personalLibraryRepository?.EnqueueTraktPendingWatchlistBatch(
+            batch.Where(item => registrations[(item.MediaKind, item.TmdbId)] is (null, _, false)).ToList(),
+            now);
 
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
@@ -3129,8 +4294,8 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             async opToken =>
             {
                 var result = isWatchlisted
-                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
-                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistBatchAsync(movies, shows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
+                    ? await MutateWithAuthRetryAsync(token => _dataClient.AddWatchlistBatchAsync(activeMovies, activeShows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false)
+                    : await MutateWithAuthRetryAsync(token => _dataClient.RemoveWatchlistBatchAsync(activeMovies, activeShows, token, _config.ClientId, opToken), opToken).ConfigureAwait(false);
 
                 if (!result.Success)
                 {
@@ -3140,7 +4305,23 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 return true;
             },
-            onSuccess: () => _personalLibraryRepository?.DeleteTraktPendingWatchlistByTmdb(keys),
+            onSuccess: () =>
+            {
+                // Delete only this click's own rows; a newer click's row
+                // survives for its own push/drain (Library H2).
+                foreach (var key in activeKeys)
+                {
+                    var reg = registrations[key];
+                    if (reg.Registration?.RowId is int rowId)
+                    {
+                        _personalLibraryRepository?.DeleteTraktPendingWatchlist(rowId);
+                    }
+                    else
+                    {
+                        DeleteOwnPendingWatchlistRow(key.MediaKind, key.TmdbId, action);
+                    }
+                }
+            },
             onError: ex => AppDiagnosticsLog.Record("TraktWatchlist", $"PushBatchWatchlistAsync error: {ex.Message}"),
             ct).ConfigureAwait(false);
     }
@@ -3225,11 +4406,15 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         return 0;
     }
 
-    private async Task DrainPendingWatchedActionsAsync(CancellationToken cancellationToken)
+    // Audit 2026-12-31 B-H1: returns the number of pending rows that did not
+    // drain (per-item failures and quarantined unknown-kind/coordinate-less
+    // rows, which otherwise stall the queue under a successful sync).
+    private async Task<int> DrainPendingWatchedActionsAsync(CancellationToken cancellationToken)
     {
-        if (_personalLibraryRepository is null) return;
+        if (_personalLibraryRepository is null) return 0;
         var pending = _personalLibraryRepository.ListTraktPendingWatched();
-        if (pending.Count == 0) return;
+        if (pending.Count == 0) return 0;
+        var failures = 0;
 
         // A pending MOVIE unwatch replays as a timestamp-less history/remove, which
         // deletes ALL plays for the movie on Trakt. That is only correct when no
@@ -3268,6 +4453,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
+                failures++;
                 AppDiagnosticsLog.Record("TraktSync", $"Could not verify remaining local watch events before draining pending unwatches; holding them: {ex.Message}");
                 foreach (var action in movieUnwatches) holdUnwatchIds.Add(action.Id);
             }
@@ -3276,6 +4462,19 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         foreach (var action in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // A watched ADD whose click-time registration is still live has
+            // its push queued behind this sync's gate; replaying it here and
+            // deleting the row would make that push land the same play a
+            // second time (R1). Leave the row for the push (or a later sync
+            // if the push never runs). Unwatch rows still replay: removal is
+            // idempotent and must land before the watched pull below.
+            if (action.IsWatched && HasLiveWatchedRegistration(
+                    action.Id, action.MediaKind, action.TmdbId,
+                    action.SeasonNumber, action.EpisodeNumber,
+                    action.IsWatched, action.WatchedAt))
+            {
+                continue;
+            }
             if (holdUnwatchIds.Contains(action.Id)) continue;
             if (dropUnwatchIds.Contains(action.Id))
             {
@@ -3327,6 +4526,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     // Unknown kind or episode row without coordinates: quarantine the
                     // row instead of silently deleting it (it may be legacy/corrupt
                     // data a human should see, not a completed action).
+                    failures++;
                     AppDiagnosticsLog.Record("TraktSync", $"Quarantining pending watched action {action.Id}: unknown kind '{action.MediaKind}' or missing episode coordinates.");
                     continue;
                 }
@@ -3343,9 +4543,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) when (!IsUnauthorizedException(ex))
             {
-                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Failed to drain pending watched action {action.Id}: {ex.Message}");
+                failures++;
+                AppDiagnosticsLog.Record("TraktSync", $"Failed to drain pending watched action {action.Id}: {ex.Message}");
             }
         }
+
+        return failures;
     }
 
     private async Task<bool> ReconcileFavoritesAsync(string accountId, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
@@ -3418,6 +4621,14 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     RemoveDrainedFavoriteActions(drainedTerminal);
                 }
             }
+
+            // Review MUST-FIX 3 (B-H1 completion): quarantined / failed /
+            // Success=false pending favorites stay queued for retry, but
+            // they must fail the step instead of hiding under success.
+            // (HTTP 420 limit-blocked ADDs are terminal-drained above and
+            // surfaced via FavoritesLimitReached, not counted here.)
+            var pendingDrainSucceeded = surviving.Count == 0;
+            var limitBlockedRetrySucceeded = true;
 
             var survivingAddSet = surviving
                 .Where(a => string.Equals(a.Action, "ADD", StringComparison.OrdinalIgnoreCase))
@@ -3509,10 +4720,20 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                                 }
                             }
                         }
+                        else
+                        {
+                            // Non-420 write failure: items stay limit-blocked
+                            // for a later retry, but the step must not
+                            // report success (review MUST-FIX 3).
+                            limitBlockedRetrySucceeded = false;
+                            AppDiagnosticsLog.Record("TraktFavorites",
+                                $"Retry limit-blocked favorites not applied: {retryRes.Error}");
+                        }
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex) when (!IsUnauthorizedException(ex))
                     {
+                        limitBlockedRetrySucceeded = false;
                         AppDiagnosticsLog.Record("TraktFavorites", $"Retry limit-blocked favorites failed: {ex.Message}");
                     }
                 }
@@ -3802,7 +5023,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 _settingsRepository?.Set($"trakt_initial_sync_v2_{accountId}_favorites", "true", now);
             }
 
-            return true;
+            // Audit 2026-12-31 B-H1: a failed initial-upload batch must fail
+            // the step, not just withhold the initial-sync marker. Review
+            // MUST-FIX 3: undrained pending favorites (quarantine / failure /
+            // Success=false, still queued above) and a failed limit-blocked
+            // retry fail the step the same way.
+            return initialUploadSucceeded && pendingDrainSucceeded && limitBlockedRetrySucceeded;
         }
         catch (OperationCanceledException)
         {
@@ -3815,9 +5041,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task DrainPendingWatchlistActionsAsync(CancellationToken cancellationToken)
+    // Audit 2026-12-31 B-H1: returns the number of pending rows that did not
+    // drain (per-item failures, Success=false writes, quarantined rows).
+    private async Task<int> DrainPendingWatchlistActionsAsync(CancellationToken cancellationToken)
     {
-        if (_personalLibraryRepository is null) return;
+        if (_personalLibraryRepository is null) return 0;
+        var failures = 0;
 
         var pendingWatchlist = _personalLibraryRepository.ListTraktPendingWatchlist();
         foreach (var action in pendingWatchlist)
@@ -3832,6 +5061,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     !(string.Equals(action.Action, "ADD", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(action.Action, "REMOVE", StringComparison.OrdinalIgnoreCase)))
                 {
+                    failures++;
                     AppDiagnosticsLog.Record("TraktWatchlist", $"Quarantining pending watchlist action {action.Id}: kind='{action.MediaKind}' action='{action.Action}'.");
                     continue;
                 }
@@ -3845,13 +5075,21 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 {
                     _personalLibraryRepository.DeleteTraktPendingWatchlist(action.Id);
                 }
+                else
+                {
+                    failures++;
+                    AppDiagnosticsLog.Record("TraktWatchlist", $"Drain watchlist action {action.Id} ({action.MediaKind} {action.Action} tmdb {action.TmdbId}) not applied: {res.Error}");
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex) when (!IsUnauthorizedException(ex))
             {
-                System.Diagnostics.Debug.WriteLine($"[TraktSyncService] Drain watchlist action failed: {ex.Message}");
+                failures++;
+                AppDiagnosticsLog.Record("TraktWatchlist", $"Drain watchlist action {action.Id} failed: {ex.Message}");
             }
         }
+
+        return failures;
     }
 
     private async Task<bool> ReconcileWatchlistAsync(string accountId, bool watchlistSuccess, CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
@@ -4166,7 +5404,9 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 _settingsRepository?.Set($"trakt_initial_sync_{accountId}_watchlist", "true", now);
             }
 
-            return true;
+            // Audit 2026-12-31 B-H1: a failed initial-upload batch must fail
+            // the step, not just withhold the initial-sync marker.
+            return initialUploadSucceeded;
         }
         catch (OperationCanceledException)
         {
@@ -4223,7 +5463,16 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
             if (localMoviesToPush.Count > 0 || localShowsToPush.Count > 0)
             {
-                await MutateWithAuthRetryAsync(token => _dataClient.AddCollectionBatchAsync(localMoviesToPush, localShowsToPush, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
+                // Review MUST-FIX 3 (B-H1 completion): a Success=false batch
+                // is retried implicitly next cycle (items still missing
+                // remotely), but it must fail this step, not report success.
+                var batchResult = await MutateWithAuthRetryAsync(token => _dataClient.AddCollectionBatchAsync(localMoviesToPush, localShowsToPush, token, _config.ClientId, cancellationToken), cancellationToken).ConfigureAwait(false);
+                if (!batchResult.Success)
+                {
+                    AppDiagnosticsLog.Record("TraktCollection",
+                        $"Collection batch upload not applied ({localMoviesToPush.Count} movie(s), {localShowsToPush.Count} show(s)): {batchResult.Error}");
+                    return false;
+                }
             }
 
             return true;
@@ -4267,9 +5516,27 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
         var auth = _authService.GetAuthState();
         if (!HasLinkedTraktAccount(auth)) return false;
+
+        // Click-time registration (M2/R1): a matched registration already
+        // queued the row; an unmatched push is the newest intent and queues
+        // its own on offline/failure instead of being suppressed by another
+        // registration; a registration overtaken by a newer click skips
+        // (the pending row is the newer click's, replace-per-key).
+        var (registration, _, supersededByNewer) = ConsumePendingRegistration(
+            RatingRegistrationKey(normKind, tmdbId, seasonNumber, episodeNumber),
+            RatingFingerprint(rating, ratedAt));
+        var pendingAlreadyRegistered = registration is not null;
+        if (supersededByNewer)
+        {
+            return true;
+        }
+
         if (!auth.IsConnected || auth.RequiresReconnect)
         {
-            _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+            if (!pendingAlreadyRegistered)
+            {
+                _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+            }
             return false;
         }
 
@@ -4289,7 +5556,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
 
                 if (!result.Success)
                 {
-                    if (ShouldQueueOfflineRetry(boundAccountId))
+                    if (!pendingAlreadyRegistered && ShouldQueueOfflineRetry(boundAccountId))
                     {
                         _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
                     }
@@ -4297,11 +5564,38 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 }
                 return true;
             },
-            onSuccess: null,
+            onSuccess: () =>
+            {
+                // Delete only this click's pre-registered row (by id): a newer
+                // click's pending rating must survive for its own push/drain.
+                if (registration?.RowId is int rowId)
+                {
+                    _personalLibraryRepository?.DeleteTraktPendingRating(rowId);
+                }
+                else if (registration is not null
+                    && !HasLiveRegistration(RatingRegistrationKey(normKind, tmdbId, seasonNumber, episodeNumber)))
+                {
+                    // Identity lookup failed at register time: retire the
+                    // matching row so the drain does not replay this rating.
+                    var matchingRowId = _personalLibraryRepository?.ListTraktPendingRatings()
+                        .Where(row => row.MediaKind == normKind && row.TmdbId == tmdbId
+                            && row.SeasonNumber == seasonNumber && row.EpisodeNumber == episodeNumber
+                            && row.Rating == rating && row.RatedAt == ratedAt)
+                        .Select(row => (int?)row.Id)
+                        .FirstOrDefault();
+                    if (matchingRowId is int matchingId)
+                    {
+                        _personalLibraryRepository?.DeleteTraktPendingRating(matchingId);
+                    }
+                }
+            },
             onError: ex =>
             {
                 AppDiagnosticsLog.Record("TraktRatings", $"PushRatingCoreAsync error, enqueued offline: {ex.Message}");
-                _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+                if (!pendingAlreadyRegistered)
+                {
+                    _personalLibraryRepository?.EnqueueTraktPendingRating(normKind, tmdbId, seasonNumber, episodeNumber, rating, ratedAt, _timeProvider.GetUtcNow());
+                }
             },
             ct).ConfigureAwait(false);
     }
@@ -4311,6 +5605,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         if (_personalLibraryRepository is null) return true;
         try
         {
+            // Review MUST-FIX 3 (B-H1 completion): Success=false and
+            // exceptions keep the pending row for retry, but must fail the
+            // step instead of being silently ignored / only logged.
+            var pendingDrainSucceeded = true;
             var pending = _personalLibraryRepository.ListTraktPendingRatings();
             foreach (var action in pending)
             {
@@ -4326,16 +5624,23 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                     {
                         _personalLibraryRepository.DeleteTraktPendingRating(action.Id);
                     }
+                    else
+                    {
+                        pendingDrainSucceeded = false;
+                        AppDiagnosticsLog.Record("TraktRatings",
+                            $"Drain rating action {action.Id} not applied: {res.Error}");
+                    }
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (!IsUnauthorizedException(ex))
                 {
+                    pendingDrainSucceeded = false;
                     AppDiagnosticsLog.Record("TraktRatings", $"Drain rating action {action.Id} failed: {ex.Message}");
                 }
             }
 
             if (prebuiltSnapshot is null && _snapshotBuilder is null)
-                return true;
+                return pendingDrainSucceeded;
 
             var snapshot = prebuiltSnapshot ?? await _snapshotBuilder!.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
             var now = _timeProvider.GetUtcNow();
@@ -4392,12 +5697,19 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                             // Local rating is strictly newer than remote; push local upstream.
                             try
                             {
-                                await MutateWithAuthRetryAsync(token =>
+                                var pushResult = await MutateWithAuthRetryAsync(token =>
                                     _dataClient.SetRatingAsync(kind, tmdbInt, item.SeasonNumber, item.EpisodeNumber, localEntry.Rating, localEntry.RatedAt, token, _config.ClientId, cancellationToken),
                                     cancellationToken).ConfigureAwait(false);
+                                if (!pushResult.Success)
+                                {
+                                    allSucceeded = false;
+                                    AppDiagnosticsLog.Record("TraktRatings",
+                                        $"Upstream rating conflict push not applied: {pushResult.Error}");
+                                }
                             }
                             catch (Exception ex) when (ex is not OperationCanceledException && !IsUnauthorizedException(ex))
                             {
+                                allSucceeded = false;
                                 AppDiagnosticsLog.Record("TraktRatings", $"Upstream rating conflict push failed: {ex.Message}");
                             }
                             continue;
@@ -4414,7 +5726,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
             await PullKindAsync(TraktResourceSpec.RatingMovies(), "MOVIE").ConfigureAwait(false);
             await PullKindAsync(TraktResourceSpec.RatingShows(), "SHOW").ConfigureAwait(false);
             await PullKindAsync(TraktResourceSpec.RatingEpisodes(), "EPISODE").ConfigureAwait(false);
-            return allSucceeded;
+            return allSucceeded && pendingDrainSucceeded;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) when (!IsUnauthorizedException(ex))
@@ -4424,10 +5736,12 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         }
     }
 
-    private async Task ReconcilePlaybackProgressAsync(CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
+    // Audit 2026-12-31 B-H1: returns false when the step failed so SyncAsync
+    // does not report success over a silently skipped reconciliation.
+    private async Task<bool> ReconcilePlaybackProgressAsync(CancellationToken cancellationToken, TraktLocalSnapshot? prebuiltSnapshot = null)
     {
-        if (_personalLibraryRepository is null || _resolvePlaybackFile is null) return;
-        if (prebuiltSnapshot is null && _snapshotBuilder is null) return;
+        if (_personalLibraryRepository is null || _resolvePlaybackFile is null) return true;
+        if (prebuiltSnapshot is null && _snapshotBuilder is null) return true;
 
         try
         {
@@ -4436,7 +5750,7 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 cancellationToken).ConfigureAwait(false);
 
             var remoteItems = TraktDataProjections.ParsePlaybackProgress(json);
-            if (remoteItems.Count == 0) return;
+            if (remoteItems.Count == 0) return true;
 
             var snapshot = prebuiltSnapshot ?? await _snapshotBuilder!.BuildSnapshotAsync(cancellationToken).ConfigureAwait(false);
             foreach (var item in remoteItems)
@@ -4462,10 +5776,15 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
                 var remotePos = (item.ProgressPercent / 100.0) * dur;
                 if (remotePos < 10.0) continue;
 
+                // Review 2026-12-26: a future PausedAt (clock skew) would
+                // freeze local resume under the monotonicity guard; clamp.
+                var pausedAt = item.PausedAt > _timeProvider.GetUtcNow()
+                    ? _timeProvider.GetUtcNow()
+                    : item.PausedAt;
                 var local = _personalLibraryRepository.GetPlaybackProgress(resolved.MediaFileId);
-                if (local is null || item.PausedAt > local.LastWatchedAt)
+                if (local is null || pausedAt > local.LastWatchedAt)
                 {
-                    _personalLibraryRepository.SavePlaybackProgress(resolved.MediaFileId, remotePos, dur, item.PausedAt);
+                    _personalLibraryRepository.SavePlaybackProgress(resolved.MediaFileId, remotePos, dur, pausedAt);
                 }
             }
         }
@@ -4473,7 +5792,10 @@ public sealed partial class TraktSyncService : ITraktUiActions, ITraktListAction
         catch (Exception ex) when (!IsUnauthorizedException(ex))
         {
             AppDiagnosticsLog.Record("TraktPlayback", $"ReconcilePlaybackProgressAsync error: {ex.Message}");
+            return false;
         }
+
+        return true;
     }
 }
 

@@ -24,10 +24,20 @@ public sealed class ViewingActivityService
         return _repository.RecordSuccessfulPlay(path, _clock().ToUniversalTime());
     }
 
-    public IReadOnlyList<ActiveViewingItem> ListActive(int limit = 12) => _repository.ListActive(limit);
+    // Audit 2026-12-29 B: validate like WatchDiaryService - a negative LIMIT is
+    // "unlimited" in SQLite, so an unvalidated limit could pull the whole table.
+    public IReadOnlyList<ActiveViewingItem> ListActive(int limit = 12)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        return _repository.ListActive(limit);
+    }
 
-    public IReadOnlyList<WatchHistoryItem> ListRecentCompleted(int limit = 8, int offset = 0) =>
-        _repository.ListRecentCompleted(limit, offset).Select(Map).ToList();
+    public IReadOnlyList<WatchHistoryItem> ListRecentCompleted(int limit = 8, int offset = 0)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        return _repository.ListRecentCompleted(limit, offset).Select(Map).ToList();
+    }
 
     private static WatchHistoryItem Map(WatchHistoryEntry entry) => new(
         entry.Id, entry.MediaKind, entry.MovieId, entry.ShowId, entry.EpisodeId,

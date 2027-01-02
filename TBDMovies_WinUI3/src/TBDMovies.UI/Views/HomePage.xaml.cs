@@ -967,25 +967,25 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
             return;
         }
 
-        if (card.MediaKind == WatchEventMediaKind.Movie && card.MovieId is int movieId)
+        if (card.MediaKind == WatchEventMediaKind.Movie && card.MovieId is int movieId && movieId > 0)
         {
             var movie = _movies.FirstOrDefault(movie => movie.Id == movieId)
                 ?? new MovieRecord(movieId, card.Title, card.Year ?? 0, string.Empty, 0, [], string.Empty);
             MovieSelected?.Invoke(this, movie);
         }
-        else if (card.MediaKind == WatchEventMediaKind.Episode && card.ShowId is int showId)
+        else if (card.MediaKind == WatchEventMediaKind.Episode && card.ShowId is int showId && showId > 0)
         {
             var show = _shows.FirstOrDefault(show => show.Id == showId)
                 ?? new TVShowRecord(showId, card.Title, card.Year ?? 0, [], string.Empty, []);
             ShowSelected?.Invoke(this, show);
         }
-        else if (card.MediaKind == WatchEventMediaKind.Movie)
+        else
         {
-            MovieSelected?.Invoke(this, new MovieRecord(0, card.Title, card.Year ?? 0, string.Empty, 0, [], string.Empty));
-        }
-        else if (card.MediaKind == WatchEventMediaKind.Episode)
-        {
-            ShowSelected?.Invoke(this, new TVShowRecord(0, card.Title, card.Year ?? 0, [], string.Empty, []));
+            // Orphaned history: the title was deleted from the library. Navigating with
+            // id 0 would be treated as a cloud title matched by name and could open (and
+            // act on) the wrong remake (B1-M2). NOTE: no dedicated "no longer in library"
+            // localization key exists yet; reusing "Unavailable" until one is added.
+            _ = ShowPlayMessageAsync(LocalizationService.Text("Unavailable"), card.Title);
         }
     }
 
@@ -1052,11 +1052,9 @@ public sealed partial class HomePage : Page, ILocalizableView, IActivatableView,
         }
         else
         {
-            var show = _shows.FirstOrDefault(s =>
-                string.Equals(s.Title, card.ShowTitle, StringComparison.OrdinalIgnoreCase) &&
-                (!card.ShowYear.HasValue || s.Year == card.ShowYear.Value))
-                ?? new TVShowRecord(0, card.ShowTitle, card.ShowYear ?? 0, [], string.Empty, []);
-            ShowSelected?.Invoke(this, show);
+            // No local match: never title-match for navigation and never navigate with
+            // id 0 (cloud-by-name can open the wrong remake, B1-M2).
+            _ = ShowPlayMessageAsync(LocalizationService.Text("Unavailable"), card.ShowTitle);
         }
     }
 

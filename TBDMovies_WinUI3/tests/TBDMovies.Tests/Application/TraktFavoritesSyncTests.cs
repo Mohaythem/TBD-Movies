@@ -332,7 +332,9 @@ public sealed class TraktFavoritesSyncTests
         using var service = CreateService(auth, dataClient, settings, personalRepo, showRepo, new FakeSnapshotBuilder(snapshot));
 
         var res = await service.SyncAsync();
-        Assert.True(res.Success);
+        // Audit 2026-12-31 B-H1: pending favorite actions 101 ADD and 102 REMOVE failed,
+        // so sync honestly reports failure while still protecting surviving state and retrying 103.
+        Assert.False(res.Success);
 
         // 101 preserved by survivingAddSet; 102 NOT re-liked due to survivingRemoveSet
         Assert.Equal(PersonalPreference.Liked, personalRepo.GetState(1).Preference);

@@ -69,23 +69,27 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
               JOIN tv_seasons se ON se.id = e.season_id
               JOIN tv_shows s ON s.id = se.show_id
              WHERE se.season_number > 0
+               -- A-L5: cloud-only shows are not in the local library.
+               AND COALESCE(s.is_cloud_only, 0) = 0
                AND e.air_date IS NOT NULL
                AND TRIM(e.air_date) != ''
                AND substr(e.air_date, 1, 10) >= $fromDate
                AND substr(e.air_date, 1, 10) <= $toDate
-             ORDER BY substr(e.air_date, 1, 10) ASC, s.title ASC, se.season_number ASC, e.episode_number ASC
-             LIMIT $limit;
+             ORDER BY substr(e.air_date, 1, 10) ASC, s.title ASC, se.season_number ASC, e.episode_number ASC;
             """);
         command.Parameters.AddWithValue("$fromDate", fromStr);
         command.Parameters.AddWithValue("$toDate", toStr);
-        command.Parameters.AddWithValue("$limit", cappedLimit);
 
         var result = new List<UpcomingEpisodeInfo>();
         using var reader = command.ExecuteReader();
-        while (reader.Read())
+        while (reader.Read() && result.Count < cappedLimit)
         {
+            // A-L5: no SQL LIMIT — unparseable air_dates must not consume the
+            // limit budget before being skipped here.
             var airDate = ParseEpisodeAirDate(reader.IsDBNull(9) ? null : reader.GetString(9));
             if (airDate is null) continue;
+            var airDay = airDate.Value.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            if (string.CompareOrdinal(airDay, fromStr) < 0 || string.CompareOrdinal(airDay, toStr) > 0) continue;
             result.Add(new UpcomingEpisodeInfo(
                 EpisodeId: reader.GetInt32(0),
                 ShowId: reader.GetInt32(1),
@@ -168,6 +172,8 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
 
     public void Delete(int id)
     {
+        // C-M1: see PolymorphicEntityCleanup.
+        PolymorphicEntityCleanup.DeleteForEpisode(connection, transaction, id);
         using var command = Command("DELETE FROM tv_episodes WHERE id = $id;");
         command.Parameters.AddWithValue("$id", id);
         command.ExecuteNonQuery();
@@ -318,11 +324,14 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
                      JOIN media_files f2 ON f2.id = l2.media_file_id
                     WHERE f2.current_path IS NOT NULL
                       AND length(trim(f2.current_path)) > 0
+                      -- A-L5: MISSING files are not duplicates the user can act on.
+                      AND f2.status = 'PRESENT'
                     GROUP BY l2.episode_id
                    HAVING COUNT(*) > 1
              )
                AND f.current_path IS NOT NULL
                AND length(trim(f.current_path)) > 0
+               AND f.status = 'PRESENT'
              ORDER BY show_title COLLATE NOCASE, sh.id, se.season_number, e.episode_number, f.id;
             """);
 
@@ -460,8 +469,8 @@ public sealed class TvEpisodeRepository(SqliteConnection connection, SqliteTrans
         reader.IsDBNull(4) ? null : reader.GetString(4),
         reader.IsDBNull(5) ? null : reader.GetInt32(5),
         reader.IsDBNull(6) ? null : ParseEpisodeAirDate(reader.GetString(6)),
-        MovieRepository.ParseTimestamp(reader.GetString(7)),
-        MovieRepository.ParseTimestamp(reader.GetString(8)),
+        MovieRepository.ParseTimestampOrMinValue(reader, 7),
+        MovieRepository.ParseTimestampOrMinValue(reader, 8),
         stillReference: reader.IsDBNull(9) ? null : reader.GetString(9),
         rating: reader.IsDBNull(10) ? null : reader.GetDouble(10),
         externalId: reader.IsDBNull(11) ? null : reader.GetString(11));

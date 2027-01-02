@@ -3,6 +3,7 @@ using System.Linq;
 using TBDMovies.Application.Contracts;
 using TBDMovies.Application.Dto;
 using TBDMovies.Application.Repositories;
+using TBDMovies.Domain.Library.Movies;
 using TBDMovies.Domain.Library.Shows;
 
 namespace TBDMovies.Application.Services;
@@ -35,14 +36,17 @@ public sealed class LibraryRepairService(
             ?? throw new InvalidOperationException($"TV show {showId} was not found.");
 
         var now = _clock();
-        var fileIds = uow.MediaFiles.GetByMovieId(movieId).Select(file => file.Id).ToList();
+        var files = uow.MediaFiles.GetByMovieId(movieId);
+        var fileIds = files.Select(file => file.Id).ToList();
 
-        // A movie with no registered files (cloud-only / missing registration) has nothing to
-        // reclassify: deleting it would cascade away its personal state and list membership
-        // and leave only an empty episode. Refuse instead of destroying the catalog entry.
-        if (fileIds.Count == 0)
+        // A movie with no PRESENT files (cloud-only, or every registration
+        // Missing on an offline drive) has nothing verified to reclassify:
+        // deleting it would cascade away its personal state and list
+        // membership and leave only an empty episode. Refuse instead of
+        // destroying the catalog entry; it can be moved once a file is back.
+        if (!files.Any(file => file.Status == MediaFileStatus.Present))
             throw new InvalidOperationException(
-                "Cannot move a movie with no registered media files to a series.");
+                "Cannot move a movie with no present media files to a series.");
 
         // Same pending-operation guard as the remove paths: a queued organize/transfer must
         // not later execute against a file that now belongs to an episode.

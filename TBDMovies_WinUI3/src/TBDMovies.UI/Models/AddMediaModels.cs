@@ -57,8 +57,11 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
         _metadataPreview = null;
         _status = ImportItemStatus.ReadyToAdd;
         _isSelected = selectAfterCorrection;
+        // CorrectionVisibility/FileName are OneWay-bound in AddMediaPage and
+        // both derive from the replaced Item (audit 2026-12-30 slice C M1).
         foreach (var name in new[] { nameof(Item), nameof(Title), nameof(Details), nameof(IdentityLabel), nameof(CanSelect),
-            nameof(CanAdd), nameof(IsSelected), nameof(IsSelectionEnabled), nameof(Status), nameof(StatusLabel), nameof(EvidenceLabel), nameof(LocalEligibilityLabel), nameof(ReviewIndent) })
+            nameof(CanAdd), nameof(IsSelected), nameof(IsSelectionEnabled), nameof(Status), nameof(StatusLabel), nameof(EvidenceLabel), nameof(LocalEligibilityLabel), nameof(ReviewIndent),
+            nameof(CorrectionVisibility), nameof(FileName) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         RaiseMetadataProperties();
     }
@@ -232,6 +235,13 @@ public sealed class DetectedMediaDisplayRecord : INotifyPropertyChanged
         }
 
         _status = status;
+        if (status == ImportItemStatus.AlreadyInLibrary && _isSelected)
+        {
+            // Direct status transitions (registration result) bypass
+            // SetAlreadyInLibrary; a registered row must not stay selected.
+            _isSelected = false;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+        }
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusLabel)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanAdd)));

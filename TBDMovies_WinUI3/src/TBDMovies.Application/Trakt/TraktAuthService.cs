@@ -22,12 +22,21 @@ public sealed class TraktAuthService : ITraktAuthService
 
     private string? _activeDeviceCode;
     private long _activeSessionId;
+    // D-A9: session id of a BeginDeviceAuthAsync that has claimed its
+    // generation but not yet installed the device code (the
+    // GenerateDeviceCodeAsync network window, where _activeDeviceCode is
+    // still null). A detached refresh landing invalid_grant / store-failure
+    // in that window must preserve the starting flow exactly like an
+    // installed one, or it bumps the generation and the user's click is
+    // silently wasted on a "superseded" throw. Guarded by _authGate; 0 = none.
+    private long _deviceFlowStartingSessionId;
     private Task<string>? _inFlightRefreshTask;
     private long _inFlightRefreshGen;
 
-    private TraktTokenPair? _tokens;
+    // C-M4: read on the GetAccessTokenAsync fast path outside _authGate.
+    private volatile TraktTokenPair? _tokens;
     private string? _accountId;
-    private bool _requiresReconnect;
+    private volatile bool _requiresReconnect;
     private volatile TraktAuthState _state;
 
     public TraktAuthService(
@@ -101,17 +110,32 @@ public sealed class TraktAuthService : ITraktAuthService
             sessionId = Interlocked.Increment(ref _sessionSequence);
             _activeDeviceCode = null;
             Interlocked.Exchange(ref _activeSessionId, 0);
+            _deviceFlowStartingSessionId = sessionId;
         }
         finally
         {
             _authGate.Release();
         }
 
-        var rawCode = await _authClient.GenerateDeviceCodeAsync(_config.ClientId, cancellationToken).ConfigureAwait(false);
+        TraktDeviceCode rawCode;
+        try
+        {
+            rawCode = await _authClient.GenerateDeviceCodeAsync(_config.ClientId, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await ClearDeviceFlowStartingAsync(sessionId).ConfigureAwait(false);
+            throw;
+        }
 
         await _authGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (_deviceFlowStartingSessionId == sessionId)
+            {
+                _deviceFlowStartingSessionId = 0;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             if (Interlocked.Read(ref _generation) != boundGen)
             {
@@ -137,6 +161,29 @@ public sealed class TraktAuthService : ITraktAuthService
             _authGate.Release();
         }
     }
+
+    private async Task ClearDeviceFlowStartingAsync(long sessionId)
+    {
+        await _authGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            // Only the owning Begin clears its flag; a newer Begin that
+            // superseded this one owns the flag now.
+            if (_deviceFlowStartingSessionId == sessionId)
+            {
+                _deviceFlowStartingSessionId = 0;
+            }
+        }
+        finally
+        {
+            _authGate.Release();
+        }
+    }
+
+    // Caller holds _authGate. True while a device flow is installed OR still
+    // in its Begin network window (D-A9/D-A10).
+    private bool DeviceFlowActiveOrStartingLocked =>
+        _activeDeviceCode is not null || _deviceFlowStartingSessionId != 0;
 
     public async Task<TraktAuthState> CompleteDeviceAuthAsync(TraktDeviceCode deviceCode, CancellationToken cancellationToken = default)
     {
@@ -315,6 +362,14 @@ public sealed class TraktAuthService : ITraktAuthService
         string? rejectedAccessToken = null,
         CancellationToken cancellationToken = default)
     {
+        // Audit 2026-12-27 C-M4: snapshot the generation with the token and
+        // recheck before any fast-path return. Without it, a caller that
+        // read _tokens just before Disconnect/Reject completed still handed
+        // out the disconnected/rejected token, bypassing every generation
+        // guard the rest of the service maintains. A stale snapshot falls
+        // through to the gated path, which re-reads current state.
+        var generationAtStart = Interlocked.Read(ref _generation);
+
         if (_requiresReconnect)
         {
             throw new TraktAuthException("Trakt authentication requires reconnection.");
@@ -326,15 +381,23 @@ public sealed class TraktAuthService : ITraktAuthService
             throw new TraktAuthException("Trakt is not connected.");
         }
 
+        bool SnapshotStillCurrent() =>
+            Interlocked.Read(ref _generation) == generationAtStart
+            && !_requiresReconnect
+            && ReferenceEquals(_tokens, currentTokens);
+
         var now = _timeProvider.GetUtcNow();
-        if (!forceRefresh && !currentTokens.IsExpired(now, TimeSpan.FromMinutes(5)))
+        if (!forceRefresh && !currentTokens.IsExpired(now, TimeSpan.FromMinutes(5))
+            && SnapshotStillCurrent())
         {
             return currentTokens.AccessToken;
         }
 
         // Fast coalesce: if a specific rejected token was provided and the active token already differs,
         // another concurrent thread has already refreshed the token.
-        if (rejectedAccessToken != null && !string.Equals(currentTokens.AccessToken, rejectedAccessToken, StringComparison.Ordinal))
+        if (rejectedAccessToken != null
+            && !string.Equals(currentTokens.AccessToken, rejectedAccessToken, StringComparison.Ordinal)
+            && SnapshotStillCurrent())
         {
             return currentTokens.AccessToken;
         }
@@ -410,8 +473,9 @@ public sealed class TraktAuthService : ITraktAuthService
         // cancelling that caller must neither fault coalesced waiters nor discard
         // a rotated token pair after Trakt already invalidated the old refresh
         // token. The owner waits on the shared task with its own token, exactly
-        // like coalesced callers; the generation check still gates persistence
-        // (Disconnect/Begin supersede the refresh and its result is dropped).
+        // like coalesced callers; persistence is gated on the session still
+        // being the one that started the refresh (C-M2: a BeginDeviceAuth
+        // supersede alone must not drop the rotated pair).
         _ = RunSharedRefreshAsync(refreshTcs!, oldRefreshToken, currentGen);
         return await refreshTcs!.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -480,13 +544,20 @@ public sealed class TraktAuthService : ITraktAuthService
                     _inFlightRefreshTask = null;
                 }
 
-                if (Interlocked.Read(ref _generation) != currentGen)
+                if (Interlocked.Read(ref _generation) != currentGen && !SessionStillCurrentLocked(oldRefreshToken))
                 {
                     authEx = new TraktAuthException("Authentication flow superseded or disconnected.", ex);
                 }
                 else
                 {
-                    ApplyRequiresReconnectLocked(throwOnStoreFailure: false);
+                    // C-M2: the stored pair is dead even if a device-auth
+                    // flow superseded this refresh generation. Mark
+                    // requires-reconnect (so abandoning the reconnect does
+                    // not leave a Connected state on a dead pair) but keep
+                    // the in-progress device flow alive to replace it.
+                    ApplyRequiresReconnectLocked(
+                        throwOnStoreFailure: false,
+                        preserveDeviceFlow: DeviceFlowActiveOrStartingLocked);
                     authEx = new TraktAuthException("Trakt authorization grant is invalid or expired. Reconnect required.", ex);
                 }
             }
@@ -528,11 +599,20 @@ public sealed class TraktAuthService : ITraktAuthService
                 _inFlightRefreshTask = null;
             }
 
-            if (Interlocked.Read(ref _generation) != currentGen)
+            if (Interlocked.Read(ref _generation) != currentGen && !SessionStillCurrentLocked(oldRefreshToken))
             {
                 refreshTcs.TrySetException(new TraktAuthException("Authentication flow superseded or disconnected."));
                 return;
             }
+
+            // Audit 2026-12-27 C-M2: generation mismatch with the session
+            // still current means BeginDeviceAuthAsync superseded this
+            // refresh (Disconnect/Reject/Complete replace or clear the
+            // pair, so SessionStillCurrentLocked is false for them).
+            // Trakt already rotated the refresh token server-side, so
+            // dropping the new pair would strand the stored old pair dead
+            // if the user abandons the reconnect. Persist it below; a
+            // completed device flow overwrites it as usual.
 
             // Persist unconditionally once HTTP succeeded: the refresh token has
             // already rotated server-side, so honoring any caller's cancellation
@@ -566,7 +646,16 @@ public sealed class TraktAuthService : ITraktAuthService
             catch (Exception storeEx)
             {
                 try { _credentialStore.Delete(); } catch (Exception deleteEx) { System.Diagnostics.Debug.WriteLine($"Failed to delete credentials on store failure: {deleteEx.Message}"); }
-                Interlocked.Increment(ref _generation);
+                // D-A10: bumping the generation here invalidated a pending
+                // device flow's bound generation (polling/Begin threw
+                // "superseded") while leaving _activeDeviceCode set — the
+                // reconnect the user was mid-way through died for a store
+                // failure on the OLD pair. Preserve the flow like the
+                // invalid-grant path does; it replaces the pair on success.
+                if (!DeviceFlowActiveOrStartingLocked)
+                {
+                    Interlocked.Increment(ref _generation);
+                }
                 _requiresReconnect = true;
                 _tokens = null;
                 _accountId = null;
@@ -581,7 +670,14 @@ public sealed class TraktAuthService : ITraktAuthService
         }
     }
 
-    private void ApplyRequiresReconnectLocked(bool throwOnStoreFailure)
+    // Caller holds _authGate. True while the pair that started a refresh is
+    // still the live session pair (no disconnect/reject/replacement since).
+    private bool SessionStillCurrentLocked(string refreshToken) =>
+        !_requiresReconnect
+        && _tokens is not null
+        && string.Equals(_tokens.RefreshToken, refreshToken, StringComparison.Ordinal);
+
+    private void ApplyRequiresReconnectLocked(bool throwOnStoreFailure, bool preserveDeviceFlow = false)
     {
         try
         {
@@ -601,9 +697,13 @@ public sealed class TraktAuthService : ITraktAuthService
         }
         finally
         {
-            Interlocked.Increment(ref _generation);
-            _activeDeviceCode = null;
-            Interlocked.Exchange(ref _activeSessionId, 0);
+            if (!preserveDeviceFlow)
+            {
+                Interlocked.Increment(ref _generation);
+                _activeDeviceCode = null;
+                Interlocked.Exchange(ref _activeSessionId, 0);
+                _deviceFlowStartingSessionId = 0;
+            }
             _inFlightRefreshTask = null;
             _tokens = null;
             _accountId = null;
@@ -641,6 +741,7 @@ public sealed class TraktAuthService : ITraktAuthService
             Interlocked.Increment(ref _generation);
             _activeDeviceCode = null;
             Interlocked.Exchange(ref _activeSessionId, 0);
+            _deviceFlowStartingSessionId = 0;
             _inFlightRefreshTask = null;
             try
             {
@@ -747,6 +848,32 @@ public sealed class TraktAuthService : ITraktAuthService
             var verified = _credentialStore.Read();
             if (verified is null || !string.Equals(verified.AccountId, accountId, StringComparison.Ordinal))
             {
+                // Audit 2026-12-27 C-L10: the payload is already written, so
+                // throwing here left memory (old account) and store (new
+                // account) disagreeing until restart. Best-effort restore
+                // of the previous payload so they agree again; if even that
+                // fails, adopt the written account in memory.
+                var previous = payload with { AccountId = _accountId };
+                var restored = false;
+                try
+                {
+                    _credentialStore.Write(previous);
+                    var readback = _credentialStore.Read();
+                    restored = readback is not null
+                        && string.Equals(readback.AccountId, _accountId, StringComparison.Ordinal)
+                        && string.Equals(readback.AccessToken, _tokens.AccessToken, StringComparison.Ordinal);
+                }
+                catch
+                {
+                    // Fall through to adopting the written account below.
+                }
+
+                if (!restored)
+                {
+                    _accountId = accountId;
+                    _state = TraktAuthState.ConnectedState(_accountId, _tokens.ExpiresAt);
+                }
+
                 throw new TraktAuthException("Failed to verify persisted account ID in credential store.");
             }
 

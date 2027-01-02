@@ -19,6 +19,8 @@ public sealed class ViewingActivityRepository(
 
     public IReadOnlyList<ActiveViewingItem> ListActive(int limit)
     {
+        // A-L5: a negative LIMIT means "unlimited" in SQLite.
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         using var connection = SqliteConnections.Open(connectionString);
         using var command = connection.CreateCommand();
         command.CommandText = ContinueWatchingQuery;

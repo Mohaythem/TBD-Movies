@@ -39,6 +39,44 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         Func<double, double?, bool, Task>? onProgressTick = null,
         string? subtitleFilePath = null)
     {
+        // A-M6: launch prep is synchronous filesystem/registry work (File.Exists on
+        // the media/subtitle/player paths, MPC INI read/write). UI callers await this
+        // from click handlers, so a dead NAS share froze the window for the SMB
+        // timeout. Run the whole prep + Process.Start off the caller thread.
+        try
+        {
+            return await Task.Run(
+                () => LaunchAndTrackCore(
+                    mediaPath, startPositionSeconds, totalDurationSeconds, playerType,
+                    customPlayerPath, customArgsTemplate, onPlaybackEnded,
+                    cancellationToken, onProgressTick, subtitleFilePath),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private bool LaunchAndTrackCore(
+        string mediaPath,
+        double startPositionSeconds,
+        double? totalDurationSeconds,
+        MediaPlayerType playerType,
+        string? customPlayerPath,
+        string? customArgsTemplate,
+        Func<double, double?, Task> onPlaybackEnded,
+        CancellationToken cancellationToken,
+        Func<double, double?, bool, Task>? onProgressTick,
+        string? subtitleFilePath)
+    {
+        // A-L3: never launch a player for an already-cancelled start (the tracking
+        // task would never run and onPlaybackEnded would never fire).
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(mediaPath) ||
             mediaPath.IndexOf('"') >= 0 || // '"' is illegal in NTFS names; reject explicitly so argv quoting can assume it (SEC-L2)
             !File.Exists(mediaPath) ||
@@ -49,13 +87,14 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         }
 
         var safeSubtitlePath = IsSafeSubtitleFile(subtitleFilePath) ? subtitleFilePath : null;
-        // A corrupt/NaN saved position must not reach the player argv ("--start=NaN")
-        // or TimeSpan.FromSeconds in FormatHms (which throws on NaN/Infinity).
-        if (!double.IsFinite(startPositionSeconds) || startPositionSeconds < 0) startPositionSeconds = 0;
         if (totalDurationSeconds is double duration && (!double.IsFinite(duration) || duration <= 0))
         {
             totalDurationSeconds = null;
         }
+        // A-M1/A-M2: a corrupt/NaN/huge saved position must not reach the player argv
+        // ("--start=NaN", FormatHms overflow), and a start at/past the known duration
+        // restarts from 0 instead of seeking past EOF into an instant false "watched".
+        startPositionSeconds = ClampStartPositionSeconds(startPositionSeconds, totalDurationSeconds);
 
         ProcessStartInfo startInfo;
         var useShell = false;
@@ -84,7 +123,8 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                     Trace.WriteLine($"[PlayerProcessLauncher] Custom player path '{customPlayerPath}' is rejected due to unsafe script extension.");
                     return false;
                 }
-                var normalizedCustomPath = customPlayerPath.Trim().Trim('"');
+                // A-L7: expand %ProgramFiles%-style variables like the registry path does.
+                var normalizedCustomPath = Environment.ExpandEnvironmentVariables(customPlayerPath.Trim().Trim('"'));
                 // An explicitly configured args template wins over known-player detection;
                 // silently dropping the user's template would change their launch behavior.
                 var detectedCustomPlayer = string.IsNullOrWhiteSpace(customArgsTemplate)
@@ -203,7 +243,10 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
             {
                 Trace.WriteLine($"[PlayerProcessLauncher] Background tracking error: {ex}");
             }
-        }, cancellationToken);
+            // A-L3: do not pass the start token to Task.Run — an already-cancelled
+            // token would skip the tracking task entirely (process launched,
+            // onPlaybackEnded never fires). The loop still observes the token.
+        }, CancellationToken.None);
 
         return true;
     }
@@ -243,7 +286,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
     {
         using (process)
         {
-            var lastReportedPosition = Math.Max(0.0, startPositionSeconds);
+            var lastReportedPosition = ClampStartPositionSeconds(startPositionSeconds, totalDurationSeconds);
             var lastSavedPosition = lastReportedPosition;
             var lastSavedTime = DateTimeOffset.UtcNow;
             var wasPaused = false;
@@ -303,12 +346,17 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                     if (tracker != null)
                     {
                         var snapshot = await tracker.PollAsync(cancellationToken).ConfigureAwait(false);
-                        if (snapshot != null)
+                        // A-L2: Math.Max(0, NaN) is NaN in the VLC/mpv trackers; an
+                        // invalid snapshot counts as no snapshot, never as a position.
+                        if (snapshot != null
+                            && double.IsFinite(snapshot.PositionSeconds)
+                            && snapshot.PositionSeconds >= 0)
                         {
                             hadActiveSession = true;
                             consecutiveNulls = 0;
 
-                            if (snapshot.DurationSeconds.HasValue && snapshot.DurationSeconds.Value > 0 && !totalDurationSeconds.HasValue)
+                            if (snapshot.DurationSeconds.HasValue && snapshot.DurationSeconds.Value > 0
+                                && double.IsFinite(snapshot.DurationSeconds.Value) && !totalDurationSeconds.HasValue)
                             {
                                 totalDurationSeconds = snapshot.DurationSeconds;
                             }
@@ -354,7 +402,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                     else
                     {
                         var elapsed = (DateTimeOffset.UtcNow - startTime).TotalSeconds;
-                        lastReportedPosition = startPositionSeconds + elapsed;
+                        lastReportedPosition = ClampStartPositionSeconds(startPositionSeconds, totalDurationSeconds) + elapsed;
                     }
                 }
             }
@@ -366,10 +414,12 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                 try
                 {
                     var finalSnapshot = await tracker.PollAsync(CancellationToken.None).ConfigureAwait(false);
-                    if (finalSnapshot != null && finalSnapshot.PositionSeconds > 0)
+                    if (finalSnapshot != null && finalSnapshot.PositionSeconds > 0
+                        && double.IsFinite(finalSnapshot.PositionSeconds))
                     {
                         lastReportedPosition = finalSnapshot.PositionSeconds;
-                        if (finalSnapshot.DurationSeconds.HasValue && finalSnapshot.DurationSeconds.Value > 0 && !totalDurationSeconds.HasValue)
+                        if (finalSnapshot.DurationSeconds.HasValue && finalSnapshot.DurationSeconds.Value > 0
+                            && double.IsFinite(finalSnapshot.DurationSeconds.Value) && !totalDurationSeconds.HasValue)
                         {
                             totalDurationSeconds = finalSnapshot.DurationSeconds;
                         }
@@ -381,7 +431,9 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
                 }
             }
 
-            var finalPos = lastReportedPosition;
+            var finalPos = double.IsFinite(lastReportedPosition) && lastReportedPosition > 0
+                ? lastReportedPosition
+                : 0.0;
             if (totalDurationSeconds.HasValue && totalDurationSeconds.Value > 0 && finalPos > totalDurationSeconds.Value)
             {
                 finalPos = totalDurationSeconds.Value;
@@ -572,9 +624,34 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
         }
     }
 
+    /// <summary>
+    /// A-M1/A-M2: finite, non-negative, capped at a week, and restarted from 0 when
+    /// at/past a known duration. A huge-but-finite saved resume (1e20 s) previously
+    /// overflowed TimeSpan.FromSeconds in FormatHms and threw out of the launcher.
+    /// </summary>
+    internal static double ClampStartPositionSeconds(double startPositionSeconds, double? totalDurationSeconds)
+    {
+        if (!double.IsFinite(startPositionSeconds) || startPositionSeconds <= 0)
+        {
+            return 0.0;
+        }
+
+        const double maxStartPositionSeconds = 7 * 24 * 3600;
+        var clamped = Math.Min(startPositionSeconds, maxStartPositionSeconds);
+        if (totalDurationSeconds is > 0 && double.IsFinite(totalDurationSeconds.Value)
+            && clamped >= totalDurationSeconds.Value)
+        {
+            return 0.0;
+        }
+
+        return clamped;
+    }
+
     public static string FormatHms(double seconds)
     {
         if (!double.IsFinite(seconds) || seconds < 0) seconds = 0;
+        // Cap below TimeSpan overflow and the (int)TotalHours cast.
+        seconds = Math.Min(seconds, 7 * 24 * 3600);
         var ts = TimeSpan.FromSeconds(seconds);
         return string.Create(CultureInfo.InvariantCulture, $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}");
     }
@@ -874,7 +951,7 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildArguments(string mediaPath, double startPositionSeconds, MediaPlayerType playerType, string? customArgsTemplate = null, string? subtitleFilePath = null)
     {
-        if (!double.IsFinite(startPositionSeconds) || startPositionSeconds < 0) startPositionSeconds = 0;
+        startPositionSeconds = ClampStartPositionSeconds(startPositionSeconds, null);
         var quotedPath = QuoteCommandLineArgument(mediaPath);
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
         var subPrefix = quotedSub is null
@@ -909,15 +986,20 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
     {
         var quotedPath = QuoteCommandLineArgument(mediaPath);
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
-        var formattedSeconds = Math.Floor(Math.Max(0, startPositionSeconds)).ToString(CultureInfo.InvariantCulture);
+        startPositionSeconds = ClampStartPositionSeconds(startPositionSeconds, null);
+        var formattedSeconds = Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture);
         var formattedHms = FormatHms(startPositionSeconds);
 
         var template = customArgsTemplate;
         if (quotedSub is null && template.Contains("{subtitle}", StringComparison.OrdinalIgnoreCase))
         {
+            // A-M4: strip the whole flag in every form — `--flag={subtitle}`,
+            // `"--flag={subtitle}"`, and the space form `--flag {subtitle}` /
+            // `/flag "{subtitle}"`. Leaving a dangling `--sub-file` made the player
+            // consume the media path as its subtitle argument and open nothing.
             template = Regex.Replace(
                 template,
-                @"(?:(?:--?|/)?[A-Za-z0-9_-]+=)?(?:""\{subtitle\}""|\{subtitle\})",
+                @"(?:""(?:--?|/)[A-Za-z0-9_-]+=\{subtitle\}""|(?:--?|/)[A-Za-z0-9_-]+[ \t]+(?:""\{subtitle\}""|\{subtitle\})|(?:(?:--?|/)?[A-Za-z0-9_-]+=)?(?:""\{subtitle\}""|\{subtitle\}))",
                 string.Empty,
                 RegexOptions.IgnoreCase);
             template = Regex.Replace(template, @"[ \t]{2,}", " ").Trim();
@@ -939,7 +1021,8 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildVlcTrackingArguments(string mediaPath, double startPositionSeconds, int port, string password, string? subtitleFilePath = null)
     {
-        var startArg = double.IsFinite(startPositionSeconds) && startPositionSeconds > 0
+        startPositionSeconds = ClampStartPositionSeconds(startPositionSeconds, null);
+        var startArg = startPositionSeconds > 0
             ? $"--start-time={Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture)} "
             : "";
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
@@ -950,7 +1033,8 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
 
     public static string BuildMpvTrackingArguments(string mediaPath, double startPositionSeconds, string pipeName, string? subtitleFilePath = null)
     {
-        var startArg = double.IsFinite(startPositionSeconds) && startPositionSeconds > 0
+        startPositionSeconds = ClampStartPositionSeconds(startPositionSeconds, null);
+        var startArg = startPositionSeconds > 0
             ? $"--start={Math.Floor(startPositionSeconds).ToString(CultureInfo.InvariantCulture)} "
             : "";
         var quotedSub = FormatQuotedSubtitlePath(subtitleFilePath);
@@ -995,10 +1079,17 @@ public sealed class PlayerProcessLauncher : IPlayerProcessLauncher
     public static bool IsPermittedCustomPlayerPath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
-        var trimmed = path.Trim().Trim('"', ' ').TrimEnd('.', ' ');
+        // A-L7: judge the expanded path (%ProgramFiles%\...), and reject
+        // current-drive-relative forms (\player.exe, C:player.exe) whose target
+        // depends on the process working directory. UNC stays rejected (tested
+        // security decision), bare names stay allowed (PATH lookup).
+        var trimmed = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"', ' ')).TrimEnd('.', ' ');
         if (string.IsNullOrWhiteSpace(trimmed)) return false;
         if (trimmed.Contains('\0') || trimmed.Contains('"') || trimmed.EndsWith('\\') || trimmed.EndsWith('/')) return false;
         if (trimmed.Length >= 2 && (trimmed[0] == '\\' || trimmed[0] == '/') && (trimmed[1] == '\\' || trimmed[1] == '/')) return false;
+        if (trimmed[0] == '\\' || trimmed[0] == '/') return false;
+        if (trimmed.Length >= 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':'
+            && (trimmed.Length == 2 || (trimmed[2] != '\\' && trimmed[2] != '/'))) return false;
         if (TBDMovies.FileSystem.Safety.PathPolicy.HasAlternateDataStream(trimmed)) return false;
 
         var baseName = Path.GetFileNameWithoutExtension(trimmed);

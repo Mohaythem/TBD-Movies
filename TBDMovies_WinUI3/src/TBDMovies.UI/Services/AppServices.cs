@@ -46,21 +46,30 @@ namespace TBDMovies.UI.Services;
 internal static class AppServices
 {
     private static readonly object Gate = new();
-    private static bool _initialized;
+    private static volatile bool _initialized;
 
     /// <summary>
     /// True once the shell has closed. A task that was still running then must not be able to reopen
     /// the database on its way out - that would recreate the write-ahead log the shutdown just
     /// check-pointed away.
     /// </summary>
-    private static bool _closed;
+    private static volatile bool _closed;
+    // Review 2026-12-28 must-fix (shutdown claim): exactly one thread runs
+    // the shutdown core; concurrent callers wait for it to finish instead of
+    // racing the _closed check and double-disposing, or returning early
+    // while teardown is still in flight (the update flow exits/launches the
+    // installer immediately after Shutdown returns).
+    private static int _shutdownClaimed;
+    private static int _shutdownOwnerThreadId;
+    private static readonly ManualResetEventSlim ShutdownCompleted = new(false);
     private static CloudMetadataHydrator? _cloudHydrator;
     private static CancellationTokenSource? _cloudHydrationCts;
     private static InboundMonitorService? _inboundWatcher;
     private static LocalizedMetadataRepository? _localizedMetadata;
 
     /// <summary>Why the stack is unavailable, or null when it started normally.</summary>
-    public static string? InitializationError { get; private set; }
+    private static volatile string? _initializationError;
+    public static string? InitializationError { get => _initializationError; private set => _initializationError = value; }
 
     public static Microsoft.UI.Dispatching.DispatcherQueue? UiDispatcherQueue { get; set; }
 
@@ -73,7 +82,7 @@ internal static class AppServices
     /// callers must treat that as "not ready yet", not as a permanent failure.
     /// </summary>
     public static bool IsAvailable =>
-        Volatile.Read(ref _initialized) && InitializationError is null;
+        _initialized && InitializationError is null;
 
     /// <summary>Informational version of the application.</summary>
     public static string Version => System.Reflection.CustomAttributeExtensions
@@ -106,8 +115,38 @@ internal static class AppServices
         var targetFolder = Path.Combine(localAppData, "TBD Movies");
         var legacyFolder = Path.Combine(localAppData, "TBDMovies");
 
+        // Audit 2026-12-28 H2: two simultaneous first launches after the
+        // legacy->new folder rename could race here: one creates the new
+        // folder (and its library) while the other, having already passed the
+        // empty-check, recursively deletes it. Serialize the check+move
+        // across processes with a named mutex (the instance guard lives
+        // inside the folder being moved, so it cannot arbitrate this), and
+        // never delete recursively: only a still-empty target directory is
+        // removed, re-checked immediately before the move.
+        System.Threading.Mutex? migrationMutex = null;
+        var migrationMutexHeld = false;
         try
         {
+            try
+            {
+                migrationMutex = new System.Threading.Mutex(false, "Local\\TBDMovies_DataFolderMigration");
+                try
+                {
+                    migrationMutexHeld = migrationMutex.WaitOne(TimeSpan.FromSeconds(30));
+                }
+                catch (System.Threading.AbandonedMutexException)
+                {
+                    migrationMutexHeld = true;
+                }
+            }
+            catch (Exception mutexEx) when (mutexEx is not OperationCanceledException)
+            {
+                // Mutex unavailable (restricted session): fall through to the
+                // re-checked, non-recursive move below, which is still safe
+                // against deleting a folder another process populated.
+                Trace.WriteLine($"[AppServices.ResolveDataFolder] migration mutex unavailable: {mutexEx.GetType().Name}");
+            }
+
             var legacyDb = Path.Combine(legacyFolder, "library.db");
             var targetDb = Path.Combine(targetFolder, "library.db");
 
@@ -118,7 +157,17 @@ internal static class AppServices
             {
                 if (Directory.Exists(targetFolder))
                 {
-                    Directory.Delete(targetFolder, recursive: true);
+                    // Re-check at delete time and delete non-recursively: if
+                    // another process populated the target since the check
+                    // above, Directory.Delete throws instead of wiping it,
+                    // and the catch below keeps this process on the legacy
+                    // folder rather than destroying the new library.
+                    if (Directory.GetFileSystemEntries(targetFolder).Length != 0)
+                    {
+                        return File.Exists(targetDb) ? targetFolder : legacyFolder;
+                    }
+
+                    Directory.Delete(targetFolder, recursive: false);
                 }
 
                 Directory.Move(legacyFolder, targetFolder);
@@ -132,14 +181,45 @@ internal static class AppServices
                 return legacyFolder;
             }
         }
+        finally
+        {
+            if (migrationMutexHeld)
+            {
+                try { migrationMutex?.ReleaseMutex(); } catch { }
+            }
+            migrationMutex?.Dispose();
+        }
 
         return targetFolder;
     }
 
     public static ILibraryUiActions Library => Require(ref _library);
 
-    private static ILibraryRevisionTracker? _revisionTracker;
-    public static ILibraryRevisionTracker RevisionTracker => _revisionTracker ??= new LibraryRevisionTracker();
+    private static volatile ILibraryRevisionTracker? _revisionTracker;
+    private static readonly object RevisionTrackerGate = new();
+
+    // Audit 2026-12-28 M13: unsynchronized ??= let two threads create two
+    // trackers, splitting revision reads/increments across instances.
+    public static ILibraryRevisionTracker RevisionTracker
+    {
+        get
+        {
+            var tracker = _revisionTracker;
+            if (tracker is not null) return tracker;
+            lock (RevisionTrackerGate)
+            {
+                return _revisionTracker ??= new LibraryRevisionTracker();
+            }
+        }
+    }
+
+    private static void ReplaceRevisionTracker(ILibraryRevisionTracker? tracker)
+    {
+        lock (RevisionTrackerGate)
+        {
+            _revisionTracker = tracker;
+        }
+    }
 
     public static LibrarySnapshotToken LibrarySnapshot => _revisionTracker?.Snapshot ?? new LibrarySnapshotToken(0, 0, 0);
 
@@ -1024,6 +1104,13 @@ internal static class AppServices
         Require(ref _mediaFiles).MarkMissing(mediaFileId, DateTimeOffset.UtcNow);
 
     /// <summary>
+    /// D-A25: probe-persist variant — only marks the row MISSING if it still
+    /// points at the probed path (a relink during the probe wins).
+    /// </summary>
+    public static bool MarkMediaFileMissingIfPathUnchanged(int mediaFileId, string probedPath) =>
+        Require(ref _mediaFiles).MarkMissingIfPathUnchanged(mediaFileId, probedPath, DateTimeOffset.UtcNow);
+
+    /// <summary>
     /// Whether the storage root that holds <paramref name="path" /> is currently reachable. A registered
     /// file keeps its persisted PRESENT status while its drive is disconnected (the availability contract
     /// never persists a false MISSING); the UI calls this off the UI thread to avoid presenting such a
@@ -1234,6 +1321,14 @@ internal static class AppServices
         DbMaintenanceGate.Wait();
         try
         {
+            // Audit 2026-12-28 H1 (narrow): an operation that was queued
+            // behind shutdown's bounded gate wait must not run against the
+            // database after shutdown released the pool/instance guard.
+            if (_closed)
+            {
+                throw new InvalidOperationException("The application is shutting down.");
+            }
+
             return operation();
         }
         finally
@@ -1259,13 +1354,22 @@ internal static class AppServices
             var connectionString = LibraryConnectionString();
             TBDMovies.Infrastructure.Persistence.DatabaseSafetyBackup.RestoreFromBackup(backupPath, connectionString);
             new DatabaseMigrator(connectionString).Migrate();
+            // Audit 2026-12-28 M7: the in-memory cloud-poster map must not
+            // resurrect pre-restore entries into the restored database.
+            AppSettingsStore.InvalidateCloudPosterCache();
             _revisionTracker?.IncrementAll();
             return null;
         });
 
     /// <summary>Clear-library under the same gate as restore/backup; see <see cref="DbMaintenanceGate" />.</summary>
     public static TBDMovies.Application.Dto.ClearLibraryDataResult ClearLibraryData() =>
-        WithDbMaintenanceGate(() => Settings.ClearLibraryData());
+        WithDbMaintenanceGate(() =>
+        {
+            var result = Settings.ClearLibraryData();
+            // Audit 2026-12-28 M7: see RestoreDatabaseBackup.
+            AppSettingsStore.InvalidateCloudPosterCache();
+            return result;
+        });
 
     /// <summary>Clear-history under the same gate as restore/backup; see <see cref="DbMaintenanceGate" />.</summary>
     public static int ClearWatchHistory() =>
@@ -1335,7 +1439,7 @@ internal static class AppServices
                 new DatabaseMigrator(connectionString).Migrate();
 
                 var revisionTracker = new LibraryRevisionTracker();
-                _revisionTracker = revisionTracker;
+                ReplaceRevisionTracker(revisionTracker);
 
                 var catalogFactory = new CatalogUnitOfWorkFactory(connectionString, tracker: revisionTracker);
                 IMovieRepository movies = new UnitOfWorkMovieRepository(catalogFactory);
@@ -1436,7 +1540,7 @@ internal static class AppServices
                 var showPersonalRepo = new ShowPersonalLibraryRepository(connectionString, tracker: revisionTracker);
                 _showPersonalRepo = showPersonalRepo;
                 _showPersonal = new ShowPersonalLibraryService(showPersonalRepo, tv);
-                _csvImport = new ExternalCsvListImportService(movies, tvShows, personal, showPersonalRepo, metadataProvider: tmdbClient);
+                _csvImport = new ExternalCsvListImportService(movies, tvShows, personal, showPersonalRepo, metadataProvider: tmdbClient, catalogUnitOfWorkFactory: catalogFactory);
                 _playbackTrackingService = new PlaybackTrackingService(
                     PlayerProcessLauncher.Shared,
                     settingsRepository,
@@ -1469,7 +1573,14 @@ internal static class AppServices
                 _subtitleDownloader = new SubtitleDownloadService();
                 _cloudHydrationCts?.Cancel();
                 _cloudHydrationCts?.Dispose();
-                _cloudHydrationCts = new CancellationTokenSource();
+                // Audit 2026-12-27 S13: capture this generation's token for the
+                // hydrator below. Reading the static field in the provider could
+                // yield CancellationToken.None (after Shutdown/Clear nulls it) or
+                // throw ObjectDisposedException (.Token between Dispose and null),
+                // letting a queued drain run uncancellable during shutdown.
+                var cloudHydrationCts = new CancellationTokenSource();
+                var cloudHydrationToken = cloudHydrationCts.Token;
+                _cloudHydrationCts = cloudHydrationCts;
                 _cloudHydrator?.Dispose();
                 _cloudHydrator = new CloudMetadataHydrator(
                     hydrateMovieAsync: async (movieId, ct) =>
@@ -1508,23 +1619,38 @@ internal static class AppServices
                         }
                         return true;
                     },
-                    onBatchCompleted: () => TraktSyncCompleted?.Invoke(null, EventArgs.Empty));
+                    onBatchCompleted: () => TraktSyncCompleted?.Invoke(null, EventArgs.Empty),
+                    // Audit 2026-12-26 C-M3: drain items enqueued on view even
+                    // when no Trakt sync ever triggers hydration.
+                    autoDrainOnEnqueue: true,
+                    drainTokenProvider: () => cloudHydrationToken,
+                    autoDrainGate: () => !_closed && _tmdbClient is { IsConfigured: true });
 
                 var traktRestored = TryRestoreTraktOnStartup(settingsRepository, connectionString, movies, mediaFiles, tvShows, tvSeasons, tvEpisodes, availabilityInspector, personal, personal);
 
                 _inboundWatcher?.Dispose();
                 _inboundWatcher = new InboundMonitorService(
                     import,
-                    getIgnoredPaths: AppSettingsStore.GetInboundIgnoredPaths);
+                    getIgnoredPaths: AppSettingsStore.GetInboundIgnoredPathsOrThrow);
 
                 InitializationError = null;
                 _initialized = true;
 
                 // Configure after _initialized = true because AppSettingsStore reads AppServices.IsAvailable.
-                _inboundWatcher.Configure(
-                    AppSettingsStore.InboundFolder,
-                    AppSettingsStore.IsInboundAutoScanEnabled,
-                    additionalFolders: AppSettingsStore.ConfiguredMediaFolders);
+                // Audit 2026-12-28 M1: a watcher-configure failure must not
+                // fail initialization (and, via the catch below, poison retry
+                // for the session); the watcher can be refreshed later.
+                try
+                {
+                    _inboundWatcher.Configure(
+                        AppSettingsStore.InboundFolder,
+                        AppSettingsStore.IsInboundAutoScanEnabled,
+                        additionalFolders: AppSettingsStore.ConfiguredMediaFolders);
+                }
+                catch (Exception configureError) when (configureError is not OperationCanceledException)
+                {
+                    Trace.WriteLine($"[AppServices.Initialize] Inbound watcher configure failed: {configureError.Message}");
+                }
 
                 shouldNotifyTrakt = traktRestored;
                 posterCacheToWarm = posterCache;
@@ -1537,6 +1663,10 @@ internal static class AppServices
                 coordinator?.Dispose();
                 operations?.Dispose();
                 Clear();
+                // Audit 2026-12-28 M1: _initialized may already be true if the
+                // failure happened after it was set; reset it so a later
+                // Initialize() retry is not short-circuited forever.
+                _initialized = false;
             }
         }
 
@@ -1547,7 +1677,10 @@ internal static class AppServices
 
         if (shouldNotifyTrakt)
         {
-            TraktSyncCompleted?.Invoke(null, EventArgs.Empty);
+            // Audit 2026-12-28 M1: a throwing subscriber must not fault the
+            // init task and surface a startup-error dialog over a healthy stack.
+            try { TraktSyncCompleted?.Invoke(null, EventArgs.Empty); }
+            catch (Exception notifyError) { Trace.WriteLine($"[AppServices.Initialize] TraktSyncCompleted subscriber failed: {notifyError.Message}"); }
         }
     }
 
@@ -1556,12 +1689,106 @@ internal static class AppServices
     /// the file-operation journal store) use short-lived pooled SQLite connections, so clearing the
     /// connection pool releases every per-call handle and lets the final close checkpoint and remove the
     /// -wal and -shm files cleanly.
+    /// <para>
+    /// Review 2026-12-28 must-fix (UI freeze): this synchronous form BLOCKS
+    /// the calling thread for the bounded drains below (up to 60 s inbound
+    /// import + 120 s database maintenance + 3 s playback stop). Both
+    /// current callers are on the UI thread (MainWindow.OnWindowClosed and
+    /// the update flow after an await), so in the worst case the
+    /// window/dialog is frozen/"Not responding" for ~3 minutes. The waits
+    /// are deliberately NOT shortened: returning early would release the
+    /// instance guard and clear the pool under an in-flight restore/import,
+    /// letting a second launch migrate over a half-swapped database (the
+    /// H1 data-loss this drain exists to prevent), and a fire-and-forget
+    /// shutdown would race Environment.Exit/installer launch in the update
+    /// flow. The clean fix is caller-side: await
+    /// <see cref="ShutdownAsync"/> (waits run on a threadpool thread, UI
+    /// stays responsive) and only then close/exit/launch the installer.
+    /// Those callers live outside this file; until they migrate, the freeze
+    /// is bounded and documented rather than traded for data safety.
+    /// Behavior note for moha: worst-case freeze unchanged today;
+    /// ShutdownAsync is ready for the caller migration.
+    /// </para>
     /// </summary>
     public static void Shutdown()
     {
+        if (Interlocked.Exchange(ref _shutdownClaimed, 1) == 1)
+        {
+            // Another thread owns shutdown: wait for teardown to actually
+            // finish (returning early could let the update flow exit or
+            // launch the installer mid-teardown). Re-entrant call from the
+            // owning thread (a Dispose calling back) returns immediately.
+            if (Volatile.Read(ref _shutdownOwnerThreadId) != Environment.CurrentManagedThreadId)
+            {
+                ShutdownCompleted.Wait();
+            }
+
+            return;
+        }
+
+        Volatile.Write(ref _shutdownOwnerThreadId, Environment.CurrentManagedThreadId);
+        try
+        {
+            ShutdownCore();
+        }
+        finally
+        {
+            ShutdownCompleted.Set();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Shutdown"/> on a threadpool thread, for UI-thread callers
+    /// that can await: the bounded drains no longer freeze the
+    /// window/dialog. The caller MUST await this before exiting the process
+    /// or launching the update installer — fire-and-forget would race
+    /// teardown exactly like returning early from the synchronous form.
+    /// </summary>
+    public static Task ShutdownAsync() => Task.Run(Shutdown);
+
+    private static void ShutdownCore()
+    {
+        // Audit 2026-12-28 H1 (narrow part of the KNOWN-deferred quiesce):
+        // before tearing anything down, stop new work and wait — bounded —
+        // for a whole-database maintenance operation (restore/clear/backup)
+        // and an in-flight inbound scan/import to finish. Closing mid-restore
+        // previously cleared the pool and released the instance guard under
+        // the swap, letting a second launch migrate over a half-swapped DB.
+        // The waits happen BEFORE taking Gate: maintenance/import code paths
+        // read services through Require's fast path, and holding Gate here
+        // could deadlock against them. Trakt sync / cloud hydration are
+        // still only cancelled (broader quiesce remains deferred).
+        if (_closed)
+        {
+            return;
+        }
+        _closed = true;
+
+        var watcherToDrain = _inboundWatcher;
+        try { watcherToDrain?.Dispose(); } catch { }
+        if (watcherToDrain is not null && !watcherToDrain.WaitForIdle(TimeSpan.FromSeconds(60)))
+        {
+            Trace.WriteLine("[AppServices] Inbound scan/import did not finish within 60s of shutdown; continuing shutdown.");
+        }
+
+        var maintenanceGateHeld = false;
+        try
+        {
+            maintenanceGateHeld = DbMaintenanceGate.Wait(TimeSpan.FromSeconds(120));
+            if (!maintenanceGateHeld)
+            {
+                Trace.WriteLine("[AppServices] Database maintenance did not finish within 120s of shutdown; continuing shutdown.");
+            }
+        }
+        catch (Exception gateError)
+        {
+            Trace.WriteLine($"[AppServices] Waiting for database maintenance on shutdown failed: {gateError.Message}");
+        }
+
+        try
+        {
         lock (Gate)
         {
-            _closed = true;
             try
             {
                 _cloudHydrationCts?.Cancel();
@@ -1613,6 +1840,14 @@ internal static class AppServices
             SafeDispose(_instanceGuard);
             _instanceGuard = null;
         }
+        }
+        finally
+        {
+            if (maintenanceGateHeld)
+            {
+                try { DbMaintenanceGate.Release(); } catch { }
+            }
+        }
     }
 
     private static void SafeDispose(IDisposable? disposable)
@@ -1651,7 +1886,7 @@ internal static class AppServices
         _connectionString = null;
         _library = null;
         _catalogFactory = null;
-        _revisionTracker = null;
+        ReplaceRevisionTracker(null);
         _personal = null;
         _watchHistory = null;
         _viewingActivity = null;
@@ -2055,6 +2290,23 @@ internal static class AppServices
     private static T Require<T>(ref T? service)
         where T : class
     {
+        // Audit 2026-12-28 H6 (narrow): once initialized, never re-enter
+        // Initialize()/Gate on the caller's thread — a UI-thread property
+        // read must not freeze behind the init lock or Shutdown's waits.
+        // During startup (_initialized false) behavior is unchanged: fields
+        // are assigned incrementally, so only the Gate path may publish.
+        var existing = service;
+        if (_initialized && existing is not null)
+        {
+            return existing;
+        }
+
+        if (_closed)
+        {
+            throw new InvalidOperationException(
+                InitializationError ?? "The application is shutting down.");
+        }
+
         Initialize();
         return service ?? throw new InvalidOperationException(
             InitializationError ?? "The application services are unavailable.");

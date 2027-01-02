@@ -39,6 +39,7 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
 
     private readonly Action<string> _onAction;
     private readonly StackPanel _cardsPanel;
+    private bool _actionInvoked;
     private string _tab = "all";
     private string _query = string.Empty;
 
@@ -252,6 +253,10 @@ public sealed class DiscoverFeaturesDialog : ContentDialog
         }
         button.Click += (sender, args) =>
         {
+            // Hide() is not instantaneous: a rapid double-click must not
+            // navigate / trigger the action twice.
+            if (_actionInvoked) return;
+            _actionInvoked = true;
             Hide();
             _onAction(route);
         };

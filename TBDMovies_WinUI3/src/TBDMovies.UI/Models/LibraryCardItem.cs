@@ -202,5 +202,14 @@ public sealed record LibraryCardItem : INotifyPropertyChanged, IDisposable
         ? LocalizationService.Text("TvShow")
         : LocalizationService.Text("Movie");
 
+    // Identity equality: this is a mutable UI row (selection/hover state), so
+    // the record's synthesized value equality would change its hash code
+    // whenever IsSelected flips — corrupting any Dictionary/HashSet keyed by
+    // the card (e.g. the Library marquee pre-drag selection snapshot).
+    public bool Equals(LibraryCardItem? other) => ReferenceEquals(this, other);
+
+    public override int GetHashCode() =>
+        System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+
     public override string ToString() => Title;
 }

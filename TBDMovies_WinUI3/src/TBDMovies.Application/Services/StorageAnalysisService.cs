@@ -390,8 +390,28 @@ public static class StorageAnalysisService
                 continue;
             }
 
-            foreach (var filePath in enumeratedFiles)
+            // Audit 2026-12-29 B: EnumerateFiles is lazy - a root that disconnects or a
+            // subdirectory that becomes inaccessible mid-walk throws during iteration, not
+            // at creation. Keep whatever was collected and move to the next root instead of
+            // losing the whole deep scan.
+            using var enumerator = enumeratedFiles.GetEnumerator();
+            while (true)
             {
+                string filePath;
+                try
+                {
+                    if (!enumerator.MoveNext())
+                    {
+                        break;
+                    }
+
+                    filePath = enumerator.Current;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    break;
+                }
+
                 ct.ThrowIfCancellationRequested();
 
                 if (PathSafetyGuards.HasAlternateDataStream(filePath))
@@ -845,14 +865,46 @@ public static class StorageAnalysisService
 
     private static List<MediaFileStorageRow> DeduplicateRows(IReadOnlyList<MediaFileStorageRow> rows)
     {
-        var seenIds = new HashSet<int>();
+        // Audit 2026-12-29 B: dedupe by physical path as well as by id. The same file can
+        // reach here under two ids via aliased paths (\\?\ / \\?\UNC\ prefix vs plain);
+        // counting it twice makes FindLibraryDuplicates recommend recycling the only
+        // copy and double-counts it in storage totals. A present row wins over a missing
+        // alias so duplicate detection still sees the file that is actually on disk.
+        // Deferred: mapped-drive (Z:\...) vs its UNC target cannot be collapsed
+        // lexically — that needs volume resolution, so those aliases still count twice.
+        var indexById = new Dictionary<int, int>();
+        var indexByPath = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var result = new List<MediaFileStorageRow>(rows.Count);
         foreach (var row in rows)
         {
-            if (seenIds.Add(row.MediaFileId))
+            var pathKey = NormalizePathForDedup(row.FilePath);
+            int? existingIndex = null;
+            if (indexById.TryGetValue(row.MediaFileId, out var byId))
             {
-                result.Add(row);
+                existingIndex = byId;
             }
+            else if (pathKey.Length > 0 && indexByPath.TryGetValue(pathKey, out var byPath))
+            {
+                existingIndex = byPath;
+            }
+
+            if (existingIndex is int index)
+            {
+                if (row.IsPresent && !result[index].IsPresent)
+                {
+                    result[index] = row;
+                }
+
+                continue;
+            }
+
+            indexById[row.MediaFileId] = result.Count;
+            if (pathKey.Length > 0)
+            {
+                indexByPath[pathKey] = result.Count;
+            }
+
+            result.Add(row);
         }
 
         return result;
@@ -971,6 +1023,20 @@ public static class StorageAnalysisService
         }
 
         var trimmed = filePath.Trim();
+
+        // Strip Windows extended-length prefixes so \\?\D:\... dedupes
+        // against D:\... and \\?\UNC\server\share against
+        // \\server\share (GetFullPath preserves the prefix, so without
+        // this the aliases never collapse).
+        if (trimmed.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = @"\\" + trimmed[@"\\?\UNC\".Length..];
+        }
+        else if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            trimmed = trimmed[@"\\?\".Length..];
+        }
+
         try
         {
             if (Path.IsPathFullyQualified(trimmed))

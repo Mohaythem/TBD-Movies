@@ -66,9 +66,10 @@ public sealed class WatchHistoryConcurrencyTests : IDisposable
         var watchTask = Task.Run(() =>
         {
             start.SignalAndWait();
+            var baseTime = DateTimeOffset.UtcNow.AddMinutes(-watchWrites);
             for (var i = 0; i < watchWrites; i++)
             {
-                try { personal.AddWatchEvent(movieId, DateTimeOffset.Now, DateTimeOffset.Now); }
+                try { personal.AddWatchEvent(movieId, baseTime.AddSeconds(i), DateTimeOffset.UtcNow); }
                 catch (Exception ex) { failures.Enqueue(ex); return; }
             }
         });

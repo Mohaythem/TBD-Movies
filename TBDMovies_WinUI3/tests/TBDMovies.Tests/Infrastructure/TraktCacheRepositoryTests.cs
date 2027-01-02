@@ -60,7 +60,7 @@ public sealed class TraktCacheRepositoryTests : IDisposable
     {
         MigrateTo18();
         var repository = new TraktCacheRepository(_cs);
-        var payload = System.Text.Json.JsonSerializer.Serialize(new string('x', 16 * 1024));
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { blob = new string('x', 16 * 1024) });
         repository.SaveComplete("Account_A", "history", payload, DateTimeOffset.UtcNow);
         Assert.Empty(repository.List("account_a"));
         var summary = Assert.Single(repository.List("Account_A"));

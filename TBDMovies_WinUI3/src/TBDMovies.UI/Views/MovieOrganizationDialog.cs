@@ -185,6 +185,14 @@ internal sealed class MovieOrganizationDialog : ContentDialog
     internal async Task<OrganizationPreview?> ShowEditorAsync()
     {
         _dismissed = false; _preview = null;
+        // This instance is reused on Back: a successful PreparePreview left
+        // the controls disabled (only a cancelled prepare re-enables them),
+        // so reset to editable before every showing or the retained-values
+        // Back flow is dead except for Cancel.
+        _preparing = false;
+        _files.IsEnabled = _choose.IsEnabled = true;
+        _name.IsEnabled = File is not null;
+        UpdateReview();
         var handedOff = false;
         try
         {
@@ -273,6 +281,7 @@ internal sealed class MovieOrganizationDialog : ContentDialog
 
     private async void PreparePreview(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
+        if (_preparing) { args.Cancel = true; return; }
         var deferral = args.GetDeferral();
         _preparing = true; UpdateReview();
         _files.IsEnabled = _name.IsEnabled = _choose.IsEnabled = false;
@@ -303,10 +312,18 @@ internal sealed class MovieOrganizationDialog : ContentDialog
         finally
         {
             _preparing = false;
-            _files.IsEnabled = _choose.IsEnabled = true;
-            _name.IsEnabled = File is not null;
-            UpdateReview();
-            if (args.Cancel && !_dismissed && _isCurrent()) _name.Focus(FocusState.Programmatic);
+            if (args.Cancel)
+            {
+                // Only a cancelled (staying-open) editor becomes editable
+                // again. On success the dialog is closing: re-enabling the
+                // primary button before the deferral completes would let a
+                // second click start another preview and leak/overwrite the
+                // first one.
+                _files.IsEnabled = _choose.IsEnabled = true;
+                _name.IsEnabled = File is not null;
+                UpdateReview();
+                if (!_dismissed && _isCurrent()) _name.Focus(FocusState.Programmatic);
+            }
             deferral.Complete();
         }
     }

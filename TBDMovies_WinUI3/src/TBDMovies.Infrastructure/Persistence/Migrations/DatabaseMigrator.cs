@@ -893,6 +893,10 @@ public class DatabaseMigrator
         if (currentVersion == LatestVersion && targetVersion == LatestVersion)
         {
             ValidateSchema(connection, exhaustive: false);
+            // Audit 2026-12-31 27-14: sweep pre-existing polymorphic
+            // orphans even on the already-current fast path — that is
+            // exactly where long-lived databases sit.
+            SweepPolymorphicOrphans(connection);
             return;
         }
 
@@ -957,8 +961,93 @@ public class DatabaseMigrator
         }
 
         if (targetVersion == LatestVersion) ValidateSchema(connection);
+        // Audit 2026-12-31 27-14: see SweepPolymorphicOrphans.
+        SweepPolymorphicOrphans(connection);
         if (verifiedBackupPath is not null)
             DatabaseSafetyBackup.PruneAfterSuccessfulMigration(verifiedBackupPath);
+    }
+
+/// <summary>
+    /// Audit 2026-12-31 27-14: personal_ratings (v30) and localized_metadata
+    /// (v32) key rows polymorphically by catalog id with no foreign key.
+    /// Entity deletes now remove their rows in the same transaction
+    /// (PolymorphicEntityCleanup), but orphans created before that fix — or
+    /// by any path that deleted a parent with foreign_keys off — were never
+    /// swept. Catalog ids are plain INTEGER PRIMARY KEYs, so SQLite can
+    /// reuse a deleted max-row id and an orphan rating would reattach to a
+    /// different title (and sync to Trakt under its TMDB id).
+    ///
+    /// This idempotent anti-join sweep runs on every Migrate (no schema
+    /// bump) in one transaction and deletes only rows whose parent
+    /// definitively does not exist: known kind/type values only, and a
+    /// statement is skipped entirely unless the child and every parent
+    /// table it references exist (pre-v30/v32 or minimal schemas). Rows
+    /// with unknown kind/type values are left alone. All other child
+    /// tables have real FKs (cascades + EnsureForeignKeyIntegrity), so
+    /// these two are the only same-shape tables.
+    /// </summary>
+    private static void SweepPolymorphicOrphans(SqliteConnection connection)
+    {
+        var sweepRatings = TableExists(connection, "personal_ratings")
+            && TableExists(connection, "movies")
+            && TableExists(connection, "tv_shows")
+            && TableExists(connection, "tv_episodes");
+        var sweepLocalized = TableExists(connection, "localized_metadata")
+            && TableExists(connection, "movies")
+            && TableExists(connection, "tv_shows")
+            && TableExists(connection, "tv_seasons")
+            && TableExists(connection, "tv_episodes");
+        if (!sweepRatings && !sweepLocalized)
+        {
+            return;
+        }
+
+        using var tx = connection.BeginTransaction(deferred: false);
+        if (sweepRatings)
+        {
+            ExecuteSweep(connection, tx, """
+                DELETE FROM personal_ratings
+                 WHERE (media_kind = 'MOVIE'
+                        AND NOT EXISTS (SELECT 1 FROM movies WHERE movies.id = personal_ratings.media_id))
+                    OR (media_kind = 'SHOW'
+                        AND NOT EXISTS (SELECT 1 FROM tv_shows WHERE tv_shows.id = personal_ratings.media_id))
+                    OR (media_kind = 'EPISODE'
+                        AND NOT EXISTS (SELECT 1 FROM tv_episodes WHERE tv_episodes.id = personal_ratings.media_id));
+                """);
+        }
+
+        if (sweepLocalized)
+        {
+            ExecuteSweep(connection, tx, """
+                DELETE FROM localized_metadata
+                 WHERE (entity_type = 'movie'
+                        AND NOT EXISTS (SELECT 1 FROM movies WHERE movies.id = localized_metadata.entity_id))
+                    OR (entity_type = 'show'
+                        AND NOT EXISTS (SELECT 1 FROM tv_shows WHERE tv_shows.id = localized_metadata.entity_id))
+                    OR (entity_type = 'season'
+                        AND NOT EXISTS (SELECT 1 FROM tv_seasons WHERE tv_seasons.id = localized_metadata.entity_id))
+                    OR (entity_type = 'episode'
+                        AND NOT EXISTS (SELECT 1 FROM tv_episodes WHERE tv_episodes.id = localized_metadata.entity_id));
+                """);
+        }
+
+        tx.Commit();
+    }
+
+    private static bool TableExists(SqliteConnection connection, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;";
+        command.Parameters.AddWithValue("$name", table);
+        return Convert.ToInt64(command.ExecuteScalar()) > 0;
+    }
+
+    private static void ExecuteSweep(SqliteConnection connection, SqliteTransaction transaction, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 
     private static void ValidateSchema(SqliteConnection connection, SqliteTransaction? transaction = null,

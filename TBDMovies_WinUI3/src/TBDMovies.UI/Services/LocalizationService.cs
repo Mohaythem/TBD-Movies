@@ -422,6 +422,7 @@ public static class LocalizationService
         // Library
         ["MoviesTab"] = "Movies",
         ["TvShowsTab"] = "TV Shows",
+        ["TvShows"] = "TV Shows",
         ["MediaTypeLabel"] = "Media type",
         ["LibraryViewModeLabel"] = "Library view",
         ["LibraryViewGrid"] = "Grid",
@@ -433,6 +434,7 @@ public static class LocalizationService
         ["HorizontalEpisodesOnDiskFormat"] = "{0} / {1} episodes on disk",
         ["SearchLibrary"] = "Search your movies",
         ["SearchTvShows"] = "Search your shows",
+        ["SearchAllLibrary"] = "Search your library",
         ["SeasonAvailableFormat"] = "1 season · {0}/{1} on disk",
         ["SeasonsAvailableFormat"] = "{0} seasons · {1}/{2} on disk",
         ["LoadingLibrary"] = "Loading your library…",
@@ -773,6 +775,21 @@ public static class LocalizationService
         ["MarkSelectedUnwatchedFormat"] = "Mark {0} as unwatched",
         ["BatchMarkedWatchedFormat"] = "{0} item(s) marked watched",
         ["BatchMarkedUnwatchedFormat"] = "{0} item(s) marked unwatched",
+        ["MarkUnwatchedConfirmTitle"] = "Remove watch history?",
+        ["MarkUnwatchedConfirmBatchFormat"] = "This removes ALL watch dates (including rewatches) for {0} item(s), and syncs the removal to Trakt. This cannot be undone.",
+        ["MarkUnwatchedConfirmMovieFormat"] = "This removes all {1} watch date(s) for \"{0}\", including rewatches, and syncs the removal to Trakt. This cannot be undone.",
+        ["MarkUnwatchedConfirmShowFormat"] = "This removes the watch history of every season of \"{0}\", and syncs the removal to Trakt. This cannot be undone.",
+        ["MarkUnwatchedConfirmSeasonFormat"] = "This removes the watch history of {1} of \"{0}\", and syncs the removal to Trakt. This cannot be undone.",
+        ["BatchWatchedPartialFormat"] = "Only {0} of {1} item(s) were updated; the rest were left unchanged.",
+        ["AddMediaBusyDrop"] = "Add Media is busy right now. Wait for the current scan or import to finish, then drop the files again.",
+        ["LogCopyFailed"] = "Could not copy the log. The clipboard may be busy; try again.",
+        ["LogOverwriteTitle"] = "Overwrite saved log?",
+        ["LogOverwriteMessageFormat"] = "\"{0}\" already exists. Saving will replace its contents.",
+        ["LogOverwriteAction"] = "Overwrite",
+        ["StartupFailedTitle"] = "TBD Movies could not start",
+        ["StartupFailedBody"] = "Something went wrong while starting the app, so the library could not be loaded. The error was recorded in the diagnostics log. Close the app and try again.",
+        ["StartupWarningBody"] = "Something went wrong during startup, but the library loaded. The error was recorded in the diagnostics log.",
+        ["StartupFailedExit"] = "Close app",
         ["ExcludeSelectedFormat"] = "Exclude {0}",
         ["UnexcludeSelectedFormat"] = "Remove exclusion ({0})",
         ["CollectionSectionHeadingFormat"] = "Part of {0}",
@@ -992,6 +1009,7 @@ public static class LocalizationService
         ["SearchingTmdb"] = "Searching TMDB…",
         ["MatchingProgress"] = "Updating metadata…",
         ["NoMatchesFound"] = "No matches found.",
+        ["MatchQueryChangedSearchAgain"] = "The search text changed while searching. Press Search again.",
         ["TmdbNotConfiguredPrompt"] = "TMDB is not configured. Enter your Read Access Token in Settings to enable matching.",
         ["TmdbConnectionSuccess"] = "Successfully connected to TMDB.",
         ["TmdbConnectionFailed"] = "Connection to TMDB failed.",
@@ -1051,6 +1069,7 @@ public static class LocalizationService
         ["ClearFolder"] = "Clear",
         ["InboundIgnoredCountFormat"] = "{0} files ignored in automatic scans",
         ["ClearIgnoredList"] = "Clear ignored list",
+        ["ClearIgnoredConfirmBodyFormat"] = "{0} ignored files will become eligible for automatic import again on the next scan. Clear the ignored list?",
         ["RefreshInbound"] = "Refresh Inbound",
         ["QuickScanInbound"] = "Quick Scan Downloads",
         ["QuickScanScanning"] = "Scanning…",
@@ -1259,6 +1278,7 @@ public static class LocalizationService
         ["CloudOnlyNoLocalFile"] = "Tracked via Trakt · No local file",
         ["ConfirmDisconnectTraktTitle"] = "Disconnect from Trakt?",
         ["ConfirmDisconnectTraktBody"] = "Disconnect your Trakt account from TBD Movies? Your local library and offline cache will be kept.",
+        ["TraktConfigChangeDisconnectBody"] = "Saving this Trakt configuration will disconnect the currently connected Trakt account. Your local library and offline cache will be kept. Continue?",
         ["ConfirmRemoveSubDlTitle"] = "Remove SubDL API Key?",
         ["ConfirmRemoveSubDlBody"] = "Remove the saved SubDL API key? You will need to enter it again to download subtitles from SubDL.",
         ["TraktSyncStartedToast"] = "Syncing with Trakt…",
@@ -1788,6 +1808,7 @@ public static class LocalizationService
         // Library
         ["MoviesTab"] = "أفلام",
         ["TvShowsTab"] = "مسلسلات",
+        ["TvShows"] = "مسلسلات",
         ["MediaTypeLabel"] = "نوع الوسائط",
         ["LibraryViewModeLabel"] = "عرض المكتبة",
         ["LibraryViewGrid"] = "شبكة",
@@ -1799,6 +1820,7 @@ public static class LocalizationService
         ["HorizontalEpisodesOnDiskFormat"] = "{0} / {1} حلقة على القرص",
         ["SearchLibrary"] = "ابحث في أفلامك",
         ["SearchTvShows"] = "ابحث في مسلسلاتك",
+        ["SearchAllLibrary"] = "ابحث في مكتبتك",
         ["SeasonAvailableFormat"] = "موسم واحد · {0}/{1} على القرص",
         ["SeasonsAvailableFormat"] = "{0} مواسم · {1}/{2} على القرص",
         ["LoadingLibrary"] = "جارٍ تحميل مكتبتك…",
@@ -2141,6 +2163,21 @@ public static class LocalizationService
         ["MarkSelectedUnwatchedFormat"] = "إلغاء مشاهدة {0}",
         ["BatchMarkedWatchedFormat"] = "تم تحديد {0} عنصر كمشاهَد",
         ["BatchMarkedUnwatchedFormat"] = "تم إلغاء مشاهدة {0} عنصر",
+        ["MarkUnwatchedConfirmTitle"] = "حذف سجل المشاهدة؟",
+        ["MarkUnwatchedConfirmBatchFormat"] = "ده هيحذف كل تواريخ المشاهدة (بما فيها الإعادات) لعدد {0} عنصر، وهيزامن الحذف مع Trakt. مفيش تراجع بعد كده.",
+        ["MarkUnwatchedConfirmMovieFormat"] = "ده هيحذف كل تواريخ مشاهدة \"{0}\" وعددها {1} (بما فيها الإعادات)، وهيزامن الحذف مع Trakt. مفيش تراجع بعد كده.",
+        ["MarkUnwatchedConfirmShowFormat"] = "ده هيحذف سجل مشاهدة كل مواسم \"{0}\"، وهيزامن الحذف مع Trakt. مفيش تراجع بعد كده.",
+        ["MarkUnwatchedConfirmSeasonFormat"] = "ده هيحذف سجل مشاهدة {1} من \"{0}\"، وهيزامن الحذف مع Trakt. مفيش تراجع بعد كده.",
+        ["BatchWatchedPartialFormat"] = "اتحدّث {0} بس من {1} عنصر؛ الباقي زي ما هو من غير تغيير.",
+        ["AddMediaBusyDrop"] = "إضافة الوسائط مشغولة دلوقتي. استنى لما الفحص أو الاستيراد الحالي يخلص، وبعدين اسحب الملفات تاني.",
+        ["LogCopyFailed"] = "معرفناش ننسخ السجل. الحافظة ممكن تكون مشغولة؛ جرّب تاني.",
+        ["LogOverwriteTitle"] = "استبدال السجل المحفوظ؟",
+        ["LogOverwriteMessageFormat"] = "\"{0}\" موجود أصلًا. الحفظ هيستبدل محتواه.",
+        ["LogOverwriteAction"] = "استبدال",
+        ["StartupFailedTitle"] = "TBD Movies معرفش يبدأ",
+        ["StartupFailedBody"] = "حصلت مشكلة أثناء بدء التطبيق، فالمكتبة معرفتش تتحمّل. الخطأ اتسجل في سجل التشخيص. اقفل التطبيق وجرّب تاني.",
+        ["StartupWarningBody"] = "حصلت مشكلة أثناء بدء التشغيل، بس المكتبة اتحمّلت. الخطأ اتسجل في سجل التشخيص.",
+        ["StartupFailedExit"] = "إغلاق التطبيق",
         ["ExcludeSelectedFormat"] = "استبعاد {0}",
         ["UnexcludeSelectedFormat"] = "إلغاء استبعاد {0}",
         ["CollectionSectionHeadingFormat"] = "جزء من {0}",
@@ -2360,6 +2397,7 @@ public static class LocalizationService
         ["SearchingTmdb"] = "جاري البحث في TMDB…",
         ["MatchingProgress"] = "جاري تحديث البيانات…",
         ["NoMatchesFound"] = "لم يتم العثور على نتائج مطابقة.",
+        ["MatchQueryChangedSearchAgain"] = "تغيّر نص البحث أثناء البحث. اضغط بحث مرة أخرى.",
         ["TmdbNotConfiguredPrompt"] = "لم يتم ضبط TMDB بعد. أدخل رمز القراءة في الإعدادات لتفعيل المطابقة.",
         ["TmdbConnectionSuccess"] = "تم الاتصال بـ TMDB بنجاح.",
         ["TmdbConnectionFailed"] = "فشل الاتصال بـ TMDB.",
@@ -2419,6 +2457,7 @@ public static class LocalizationService
         ["ClearFolder"] = "مسح",
         ["InboundIgnoredCountFormat"] = "{0} ملفات متجاهلة في الفحص التلقائي",
         ["ClearIgnoredList"] = "مسح قائمة التجاهل",
+        ["ClearIgnoredConfirmBodyFormat"] = "ستصبح {0} ملفات متجاهلة مؤهلة للاستيراد التلقائي مرة أخرى في الفحص التالي. هل تريد مسح قائمة التجاهل؟",
         ["RefreshInbound"] = "تحديث الوارد",
         ["QuickScanInbound"] = "فحص سريع للتنزيلات",
         ["QuickScanScanning"] = "جارٍ الفحص…",
@@ -2627,6 +2666,7 @@ public static class LocalizationService
         ["CloudOnlyNoLocalFile"] = "متابَع عبر Trakt · بدون ملف محلي",
         ["ConfirmDisconnectTraktTitle"] = "قطع الاتصال بـ Trakt؟",
         ["ConfirmDisconnectTraktBody"] = "هل تريد قطع اتصال حساب Trakt من التطبيق؟ سيتم الاحتفاظ بمكتبتك المحلية والذاكرة المؤقتة دون اتصال.",
+        ["TraktConfigChangeDisconnectBody"] = "حفظ إعدادات Trakt هذه سيقطع اتصال حساب Trakt المتصل حالياً. سيتم الاحتفاظ بمكتبتك المحلية والذاكرة المؤقتة دون اتصال. هل تريد المتابعة؟",
         ["ConfirmRemoveSubDlTitle"] = "حذف مفتاح SubDL؟",
         ["ConfirmRemoveSubDlBody"] = "هل تريد حذف مفتاح SubDL المحفوظ؟ ستحتاج إلى إدخاله مجدداً لتحميل الترجمات من SubDL.",
         ["TraktSyncStartedToast"] = "جارٍ المزامنة مع Trakt…",
@@ -2787,6 +2827,17 @@ public static class LocalizationService
             ? value
             : English.TryGetValue(key, out value) ? value : key;
     }
+
+    /// <summary>
+    /// Resolves a key that may come from a lower layer as a diagnostic code
+    /// (e.g. an availability ErrorCode such as "NoRoot" or an exception type
+    /// name). Unknown codes fall back to a real message instead of rendering
+    /// the raw code to the user.
+    /// </summary>
+    public static string TextOrDefault(string? key, string fallbackKey) =>
+        !string.IsNullOrWhiteSpace(key) && English.ContainsKey(key)
+            ? Text(key)
+            : Text(fallbackKey);
 
     public static string Format(string key, params object[] arguments) =>
         Digits(string.Format(Culture, Text(key), arguments));

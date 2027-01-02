@@ -70,7 +70,11 @@ public sealed class AvailabilityInspector : IAvailabilityInspector
                 var attributes = _attributes(root);
                 return (attributes & FileAttributes.Directory) != 0;
             }
-            return new DriveInfo(root).IsReady;
+            // Audit 2026-12-29 D: DriveInfo rejects extended-length roots
+            // (\\?\C:\) with ArgumentException, reporting a healthy local
+            // drive as unavailable for any \\?\ spelled catalog path.
+            var driveRoot = root.StartsWith(@"\\?\", StringComparison.Ordinal) ? root[4..] : root;
+            return new DriveInfo(driveRoot).IsReady;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
             or System.ComponentModel.Win32Exception) { return false; }

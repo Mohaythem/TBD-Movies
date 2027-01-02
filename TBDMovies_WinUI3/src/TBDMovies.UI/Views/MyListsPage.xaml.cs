@@ -11,6 +11,7 @@ using TBDMovies.UI.Models;
 using TBDMovies.UI.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -44,6 +45,82 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     private IReadOnlyList<HomeActivityCard>? _continueItems;
     private IReadOnlyList<WatchHistoryCardRecord>? _historyItems;
     private Exception? _activityReadError;
+
+    /// <summary>Last list-members read failure, rendered as an error state instead of "empty" (B3-M6).</summary>
+    private Exception? _listReadError;
+
+    /// <summary>Last custom-lists read failure; the previous tabs/selection are kept while it is set.</summary>
+    private Exception? _customListsReadError;
+
+    /// <summary>
+    /// True while the header InfoBar shows the custom-lists first-load failure
+    /// (review 2026-12-27 #23), so Refresh can hide exactly that bar again and
+    /// never clobber an unrelated feedback message.
+    /// </summary>
+    private bool _customListsErrorBarShown;
+
+    /// <summary>The failure instance the user dismissed; a new failure re-shows the bar.</summary>
+    private Exception? _customListsErrorDismissed;
+
+    private Button? _customListsRetryButton;
+
+    /// <summary>
+    /// First-load custom-lists failure: the read failed and no previous tabs were
+    /// retained, so the custom tabs simply vanish. That state must render as an
+    /// error with a retry, not as "no custom lists" (B3-M6, review #23). With
+    /// retained tabs the previous selection keeps working and stays silent.
+    /// </summary>
+    private bool CustomListsFirstLoadFailed =>
+        _customListsReadError is not null && _customLists.Count == 0;
+
+    /// <summary>List dialogs currently open, so a double-click cannot queue a second one (B3-M4).</summary>
+    private readonly HashSet<string> _listDialogsInFlight = new();
+
+    /// <summary>
+    /// Serializes this page's Trakt pushes in click order (B3-M5): each push chains onto the previous
+    /// one instead of racing on the thread pool, so a rapid add→remove cannot land reversed.
+    /// </summary>
+    private Task _traktPushChain = Task.CompletedTask;
+
+    /// <summary>
+    /// Registers the push's pending Trakt action synchronously, in click order,
+    /// before the push waits its turn in the chain (review 2026-12-27 M2):
+    /// exiting while an earlier push is still on the network must not lose the
+    /// last click's pending row and resurrect the removed state on next sync.
+    /// Custom-list items pass null — the repository already registers their
+    /// pending ADD/REMOVE at add/remove time.
+    /// </summary>
+    private static Action RegisterPending(ITraktUiActions trakt, Action<TraktSyncService> register) =>
+        () =>
+        {
+            if (trakt is TraktSyncService service)
+            {
+                register(service);
+            }
+        };
+
+    private void EnqueueTraktPush(Action? registerPending, Func<Task> push)
+    {
+        // Called on the UI thread in click order; chaining preserves that order end to end.
+        try
+        {
+            registerPending?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt pending registration failed: {ex.Message}");
+        }
+
+        _traktPushChain = _traktPushChain.ContinueWith(
+            async _ =>
+            {
+                try { await push().ConfigureAwait(false); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt push failed: {ex.Message}"); }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.None,
+            TaskScheduler.Default).Unwrap();
+    }
 
     /// <summary>The custom-list tabs created in code, so a rebuild can remove exactly its own tabs.</summary>
     private readonly List<(RadioButton Tab, TextBlock Label, int ListId)> _dynamicTabs = [];
@@ -382,6 +459,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         _continueItems = null;
         _historyItems = null;
         _activityReadError = null;
+        _listReadError = null;
     }
 
     private static bool CustomListsChanged(IReadOnlyList<CustomList> previous, IReadOnlyList<CustomList> next)
@@ -427,6 +505,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         _customLists = _isActivated ? LoadCustomLists() : Array.Empty<CustomList>();
         if (CustomListsChanged(previousLists, _customLists))
         {
+            // The list set changed, so cached section items may miss new members of the open
+            // list (B3-M1): drop the section cache before refreshing, like the unchanged path.
+            _sectionItems = null;
+            _sectionKey = null;
             RebuildTabs();
             Refresh();
             return;
@@ -443,7 +525,13 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     ? freshItems
                     : freshItems.Where(item => MediaTitleSearch.Matches(item.Title, item.CanonicalTitle, item.Year, _query)).ToArray();
 
-                if (_displayedItems is not null && AreItemsMatchingInOrder(queryItems, _displayedItems))
+                // The diff state does not carry watched/rating, so a sync that only flips those
+                // must not be suppressed either (B3-M3).
+                if (_displayedItems is not null && AreItemsMatchingInOrder(queryItems, _displayedItems)
+                    && queryItems.Count == _displayedItems.Count
+                    && queryItems.Zip(_displayedItems).All(pair =>
+                        IsListItemWatched(pair.First) == IsListItemWatched(pair.Second)
+                        && GetListItemRating(pair.First) == GetListItemRating(pair.Second)))
                 {
                     _sectionItems = freshItems;
                     _sectionKey = definition.Key;
@@ -456,10 +544,21 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         Refresh();
     }
 
-    private static IReadOnlyList<CustomList> LoadCustomLists()
+    private IReadOnlyList<CustomList> LoadCustomLists()
     {
-        try { return AppServices.Personal.ListCustomLists(); }
-        catch (Exception) { return Array.Empty<CustomList>(); }
+        try
+        {
+            var lists = AppServices.Personal.ListCustomLists();
+            _customListsReadError = null;
+            return lists;
+        }
+        catch (Exception error)
+        {
+            // A failed read is not "no lists" (B3-M6): keep the previous tabs and selection
+            // instead of vanishing every custom list and resetting to watch-later.
+            _customListsReadError = error;
+            return _customLists;
+        }
     }
 
     public void ApplyLocalization()
@@ -479,6 +578,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         DeleteListMenuItem.Text = LocalizationService.Text("Delete") ?? "Delete";
         var moreOptionsLabel = LocalizationService.Text("MoreOptions");
         ToolTipService.SetToolTip(ListMoreOptionsButton, moreOptionsLabel);
+        AutomationProperties.SetName(ListMoreOptionsButton, moreOptionsLabel);
         ListMoreOptionsButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, moreOptionsLabel);
         ListMoreOptionsMenuFlyout.Placement = LocalizationService.FlowDirection == FlowDirection.RightToLeft
             ? FlyoutPlacementMode.BottomEdgeAlignedLeft
@@ -487,9 +587,11 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         UnwatchedOnlyToggleText.Text = LocalizationService.Text("UnwatchedOnly");
         var randomLabel = LocalizationService.Text("PickRandomUnwatched");
         ToolTipService.SetToolTip(RandomPickerButton, randomLabel);
+        AutomationProperties.SetName(RandomPickerButton, randomLabel);
         RandomPickerButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, randomLabel);
         var backToTopLabel = LocalizationService.Text("BackToTop");
         ToolTipService.SetToolTip(ScrollToTopButton, backToTopLabel);
+        AutomationProperties.SetName(ScrollToTopButton, backToTopLabel);
         ScrollToTopButton.SetValue(Microsoft.UI.Xaml.Automation.AutomationProperties.NameProperty, backToTopLabel);
         SortOrderItem.Text = LocalizationService.Text("SortListOrder");
         SortTitleItem.Text = LocalizationService.Text("Title");
@@ -653,6 +755,8 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
+        UpdateCustomListsErrorBar();
+
         if (isActivity)
         {
             if (definition.Key == "continue-watching")
@@ -706,6 +810,24 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         {
             RestoreScrollOffset(definition.Key, ListGrid);
             _ = HydrateCloudPostersAsync(_displayedItems);
+            return;
+        }
+
+        // A failed read must not look like an empty list (B3-M6): the user could delete a
+        // list that only appears empty. Show the error with a retry, like the activity path.
+        // The custom-lists first-load failure takes precedence: its tabs are missing
+        // entirely, which "ListEmpty / AddMovies" would misrepresent (review #23).
+        if (CustomListsFirstLoadFailed)
+        {
+            SetEmptyStateError(_customListsReadError!);
+            ScrollActiveGridToTop(disableAnimation: true);
+            return;
+        }
+
+        if (_listReadError is { } readError)
+        {
+            SetEmptyStateError(readError);
+            ScrollActiveGridToTop(disableAnimation: true);
             return;
         }
 
@@ -803,11 +925,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         if (count != 0) return;
         if (_activityReadError is { } error)
         {
-            EmptyState.Kind = Controls.EmptyStateKind.Default;
-            EmptyState.Title = LocalizationService.Text("Failed");
-            EmptyState.Message = MetadataErrorText.For(error);
-            EmptyState.ActionText = LocalizationService.Text("Retry");
-            EmptyState.IsActionVisible = true;
+            SetEmptyStateError(error);
+            return;
+        }
+        if (CustomListsFirstLoadFailed)
+        {
+            SetEmptyStateError(_customListsReadError!);
             return;
         }
         var searching = _query.Length > 0;
@@ -923,14 +1046,10 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             }
             if (e.ClickedItem is WatchHistoryCardRecord deletedHistory)
             {
-                if (deletedHistory.MediaKind == WatchEventMediaKind.Movie)
-                {
-                    MovieSelected?.Invoke(this, new MovieRecord(0, deletedHistory.Title, deletedHistory.Year ?? 0, string.Empty, 0, [], string.Empty));
-                }
-                else if (deletedHistory.MediaKind == WatchEventMediaKind.Episode)
-                {
-                    ShowSelected?.Invoke(this, new TVShowRecord(0, deletedHistory.Title, deletedHistory.Year ?? 0, [], string.Empty, []));
-                }
+                // Orphaned history (title deleted from the library): navigating with id 0
+                // would be treated as a cloud title matched by name and could open the wrong
+                // remake (B1-M2). Say it is unavailable instead.
+                _ = ShowMessageAsync(LocalizationService.Text("Unavailable"), deletedHistory.Title);
             }
         }
         catch (Exception error)
@@ -944,6 +1063,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     {
         if (_sectionKey == definition.Key && _sectionItems is not null)
         {
+            _listReadError = null;
             return _sectionItems;
         }
 
@@ -962,7 +1082,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
     /// Reads a list's members. System lists contain movies and TV shows; a custom list holds both kinds
     /// together. Returns null when the catalog could not be read.
     /// </summary>
-    private static IReadOnlyList<ListMediaItem>? LoadItems(MediaListDefinition definition)
+    private IReadOnlyList<ListMediaItem>? LoadItems(MediaListDefinition definition)
     {
         try
         {
@@ -991,26 +1111,89 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         show.LocalEpisodeCount > 0,
                         LocalizationService.Text(show.LocalEpisodeCount > 0 ? "Local" : "Unavailable"),
                         int.TryParse(show.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sTmdb) && sTmdb > 0 ? sTmdb : null));
+                _listReadError = null;
                 return movies.Concat(shows).ToArray();
             }
 
             if (ParseCustomKey(definition.Key) is int id)
             {
-                return AppServices.Personal.ListCustomListItems(id).Select(ToListItem).ToArray();
+                var members = AppServices.Personal.ListCustomListItems(id);
+                _listReadError = null;
+                return EnrichCustomListItems(members);
             }
 
+            _listReadError = null;
             return Array.Empty<ListMediaItem>();
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            // Surfaced by Refresh as an error state, never as an empty list (B3-M6).
+            _listReadError = error;
             return null;
         }
     }
 
+    /// <summary>
+    /// Custom-list members must carry the same watched/rating state as system-list cards, or
+    /// Unwatched-only, Tonight's Pick and rating sort silently do nothing (B3-H1). The
+    /// ListCustomListItems query does not select those fields yet (its SQL lives in
+    /// PersonalLibraryRepository), so until it does, enrich here from the catalog projections
+    /// the system lists already use. Members whose DTO already carries the state are left alone.
+    /// </summary>
+    private static IReadOnlyList<ListMediaItem> EnrichCustomListItems(IReadOnlyList<CustomListItem> members)
+    {
+        Dictionary<int, MovieListItem>? moviesById = null;
+        Dictionary<int, MovieListItem>? moviesByTmdb = null;
+        Dictionary<int, TvShowListItem>? showsById = null;
+        Dictionary<int, TvShowListItem>? showsByTmdb = null;
+
+        if (members.Any(m => m.Kind == CustomListMediaKind.Movie && m.Watched is null))
+        {
+            var movies = AppServices.Library.ListMoviesIncludingCloud();
+            moviesById = movies.GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First());
+            moviesByTmdb = movies
+                .Where(m => int.TryParse(m.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tmdb) && tmdb > 0)
+                .GroupBy(m => int.Parse(m.ExternalId!, NumberStyles.Integer, CultureInfo.InvariantCulture))
+                .ToDictionary(g => g.Key, g => g.First());
+        }
+
+        if (members.Any(m => m.Kind == CustomListMediaKind.Show && m.Watched is null))
+        {
+            var shows = AppServices.Tv.ListShowsIncludingCloud();
+            showsById = shows.GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First());
+            showsByTmdb = shows
+                .Where(s => int.TryParse(s.ExternalId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var tmdb) && tmdb > 0)
+                .GroupBy(s => int.Parse(s.ExternalId!, NumberStyles.Integer, CultureInfo.InvariantCulture))
+                .ToDictionary(g => g.Key, g => g.First());
+        }
+
+        return members.Select(member =>
+        {
+            MovieListItem? movie = null;
+            TvShowListItem? show = null;
+            if (member.Kind == CustomListMediaKind.Movie)
+            {
+                if (member.Id > 0) moviesById?.TryGetValue(member.Id, out movie);
+                if (movie is null && member.TmdbId is > 0) moviesByTmdb?.TryGetValue(member.TmdbId.Value, out movie);
+            }
+            else
+            {
+                if (member.Id > 0) showsById?.TryGetValue(member.Id, out show);
+                if (show is null && member.TmdbId is > 0) showsByTmdb?.TryGetValue(member.TmdbId.Value, out show);
+            }
+
+            return ToListItem(member, movie, show);
+        }).ToArray();
+    }
+
     private CancellationTokenSource? _cloudPosterCts;
 
-    /// <summary>Projects a mixed custom-list member (movie or TV show) onto a card item.</summary>
-    private static ListMediaItem ToListItem(CustomListItem item)
+    /// <summary>
+    /// Projects a mixed custom-list member (movie or TV show) onto a card item, carrying the
+    /// watched/rating state (from the DTO when populated, else the enriched catalog row) so
+    /// filtering, picking and rating sort see the truth (B3-H1).
+    /// </summary>
+    private static ListMediaItem ToListItem(CustomListItem item, MovieListItem? catalogMovie = null, TvShowListItem? catalogShow = null)
     {
         var isCloud = item.IsCloudOnly;
         var badgeText = isCloud ? LocalizationService.Text("CloudItem") : LocalizationService.Text(!item.IsMissing ? "Local" : "OnlineOnly");
@@ -1022,17 +1205,30 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
         if (item.Kind == CustomListMediaKind.Show)
         {
+            // Watched for a show is WatchedEpisodeCount > 0 (same semantics as system lists),
+            // so the counts must be real, not the empty-season default.
+            var counts = catalogShow is not null
+                ? new ShowCounts(catalogShow.SeasonCount, catalogShow.EpisodeCount,
+                    catalogShow.EpisodesWithLocalFile, catalogShow.MissingEpisodeCount,
+                    catalogShow.WatchedEpisodeCount)
+                : item.WatchedEpisodeCount is int watchedEpisodes
+                    ? new ShowCounts(0, item.EpisodeCount ?? watchedEpisodes, 0, 0, watchedEpisodes)
+                    : item.Watched == true ? new ShowCounts(0, 1, 0, 0, 1) : null;
             var show = new TVShowRecord(
-                item.Id, item.Title, item.Year ?? 0, [], string.Empty, [], PosterReference: posterRef,
+                item.Id, item.Title, item.Year ?? 0, [], string.Empty, [], counts,
+                PosterReference: posterRef,
                 CustomDisplayTitle: item.CustomDisplayTitle, CanonicalTitle: item.CanonicalTitle,
-                ExternalId: item.TmdbId?.ToString(CultureInfo.InvariantCulture));
+                ExternalId: item.TmdbId?.ToString(CultureInfo.InvariantCulture),
+                Rating: item.Rating ?? catalogShow?.Rating);
             return new ListMediaItem(show, isCloud, !item.IsMissing && !isCloud, badgeText, item.TmdbId);
         }
 
         var movie = new MovieRecord(
-            item.Id, item.Title, item.Year ?? 0, string.Empty, 0, [], string.Empty,
+            item.Id, item.Title, item.Year ?? 0, string.Empty,
+            item.Rating ?? catalogMovie?.Rating ?? 0, [], string.Empty,
             HasLocalFile: !item.IsMissing && !isCloud, PosterReference: posterRef,
             CustomDisplayTitle: item.CustomDisplayTitle, CanonicalTitle: item.CanonicalTitle,
+            Watched: item.Watched ?? catalogMovie?.Watched ?? false,
             ExternalId: item.TmdbId?.ToString(CultureInfo.InvariantCulture));
         return new ListMediaItem(movie, isCloud, !item.IsMissing && !isCloud, badgeText, item.TmdbId);
     }
@@ -1174,8 +1370,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void EmptyStateAction_Click(object sender, RoutedEventArgs e)
     {
-        if (_activityReadError is not null)
+        if (_activityReadError is not null || _listReadError is not null || _customListsReadError is not null)
         {
+            Invalidate();
             Refresh();
             return;
         }
@@ -1191,7 +1388,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
         if (_selectedKey is "continue-watching" or "recently-watched") return;
         // Membership lists accept explicit movie/show membership through the same picker.
-        _ = ShowAddMediaAsync();
+        _ = RunListDialogAsync("add", ShowAddMediaAsync);
     }
 
     private void ListGrid_ItemClick(object sender, ItemClickEventArgs e)
@@ -1303,7 +1500,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
                     if (!stillInList)
                     {
-                        RemoveItemInPlace(resolved);
+                        RemoveItemInPlace(resolved, destinationKey);
                     }
                 }
             },
@@ -1343,17 +1540,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         var tmdbId = AppServices.GetShowTmdbId(show.Id) ?? item.TmdbId;
                         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, tmdbId.Value, false).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, tmdbId.Value, false));
                         }
                     }
                     else if (item.TmdbId is > 0)
@@ -1361,17 +1548,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         AppServices.Personal.RemoveCloudMediaFromCustomList(listId, CustomListMediaKind.Show, item.TmdbId.Value);
                         if (AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, item.TmdbId.Value, false).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, item.TmdbId.Value, false));
                         }
                     }
                 }
@@ -1383,17 +1560,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         var tmdbId = AppServices.GetMovieTmdbId(movie.Id) ?? item.TmdbId;
                         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, tmdbId.Value, false).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, tmdbId.Value, false));
                         }
                     }
                     else if (item.TmdbId is > 0)
@@ -1401,17 +1568,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         AppServices.Personal.RemoveCloudMediaFromCustomList(listId, CustomListMediaKind.Movie, item.TmdbId.Value);
                         if (AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, item.TmdbId.Value, false).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, item.TmdbId.Value, false));
                         }
                     }
                 }
@@ -1424,17 +1581,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     int? showTmdbId = (int.TryParse(show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(show.Id);
                     if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
                     {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                await trakt.PushShowWatchlistAsync(showTmdbId.Value, false).ConfigureAwait(false);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushShowWatchlistAsync(false) failed: {ex.Message}");
-                            }
-                        });
+                        EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingShowWatchlist(showTmdbId.Value, false)), () => trakt.PushShowWatchlistAsync(showTmdbId.Value, false));
                     }
                 }
                 else if (item.Movie is { } movie)
@@ -1443,17 +1590,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     var tmdbId = AppServices.GetMovieTmdbId(movie.Id);
                     if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
                     {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                await trakt.PushMovieWatchlistAsync(tmdbId.Value, false).ConfigureAwait(false);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushMovieWatchlistAsync(false) failed: {ex.Message}");
-                            }
-                        });
+                        EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieWatchlist(tmdbId.Value, false)), () => trakt.PushMovieWatchlistAsync(tmdbId.Value, false));
                     }
                 }
             }
@@ -1465,17 +1602,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     int? showTmdbId = (int.TryParse(show.ExternalId, out var parsedId) && parsedId > 0 ? (int?)parsedId : null) ?? AppServices.GetShowTmdbId(show.Id);
                     if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
                     {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                await trakt.PushShowFavoriteAsync(showTmdbId.Value, false).ConfigureAwait(false);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushShowFavoriteAsync(false) failed: {ex.Message}");
-                            }
-                        });
+                        EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingShowFavorite(showTmdbId.Value, false)), () => trakt.PushShowFavoriteAsync(showTmdbId.Value, false));
                     }
                 }
                 else if (item.Movie is { } movie)
@@ -1484,17 +1611,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                     var tmdbId = AppServices.GetMovieTmdbId(movie.Id);
                     if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
                     {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                await trakt.PushMovieFavoriteAsync(tmdbId.Value, false).ConfigureAwait(false);
-                            }
-                            catch (Exception ex)
-                            {
-                                System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushMovieFavoriteAsync(false) failed: {ex.Message}");
-                            }
-                        });
+                        EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieFavorite(tmdbId.Value, false)), () => trakt.PushMovieFavoriteAsync(tmdbId.Value, false));
                     }
                 }
             }
@@ -1505,11 +1622,20 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             return;
         }
 
-        RemoveItemInPlace(item);
+        RemoveItemInPlace(item, destinationKey);
     }
 
-    private void RemoveItemInPlace(ListMediaItem item)
+    private void RemoveItemInPlace(ListMediaItem item, string destinationKey)
     {
+        // Context-menu callbacks fire after awaits; if the user switched lists meanwhile,
+        // the current grid belongs to another list and must not lose the item (B3-M2).
+        if (!string.Equals(_selectedKey, destinationKey, StringComparison.Ordinal))
+        {
+            _sectionItems = null;
+            _sectionKey = null;
+            return;
+        }
+
         if (_sectionItems is not null)
         {
             bool Matches(ListMediaItem x)
@@ -1557,6 +1683,12 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         EmptyState.Visibility = Visibility.Visible;
                         ScrollActiveGridToTop(disableAnimation: true);
 
+                        if (CustomListsFirstLoadFailed)
+                        {
+                            SetEmptyStateError(_customListsReadError!);
+                            return;
+                        }
+
                         var isCustom = _selectedKey.StartsWith("custom:", StringComparison.Ordinal);
                         var filtered = _query.Length > 0 || _unwatchedOnly;
                         EmptyState.Kind = filtered ? Controls.EmptyStateKind.NoResults : Controls.EmptyStateKind.EmptyLists;
@@ -1584,15 +1716,42 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
         }
     }
 
-    private void NewListButton_Click(object sender, RoutedEventArgs e) => _ = ShowCreateListDialogAsync();
+    /// <summary>
+    /// Claims a list dialog before it is shown (B3-M4): a double-click used to queue a second
+    /// dialog in the coordinator, replaying stale captures after the first one finished
+    /// (second delete confirm, second add picker re-adding the same picks).
+    /// </summary>
+    private async Task RunListDialogAsync(string key, Func<Task> action)
+    {
+        if (!_listDialogsInFlight.Add(key))
+        {
+            return;
+        }
 
-    private void ImportCsvButton_Click(object sender, RoutedEventArgs e) => _ = ImportCsvAsync();
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            _listDialogsInFlight.Remove(key);
+        }
+    }
 
-    private void RenameListButton_Click(object sender, RoutedEventArgs e) => _ = ShowRenameListDialogAsync();
+    private void NewListButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunListDialogAsync("create", ShowCreateListDialogAsync);
 
-    private void DeleteListButton_Click(object sender, RoutedEventArgs e) => _ = ShowDeleteListDialogAsync();
+    private void ImportCsvButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunListDialogAsync("import", ImportCsvAsync);
 
-    private void AddMoviesButton_Click(object sender, RoutedEventArgs e) => _ = ShowAddMediaAsync();
+    private void RenameListButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunListDialogAsync("rename", ShowRenameListDialogAsync);
+
+    private void DeleteListButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunListDialogAsync("delete", ShowDeleteListDialogAsync);
+
+    private void AddMoviesButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunListDialogAsync("add", ShowAddMediaAsync);
 
     /// <summary>Creates a new custom list and selects it. It never replaces an existing list.</summary>
     private async Task ShowCreateListDialogAsync()
@@ -1817,7 +1976,9 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
             DefaultButton = ContentDialogButton.Close,
         };
 
-        if (await ContentDialogCoordinator.ShowAsync(dialog) != ContentDialogResult.Primary)
+        // Destructive confirm: if it cannot show promptly its captured list is stale, so
+        // drop it instead of popping up later in another context (B3-M4).
+        if (await ContentDialogCoordinator.ShowAsync(dialog, TimeSpan.FromSeconds(5)) != ContentDialogResult.Primary)
         {
             return;
         }
@@ -1896,17 +2057,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         var showTmdbId = AppServices.GetShowTmdbId(pick.Id);
                         if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, showTmdbId.Value, true).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync(true) failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Show, showTmdbId.Value, true));
                         }
                     }
                     else
@@ -1915,17 +2066,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         var movieTmdbId = AppServices.GetMovieTmdbId(pick.Id);
                         if (movieTmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, movieTmdbId.Value, true).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushCustomListItemAsync(true) failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(null, () => trakt.PushCustomListItemAsync(listId, TraktMediaKind.Movie, movieTmdbId.Value, true));
                         }
                     }
                 }
@@ -1937,17 +2078,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         int? showTmdbId = AppServices.GetShowTmdbId(pick.Id);
                         if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushShowWatchlistAsync(showTmdbId.Value, true).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushShowWatchlistAsync(true) failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingShowWatchlist(showTmdbId.Value, true)), () => trakt.PushShowWatchlistAsync(showTmdbId.Value, true));
                         }
                     }
                     else
@@ -1956,17 +2087,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         var tmdbId = AppServices.GetMovieTmdbId(pick.Id);
                         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushMovieWatchlistAsync(tmdbId.Value, true).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushMovieWatchlistAsync(true) failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieWatchlist(tmdbId.Value, true)), () => trakt.PushMovieWatchlistAsync(tmdbId.Value, true));
                         }
                     }
                 }
@@ -1978,17 +2099,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         int? showTmdbId = AppServices.GetShowTmdbId(pick.Id);
                         if (showTmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushShowFavoriteAsync(showTmdbId.Value, true).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushShowFavoriteAsync(true) failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingShowFavorite(showTmdbId.Value, true)), () => trakt.PushShowFavoriteAsync(showTmdbId.Value, true));
                         }
                     }
                     else
@@ -1997,17 +2108,7 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
                         var tmdbId = AppServices.GetMovieTmdbId(pick.Id);
                         if (tmdbId is > 0 && AppServices.Trakt is { } trakt)
                         {
-                            _ = Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    await trakt.PushMovieFavoriteAsync(tmdbId.Value, true).ConfigureAwait(false);
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Diagnostics.Debug.WriteLine($"[MyListsPage] Trakt PushMovieFavoriteAsync(true) failed: {ex.Message}");
-                                }
-                            });
+                            EnqueueTraktPush(RegisterPending(trakt, service => service.RegisterPendingMovieFavorite(tmdbId.Value, true)), () => trakt.PushMovieFavoriteAsync(tmdbId.Value, true));
                         }
                     }
                 }
@@ -2189,16 +2290,79 @@ public sealed partial class MyListsPage : Page, ILocalizableView, IActivatableVi
 
     private void ListFeedbackInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
+        if (_customListsErrorBarShown)
+        {
+            _customListsErrorBarShown = false;
+            _customListsErrorDismissed = _customListsReadError;
+        }
         sender.Visibility = Visibility.Collapsed;
     }
 
     private void ShowListFeedback(string message, InfoBarSeverity severity)
     {
         if (ListFeedbackInfoBar is null) return;
+        _customListsErrorBarShown = false;
+        ListFeedbackInfoBar.Title = string.Empty;
+        ListFeedbackInfoBar.ActionButton = null;
         ListFeedbackInfoBar.Severity = severity;
         ListFeedbackInfoBar.Message = message;
         ListFeedbackInfoBar.Visibility = Visibility.Visible;
         ListFeedbackInfoBar.IsOpen = true;
+    }
+
+    /// <summary>Renders a read failure as the EmptyState error + Retry (B3-M6).</summary>
+    private void SetEmptyStateError(Exception error)
+    {
+        EmptyState.Kind = Controls.EmptyStateKind.Default;
+        EmptyState.Title = LocalizationService.Text("Failed");
+        EmptyState.Message = MetadataErrorText.For(error);
+        EmptyState.ActionText = LocalizationService.Text("Retry");
+        EmptyState.IsActionVisible = true;
+    }
+
+    /// <summary>
+    /// Header error + Retry for the custom-lists first-load failure (review
+    /// 2026-12-27 #23): the EmptyState only renders when the selected list is
+    /// empty, but the vanished custom tabs are wrong on every tab, including a
+    /// populated Watch Later. Dismissing hides it for that failure instance;
+    /// the next failed read (a new instance) shows it again.
+    /// </summary>
+    private void UpdateCustomListsErrorBar()
+    {
+        if (ListFeedbackInfoBar is null) return;
+
+        if (!CustomListsFirstLoadFailed
+            || ReferenceEquals(_customListsReadError, _customListsErrorDismissed))
+        {
+            if (_customListsErrorBarShown)
+            {
+                _customListsErrorBarShown = false;
+                ListFeedbackInfoBar.IsOpen = false;
+                ListFeedbackInfoBar.Visibility = Visibility.Collapsed;
+            }
+            return;
+        }
+
+        _customListsRetryButton ??= CreateCustomListsRetryButton();
+        _customListsRetryButton.Content = LocalizationService.Text("Retry");
+        ListFeedbackInfoBar.Title = LocalizationService.Text("Failed");
+        ListFeedbackInfoBar.Message = MetadataErrorText.For(_customListsReadError!);
+        ListFeedbackInfoBar.Severity = InfoBarSeverity.Error;
+        ListFeedbackInfoBar.ActionButton = _customListsRetryButton;
+        ListFeedbackInfoBar.Visibility = Visibility.Visible;
+        ListFeedbackInfoBar.IsOpen = true;
+        _customListsErrorBarShown = true;
+    }
+
+    private Button CreateCustomListsRetryButton()
+    {
+        var button = new Button();
+        button.Click += (_, _) =>
+        {
+            Invalidate();
+            Refresh();
+        };
+        return button;
     }
 
     private void PosterSurface_SizeChanged(object sender, SizeChangedEventArgs e)

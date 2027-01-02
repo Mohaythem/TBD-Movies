@@ -401,6 +401,34 @@ public static class SidecarSubtitlePlanner
             return false;
         }
 
+        // Rename fast path (deferred decision, implemented): same volume root
+        // + the caller's reparse checks already passed (junctions/mount points
+        // are reparse points, excluded in ExecuteSidecarMoves) means a plain
+        // rename is atomic and preserves ACL/creation-time/ADS/hardlinks,
+        // where copy+hash+delete loses them, doubles space, and can fail on a
+        // full volume. Destination collision was already checked by the
+        // caller and File.Move is overwrite:false, so a race can only fail.
+        if (SameVolumeRoot(sourceFull, destinationFull))
+        {
+            try
+            {
+                File.Move(sourceFull, destinationFull, overwrite: false);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Fall through to the verified copy only when it can still be
+                // safe: destination still absent and source still present
+                // (e.g. source open in a player without delete sharing).
+                // If the destination appeared, never touch either file.
+                if (DestinationExistsOrCollides(sourceFull, destinationFull) ||
+                    !File.Exists(sourceFull))
+                {
+                    return false;
+                }
+            }
+        }
+
         var tempPath = Path.Combine(
             destinationDir,
             // Short fixed-shape name: embedding the destination name could exceed
@@ -481,7 +509,16 @@ public static class SidecarSubtitlePlanner
 
             try
             {
-                File.Delete(sourceFull);
+                // Re-stat before deleting by path: if a different file was
+                // swapped in at the source path after the copy, it is not
+                // ours to delete. Leave it; destination holds the copy.
+                var sourceBeforeDelete = new FileInfo(sourceFull);
+                if (sourceBeforeDelete.Exists &&
+                    sourceBeforeDelete.Length == sourceLength &&
+                    sourceBeforeDelete.LastWriteTimeUtc == sourceWriteUtc)
+                {
+                    File.Delete(sourceFull);
+                }
             }
             catch
             {
@@ -503,6 +540,27 @@ public static class SidecarSubtitlePlanner
                 try { File.Delete(tempPath); } catch { /* best effort; unique name, ours only */ }
             }
         }
+    }
+
+    // Same volume root lexically (drive letter or UNC share), ignoring the
+    // \\?\ extended-length prefix. False negatives (subst spellings, mapped
+    // drive vs UNC for the same share) safely take the copy path.
+    private static bool SameVolumeRoot(string sourceFull, string destinationFull)
+    {
+        var sourceRoot = VolumeRoot(sourceFull);
+        var destinationRoot = VolumeRoot(destinationFull);
+        return sourceRoot.Length > 0 &&
+               StringComparer.OrdinalIgnoreCase.Equals(sourceRoot, destinationRoot);
+    }
+
+    private static string VolumeRoot(string fullPath)
+    {
+        var path = fullPath;
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            path = @"\\" + path[8..];
+        else if (path.StartsWith(@"\\?\", StringComparison.Ordinal))
+            path = path[4..];
+        return Path.GetPathRoot(path) ?? string.Empty;
     }
 
     private static string[] NormalizeRoots(IReadOnlyList<string>? approvedRoots)

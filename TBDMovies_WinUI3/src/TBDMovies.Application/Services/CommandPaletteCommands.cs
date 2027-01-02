@@ -132,12 +132,19 @@ public static class CommandPaletteCommands
 
     public static bool HasSavedProgress(CommandPaletteContinueItem? item)
     {
-        if (item is null || item.ResumeSeconds is not >= MinResumeSeconds)
+        // Audit 2026-12-29 B: NaN/Infinity progress (corrupt row) is not saved progress.
+        // Audit 2026-12-31 B-S2: a present-but-non-finite duration is equally
+        // corrupt; it previously fell through the ratio check below and the
+        // row counted as in-progress forever. An absent (null) or non-positive
+        // finite duration still means "unknown" and keeps the row.
+        if (item is null || item.ResumeSeconds is not >= MinResumeSeconds
+            || !double.IsFinite(item.ResumeSeconds.Value)
+            || (item.DurationSeconds is { } duration && !double.IsFinite(duration)))
         {
             return false;
         }
 
-        if (item.DurationSeconds is > 0 &&
+        if (item.DurationSeconds is > 0 && double.IsFinite(item.DurationSeconds.Value) &&
             item.ResumeSeconds.Value / item.DurationSeconds.Value >= MaxCompletionRatio)
         {
             return false;
@@ -160,7 +167,7 @@ public static class CommandPaletteCommands
             parts.Add(continueLabel.Trim());
         }
 
-        if (item.SeasonNumber is > 0 && item.EpisodeNumber is > 0)
+        if (item.SeasonNumber is >= 0 && item.EpisodeNumber is > 0)
         {
             parts.Add(string.Create(
                 CultureInfo.InvariantCulture,

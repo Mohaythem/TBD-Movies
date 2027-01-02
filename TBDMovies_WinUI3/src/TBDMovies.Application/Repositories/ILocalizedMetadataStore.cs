@@ -58,4 +58,17 @@ public interface ILocalizedMetadataStore
     LocalizedMetadataView? GetOne(string entityType, int entityId, string activeLanguage);
 
     IReadOnlySet<int> GetEntityIdsWithLanguage(string entityType, string language);
+
+    /// <summary>
+    /// Deletes every localized row for one entity. Called on identity change
+    /// (rematch) so the previous match's text cannot survive via the upsert
+    /// coalesce. Default no-op for test doubles.
+    /// </summary>
+    void ClearForEntity(string entityType, int entityId) { }
+
+    /// <summary>
+    /// Deletes localized rows for a show and all its seasons/episodes.
+    /// Called on show identity change. Default no-op for test doubles.
+    /// </summary>
+    void ClearForShow(int showId) { }
 }

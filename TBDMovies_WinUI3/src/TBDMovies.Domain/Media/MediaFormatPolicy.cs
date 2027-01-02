@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.IO;
 
@@ -10,7 +11,12 @@ namespace TBDMovies.Domain.Media;
 /// </summary>
 public static class MediaFormatPolicy
 {
-    private static readonly HashSet<string> ApprovedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    // Audit 2026-12-29 D: this was a plain HashSet exposed through
+    // SupportedVideoExtensions as IReadOnlySet — any caller could cast it
+    // back and mutate the global whitelist (e.g. add ".exe", which the
+    // shell-launch paths rely on this policy to refuse). FrozenSet cannot
+    // be mutated through any cast.
+    private static readonly FrozenSet<string> ApprovedExtensions = new[]
     {
         ".mkv",
         ".mp4",
@@ -18,7 +24,7 @@ public static class MediaFormatPolicy
         ".mov",
         ".m4v",
         ".wmv"
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The set of approved video file extensions, including the leading dot.

@@ -9,6 +9,9 @@ namespace TBDMovies.UI;
 public partial class App : Microsoft.UI.Xaml.Application
 {
     private static System.Threading.Mutex? _appMutex;
+    // Audit 2026-12-28 M3: thread that owns _appMutex (Mutex.ReleaseMutex is
+    // thread-affine); -1 when this process does not own it.
+    private static int _appMutexOwnerThreadId = -1;
     private Window? _window;
 
     public App()
@@ -25,6 +28,12 @@ public partial class App : Microsoft.UI.Xaml.Application
         // open a normal (empty) window it can never fill: the library is already owned, so migration,
         // recovery and every database read are refused. Bring the existing running instance to front
         // and exit cleanly instead. This never weakens LibraryInstanceGuard - it acts on the same refusal, only earlier.
+        // Audit 2026-12-28 H2(b): the claim touches AppServices.DataFolder's
+        // static initializer (legacy-folder migration, test-root validation)
+        // and the instance guard; a throw here previously escaped async void
+        // OnLaunched before any window or failure dialog existed.
+        try
+        {
         if (!AppServices.TryClaimSingleInstance())
         {
             if (TryActivateExistingInstance())
@@ -38,7 +47,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             var claimed = false;
             for (var retry = 0; retry < 5; retry++)
             {
-                System.Threading.Thread.Sleep(150);
+                await Task.Delay(150);
                 if (AppServices.TryClaimSingleInstance())
                 {
                     claimed = true;
@@ -52,11 +61,31 @@ public partial class App : Microsoft.UI.Xaml.Application
                 return;
             }
         }
+        }
+        catch (Exception claimError)
+        {
+            try { AppDiagnosticsLog.Record("App.OnLaunched.Claim", claimError.ToString()); } catch { }
+            ShowStartupFailureWindow();
+            return;
+        }
 
         // Hold named Win32 mutex for process lifetime so Inno Setup installer/uninstaller detects running application
         try
         {
-            _appMutex = new System.Threading.Mutex(true, "TBDMovies_SingleInstance_Mutex", out _);
+            // Audit 2026-12-28 M3: only keep (and later release) the mutex
+            // when this process actually created/owns it. A process that
+            // claimed a different library while another instance owns the
+            // name must not ReleaseMutex a mutex it never owned.
+            var mutex = new System.Threading.Mutex(true, "TBDMovies_SingleInstance_Mutex", out var createdNew);
+            if (createdNew)
+            {
+                _appMutex = mutex;
+                _appMutexOwnerThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            }
+            else
+            {
+                mutex.Dispose();
+            }
         }
         catch
         {
@@ -99,6 +128,69 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (Exception ex)
         {
             AppDiagnosticsLog.Record("App.OnLaunched", ex.ToString());
+            // If the main window never made it (construction/activation threw), the user
+            // would otherwise be left with no window and no explanation at all.
+            if (_window is null)
+            {
+                ShowStartupFailureWindow();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Minimal last-resort error surface when startup fails before a main window exists.
+    /// Deliberately built from bare controls: services, theme and localization may be the
+    /// very things that failed, so nothing here depends on them beyond best-effort text.
+    /// </summary>
+    private void ShowStartupFailureWindow()
+    {
+        try
+        {
+            var title = new Microsoft.UI.Xaml.Controls.TextBlock
+            {
+                Text = LocalizationService.Text("StartupFailedTitle"),
+                FontSize = 20,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap,
+            };
+            var body = new Microsoft.UI.Xaml.Controls.TextBlock
+            {
+                Text = LocalizationService.Text("StartupFailedBody"),
+                TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap,
+            };
+            var closeButton = new Microsoft.UI.Xaml.Controls.Button
+            {
+                Content = LocalizationService.Text("StartupFailedExit"),
+                HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Right,
+            };
+            closeButton.Click += (_, _) => Environment.Exit(1);
+
+            var panel = new Microsoft.UI.Xaml.Controls.StackPanel
+            {
+                Padding = new Microsoft.UI.Xaml.Thickness(24),
+                Spacing = 16,
+                FlowDirection = LocalizationService.FlowDirection,
+            };
+            panel.Children.Add(title);
+            panel.Children.Add(body);
+            panel.Children.Add(closeButton);
+
+            var window = new Window
+            {
+                Title = LocalizationService.Text("StartupFailedTitle"),
+                Content = panel,
+            };
+            _window = window;
+            // Audit 2026-12-28 M15: closing via X must behave like the Exit
+            // button; otherwise the process can linger holding the instance
+            // guard/mutex with no usable window.
+            window.Closed += (_, _) => Environment.Exit(1);
+            window.Activate();
+        }
+        catch (Exception fallbackError)
+        {
+            AppDiagnosticsLog.Record("App.StartupFailureWindow", fallbackError.ToString());
+            Environment.Exit(1);
         }
     }
 
@@ -106,7 +198,14 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         var mutex = System.Threading.Interlocked.Exchange(ref _appMutex, null);
         if (mutex is null) return;
-        try { mutex.ReleaseMutex(); } catch { }
+        var ownerThreadId = System.Threading.Interlocked.Exchange(ref _appMutexOwnerThreadId, -1);
+        // Audit 2026-12-28 M3: ReleaseMutex from a non-owning thread throws;
+        // only release on the owning thread. Disposing the handle frees the
+        // name for Inno Setup either way.
+        if (ownerThreadId == System.Threading.Thread.CurrentThread.ManagedThreadId)
+        {
+            try { mutex.ReleaseMutex(); } catch { }
+        }
         try { mutex.Dispose(); } catch { }
     }
 
@@ -135,6 +234,10 @@ public partial class App : Microsoft.UI.Xaml.Application
                 try { mutex.ReleaseMutex(); } catch { }
                 try { mutex.Dispose(); } catch { }
             }
+            else
+            {
+                _appMutexOwnerThreadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            }
             return true;
         }
         catch
@@ -145,17 +248,27 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     internal async void RestartShellWindow()
     {
+        var oldWindow = _window;
+        var oldMain = oldWindow as MainWindow;
+        var swapped = false;
+        MainWindow? newWindow = null;
         try
         {
-            var oldWindow = _window;
-            if (oldWindow is MainWindow oldMain)
+            // Audit 2026-12-28 M9: construct the replacement BEFORE
+            // suppressing shutdown on the old window. If construction or
+            // activation throws, the old window must remain fully able to
+            // shut the app down (previously it stayed open with shutdown
+            // permanently suppressed, holding guard/WAL/watcher).
+            oldMain?.SaveWindowBoundsForShellRestart();
+            newWindow = new MainWindow();
+            if (oldMain is not null)
             {
                 oldMain.PrepareForShellRestart();
             }
 
-            var newWindow = new MainWindow();
             _window = newWindow;
             newWindow.Activate();
+            swapped = true;
             oldWindow?.Close();
 
             await newWindow.CompleteStartupAsync(Task.CompletedTask);
@@ -163,6 +276,30 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (Exception ex)
         {
             AppDiagnosticsLog.Record("App.RestartShellWindow", ex.ToString());
+            if (!swapped)
+            {
+                // Review 2026-12-28 must-fix: dispose of the failed new
+                // window BEFORE restoring the old shell. Previously it was
+                // leaked open with shutdown-on-close still armed, so
+                // closing it later ran AppServices.Shutdown() under the
+                // still-live old shell. PrepareForShellRestart suppresses
+                // that shutdown; Close() then runs its OnWindowClosed
+                // cleanup, unsubscribing the static toast/navigator/theme/
+                // language handlers that root it. (If the MainWindow ctor
+                // itself threw, no reference exists to close — that
+                // residual is noted in the fix report.)
+                if (newWindow is not null)
+                {
+                    try { newWindow.PrepareForShellRestart(); } catch { }
+                    try { newWindow.Close(); } catch { }
+                }
+
+                // Roll back: globals (dispatcher/toast) may already point at
+                // the half-built new window; point them back at the old one
+                // and re-enable its shutdown-on-close.
+                _window = oldWindow;
+                oldMain?.RestoreAsActiveShell();
+            }
         }
     }
 

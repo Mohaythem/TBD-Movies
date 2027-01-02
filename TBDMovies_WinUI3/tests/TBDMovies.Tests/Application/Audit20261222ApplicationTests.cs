@@ -176,12 +176,14 @@ public sealed class Audit20261222ApplicationTests : IDisposable
     [Fact]
     public async Task Playback_SeekBackBelowResumeThreshold_ClearsSavedProgress()
     {
+        var now = Now;
         var (fileId, personal) = SeedFileWithProgress(500.0);
         var launcher = new CapturingLauncher();
-        var tracker = new PlaybackTrackingService(launcher, personalLibraryRepository: personal, clock: () => Now);
+        var tracker = new PlaybackTrackingService(launcher, personalLibraryRepository: personal, clock: () => now);
         var target = new PlaybackMediaTarget(fileId, Path.Combine(_root, "Movie.mkv"), 3600.0, IsMovie: true);
 
         Assert.True(await tracker.StartPlaybackAsync(target));
+        now = now.AddSeconds(15);
         await launcher.OnEnded!(5.0, 3600.0);
 
         Assert.Null(personal.GetPlaybackProgress(fileId));

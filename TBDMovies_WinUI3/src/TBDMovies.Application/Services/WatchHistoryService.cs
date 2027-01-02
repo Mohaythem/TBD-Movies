@@ -39,10 +39,10 @@ public sealed class WatchHistoryService : IWatchHistoryUiActions
     public IReadOnlyDictionary<int, int> GetEpisodeRuntimeMinutes() =>
         _history.GetEpisodeRuntimeMinutes();
 
-    public void RecordShowWatch(int showId, DateTimeOffset? watchedAt = null)
+    public int RecordShowWatch(int showId, DateTimeOffset? watchedAt = null)
     {
         var now = _clock();
-        _history.AddShowWatchEvents(showId, watchedAt ?? now, now);
+        return _history.AddShowWatchEvents(showId, watchedAt ?? now, now);
     }
 
     public int RecordSeasonWatch(int showId, int seasonNumber, DateTimeOffset? watchedAt = null)

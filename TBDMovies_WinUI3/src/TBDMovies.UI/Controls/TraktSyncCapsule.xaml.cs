@@ -198,6 +198,25 @@ public sealed partial class TraktSyncCapsule : UserControl
         DispatcherQueue?.TryEnqueue(() =>
         {
             if (!IsLoaded || !ReferenceEquals(sender, _subscribedTrakt)) return;
+            // A progress event queued before the sync finished can land after
+            // the idle state was applied; resurrecting the progress UI then
+            // would leave the capsule stuck "syncing" with a disabled button.
+            if (!_isManualSyncing)
+            {
+                try
+                {
+                    if (_subscribedTrakt is null || !_subscribedTrakt.GetSyncState().IsSyncing)
+                    {
+                        UpdateSyncStatus();
+                        return;
+                    }
+                }
+                catch
+                {
+                    UpdateSyncStatus();
+                    return;
+                }
+            }
             _lastProgress = progress;
             var totalSteps = Math.Max(1, progress.TotalSteps);
             var currentStep = Math.Clamp(progress.CurrentStep, 0, totalSteps);

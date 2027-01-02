@@ -635,7 +635,7 @@ public class TmdbClientAndPosterCacheTests : IDisposable
 
         Assert.NotNull(result);
         Assert.True(File.Exists(result));
-        Assert.EndsWith("tmdb_downloaded_poster.jpg", result);
+        Assert.EndsWith("_downloaded_poster.jpg", result);
         Assert.Equal(jpegBytes.Length, new FileInfo(result).Length);
 
         // Verify temp files cleaned up
@@ -984,9 +984,9 @@ public class TmdbClientAndPosterCacheTests : IDisposable
         var handler = new MockHttpMessageHandler();
         using var cache = new DiskPosterCache(_testCacheDir, new HttpClient(handler));
 
-        var file1 = Path.Combine(_testCacheDir, "poster1.jpg");
-        var file2 = Path.Combine(_testCacheDir, "poster2.jpg");
-        var file3 = Path.Combine(_testCacheDir, "poster3.jpg");
+        var file1 = Path.Combine(_testCacheDir, "tmdb_poster1.jpg");
+        var file2 = Path.Combine(_testCacheDir, "tmdb_poster2.jpg");
+        var file3 = Path.Combine(_testCacheDir, "tmdb_poster3.jpg");
 
         File.WriteAllBytes(file1, new byte[1000]);
         File.SetLastAccessTimeUtc(file1, DateTime.UtcNow.AddMinutes(-30));
@@ -1015,8 +1015,8 @@ public class TmdbClientAndPosterCacheTests : IDisposable
         var handler = new MockHttpMessageHandler();
         using var cache = new DiskPosterCache(_testCacheDir, new HttpClient(handler));
 
-        var oldWriteRecentlyAccessed = Path.Combine(_testCacheDir, "recent_access.jpg");
-        var newerWriteNeverAccessed = Path.Combine(_testCacheDir, "never_accessed.jpg");
+        var oldWriteRecentlyAccessed = Path.Combine(_testCacheDir, "tmdb_recent_access.jpg");
+        var newerWriteNeverAccessed = Path.Combine(_testCacheDir, "tmdb_never_accessed.jpg");
 
         // File 1: written 60m ago, but accessed 2m ago (active!)
         File.WriteAllBytes(oldWriteRecentlyAccessed, new byte[1000]);
@@ -1042,8 +1042,8 @@ public class TmdbClientAndPosterCacheTests : IDisposable
         var handler = new MockHttpMessageHandler();
         using var cache = new DiskPosterCache(_testCacheDir, new HttpClient(handler));
 
-        var file1 = Path.Combine(_testCacheDir, "posterA.jpg");
-        var file2 = Path.Combine(_testCacheDir, "posterB.jpg");
+        var file1 = Path.Combine(_testCacheDir, "tmdb_posterA.jpg");
+        var file2 = Path.Combine(_testCacheDir, "tmdb_posterB.jpg");
         var dotFile = Path.Combine(_testCacheDir, ".ignored.tmp");
 
         File.WriteAllBytes(file1, new byte[1234]);

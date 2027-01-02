@@ -98,7 +98,10 @@ public record MovieMetadata
         OriginalTitle = originalTitle;
         Year = year;
         Overview = overview;
-        Genres = genres;
+        // Audit 2026-12-29 D: a default ImmutableArray throws on enumeration;
+        // normalize at the boundary like CandidateScore already does, so a
+        // provider/fake that passes default cannot crash import later.
+        Genres = genres.IsDefault ? ImmutableArray<string>.Empty : genres;
         RuntimeMinutes = runtimeMinutes;
         Rating = rating;
         PosterReference = posterReference;
@@ -123,7 +126,12 @@ public sealed record MovieCollectionMetadata(
     int CollectionId,
     string Name,
     string? PosterReference,
-    ImmutableArray<MovieCollectionPart> Parts);
+    ImmutableArray<MovieCollectionPart> Parts)
+{
+    // Default ImmutableArray throws on enumeration; normalize (see MovieMetadata).
+    public ImmutableArray<MovieCollectionPart> Parts { get; init; } =
+        Parts.IsDefault ? ImmutableArray<MovieCollectionPart>.Empty : Parts;
+}
 
 public record TvSearchQuery(string Title, int? FirstAirYear = null, string? OriginalTitle = null, string? Provider = null);
 
@@ -154,7 +162,15 @@ public record TvShowMetadata(
     string? Tagline = null,
     LocalizedMetadataEntry? EnglishText = null,
     LocalizedMetadataEntry? ArabicText = null,
-    string? OriginalLanguage = null);
+    string? OriginalLanguage = null)
+{
+    // Default ImmutableArray throws on enumeration; normalize (see MovieMetadata).
+    public ImmutableArray<string> Genres { get; init; } =
+        Genres.IsDefault ? ImmutableArray<string>.Empty : Genres;
+
+    public ImmutableArray<TvSeasonMetadata> Seasons { get; init; } =
+        Seasons.IsDefault ? ImmutableArray<TvSeasonMetadata>.Empty : Seasons;
+}
 
 public record TvSeasonMetadata(
     int SeasonNumber,
@@ -165,7 +181,12 @@ public record TvSeasonMetadata(
     ImmutableArray<TvEpisodeMetadata> Episodes,
     string? ExternalId = null,
     LocalizedMetadataEntry? EnglishText = null,
-    LocalizedMetadataEntry? ArabicText = null);
+    LocalizedMetadataEntry? ArabicText = null)
+{
+    // Default ImmutableArray throws on enumeration; normalize (see MovieMetadata).
+    public ImmutableArray<TvEpisodeMetadata> Episodes { get; init; } =
+        Episodes.IsDefault ? ImmutableArray<TvEpisodeMetadata>.Empty : Episodes;
+}
 
 public record TvEpisodeMetadata(
     int EpisodeNumber,

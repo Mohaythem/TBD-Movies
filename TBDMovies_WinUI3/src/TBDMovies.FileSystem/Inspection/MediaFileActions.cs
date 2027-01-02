@@ -13,12 +13,16 @@ public sealed record FileActionResult(AvailabilityInspectionStatus Status, strin
 public sealed class MediaFileActions
 {
     private readonly IAvailabilityInspector _inspector;
-    private readonly Action<string, bool> _launch;
+    // (path, selectFile, directory): the mode verified by OpenAsync travels
+    // into the launch so it never re-probes the path to decide what it is.
+    private readonly Action<string, bool, bool> _launch;
 
     public MediaFileActions(IAvailabilityInspector inspector, Action<string, bool>? launch = null)
     {
         _inspector = inspector;
-        _launch = launch ?? Launch;
+        _launch = launch is not null
+            ? (path, selectFile, _) => launch(path, selectFile)
+            : Launch;
     }
 
     public Task<FileActionResult> OpenFileAsync(string path, CancellationToken token = default) =>
@@ -59,7 +63,7 @@ public sealed class MediaFileActions
                 token.ThrowIfCancellationRequested();
                 if (status != AvailabilityInspectionStatus.Present) return new FileActionResult(status);
 
-                _launch(fullPath, selectFile);
+                _launch(fullPath, selectFile, directory);
                 return new FileActionResult(AvailabilityInspectionStatus.Present);
             }
             catch (OperationCanceledException) { throw; }
@@ -108,41 +112,52 @@ public sealed class MediaFileActions
     private static readonly string SystemExplorerPath =
         string.IsNullOrWhiteSpace(WindowsDirectory) ? "explorer.exe" : Path.Combine(WindowsDirectory, "explorer.exe");
 
-    private static void Launch(string path, bool selectFile)
+    private static void Launch(string path, bool selectFile, bool directory)
+    {
+        using var process = Process.Start(BuildStartInfo(path, selectFile, directory));
+    }
+
+    internal static ProcessStartInfo BuildStartInfo(string path, bool selectFile, bool directory)
     {
         var cleanPath = Path.GetFullPath(path).TrimEnd(' ', '.').Replace("\"", "");
         var quotedPath = PlayerProcessLauncher.QuoteCommandLineArgument(cleanPath);
-        ProcessStartInfo start;
+        var explorerWorkingDirectory =
+            string.IsNullOrWhiteSpace(WindowsDirectory) ? string.Empty : WindowsDirectory;
         if (selectFile)
         {
-            start = new ProcessStartInfo(SystemExplorerPath)
+            return new ProcessStartInfo(SystemExplorerPath)
             {
                 Arguments = $"/select,{quotedPath}",
                 UseShellExecute = true,
-                WorkingDirectory = string.IsNullOrWhiteSpace(WindowsDirectory) ? string.Empty : WindowsDirectory
-            };
-        }
-        else if (Directory.Exists(cleanPath))
-        {
-            start = new ProcessStartInfo(SystemExplorerPath)
-            {
-                Arguments = quotedPath,
-                UseShellExecute = true,
-                WorkingDirectory = string.IsNullOrWhiteSpace(WindowsDirectory) ? string.Empty : WindowsDirectory
-            };
-        }
-        else
-        {
-            var workingDir = Path.GetDirectoryName(cleanPath);
-            start = new ProcessStartInfo(cleanPath)
-            {
-                UseShellExecute = true,
-                WorkingDirectory = !string.IsNullOrEmpty(workingDir) && Directory.Exists(workingDir)
-                    ? workingDir
-                    : (string.IsNullOrWhiteSpace(WindowsDirectory) ? string.Empty : WindowsDirectory)
+                WorkingDirectory = explorerWorkingDirectory
             };
         }
 
-        using var process = Process.Start(start);
+        if (directory)
+        {
+            // Folder mode ALWAYS goes through Explorer with the path as an
+            // argument, decided by the mode OpenAsync verified — never by
+            // re-probing Directory.Exists here. The old probe-then-shell-
+            // execute fallthrough would execute a .exe/.lnk/.bat swapped in
+            // at the folder path between verification and launch.
+            return new ProcessStartInfo(SystemExplorerPath)
+            {
+                Arguments = quotedPath,
+                UseShellExecute = true,
+                WorkingDirectory = explorerWorkingDirectory
+            };
+        }
+
+        // File mode: extension was already restricted to supported video.
+        // No Directory.Exists probe for the working directory (unbounded on
+        // a dead share); a vanished folder surfaces as a launch error.
+        var workingDir = Path.GetDirectoryName(cleanPath);
+        return new ProcessStartInfo(cleanPath)
+        {
+            UseShellExecute = true,
+            WorkingDirectory = !string.IsNullOrEmpty(workingDir)
+                ? workingDir
+                : explorerWorkingDirectory
+        };
     }
 }

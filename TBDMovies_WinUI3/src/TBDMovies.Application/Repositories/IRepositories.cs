@@ -49,6 +49,15 @@ public interface IMediaFileRepository
     MediaFile LinkToMovie(int id, int movieId);
     MediaFile RefreshVerifiedFacts(int id, VerifiedMediaFileFacts facts);
     MediaFile MarkMissing(int id, DateTimeOffset observedAt);
+
+    /// <summary>
+    /// D-A25: mark MISSING only if the row still points at
+    /// <paramref name="expectedPath"/> — the path an availability probe
+    /// actually checked. A slow probe racing a relink of the same row to a
+    /// new path must not mark the NEW path missing. Returns false (no-op)
+    /// when the path changed or the row is gone.
+    /// </summary>
+    bool MarkMissingIfPathUnchanged(int id, string expectedPath, DateTimeOffset observedAt) => false;
     MediaFile Relink(int id, string expectedPath, VerifiedMediaFileFacts facts);
     void Delete(int id);
 }
@@ -131,8 +140,15 @@ public interface IPersonalLibraryRepository
     /// <summary>Creates or links a custom list with a Trakt list identity.</summary>
     int UpsertTraktCustomList(string name, long traktListId, string? traktSlug, DateTimeOffset now, string syncStatus = "SYNCED") => 0;
 
-    /// <summary>Adds a cloud-only media item (by TMDB ID) to a custom list.</summary>
-    void AddCloudMediaToCustomList(int listId, CustomListMediaKind kind, int tmdbId, DateTimeOffset now, string? title = null, int? year = null) { }
+    /// <summary>
+    /// Adds a cloud-only media item (by TMDB ID) to a custom list. When the list is
+    /// Trakt-synced and <paramref name="recordPending"/> is true (a local/user add),
+    /// a pending ADD is queued in the same transaction so an offline add or an exit
+    /// before the immediate push is not lost (audit 2026-12-28 D-B6). The Trakt
+    /// sync-pull path passes false: the item came FROM Trakt, queueing an ADD back
+    /// would be wasteful churn.
+    /// </summary>
+    void AddCloudMediaToCustomList(int listId, CustomListMediaKind kind, int tmdbId, DateTimeOffset now, string? title = null, int? year = null, bool recordPending = true) { }
 
     /// <summary>Removes a cloud-only media item (by TMDB ID) from a custom list.</summary>
     void RemoveCloudMediaFromCustomList(int listId, CustomListMediaKind kind, int tmdbId) { }

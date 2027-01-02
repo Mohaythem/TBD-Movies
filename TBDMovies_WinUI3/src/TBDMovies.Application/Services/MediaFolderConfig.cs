@@ -192,11 +192,78 @@ public static class MediaFolderConfigCodec
 
     private static string NormalizePathKey(string path)
     {
-        // Lexical only (no filesystem access, Windows paths stay intact on any host):
-        // unify separator direction and drop trailing separators, keeping a bare root.
-        var unified = path.Replace('/', '\\');
-        var trimmed = unified.TrimEnd('\\');
-        // Keep a bare root ("D:\", "\\") distinct from a drive-relative "D:".
-        return trimmed.Length == 0 || trimmed.EndsWith(':') ? unified : trimmed;
+        // Lexical only (no filesystem access, Windows paths stay intact on any
+        // host), but canonical enough that alternate spellings of the same
+        // folder merge — otherwise "D:\Movies" disabled + "\\?\D:\Movies"
+        // enabled stay distinct and the enabled spelling approves a folder the
+        // user turned off (disabled-wins merge in TryAddEntry never sees them
+        // as the same entry).
+        var unified = path.Trim().Replace('/', '\\');
+
+        // Strip DOS extended/device prefixes; \\?\UNC\server\share is the UNC path.
+        if (unified.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            unified.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            unified = @"\\" + unified[8..];
+        }
+        else if (unified.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+                 unified.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            unified = unified[4..];
+        }
+
+        // Split off the root prefix so dot-segment resolution cannot pop past it.
+        string prefix;
+        string rest;
+        if (unified.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            // UNC: \\server\share\... — server+share are part of the root.
+            var parts = unified[2..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length <= 2)
+                return @"\\" + string.Join('\\', parts);
+            prefix = @"\\" + parts[0] + '\\' + parts[1] + '\\';
+            rest = string.Join('\\', parts, 2, parts.Length - 2);
+        }
+        else if (unified.Length >= 2 && char.IsAsciiLetter(unified[0]) && unified[1] == ':')
+        {
+            // Drive root "D:\" vs drive-relative "D:" stay distinct.
+            var rooted = unified.Length >= 3 && unified[2] == '\\';
+            prefix = rooted ? unified[..3] : unified[..2];
+            rest = unified[(rooted ? 3 : 2)..];
+        }
+        else if (unified.StartsWith('\\'))
+        {
+            prefix = "\\";
+            rest = unified[1..];
+        }
+        else
+        {
+            prefix = string.Empty;
+            rest = unified;
+        }
+
+        var segments = new List<string>();
+        foreach (var rawSegment in rest.Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (rawSegment == "..")
+            {
+                if (segments.Count > 0)
+                    segments.RemoveAt(segments.Count - 1);
+                else if (prefix.Length == 0)
+                    segments.Add("..");
+                // Rooted: ".." at the root stays at the root.
+                continue;
+            }
+
+            // Win32 strips trailing dots/spaces from each component
+            // ("Movies." / "Movies " == "Movies"; "." is the same directory).
+            var segment = rawSegment.TrimEnd('.', ' ');
+            if (segment.Length == 0)
+                continue;
+
+            segments.Add(segment);
+        }
+
+        return prefix + string.Join('\\', segments);
     }
 }

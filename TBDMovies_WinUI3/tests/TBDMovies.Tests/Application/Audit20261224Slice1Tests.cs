@@ -107,7 +107,9 @@ public sealed class Audit20261224Slice1Tests : IDisposable
         var diary = CreateDiary();
 
         // 2026-12-31 22:30 UTC = 2027-01-01 00:30 at UTC+2.
-        personal.AddWatchEvent(1, new DateTimeOffset(2026, 12, 31, 22, 30, 0, TimeSpan.Zero), _now);
+        // Audit 2026-12-26 A-H1: createdAt must not precede a future watch.
+        var watchedAt = new DateTimeOffset(2026, 12, 31, 22, 30, 0, TimeSpan.Zero);
+        personal.AddWatchEvent(1, watchedAt, watchedAt);
 
         Assert.Single(diary.GetDiary(year: 2027));
         Assert.Empty(diary.GetDiary(year: 2026));

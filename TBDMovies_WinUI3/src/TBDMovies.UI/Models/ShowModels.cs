@@ -15,6 +15,35 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace TBDMovies.UI.Models;
 
+/// <summary>Air-date classification shared by the details page and show models.</summary>
+public static class EpisodeAirDate
+{
+    /// <summary>
+    /// True only when the air date parses and falls after today (local). An
+    /// unknown/unparseable date is treated as aired: locally registered
+    /// episodes often have no provider date and must stay markable/playable.
+    /// </summary>
+    public static bool IsUnaired(string? airDate, DateTimeOffset? now = null)
+    {
+        if (string.IsNullOrWhiteSpace(airDate))
+        {
+            return false;
+        }
+
+        if (!DateTimeOffset.TryParse(
+                airDate.Trim(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var parsed))
+        {
+            return false;
+        }
+
+        var todayLocal = (now ?? DateTimeOffset.Now).Date;
+        return parsed.UtcDateTime.Date > todayLocal;
+    }
+}
+
 /// <summary>
 /// One episode as the UI needs it. <see cref="Id" /> is the catalog's episode id - the identity every
 /// action resolves through - and <see cref="FilePath" /> is the registered file behind it, if any.
@@ -128,22 +157,39 @@ public sealed record TVShowRecord(
     /// </summary>
     public string ProgressLine => LocalizationService.Digits($"{LocalEpisodeCount} / {EpisodeCount}");
 
-    public double WatchedPercent => EpisodeCount > 0
-        ? Math.Clamp(100.0 * WatchedEpisodeCount / EpisodeCount, 0, 100)
+    // Unaired episodes cannot be watched yet, so they must not hold a caught-up
+    // ongoing show below 100% (audit 2026-12-28 M4). Only computable when the
+    // hierarchy is loaded; card counts keep the catalog totals.
+    public int AiredEpisodeCount => Seasons.Count == 0
+        ? EpisodeCount
+        : Seasons.Sum(season => season.Episodes.Count(episode => !EpisodeAirDate.IsUnaired(episode.AirDate)));
+
+    public int AiredWatchedEpisodeCount => Seasons.Count == 0
+        ? WatchedEpisodeCount
+        : Seasons.Sum(season => season.Episodes.Count(
+            episode => episode.Watched && !EpisodeAirDate.IsUnaired(episode.AirDate)));
+
+    public double WatchedPercent => AiredEpisodeCount > 0
+        ? Math.Clamp(100.0 * AiredWatchedEpisodeCount / AiredEpisodeCount, 0, 100)
         : 0;
 
     public string WatchedProgressLine => LocalizationService.Digits(LocalizationService.Format(
         "ShowWatchedProgressFormat",
-        WatchedEpisodeCount,
-        EpisodeCount,
+        AiredWatchedEpisodeCount,
+        AiredEpisodeCount,
         (int)Math.Round(WatchedPercent)));
 
+    // Specials (season 0) sort after regular seasons: Play Next must not start
+    // an unwatched special before S01E01 (audit 2026-12-28 M9).
     public EpisodeSelectionRecord? NextPlayableEpisode => Seasons
-        .SelectMany(season => season.Episodes.Select(episode => new EpisodeSelectionRecord(
-            Id,
-            season.Number,
-            episode.Number,
-            episode)))
+        .OrderBy(season => season.Number == 0 ? int.MaxValue : season.Number)
+        .SelectMany(season => season.Episodes
+            .OrderBy(episode => episode.Number)
+            .Select(episode => new EpisodeSelectionRecord(
+                Id,
+                season.Number,
+                episode.Number,
+                episode)))
         .FirstOrDefault(selection => selection.Episode.HasLocalFile && !selection.Episode.IsFileMissing && !selection.Episode.Watched);
 }
 
@@ -156,6 +202,40 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
     private bool _posterRequested;
     private string? _overridePosterReference;
     private ArtworkLoader? _horizontalArtwork;
+
+    /// <summary>Earliest retry after a failed poster download; see MovieRecord.</summary>
+    private DateTime _posterRetryAfterUtc;
+
+    /// <summary>Cached file that failed to decode; treated as missing for a while.</summary>
+    private string? _posterFailedPath;
+    private DateTime _posterFailedAtUtc;
+
+    private BitmapImage CreatePosterImage(string path)
+    {
+        var image = new BitmapImage(new Uri(path))
+        {
+            DecodePixelWidth = 360,
+            DecodePixelType = DecodePixelType.Logical,
+        };
+        image.ImageFailed += (_, _) =>
+        {
+            if (!ReferenceEquals(_posterSource, image))
+            {
+                return;
+            }
+            _posterSource = null;
+            _posterRequested = false;
+            _posterFailedPath = path;
+            _posterFailedAtUtc = DateTime.UtcNow;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
+        };
+        return image;
+    }
+
+    private bool IsRecentlyFailedPoster(string path) =>
+        string.Equals(_posterFailedPath, path, StringComparison.OrdinalIgnoreCase)
+        && DateTime.UtcNow - _posterFailedAtUtc < TimeSpan.FromMinutes(5);
 
     private string? EffectivePosterReference => _overridePosterReference ?? Show.PosterReference;
 
@@ -170,6 +250,8 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
         _overridePosterReference = posterReference;
         _posterSource = null;
         _posterRequested = false;
+        _posterRetryAfterUtc = default;
+        _posterFailedPath = null;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
     }
@@ -206,15 +288,15 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
             var cachedPath = AppServices.TryGetCachedPosterPathInMemory("TMDB", posterRef);
             if (cachedPath != null)
             {
-                _posterSource = new BitmapImage(new Uri(cachedPath))
+                if (IsRecentlyFailedPoster(cachedPath))
                 {
-                    DecodePixelWidth = 360,
-                    DecodePixelType = DecodePixelType.Logical,
-                };
+                    return null;
+                }
+                _posterSource = CreatePosterImage(cachedPath);
                 return _posterSource;
             }
 
-            if (!_posterRequested)
+            if (!_posterRequested && DateTime.UtcNow >= _posterRetryAfterUtc)
             {
                 _posterRequested = true;
                 _ = Task.Run(async () =>
@@ -226,24 +308,21 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
                         _posterRequested = false;
                         return;
                     }
+                    var succeeded = false;
                     try
                     {
                         var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", posterRef).ConfigureAwait(false);
-                        if (downloaded != null && File.Exists(downloaded))
+                        if (downloaded != null && File.Exists(downloaded) && !IsRecentlyFailedPoster(downloaded))
                         {
-                            AppServices.UiDispatcherQueue?.TryEnqueue(() =>
+                            succeeded = AppServices.UiDispatcherQueue?.TryEnqueue(() =>
                             {
                                 if (EffectivePosterReference == posterRef)
                                 {
-                                    _posterSource = new BitmapImage(new Uri(downloaded))
-                                    {
-                                        DecodePixelWidth = 360,
-                                        DecodePixelType = DecodePixelType.Logical,
-                                    };
+                                    _posterSource = CreatePosterImage(downloaded);
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PosterSource)));
                                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPosterMissing)));
                                 }
-                            });
+                            }) == true;
                         }
                     }
                     catch (OperationCanceledException) { }
@@ -254,6 +333,11 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
                     finally
                     {
                         ArtworkLoader.DownloadSemaphore.Release();
+                        if (!succeeded)
+                        {
+                            _posterRequested = false;
+                            _posterRetryAfterUtc = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+                        }
                     }
                 });
             }
@@ -262,7 +346,7 @@ public sealed record ShowCardItem(TVShowRecord Show, string SecondaryLine) : INo
         }
     }
 
-    public bool IsPosterMissing => _posterSource is null && (string.IsNullOrWhiteSpace(EffectivePosterReference) || !AppServices.IsAvailable || AppServices.TryGetCachedPosterPathInMemory("TMDB", EffectivePosterReference) is null);
+    public bool IsPosterMissing => _posterSource is null && (string.IsNullOrWhiteSpace(EffectivePosterReference) || !AppServices.IsAvailable || AppServices.TryGetCachedPosterPathInMemory("TMDB", EffectivePosterReference) is not { } cached || IsRecentlyFailedPoster(cached));
 
     /// <summary>Landscape artwork for horizontal Library cards, with the existing poster as view fallback.</summary>
     public ImageSource? HorizontalArtworkSource => HorizontalArtwork.Source;
@@ -628,6 +712,8 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanOpenFile)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanMarkWatched)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasActions)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanPlayOrRelink)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanDownloadSubtitlesVisibility)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RowOpacity)));
             }
         }
@@ -649,6 +735,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlayOrRelinkGlyph)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlayOrRelinkLabel)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanMarkWatched)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanDownloadSubtitlesVisibility)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RowOpacity)));
             }
         }
@@ -665,6 +752,7 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StorageUnavailable)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanOpenFile)));
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanPlayOrRelink)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanDownloadSubtitlesVisibility)));
             }
         }
     }
@@ -691,7 +779,10 @@ public sealed class EpisodeDisplayRecord : INotifyPropertyChanged
     public bool CanMarkWatched => _hasLocalFile || _isFileMissing || EpisodeId > 0;
     public bool CanOpenFile => _hasLocalFile && !_storageUnavailable && !_isFileMissing;
     public Visibility CanDownloadSubtitlesVisibility => CanOpenFile ? Visibility.Visible : Visibility.Collapsed;
-    public bool CanPlayOrRelink => (CanOpenFile || _isFileMissing) && !_storageUnavailable;
+    // Review 2026-12-28 must-fix: relinking a MISSING file does not need the
+    // old storage, so StorageUnavailable must not block it (CanOpenFile
+    // already excludes unavailable storage for the play case).
+    public bool CanPlayOrRelink => CanOpenFile || _isFileMissing;
     public string PlayOrRelinkGlyph => _isFileMissing ? "\uE71B" : "\uE768";
     public string PlayOrRelinkLabel => _isFileMissing
         ? (!string.IsNullOrWhiteSpace(Labels.Relink) ? Labels.Relink : "Relink")
@@ -814,6 +905,35 @@ internal sealed class ArtworkLoader
     private readonly Action _changed;
     private ImageSource? _source;
     private bool _requested;
+    private DateTime _retryAfterUtc;
+    private string? _failedPath;
+    private DateTime _failedAtUtc;
+
+    private BitmapImage CreateImage(string path)
+    {
+        var image = new BitmapImage(new Uri(path))
+        {
+            DecodePixelWidth = 360,
+            DecodePixelType = DecodePixelType.Logical,
+        };
+        image.ImageFailed += (_, _) =>
+        {
+            if (!ReferenceEquals(_source, image))
+            {
+                return;
+            }
+            _source = null;
+            _requested = false;
+            _failedPath = path;
+            _failedAtUtc = DateTime.UtcNow;
+            _changed();
+        };
+        return image;
+    }
+
+    private bool IsRecentlyFailed(string path) =>
+        string.Equals(_failedPath, path, StringComparison.OrdinalIgnoreCase)
+        && DateTime.UtcNow - _failedAtUtc < TimeSpan.FromMinutes(5);
 
     public ArtworkLoader(IEnumerable<string?> references, Action changed)
     {
@@ -839,17 +959,13 @@ internal sealed class ArtworkLoader
             foreach (var reference in candidates)
             {
                 var cached = AppServices.TryGetCachedPosterPathInMemory("TMDB", reference);
-                if (cached is not null)
+                if (cached is not null && !IsRecentlyFailed(cached))
                 {
-                    return _source = new BitmapImage(new Uri(cached))
-                    {
-                        DecodePixelWidth = 360,
-                        DecodePixelType = DecodePixelType.Logical,
-                    };
+                    return _source = CreateImage(cached);
                 }
             }
 
-            if (!_requested)
+            if (!_requested && DateTime.UtcNow >= _retryAfterUtc)
             {
                 _requested = true;
                 _ = Task.Run(LoadAsync);
@@ -871,24 +987,23 @@ internal sealed class ArtworkLoader
             try
             {
                 var downloaded = await AppServices.Poster.EnsurePosterCachedAsync("TMDB", reference).ConfigureAwait(false);
-                if (downloaded is null || !File.Exists(downloaded))
+                if (downloaded is null || !File.Exists(downloaded) || IsRecentlyFailed(downloaded))
                 {
                     continue;
                 }
 
-                AppServices.UiDispatcherQueue?.TryEnqueue(() =>
+                var enqueued = AppServices.UiDispatcherQueue?.TryEnqueue(() =>
                 {
                     if (_source is null)
                     {
-                        _source = new BitmapImage(new Uri(downloaded))
-                        {
-                            DecodePixelWidth = 360,
-                            DecodePixelType = DecodePixelType.Logical,
-                        };
+                        _source = CreateImage(downloaded);
                         _changed();
                     }
-                });
-                return;
+                }) == true;
+                if (enqueued)
+                {
+                    return;
+                }
             }
             catch (Exception)
             {
@@ -899,6 +1014,11 @@ internal sealed class ArtworkLoader
                 DownloadSemaphore.Release();
             }
         }
+
+        // Every reference failed this round: reset the requested flag (with a cooldown) so a
+        // transient failure retries on a later bind instead of never.
+        _requested = false;
+        _retryAfterUtc = DateTime.UtcNow + TimeSpan.FromSeconds(30);
     }
 }
 

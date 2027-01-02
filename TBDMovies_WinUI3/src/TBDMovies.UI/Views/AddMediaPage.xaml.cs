@@ -46,6 +46,8 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private bool _isAdding;
     private bool _isReviewingMetadata;
     private bool _isPickingFolder;
+    private bool _isManualMatching;
+    private bool _isCorrectingTv;
     private static bool _inboundAutoScanRanThisSession;
     private bool _isAutoScanningInbound;
     private int _inboundLockedSkippedCount;
@@ -60,6 +62,20 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private int _matchTotal;
     private int _addProcessed;
     private int _addTotal;
+
+    // Progress coalescing (audit 2026-12-31 A-M2): import/scan progress
+    // fires per item from a worker thread; enqueueing one UI callback per
+    // item (each calling Refresh, with its settings DB reads) floods the
+    // dispatcher queue on large batches. Only the latest value is kept and
+    // at most one callback per stream is queued; the final value always
+    // lands because a tick arriving after the queued callback ran queues
+    // a new one, and a tick arriving before it runs overwrites the value
+    // that callback will read.
+    private readonly object _progressCoalesceLock = new();
+    private (long ScanVersion, CancellationTokenSource Cancellation, ImportReviewProgress Update)? _pendingScanProgress;
+    private bool _scanProgressQueued;
+    private ImportProgress? _pendingAddProgress;
+    private bool _addProgressQueued;
 
     // The last completed add, kept only to render the transient "Done" phase line until the next action.
     private bool _addCompleted;
@@ -117,6 +133,16 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         _importCancellation?.Cancel();
         _cancellation?.Cancel();
         CancelMetadataReview();
+        // Drop coalesced progress still pending: a queued callback that
+        // lands after deactivation must not repaint this page, and a
+        // stale tick must not overwrite the next activation's progress.
+        lock (_progressCoalesceLock)
+        {
+            _pendingScanProgress = null;
+            _scanProgressQueued = false;
+            _pendingAddProgress = null;
+            _addProgressQueued = false;
+        }
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -282,7 +308,11 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             {
                 analyses.TryGetValue(item.Path, out var analysis);
                 var row = new DetectedMediaDisplayRecord(analysis.Candidate?.CurrentItem ?? item, analysis.Candidate, analysis.Provenance);
-                if (row.CanAdd)
+                // Rows the analysis flags RequiresReview (duplicate episode,
+                // folder conflict, ambiguous provenance) are not
+                // auto-selected: the warning text itself asks for a review
+                // of the selection (slice C AddMedia M1).
+                if (row.CanAdd && row.TvAnalysis?.RequiresReview != true)
                 {
                     row.IsSelected = true;
                 }
@@ -402,7 +432,8 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 var candidate = newItem.Classification == DiscoveryClassification.TvEpisodeCandidate
                     ? new TvBatchAnalysisService().Analyze(Path.GetDirectoryName(newItem.Path)!, new[] { newItem }).AllFiles.FirstOrDefault() : null;
                 var replacement = new DetectedMediaDisplayRecord(newItem, candidate, Path.GetDirectoryName(newItem.Path));
-                replacement.IsSelected = wasCanAdd ? wasSelected : replacement.CanAdd;
+                replacement.IsSelected = wasCanAdd ? wasSelected
+                    : replacement.CanAdd && replacement.TvAnalysis?.RequiresReview != true;
                 replacement.PropertyChanged += SelectionChanged;
                 _rows[index] = replacement;
             }
@@ -761,7 +792,12 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         {
             foreach (var row in _rows)
             {
-                row.IsSelected = row.IsTv ? row.CanAdd : row.IsReadyToAdd;
+                // 28-S16: TV rows need the same RequiresReview gate as the
+                // auto-select in SetDetected — CanAdd alone selected
+                // duplicate-episode / folder-conflict rows as "ready".
+                row.IsSelected = row.IsTv
+                    ? row.CanAdd && row.TvAnalysis?.RequiresReview != true
+                    : row.IsReadyToAdd;
             }
         }
         finally { _batchPresentation = false; }
@@ -919,6 +955,12 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     /// <summary>Picks loose media files and sends them through the same mixed review as folder scans.</summary>
     private async void AddFilesButton_Click(object sender, RoutedEventArgs e)
     {
+        // Same guard as Browse: without it a double-click opened two pickers, and picking
+        // files while a scan/import/review had started in the meantime hijacked it
+        // (BeginScan cancels the running scan).
+        if (_isPickingFolder || _isScanning || _isAdding || _isReviewingMetadata) return;
+        _isPickingFolder = true;
+        Refresh();
         try
         {
             var picker = new FileOpenPicker();
@@ -935,6 +977,13 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 return;
             }
 
+            // Re-check after the picker: a scan/import/review may have started while it was open.
+            if (_isScanning || _isAdding || _isReviewingMetadata)
+            {
+                AppToastService.Show(LocalizationService.Text("AddMediaBusyDrop"), InfoBarSeverity.Warning);
+                return;
+            }
+
             var picked = files.Select(file => file.Path).ToArray();
             await ImportPathsCoreAsync(picked, isMixedPaths: false);
         }
@@ -945,6 +994,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
         }
+        finally { _isPickingFolder = false; Refresh(); }
     }
 
     public async Task ScanFolderPathAsync(string path)
@@ -969,6 +1019,15 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         FolderPathBox.Text = path.Trim();
         await ScanAsync();
     }
+
+    /// <summary>
+    /// True when a drop would be refused right now (adding, reviewing, picking, or a manual
+    /// scan). An inbound auto-scan does not count: a drop pre-empts it. The shell checks this
+    /// before navigating so a busy drop gets a toast instead of a silent no-op on the Add page.
+    /// </summary>
+    internal bool IsBusyForDrop =>
+        _isAdding || _isReviewingMetadata || _isPickingFolder
+        || (_isScanning && !_isAutoScanningInbound);
 
     public Task ImportDroppedPathsAsync(IReadOnlyList<string> paths)
     {
@@ -1219,13 +1278,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             var session = await Task.Run(() => AppServices.Import.PrepareImportReview(
                 root,
                 recursive: true,
-                progress: update => DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (IsCurrentScan(scanVersion, cancellation))
-                    {
-                        ReportScanProgress(update);
-                    }
-                }),
+                progress: update => QueueScanProgress(scanVersion, cancellation, update),
                 isCancelled: () => token.IsCancellationRequested));
 
             if (!IsCurrentScan(scanVersion, cancellation))
@@ -1307,6 +1360,134 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private bool IsCurrentScan(long scanVersion, CancellationTokenSource cancellation) =>
         scanVersion == _scanVersion && ReferenceEquals(_cancellation, cancellation);
 
+    /// <summary>Coalesced scan-progress entry point; safe to call per item from a worker thread (A-M2).</summary>
+    private void QueueScanProgress(long scanVersion, CancellationTokenSource cancellation, ImportReviewProgress update)
+    {
+        lock (_progressCoalesceLock)
+        {
+            _pendingScanProgress = (scanVersion, cancellation, update);
+            if (_scanProgressQueued)
+            {
+                return;
+            }
+
+            _scanProgressQueued = true;
+        }
+
+        if (!DispatcherQueue.TryEnqueue(() => DrainScanProgress()))
+        {
+            // Review 2026-12-31: TryEnqueue==false (dispatcher shutting
+            // down) used to clear only the queued flag, leaving the
+            // pending tick unscheduled — the final value was lost when
+            // no later tick arrived. On the UI thread, drain inline so
+            // the final tick still lands; off-thread the dispatcher is
+            // gone, so clear pending+queued coherently instead of
+            // leaving a stale tick to overwrite a later scan's progress.
+            if (DispatcherQueue.HasThreadAccess)
+            {
+                DrainScanProgress();
+            }
+            else
+            {
+                lock (_progressCoalesceLock)
+                {
+                    _pendingScanProgress = null;
+                    _scanProgressQueued = false;
+                }
+            }
+        }
+    }
+
+    private void DrainScanProgress()
+    {
+        (long ScanVersion, CancellationTokenSource Cancellation, ImportReviewProgress Update)? pending;
+        lock (_progressCoalesceLock)
+        {
+            pending = _pendingScanProgress;
+            _pendingScanProgress = null;
+            _scanProgressQueued = false;
+        }
+
+        if (pending is { } latest && IsCurrentScan(latest.ScanVersion, latest.Cancellation))
+        {
+            try
+            {
+                ReportScanProgress(latest.Update);
+            }
+            catch (Exception error)
+            {
+                // Progress repaint must never fail the scan/import loop
+                // or escape the dispatcher callback uncontained.
+                System.Diagnostics.Trace.WriteLine(
+                    $"[AddMediaPage] Scan progress report failed: {error.GetType().Name}: {error.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+            }
+        }
+    }
+
+    /// <summary>Coalesced add-progress entry point; safe to call per item from a worker thread (A-M2).</summary>
+    private void QueueAddProgress(ImportProgress update)
+    {
+        lock (_progressCoalesceLock)
+        {
+            _pendingAddProgress = update;
+            if (_addProgressQueued)
+            {
+                return;
+            }
+
+            _addProgressQueued = true;
+        }
+
+        if (!DispatcherQueue.TryEnqueue(() => DrainAddProgress()))
+        {
+            // Same TryEnqueue==false handling as QueueScanProgress: the
+            // final tick drains inline on the UI thread, otherwise the
+            // pending state is cleared coherently.
+            if (DispatcherQueue.HasThreadAccess)
+            {
+                DrainAddProgress();
+            }
+            else
+            {
+                lock (_progressCoalesceLock)
+                {
+                    _pendingAddProgress = null;
+                    _addProgressQueued = false;
+                }
+            }
+        }
+    }
+
+    private void DrainAddProgress()
+    {
+        ImportProgress? pending;
+        lock (_progressCoalesceLock)
+        {
+            pending = _pendingAddProgress;
+            _pendingAddProgress = null;
+            _addProgressQueued = false;
+        }
+
+        if (pending is not null)
+        {
+            // Real processed/total from the registration loop; keep the status line honest.
+            _addProcessed = pending.Processed;
+            _addTotal = pending.Total;
+            if (_isAdding)
+            {
+                try
+                {
+                    Refresh();
+                }
+                catch (Exception error)
+                {
+                    System.Diagnostics.Trace.WriteLine(
+                        $"[AddMediaPage] Add progress refresh failed: {error.GetType().Name}: {error.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+                }
+            }
+        }
+    }
+
     private void ReportScanProgress(ImportReviewProgress update)
     {
         ScanProgressBar.Maximum = Math.Max(1, update.FilesDiscovered);
@@ -1336,15 +1517,20 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
     private async Task ReviewMetadataAsync(long version, CancellationTokenSource cancellation)
     {
-        var candidates = _rows.Where(row => row.Item.FileSize is not null).ToArray();
-        var tvPreviews = _rows.Where(r => r.IsTv && r.MetadataPreview is { Status: not ImportItemStatus.ReadyToAdd } && r.Status != ImportItemStatus.AlreadyInLibrary)
-            .GroupBy(r => r.TvGroupKey, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().MetadataPreview!, StringComparer.OrdinalIgnoreCase);
-        _matchTotal = candidates.Length;
-        _matchProcessed = 0;
-        Refresh();
+        // Snapshot inside the try: a throw before it left
+        // _isReviewingMetadata stuck true and the page dead (L4).
+        var candidates = Array.Empty<DetectedMediaDisplayRecord>();
+        var tvPreviews = new Dictionary<string, ImportMetadataPreview>(StringComparer.OrdinalIgnoreCase);
+        var faulted = false;
         try
         {
+            candidates = _rows.Where(row => row.Item.FileSize is not null).ToArray();
+            tvPreviews = _rows.Where(r => r.IsTv && r.MetadataPreview is { Status: not ImportItemStatus.ReadyToAdd } && r.Status != ImportItemStatus.AlreadyInLibrary)
+                .GroupBy(r => r.TvGroupKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().MetadataPreview!, StringComparer.OrdinalIgnoreCase);
+            _matchTotal = candidates.Length;
+            _matchProcessed = 0;
+            Refresh();
             // Keep provider calls sequential during review. This avoids turning a large scan into a
             // burst that trips TMDB rate limits while still keeping the UI responsive via async I/O.
             foreach (var row in candidates)
@@ -1388,7 +1574,16 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 if (!row.CanAdd || row.ExistingShowId is not null) { _matchProcessed++; continue; }
                 if (LocalOnlyBox.IsChecked == true)
                 {
-                    row.SetMetadataPreview(new ImportMetadataPreview(ImportItemStatus.ReadyToAdd));
+                    // Fill only rows with no real preview yet: overwriting
+                    // every row destroyed manual matches and confident
+                    // auto-matches, and toggling Local only back off then
+                    // re-queried TMDB for the whole queue (M4). The import
+                    // selection carries the LocalOnly flag itself.
+                    if (row.MetadataPreview is null
+                        || row.MetadataPreview.Status == ImportItemStatus.ReadyToAdd)
+                    {
+                        row.SetMetadataPreview(new ImportMetadataPreview(ImportItemStatus.ReadyToAdd));
+                    }
                     _matchProcessed++;
                     continue;
                 }
@@ -1411,6 +1606,12 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         {
             // Cancellation is an expected lifecycle event (Cancel, rescan, or page deactivation).
         }
+        catch (Exception error)
+        {
+            faulted = true;
+            System.Diagnostics.Trace.WriteLine(
+                $"[AddMediaPage.ReviewMetadata] {error.GetType().Name}: {error.Message.Replace('\r', ' ').Replace('\n', ' ')}");
+        }
         finally
         {
             if (version == _metadataVersion && ReferenceEquals(_metadataCancellation, cancellation))
@@ -1427,6 +1628,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 Refresh();
 
                 var shouldAutoImport = _isAutoScanningInbound
+                    && !faulted
                     && !cancellation.IsCancellationRequested
                     && XamlRoot is not null;
                 _isAutoScanningInbound = false;
@@ -1487,9 +1689,23 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         _metadataCancellation?.Cancel();
         _metadataCancellation = null;
         _isReviewingMetadata = false;
-        foreach (var row in _rows)
+        // Batch presentation: per-row status changes otherwise rebuild the
+        // whole grouped queue per row — O(n^2) UI freeze on large TV
+        // batches (slice C AddMedia M6). Save/restore so an outer batch
+        // scope is not clobbered.
+        var wasBatchPresentation = _batchPresentation;
+        _batchPresentation = true;
+        try
         {
-            row.SetMetadataCancelled();
+            foreach (var row in _rows)
+            {
+                row.SetMetadataCancelled();
+            }
+        }
+        finally { _batchPresentation = wasBatchPresentation; }
+        if (!wasBatchPresentation)
+        {
+            RebuildVisibleQueue();
         }
         foreach (var retry in _retryCancellations.Values)
         {
@@ -1503,12 +1719,19 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private async void RetryMetadata_Click(object sender, RoutedEventArgs e)
     {
         var row = RowFromSender(sender);
-        if (row is null || _isAdding || _isReviewingMetadata || !row.CanAdd || _retryCancellations.ContainsKey(row))
+        if (row is null || _isAdding || _isReviewingMetadata || _isManualMatching || _isCorrectingTv || !row.CanAdd)
         {
             return;
         }
 
-        var members = row.IsTv ? _rows.Where(r => r.IsTv && r.TvGroupKey == row.TvGroupKey && r.CanAdd).ToArray() : [row];
+        var members = row.IsTv ? _rows.Where(r => r.IsTv && string.Equals(r.TvGroupKey, row.TvGroupKey, StringComparison.OrdinalIgnoreCase) && r.CanAdd).ToArray() : [row];
+        // Every group member shares one cancellation entry: retrying another member of a group
+        // already in flight used to overwrite the shared CTS, and the first operation's
+        // finally then removed and disposed the second operation's entry.
+        if (members.Any(member => _retryCancellations.ContainsKey(member)))
+        {
+            return;
+        }
         var cancellation = new CancellationTokenSource();
         foreach (var member in members)
         {
@@ -1523,15 +1746,23 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 () => AppServices.Import.RetryMetadataAsync(row.Item, cancellation.Token), cancellation.Token);
             if (!cancellation.IsCancellationRequested)
             {
-                foreach (var member in members.Where(_rows.Contains))
+                var wasBatchPresentation = _batchPresentation;
+                _batchPresentation = true;
+                try
                 {
-                    if (preview.Status == ImportItemStatus.AlreadyInLibrary)
+                    var rowSet = _rows.ToHashSet();
+                    foreach (var member in members.Where(rowSet.Contains))
                     {
-                        if (ReferenceEquals(member, row)) member.SetAlreadyInLibrary();
-                        else member.SetMetadataCancelled();
+                        if (preview.Status == ImportItemStatus.AlreadyInLibrary)
+                        {
+                            if (ReferenceEquals(member, row)) member.SetAlreadyInLibrary();
+                            else member.SetMetadataCancelled();
+                        }
+                        else member.SetMetadataPreview(preview);
                     }
-                    else member.SetMetadataPreview(preview);
                 }
+                finally { _batchPresentation = wasBatchPresentation; }
+                RebuildVisibleQueue();
                 Refresh();
             }
         }
@@ -1541,13 +1772,28 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             if (!cancellation.IsCancellationRequested)
             {
                 var preview = new ImportMetadataPreview(ImportItemStatus.MetadataError, Failure: MetadataErrorText.For(error));
-                foreach (var member in members.Where(_rows.Contains)) member.SetMetadataPreview(preview);
+                var wasBatchPresentation = _batchPresentation;
+                _batchPresentation = true;
+                try
+                {
+                    foreach (var member in members.Where(_rows.Contains)) member.SetMetadataPreview(preview);
+                }
+                finally { _batchPresentation = wasBatchPresentation; }
+                RebuildVisibleQueue();
                 Refresh();
             }
         }
         finally
         {
-            foreach (var member in members) _retryCancellations.Remove(member);
+            // Remove only entries still owned by this operation, never a newer retry's.
+            foreach (var member in members)
+            {
+                if (_retryCancellations.TryGetValue(member, out var current)
+                    && ReferenceEquals(current, cancellation))
+                {
+                    _retryCancellations.Remove(member);
+                }
+            }
             cancellation.Dispose();
             Refresh();
         }
@@ -1556,36 +1802,49 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private async void ManualMatch_Click(object sender, RoutedEventArgs e)
     {
         var row = RowFromSender(sender);
-        if (row is null || _isAdding || !row.CanAdd)
+        // Not during the metadata review or a retry: the in-flight pass would overwrite the
+        // manual preview (or the manual match would overwrite its result). The flag also
+        // stops a second match dialog queueing behind the first.
+        if (row is null || _isAdding || _isReviewingMetadata || _isManualMatching || _isCorrectingTv
+            || _retryCancellations.Count > 0 || !row.CanAdd)
         {
             return;
         }
 
+        _isManualMatching = true;
         try
         {
             var year = row.Item.ParsedMedia?.Year;
             if (row.Item.Classification == DiscoveryClassification.MovieCandidate)
             {
                 var movie = await MatchMediaDialog.ShowForMovieAsync(this, row.Title, year);
-                if (movie is not null)
+                if (movie is not null && _rows.Contains(row) && !_isAdding && !_isReviewingMetadata)
                 {
                     row.SetMetadataPreview(new ImportMetadataPreview(
                         ImportItemStatus.Matched,
                         MatchStatus.Matched,
                         MovieCandidate: movie,
                         IsManual: true));
+                    row.IsSelected = true;
                 }
             }
             else
             {
                 var show = await MatchMediaDialog.ShowForTvShowAsync(this, row.Title, year);
-                if (show is not null)
+                if (show is not null && _rows.Contains(row) && !_isAdding && !_isReviewingMetadata)
                 {
                     var preview = new ImportMetadataPreview(ImportItemStatus.Matched, MatchStatus.Matched, TvCandidate: show, IsManual: true);
-                    foreach (var member in _rows.Where(r => r.IsTv && r.TvGroupKey == row.TvGroupKey && r.CanAdd))
+                    var wasBatchPresentation = _batchPresentation;
+                    _batchPresentation = true;
+                    try
                     {
-                        member.SetMetadataPreview(preview);
+                        foreach (var member in _rows.Where(r => r.IsTv && string.Equals(r.TvGroupKey, row.TvGroupKey, StringComparison.OrdinalIgnoreCase) && r.CanAdd))
+                        {
+                            member.SetMetadataPreview(preview);
+                        }
                     }
+                    finally { _batchPresentation = wasBatchPresentation; }
+                    RebuildVisibleQueue();
                     // Matching manually implies including the clicked row, but episodes the user
                     // explicitly unchecked stay unchecked.
                     row.IsSelected = true;
@@ -1596,6 +1855,10 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         catch (Exception error)
         {
             await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
+        }
+        finally
+        {
+            _isManualMatching = false;
         }
     }
 
@@ -1615,7 +1878,10 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
     private async Task AddSelectedCoreAsync()
     {
-        if (_isAdding || _isConfirming || _isReviewingMetadata)
+        // Not while a retry or manual match is in flight: Add would import with the stale
+        // preview, and the retry would then mutate rows after the import.
+        if (_isAdding || _isConfirming || _isReviewingMetadata || _isManualMatching || _isCorrectingTv
+            || _retryCancellations.Count > 0)
         {
             return;
         }
@@ -1632,13 +1898,42 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             return;
         }
 
+        // Only rows the user explicitly deselected while addable may join
+        // the inbound auto-scan ignore list. Unresolved rows (!CanAdd) were
+        // previously ignored permanently too — a locked/unsupported inbound
+        // file silently never reappeared even after being fixed (audit
+        // 2026-12-28 AddMedia H1). The ignore write happens after the
+        // import completes, not before it (see ExecuteImportBatchAsync).
+        // RequiresReview rows are never auto-selected (M1), so their
+        // unselected state is not an explicit deselection either: they
+        // must reappear for review, not be ignored. Same for non-ready
+        // movie rows (28-S16): a no-match / metadata-failure row the user
+        // never selected must not be permanently ignored either — only
+        // rows Select-Ready would pick count as explicitly deselected.
+        var explicitlyDeselectedPaths = _rows
+            .Where(row => !row.IsSelected
+                && (row.IsTv
+                    ? row.CanAdd && row.TvAnalysis?.RequiresReview != true
+                    : row.IsReadyToAdd))
+            .Select(row => row.Item.Path)
+            .ToArray();
+        var deselectedInboundCount = explicitlyDeselectedPaths.Count(IsUnderInboundFolder);
+        var confirmContent = LocalizationService.Format(
+            "TvBatchConfirmCount", selectedCount, selections.Count(s => s.IsExcluded));
+        if (deselectedInboundCount > 0)
+        {
+            confirmContent += "\n\n" + (LocalizationService.FlowDirection == FlowDirection.RightToLeft
+                ? $"{deselectedInboundCount} ملف مش متعلّم عليه في فولدر الـ inbound هيتم تجاهله في الفحوصات الجاية."
+                : $"{deselectedInboundCount} deselected file(s) in the inbound folder will be ignored by future auto-scans.");
+        }
+
         var importPresentationVersion = _presentationVersion;
 
         var confirm = new ContentDialog
         {
             XamlRoot = XamlRoot, RequestedTheme = ThemeService.ElementTheme, FlowDirection = LocalizationService.FlowDirection,
             Title = LocalizationService.Text("TvBatchConfirm"),
-            Content = LocalizationService.Format("TvBatchConfirmCount", selectedCount, selections.Count(s => s.IsExcluded)),
+            Content = confirmContent,
             PrimaryButtonText = LocalizationService.Text("TvBatchImport"), CloseButtonText = LocalizationService.Text("Cancel"),
             DefaultButton = ContentDialogButton.Close
         };
@@ -1673,7 +1968,8 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         CancelMetadataReview();
         _isAdding = true;
         RefreshGroupHeaders();
-        await ExecuteImportBatchAsync(selections, showSummaryDialog: true, importPresentationVersion);
+        await ExecuteImportBatchAsync(selections, showSummaryDialog: true, importPresentationVersion,
+            explicitlyDeselectedPaths);
     }
 
     private void RefreshInboundButton_Click(object sender, RoutedEventArgs e)
@@ -1734,13 +2030,34 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
 
     private async Task RunInboundAutoScanAsync(string inboundFolder)
     {
-        _inboundAutoScanRanThisSession = true;
-        _isAutoScanningInbound = true;
-        _inboundLockedSkippedCount = 0;
-        ClearAutoScanInfoBar();
+        // Setup inside a guard: a throw here previously escaped the
+        // fire-and-forget task unobserved and left _isAutoScanningInbound
+        // stuck true, suppressing every future auto-scan (L4).
+        IReadOnlySet<string> ignoredPaths;
+        CancellationTokenSource cancellation;
+        long scanVersion;
+        try
+        {
+            _inboundAutoScanRanThisSession = true;
+            _isAutoScanningInbound = true;
+            _inboundLockedSkippedCount = 0;
+            ClearAutoScanInfoBar();
 
-        var ignoredPaths = AppSettingsStore.GetInboundIgnoredPaths();
-        var (cancellation, scanVersion) = BeginScan();
+            // Review 2026-12-31 MUST-FIX 5 (28-S7): fail closed like the
+            // watcher path — a settings-read failure must abort this
+            // auto-scan (catch below surfaces it and resets the flags),
+            // never degrade to "nothing ignored" and auto-import an
+            // excluded file.
+            ignoredPaths = AppSettingsStore.GetInboundIgnoredPathsOrThrow();
+            (cancellation, scanVersion) = BeginScan();
+        }
+        catch (Exception error)
+        {
+            _inboundAutoScanRanThisSession = false;
+            _isAutoScanningInbound = false;
+            ShowAutoScanInfoBar(InfoBarSeverity.Error, MetadataErrorText.For(error));
+            return;
+        }
         var token = cancellation.Token;
 
         try
@@ -1760,13 +2077,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 var session = AppServices.Import.PrepareImportReview(
                     inboundFolder,
                     recursive: true,
-                    progress: update => DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (IsCurrentScan(scanVersion, cancellation))
-                        {
-                            ReportScanProgress(update);
-                        }
-                    }),
+                    progress: update => QueueScanProgress(scanVersion, cancellation, update),
                     isCancelled: () => token.IsCancellationRequested);
 
                 var eligible = new List<DiscoveredMedia>();
@@ -1878,6 +2189,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         var confidentSelections = _rows
             .Where(row => row.CanAdd
                 && row.IsSelected
+                && row.TvAnalysis?.RequiresReview != true
                 && row.Status == ImportItemStatus.Matched
                 && row.MetadataPreview?.MatchStatus == MatchStatus.Matched)
             .Select(row => new ImportSelection(
@@ -1927,16 +2239,9 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
     private async Task<int> ExecuteImportBatchAsync(
         ImportSelection[] selections,
         bool showSummaryDialog,
-        long importPresentationVersion)
+        long importPresentationVersion,
+        IReadOnlyList<string>? explicitlyDeselectedPaths = null)
     {
-        if (showSummaryDialog)
-        {
-            var excludedPaths = selections.Where(s => s.IsExcluded).Select(s => s.Item.Path).ToArray();
-            if (excludedPaths.Length > 0)
-            {
-                AppSettingsStore.AddInboundIgnoredPathsIfUnderInbound(excludedPaths);
-            }
-        }
 
         _addCompleted = false;
         _addProcessed = 0;
@@ -1958,16 +2263,7 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             result = await Task.Run(() => AppServices.Import.ImportSelectedAsync(
                 selections,
                 cancellationToken: importCancellation.Token,
-                progress: update => DispatcherQueue.TryEnqueue(() =>
-                {
-                    // Real processed/total from the registration loop; keep the status line honest.
-                    _addProcessed = update.Processed;
-                    _addTotal = update.Total;
-                    if (_isAdding)
-                    {
-                        Refresh();
-                    }
-                })));
+                progress: QueueAddProgress));
         }
         catch (Exception error)
         {
@@ -1979,7 +2275,22 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             Refresh();
             if (importPresentationVersion == _presentationVersion && XamlRoot is not null)
             {
-                if (showSummaryDialog)
+                // A user-initiated cancel during the pre-registration
+                // validation phase surfaces as OperationCanceledException;
+                // report it as cancelled, not as a failure (L1). Nothing
+                // was registered yet and no ignore-list write happened.
+                if (error is OperationCanceledException && importCancellation.IsCancellationRequested)
+                {
+                    var cancelledCount = selections.Count(s => !s.IsExcluded);
+                    if (showSummaryDialog)
+                        await ShowMessageAsync(
+                            LocalizationService.Text("AddMedia"),
+                            LocalizationService.Format("TvBatchCancelledCount", cancelledCount));
+                    else
+                        ShowAutoScanInfoBar(InfoBarSeverity.Informational,
+                            LocalizationService.Format("TvBatchCancelledCount", cancelledCount));
+                }
+                else if (showSummaryDialog)
                     await ShowMessageAsync(LocalizationService.Text("Failed"), MetadataErrorText.For(error));
                 else
                     ShowAutoScanInfoBar(InfoBarSeverity.Error, MetadataErrorText.For(error));
@@ -1994,6 +2305,32 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
             foreach (var row in _rows)
             {
                 row.SetImporting(false);
+            }
+        }
+
+        // The deselected-inbound ignore write lands only now that the
+        // import actually completed: cancelling or failing the import must
+        // not permanently ignore files the user excluded from an import
+        // that never happened (H1). 28-S15: registration failures gate it
+        // too (a partly-failed import must not ignore the deselected set),
+        // the bool is checked, and a throw here must not skip the summary
+        // below — the import itself has already committed.
+        if (explicitlyDeselectedPaths is { Count: > 0 }
+            && result.NotProcessedCount == 0
+            && result.RegistrationFailuresCount == 0)
+        {
+            try
+            {
+                if (!AppSettingsStore.AddInboundIgnoredPathsIfUnderInbound(explicitlyDeselectedPaths))
+                {
+                    System.Diagnostics.Trace.WriteLine(
+                        "[AddMediaPage] Inbound ignore write returned false; deselected files may reappear.");
+                }
+            }
+            catch (Exception ignoreError)
+            {
+                System.Diagnostics.Trace.WriteLine(
+                    $"[AddMediaPage] Inbound ignore write failed: {ignoreError.GetType().Name}: {ignoreError.Message.Replace('\r', ' ').Replace('\n', ' ')}");
             }
         }
 
@@ -2082,6 +2419,33 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
         return result.AddedCount;
     }
 
+    /// <summary>Mirrors AppSettingsStore's inbound containment check for the confirm notice.</summary>
+    private static bool IsUnderInboundFolder(string path)
+    {
+        var inboundRoot = AppSettingsStore.InboundFolder;
+        if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(inboundRoot))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fullCandidate = Path.IsPathFullyQualified(path.Trim())
+                ? Path.GetFullPath(path.Trim())
+                : path.Trim();
+            var fullFolder = (Path.IsPathFullyQualified(inboundRoot.Trim())
+                    ? Path.GetFullPath(inboundRoot.Trim())
+                    : inboundRoot.Trim())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            return fullCandidate.StartsWith(fullFolder, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Parses picked files through the same discovery service the folder scan uses: each file's own
     /// directory is scanned without recursion and the results are filtered back to what was picked, so
@@ -2109,11 +2473,15 @@ public sealed partial class AddMediaPage : Page, ILocalizableView, IActivatableV
                 directory!,
                 recursive: false,
                 isCancelled: isCancelled);
-            results.AddRange(found.Items.Where(item => wanted.Contains(item.Path)
-                || item.Classification == DiscoveryClassification.Error));
+            // Only what was picked. The old "|| Error" clause leaked every error-classified
+            // file in the picked file's folder into the review queue, even though the user
+            // never picked it; a picked file that itself errors still matches by path.
+            results.AddRange(found.Items.Where(item => wanted.Contains(item.Path)));
         }
 
-        return results;
+        return results
+            .DistinctBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     /// <summary>One themed message surface for this page; a dialog lives outside the content root.</summary>

@@ -57,7 +57,10 @@ public sealed class SubtitleDialog : ContentDialog
         _displayTitle = title ?? string.Empty;
         _targetMediaFilePath = targetMediaFilePath ?? string.Empty;
         _externalId = externalId;
-        _mediaType = mediaType ?? "movie";
+        // B4-H1: normalize the contract here so no caller can silently degrade an
+        // episode search to a movie search ("episode" was treated as movie by
+        // TMDB/SubDL). A season/episode target is TV by definition.
+        _mediaType = NormalizeMediaType(mediaType, season, episode);
         _season = season;
         _episode = episode;
 
@@ -242,7 +245,26 @@ public sealed class SubtitleDialog : ContentDialog
 
         Content = rootGrid;
 
-        Loaded += async (_, _) => await StartSearchAsync();
+        // B4-L1: guard the async-void entry point; a throw in the search prologue
+        // must show in the dialog, not crash the app.
+        Loaded += async (_, _) =>
+        {
+            try
+            {
+                await StartSearchAsync();
+            }
+            catch (Exception)
+            {
+                if (!_isClosing)
+                {
+                    _loadingPanel.Visibility = Visibility.Collapsed;
+                    _infoBar.Severity = InfoBarSeverity.Error;
+                    _infoBar.Message = LocalizationService.Text("SubtitlesDownloadFailed");
+                    _infoBar.ActionButton = null;
+                    _infoBar.IsOpen = true;
+                }
+            }
+        };
         Closing += (_, _) =>
         {
             _isClosing = true;
@@ -395,7 +417,17 @@ public sealed class SubtitleDialog : ContentDialog
                 Content = LocalizationService.Text("Retry"),
                 Style = (Style)XamlApplication.Current.Resources["SubtleControlButtonStyle"]
             };
-            retryBtn.Click += (sender, args) => { _ = StartSearchAsync(); };
+            retryBtn.Click += async (sender, args) =>
+            {
+                try
+                {
+                    await StartSearchAsync();
+                }
+                catch (Exception)
+                {
+                    // StartSearchAsync surfaces its own failures in the InfoBar.
+                }
+            };
 
             _infoBar.Severity = InfoBarSeverity.Error;
             _infoBar.Message = MetadataErrorText.For(ex);
@@ -635,7 +667,13 @@ public sealed class SubtitleDialog : ContentDialog
             try
             {
                 var bytes = await AppServices.SubtitleClient.DownloadArchiveAsync(candidate.DownloadUrl, ct).ConfigureAwait(true);
-                await AppServices.SubtitleDownloader.SaveSubtitleAsync(bytes, _targetMediaFilePath, candidate.LanguageCode, ct).ConfigureAwait(true);
+                // B4-H2: pass the target season/episode (candidate's only as a
+                // fallback) so a season-pack/multi-language archive extracts the
+                // matching entry instead of the first .srt in zip order.
+                await AppServices.SubtitleDownloader.SaveSubtitleAsync(
+                    bytes, _targetMediaFilePath, candidate.LanguageCode, ct,
+                    season: _season ?? candidate.Season,
+                    episode: _episode ?? candidate.Episode).ConfigureAwait(true);
 
                 DownloadedSuccess = true;
                 Hide();
@@ -696,6 +734,9 @@ public sealed class SubtitleDialog : ContentDialog
             return;
         }
 
+        // B4-M3: claim the busy flag before the picker opens, not after it returns,
+        // so a second click during picking cannot start a parallel copy.
+        _isDownloading = true;
         try
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -712,7 +753,6 @@ public sealed class SubtitleDialog : ContentDialog
                 return;
             }
 
-            _isDownloading = true;
             _browseLocalBtn.IsEnabled = false;
             _emptyBrowseLocalBtn.IsEnabled = false;
             _candidateList.IsEnabled = false;
@@ -780,27 +820,70 @@ public sealed class SubtitleDialog : ContentDialog
                     throw new InvalidOperationException("Subtitle destination escaped target media directory.");
                 }
 
-                if (File.Exists(canonicalDestPath))
+                // B4-M1/M2: local picks go through the same content validation and
+                // encoding normalization as remote downloads (a Windows-1256 Arabic
+                // .srt picked locally used to stay 1256; a 0-byte/renamed file used
+                // to be copied as success). Files above the normalization cap keep
+                // their bytes but are still validated.
+                // D-M1 (2026-12-31): bounded streaming read — the stat cap
+                // above does not stop a file that grows (or is swapped)
+                // between stat and read from being buffered whole.
+                var rawBytes = ReadLocalSubtitleBounded(canonicalSourcePath, maxSubtitleFileBytes);
+                SubtitleDownloadService.ValidateSubtitleContent(rawBytes, ext);
+                var contentBytes = rawBytes.Length <= SubtitleDownloadService.MaxSubtitleBytes
+                    ? SubtitleDownloadService.NormalizeEncoding(rawBytes, langCode, ext)
+                    : rawBytes;
+
+                // B4-M3: stage to a temp file in the target directory, then move
+                // no-overwrite — a disk-full/NAS-drop/exit mid-copy must not leave a
+                // truncated file under the canonical subtitle name.
+                // D-M1: same `.tbdmovies-{guid}.tmp` shape as
+                // SubtitleDownloadService — embedding the media stem could
+                // overflow the 255-char component limit on long filenames,
+                // and the old name was invisible to CrashTempFileInspector's
+                // `*.tbdmovies-*.tmp` sweep.
+                var tempPath = Path.Combine(targetDir, $".tbdmovies-{Guid.NewGuid():N}.tmp");
+                try
                 {
+                    File.WriteAllBytes(tempPath, contentBytes);
+
                     var baseName = Path.GetFileNameWithoutExtension(canonicalDestPath);
-                    for (var i = 2; i <= 100; i++)
+                    for (var attempt = 1; attempt <= 100; attempt++)
                     {
-                        var candidate = Path.Combine(targetDir, $"{baseName}.{i}{ext}");
-                        if (!File.Exists(candidate))
+                        var candidateDestPath = attempt == 1
+                            ? canonicalDestPath
+                            : Path.Combine(targetDir, $"{baseName}.{attempt}{ext}");
+                        if (File.Exists(candidateDestPath))
                         {
-                            canonicalDestPath = candidate;
-                            break;
+                            continue;
+                        }
+
+                        if (PathSafetyGuards.HasAlternateDataStream(candidateDestPath) ||
+                            PathSafetyGuards.IsReparsePoint(candidateDestPath))
+                        {
+                            throw new InvalidOperationException("Subtitle destination path is unsafe.");
+                        }
+
+                        try
+                        {
+                            File.Move(tempPath, candidateDestPath, overwrite: false);
+                            return;
+                        }
+                        catch (IOException) when (File.Exists(candidateDestPath))
+                        {
+                            // Another save claimed this slot; try the next index.
                         }
                     }
-                }
 
-                if (PathSafetyGuards.HasAlternateDataStream(canonicalDestPath) ||
-                    PathSafetyGuards.IsReparsePoint(canonicalDestPath))
+                    throw new IOException("Unable to allocate a unique subtitle filename after 100 attempts.");
+                }
+                finally
                 {
-                    throw new InvalidOperationException("Subtitle destination path is unsafe.");
+                    if (File.Exists(tempPath))
+                    {
+                        try { File.Delete(tempPath); } catch { }
+                    }
                 }
-
-                File.Copy(canonicalSourcePath, canonicalDestPath, overwrite: false);
             });
 
             if (_isClosing)
@@ -843,19 +926,83 @@ public sealed class SubtitleDialog : ContentDialog
         }
     }
 
+    private static string NormalizeMediaType(string? mediaType, int? season, int? episode)
+    {
+        if (season.HasValue || episode.HasValue)
+        {
+            return "tv";
+        }
+
+        return mediaType?.Trim().ToLowerInvariant() switch
+        {
+            "tv" or "episode" or "show" or "series" => "tv",
+            _ => "movie"
+        };
+    }
+
+    // B4-M4: only known language tokens count, and qualifier tokens are skipped so
+    // Movie.ar.forced.srt keeps its Arabic identity. The old inference accepted any
+    // trailing token (Movie.2024.srt -> language "2024", Movie.WEBDL.srt -> "webdl").
+    private static readonly Dictionary<string, string> KnownLanguageTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ar"] = "ar", ["ara"] = "ar", ["arabic"] = "ar",
+        ["en"] = "en", ["eng"] = "en", ["english"] = "en",
+        ["fr"] = "fr", ["fra"] = "fr", ["fre"] = "fr", ["french"] = "fr",
+        ["de"] = "de", ["deu"] = "de", ["ger"] = "de", ["german"] = "de",
+        ["es"] = "es", ["spa"] = "es", ["spanish"] = "es",
+        ["it"] = "it", ["ita"] = "it", ["italian"] = "it",
+        ["pt"] = "pt", ["por"] = "pt", ["portuguese"] = "pt",
+        ["ru"] = "ru", ["rus"] = "ru", ["russian"] = "ru",
+        ["ja"] = "ja", ["jpn"] = "ja", ["japanese"] = "ja",
+        ["ko"] = "ko", ["kor"] = "ko", ["korean"] = "ko",
+        ["zh"] = "zh", ["chi"] = "zh", ["zho"] = "zh", ["chinese"] = "zh",
+        ["hi"] = "hi", ["hin"] = "hi", ["hindi"] = "hi",
+        ["tr"] = "tr", ["tur"] = "tr", ["turkish"] = "tr",
+        ["nl"] = "nl", ["nld"] = "nl", ["dut"] = "nl", ["dutch"] = "nl",
+        ["pl"] = "pl", ["pol"] = "pl", ["polish"] = "pl",
+        ["sv"] = "sv", ["swe"] = "sv", ["swedish"] = "sv",
+        ["da"] = "da", ["dan"] = "da", ["danish"] = "da",
+        ["no"] = "no", ["nor"] = "no", ["norwegian"] = "no",
+        ["fi"] = "fi", ["fin"] = "fi", ["finnish"] = "fi",
+        ["cs"] = "cs", ["ces"] = "cs", ["cze"] = "cs", ["czech"] = "cs",
+        ["el"] = "el", ["ell"] = "el", ["gre"] = "el", ["greek"] = "el",
+        ["he"] = "he", ["heb"] = "he", ["hebrew"] = "he",
+        ["id"] = "id", ["ind"] = "id", ["indonesian"] = "id",
+        ["ms"] = "ms", ["msa"] = "ms", ["may"] = "ms", ["malay"] = "ms",
+        ["th"] = "th", ["tha"] = "th", ["thai"] = "th",
+        ["vi"] = "vi", ["vie"] = "vi", ["vietnamese"] = "vi",
+        ["uk"] = "uk", ["ukr"] = "uk", ["ukrainian"] = "uk",
+        ["fa"] = "fa", ["fas"] = "fa", ["per"] = "fa", ["persian"] = "fa",
+        ["ur"] = "ur", ["urd"] = "ur", ["urdu"] = "ur",
+    };
+
+    private static readonly HashSet<string> SubtitleQualifierTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "forced", "sdh", "cc", "full", "default", "foreign", "signs", "songs"
+    };
+
     private static string InferLanguageCode(string sourcePath, string currentFilter)
     {
         var stem = Path.GetFileNameWithoutExtension(sourcePath);
         if (!string.IsNullOrWhiteSpace(stem))
         {
             var parts = stem.Split(['.', '_', '-'], StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length > 1)
+            // Scan from the end, skipping qualifiers only: the first non-qualifier
+            // token decides, so a year/quality token stops the scan instead of
+            // letting a title word masquerade as a language.
+            for (var i = parts.Length - 1; i >= 1; i--)
             {
-                var normalized = SubtitleDownloadService.NormalizeLanguageCode(parts[^1]);
-                if (!string.Equals(normalized, "sub", StringComparison.OrdinalIgnoreCase))
+                if (SubtitleQualifierTokens.Contains(parts[i]))
                 {
-                    return normalized;
+                    continue;
                 }
+
+                if (KnownLanguageTokens.TryGetValue(parts[i], out var language))
+                {
+                    return language;
+                }
+
+                break;
             }
         }
 
@@ -880,6 +1027,33 @@ public sealed class SubtitleDialog : ContentDialog
         }
 
         return trimmed;
+    }
+
+    /// <summary>
+    /// Reads a locally picked subtitle with a hard byte cap enforced while
+    /// streaming (D-M1): rejects cleanly with the existing too-large
+    /// message instead of buffering an unbounded file into RAM.
+    /// </summary>
+    private static byte[] ReadLocalSubtitleBounded(string path, long maxBytes)
+    {
+        using var stream = new FileStream(
+            path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var output = new MemoryStream();
+        var buffer = new byte[64 * 1024];
+        long totalRead = 0;
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                throw new LocalSubtitleValidationException("SubtitleLocalFileTooLarge");
+            }
+
+            output.Write(buffer, 0, read);
+        }
+
+        return output.ToArray();
     }
 
     private static void CancelAndDispose(ref CancellationTokenSource? cts)

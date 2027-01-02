@@ -24,6 +24,13 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     private readonly Action<string, bool>? _authenticationResult;
     private readonly Func<string> _languageProvider;
 
+    // Audit 2026-12-26 C-M4: bound concurrent sends (callers include CSV import
+    // at up to 3 calls/row and unbounded import/refresh paths) and mirror the
+    // Trakt 429 policy instead of retrying early inside Retry-After.
+    private readonly SemaphoreSlim _sendGate = new(4, 4);
+    private const int MaxRateLimitRetries = 2;
+    private static readonly TimeSpan MaxRateLimitDelay = TimeSpan.FromSeconds(10);
+
     public string ProviderName => "TMDB";
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_tokenProvider());
@@ -36,7 +43,24 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
         Func<string>? languageProvider = null)
     {
         _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
-        _baseUrl = baseUrl ?? "https://api.themoviedb.org/";
+        // Audit 2026-12-30 L6: mirror SubDlClient — the TMDB credential
+        // (Bearer token or api_key) must never travel to a cleartext or
+        // userinfo-bearing base URL if a future caller/settings knob
+        // supplies one. Null/blank keeps the default, as before.
+        var candidateBase = string.IsNullOrWhiteSpace(baseUrl) ? "https://api.themoviedb.org/" : baseUrl.Trim();
+        if (!Uri.TryCreate(candidateBase, UriKind.Absolute, out var baseUri) ||
+            !string.Equals(baseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(baseUri.UserInfo) ||
+            // Review S7: reject hostless (https:foo) and query/fragment
+            // bases, which only fail later at request construction.
+            string.IsNullOrEmpty(baseUri.Host) ||
+            !string.IsNullOrEmpty(baseUri.Query) ||
+            !string.IsNullOrEmpty(baseUri.Fragment))
+        {
+            throw new ArgumentException("TMDB base URL must be a valid HTTPS URL.", nameof(baseUrl));
+        }
+
+        _baseUrl = candidateBase;
         _authenticationResult = authenticationResult;
         _languageProvider = languageProvider ?? (() => "en-US");
 
@@ -1057,34 +1081,40 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
     private async Task<HttpResponseMessage> SendWithRetryAsync(HttpMethod method, string relativePath, CancellationToken cancellationToken, string? tokenOverride = null, bool reportAuthentication = true)
     {
         var token = tokenOverride ?? _tokenProvider()?.Trim();
-        using var request = CreateRequest(method, relativePath, token);
-        var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-        if (reportAuthentication && token is not null)
-        {
-            if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
-            else if ((int)response.StatusCode is >= 200 and < 300) _authenticationResult?.Invoke(token, true);
-        }
 
-        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        for (var attempt = 0; ; attempt++)
         {
-            var delay = TimeSpan.FromSeconds(1);
-            if (response.Headers.RetryAfter?.Delta is { } delta)
+            HttpResponseMessage response;
+            await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                delay = delta;
+                using var request = CreateRequest(method, relativePath, token);
+                response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             }
-            else if (response.Headers.RetryAfter?.Date is { } date)
+            finally
             {
-                var diff = date - DateTimeOffset.UtcNow;
-                delay = diff > TimeSpan.Zero ? diff : TimeSpan.Zero;
+                _sendGate.Release();
             }
 
-            if (delay > TimeSpan.FromSeconds(2))
+            if (reportAuthentication && token is not null)
             {
-                delay = TimeSpan.FromSeconds(2);
+                if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
+                else if ((int)response.StatusCode is >= 200 and < 300) _authenticationResult?.Invoke(token, true);
             }
-            else if (delay < TimeSpan.Zero)
+
+            if (response.StatusCode != HttpStatusCode.TooManyRequests || attempt >= MaxRateLimitRetries)
             {
-                delay = TimeSpan.Zero;
+                return response;
+            }
+
+            var delay = CalculateRetryDelay(response.Headers.RetryAfter, attempt);
+            if (delay > MaxRateLimitDelay)
+            {
+                // Fail closed like Trakt (C-M4): never shorten the server's
+                // Retry-After wait to retry early. Returning the 429 response
+                // preserves the existing caller contract (mapped to
+                // MetadataFailureKind.RateLimited by ThrowForStatus).
+                return response;
             }
 
             response.Dispose();
@@ -1092,17 +1122,41 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
             {
                 await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
             }
+        }
+    }
 
-            using var retryRequest = CreateRequest(method, relativePath, token);
-            response = await _httpClient.SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            if (reportAuthentication && token is not null)
-            {
-                if ((int)response.StatusCode is 401 or 403) _authenticationResult?.Invoke(token, false);
-                else if ((int)response.StatusCode is >= 200 and < 300) _authenticationResult?.Invoke(token, true);
-            }
+    /// <summary>
+    /// Mirrors TraktDataClient.CalculateRetryDelay: honor Retry-After (delta or
+    /// date), exponential fallback (1s, 2s) when absent, plus jitter so
+    /// concurrent callers do not retry in lockstep. Jitter never pushes an
+    /// otherwise-allowed wait past the cap; a server wait above the cap is
+    /// returned as-is so the caller fails instead of retrying early.
+    /// </summary>
+    private static TimeSpan CalculateRetryDelay(RetryConditionHeaderValue? retryAfter, int attempt)
+    {
+        TimeSpan delay;
+        if (retryAfter?.Delta is { } delta)
+        {
+            delay = delta;
+        }
+        else if (retryAfter?.Date is { } date)
+        {
+            delay = date - DateTimeOffset.UtcNow;
+        }
+        else
+        {
+            delay = TimeSpan.FromSeconds(Math.Pow(2, attempt));
         }
 
-        return response;
+        if (delay < TimeSpan.Zero)
+        {
+            delay = TimeSpan.Zero;
+        }
+
+        if (delay > MaxRateLimitDelay) return delay;
+        var jitter = TimeSpan.FromMilliseconds(Random.Shared.Next(50, 250));
+        var remaining = MaxRateLimitDelay - delay;
+        return delay + (jitter < remaining ? jitter : remaining);
     }
 
     private HttpRequestMessage CreateRequest(HttpMethod method, string relativePath, string? token = null)
@@ -1307,6 +1361,7 @@ public sealed class TmdbClient : IMetadataProvider, ITmdbCredentialValidator, ID
 
     public void Dispose()
     {
+        _sendGate.Dispose();
         if (_ownsHttpClient)
         {
             _httpClient.Dispose();

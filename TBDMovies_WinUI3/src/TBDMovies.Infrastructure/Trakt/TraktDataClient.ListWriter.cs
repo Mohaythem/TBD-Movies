@@ -280,8 +280,7 @@ public sealed partial class TraktDataClient
         request.Headers.Add("trakt-api-key", clientId);
         request.Headers.Add("trakt-api-version", TraktDataConfig.ApiVersion);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_httpClient.Timeout);
+        using var timeout = CreateRequestTimeoutCts(cancellationToken);
         HttpResponseMessage response;
         try
         {
@@ -334,8 +333,7 @@ public sealed partial class TraktDataClient
             "application/json");
 
         HttpResponseMessage response;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_httpClient.Timeout);
+        using var timeout = CreateRequestTimeoutCts(cancellationToken);
         try
         {
             response = await _httpClient.SendAsync(
@@ -375,7 +373,7 @@ public sealed partial class TraktDataClient
             {
                 throw new TraktClientException(TraktFailureKind.Network, "Trakt write response timed out; outcome is unknown.", relativePath);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or HttpRequestException)
             {
                 throw new TraktClientException(TraktFailureKind.Network, "Trakt write response could not be read; outcome is unknown.", relativePath);
             }
@@ -385,7 +383,7 @@ public sealed partial class TraktDataClient
                 // An empty 2xx body for a batch item write accounts for nothing; returning
                 // {} read as success and drained the pending list action. List creation
                 // keeps the legacy empty-object result.
-                if (IsBatchItemWritePath(relativePath))
+                if (IsBatchItemWritePath(relativePath) || IsCreateListPath(relativePath))
                     throw new TraktClientException(TraktFailureKind.InvalidResponse,
                         "Empty Trakt list write response; outcome is unrecognized.", relativePath, response.StatusCode);
                 using var emptyDoc = JsonDocument.Parse("{}");
@@ -400,6 +398,8 @@ public sealed partial class TraktDataClient
                         "Expected JSON object payload for list write.", relativePath, response.StatusCode);
                 if (IsBatchItemWritePath(relativePath))
                     ValidateBatchItemWriteResponse(document.RootElement, relativePath, response.StatusCode);
+                if (IsCreateListPath(relativePath))
+                    ValidateCreateListResponse(document.RootElement, relativePath, response.StatusCode);
                 return document.RootElement.Clone();
             }
             catch (JsonException)
@@ -407,6 +407,28 @@ public sealed partial class TraktDataClient
                 throw new TraktClientException(TraktFailureKind.InvalidResponse,
                     "Malformed JSON received for list write.", relativePath, response.StatusCode);
             }
+        }
+    }
+
+    private static bool IsCreateListPath(string relativePath) =>
+        string.Equals(relativePath, "users/me/lists", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Audit 2026-12-29: a create-list 2xx without <c>ids.trakt</c> read as
+    /// success, the caller left the local list unlinked, and every later sync
+    /// created another same-name remote list. Fail visibly instead; adopting a
+    /// same-name remote list before creating is the remaining caller-side half.
+    /// </summary>
+    private static void ValidateCreateListResponse(JsonElement root, string relativePath, HttpStatusCode statusCode)
+    {
+        if (!TryGetObjectProperty(root, "ids", out var idsEl) ||
+            !idsEl.TryGetProperty("trakt", out var traktEl) ||
+            traktEl.ValueKind != JsonValueKind.Number ||
+            !traktEl.TryGetInt64(out var traktId) ||
+            traktId <= 0)
+        {
+            throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                "Unrecognized Trakt create-list response: missing ids.trakt.", relativePath, statusCode);
         }
     }
 
@@ -450,14 +472,21 @@ public sealed partial class TraktDataClient
 
                 if (countEl.ValueKind != JsonValueKind.Number ||
                     !countEl.TryGetInt32(out var value) ||
-                    value < 0)
+                    value < 0 ||
+                    value > MaxAccountedCountPerKind)
                 {
                     throw new TraktClientException(TraktFailureKind.InvalidResponse,
-                        $"Unrecognized Trakt list write response: '{section}.{kind}' is not a non-negative count.", relativePath, statusCode);
+                        $"Unrecognized Trakt list write response: '{section}.{kind}' is not a plausible count.", relativePath, statusCode);
                 }
 
                 accounted += value;
             }
+        }
+
+        if (!IsNotFoundSectionWellFormed(root))
+        {
+            throw new TraktClientException(TraktFailureKind.InvalidResponse,
+                "Unrecognized Trakt list write response: 'not_found' is malformed.", relativePath, statusCode);
         }
 
         var notFoundCount = 0;

@@ -10,4 +10,10 @@ public sealed record DetectedSubtitle(
     string LanguageCode,
     string LanguageName,
     bool IsForced = false,
-    bool IsSdh = false);
+    bool IsSdh = false,
+    // Audit 2026-12-27 S9: duplicate ordinal (Movie.2.ar.srt -> 2, primary -> 0)
+    // computed at discovery time against the media stem, so a title number
+    // (Apollo.13.ar.srt) is never mistaken for an ordinal. Null = unknown
+    // (constructed outside discovery); ordering then falls back to parsing
+    // the file name alone.
+    int? DuplicateOrdinal = null);

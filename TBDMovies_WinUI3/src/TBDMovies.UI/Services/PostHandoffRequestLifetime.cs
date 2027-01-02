@@ -1,4 +1,6 @@
-﻿namespace TBDMovies.UI.Services;
+using TBDMovies.Application.Diagnostics;
+
+namespace TBDMovies.UI.Services;
 
 /// <summary>Invalidates work handed off from a view when its record or visual lifetime changes.</summary>
 public sealed class PostHandoffRequestLifetime : IDisposable
@@ -10,25 +12,57 @@ public sealed class PostHandoffRequestLifetime : IDisposable
 
     public Request Begin()
     {
+        CancellationTokenSource? previous;
+        Request request;
         lock (_gate)
         {
             ThrowIfDisposed();
-            _active?.Cancel();
-            _active?.Dispose();
+            previous = _active;
             _active = new CancellationTokenSource();
-            return new Request(this, ++_generation, _active.Token);
+            request = new Request(this, ++_generation, _active.Token);
         }
+        // Cancel outside the lock: CancellationTokenSource.Cancel runs
+        // registered callbacks synchronously, and a callback that re-enters
+        // Begin/Cancel would otherwise corrupt _active (disposing the new
+        // request's source) or deadlock against another thread.
+        CancelAndDispose(previous);
+        return request;
     }
 
     public void Cancel()
     {
+        CancellationTokenSource? previous;
         lock (_gate)
         {
             if (_disposed) return;
             _generation++;
-            _active?.Cancel();
-            _active?.Dispose();
+            previous = _active;
             _active = null;
+        }
+        CancelAndDispose(previous);
+    }
+
+    private static void CancelAndDispose(CancellationTokenSource? source)
+    {
+        if (source is null) return;
+        // Audit 2026-12-31 C-S3: Cancel() runs registered callbacks
+        // synchronously and rethrows their exceptions (AggregateException).
+        // Letting that escape Begin() orphaned the new request (already
+        // installed as _active, never handed to the caller) and made
+        // Cancel()/Dispose() throw for someone else's callback bug. The
+        // token is cancelled before callbacks run, so swallowing here
+        // loses nothing but the callback's own failure, which is logged.
+        try
+        {
+            source.Cancel();
+        }
+        catch (Exception ex)
+        {
+            AppDiagnosticsLog.RecordError("PostHandoffRequestLifetime", ex);
+        }
+        finally
+        {
+            source.Dispose();
         }
     }
 
@@ -47,14 +81,15 @@ public sealed class PostHandoffRequestLifetime : IDisposable
 
     public void Dispose()
     {
+        CancellationTokenSource? previous;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
-            _active?.Cancel();
-            _active?.Dispose();
+            previous = _active;
             _active = null;
         }
+        CancelAndDispose(previous);
     }
 
     public sealed class Request

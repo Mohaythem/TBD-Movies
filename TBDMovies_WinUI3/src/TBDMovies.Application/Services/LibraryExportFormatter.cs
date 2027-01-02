@@ -41,7 +41,7 @@ public static class LibraryExportFormatter
             sb.Append(row.PersonalRating is >= 1 and <= 10 ? row.PersonalRating.Value.ToString(CultureInfo.InvariantCulture) : string.Empty).Append(',');
             sb.Append(row.Favorite ? "Yes" : "No").Append(',');
             sb.Append(row.Watchlist ? "Yes" : "No").Append(',');
-            sb.Append(CsvCell(string.Join("; ", row.Genres))).Append(',');
+            sb.Append(CsvCell(string.Join("; ", row.Genres ?? Array.Empty<string>()))).Append(',');
             sb.Append(row.SeasonsCount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append(',');
             sb.Append(row.EpisodesCount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty).Append(',');
             sb.AppendLine(row.WatchedEpisodesCount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
@@ -67,7 +67,7 @@ public static class LibraryExportFormatter
                 personalRating = r.PersonalRating is >= 1 and <= 10 ? r.PersonalRating : null,
                 favorite = r.Favorite,
                 watchlist = r.Watchlist,
-                genres = r.Genres,
+                genres = r.Genres ?? Array.Empty<string>(),
                 seasonsCount = r.SeasonsCount,
                 episodesCount = r.EpisodesCount,
                 watchedEpisodesCount = r.WatchedEpisodesCount,
@@ -140,7 +140,12 @@ public static class LibraryExportFormatter
     private static string CsvCell(string? value)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
-        var safeValue = value[0] is '=' or '+' or '-' or '@' or '\t' or '\r'
+        // Audit 2026-12-29 B: spreadsheet apps also treat a formula char after leading
+        // whitespace as a formula, so check both the raw first char (\t/\r) and the
+        // first non-whitespace character.
+        var firstNonWhitespace = value.AsSpan().TrimStart();
+        var safeValue = (value[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+                        || (firstNonWhitespace.Length > 0 && firstNonWhitespace[0] is '=' or '+' or '-' or '@')
             ? "'" + value
             : value;
         if (safeValue.Contains('"') || safeValue.Contains(',') || safeValue.Contains('\n') || safeValue.Contains('\r'))

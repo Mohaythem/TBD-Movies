@@ -59,7 +59,13 @@ public sealed class ShowPersonalLibraryRepository : IShowPersonalRepository
         RequireShow(connection, showId, transaction);
 
         var column = favorite ? "is_favorite" : "watch_later_added_at";
-        var assignment = favorite ? "$value" : "CASE WHEN $value = 1 THEN $now ELSE NULL END";
+        // Audit 2026-12-29: preserve the original added stamp on re-assert
+        // (Trakt watchlist sync re-sets true for every show each sync, which
+        // churned watch_later_added_at to the last sync time). Movie side
+        // already preserves it.
+        var assignment = favorite
+            ? "$value"
+            : "CASE WHEN $value = 1 THEN COALESCE(tv_show_personal_state.watch_later_added_at, $now) ELSE NULL END";
         using (var command = Command(connection, transaction, $"""
             INSERT INTO tv_show_personal_state(show_id, is_favorite, watch_later_added_at, created_at, updated_at)
             VALUES ($show, {(favorite ? "$value" : "0")}, {(favorite ? "NULL" : "CASE WHEN $value = 1 THEN $now ELSE NULL END")}, $now, $now)

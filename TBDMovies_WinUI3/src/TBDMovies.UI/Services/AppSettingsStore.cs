@@ -29,6 +29,8 @@ internal static class AppSettingsStore
     private const string InboundIgnoredPathsKey = "ui_inbound_ignored_paths";
     private const string CloudPosterRefsKey = "ui_cloud_poster_refs";
     private static readonly object CloudPosterGate = new();
+    // Audit 2026-12-28 M8: serializes ignored-paths read-modify-write.
+    private static readonly object InboundIgnoredPathsGate = new();
     private static Dictionary<string, string>? _cloudPosterRefs;
 
     public static bool IsSubDlConfigured() =>
@@ -99,9 +101,19 @@ internal static class AppSettingsStore
     public static bool SetInboundAutoScanEnabled(bool enabled) =>
         Write(InboundAutoScanEnabledKey, enabled ? "true" : "false");
 
-    public static IReadOnlySet<string> GetInboundIgnoredPaths()
+    /// <summary>
+    /// Fail-closed variant for the inbound auto-import path (audit 2026-12-31,
+    /// 28-S7): a settings-read failure must abort the scan, never degrade to
+    /// "nothing ignored" and auto-import an excluded file.
+    /// </summary>
+    public static IReadOnlySet<string> GetInboundIgnoredPathsOrThrow() =>
+        ParseInboundIgnoredPaths(ReadOrThrow(InboundIgnoredPathsKey));
+
+    public static IReadOnlySet<string> GetInboundIgnoredPaths() =>
+        ParseInboundIgnoredPaths(Read(InboundIgnoredPathsKey));
+
+    private static IReadOnlySet<string> ParseInboundIgnoredPaths(string? raw)
     {
-        var raw = Read(InboundIgnoredPathsKey);
         if (string.IsNullOrWhiteSpace(raw))
         {
             return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -115,28 +127,76 @@ internal static class AppSettingsStore
 
     public static bool AddInboundIgnoredPaths(IEnumerable<string> paths)
     {
-        var existing = new HashSet<string>(GetInboundIgnoredPaths(), StringComparer.OrdinalIgnoreCase);
-        var added = false;
-        foreach (var path in paths)
+        // Audit 2026-12-28 M8: the Get->Add->Write cycle was unsynchronized;
+        // concurrent adds (Add Media exclude + details-page ignore) could
+        // lose one update, making the lost path auto-import-eligible again.
+        // Entries are deliberately not pruned for missing files: a temporarily
+        // offline drive must not resurrect an excluded path.
+        lock (InboundIgnoredPathsGate)
         {
-            if (string.IsNullOrWhiteSpace(path)) continue;
-            if (existing.Add(NormalizeInboundPath(path)))
+            // Review 2026-12-31: read via the fail-closed variant. The
+            // swallowing read degraded a settings failure to an empty
+            // set, and the write below then overwrote the whole ignored
+            // set — resurrecting every excluded path. On read failure,
+            // refuse the write and return false (the existing bool
+            // contract: Add Media traces it; the details pages already
+            // ignore the result, as they did for a failed write) instead
+            // of throwing into callers whose main operation has already
+            // committed.
+            HashSet<string> existing;
+            try
             {
-                added = true;
+                existing = new HashSet<string>(GetInboundIgnoredPathsOrThrow(), StringComparer.OrdinalIgnoreCase);
             }
-        }
+            catch (Exception ex)
+            {
+                SecurityDiagnostics.Record(
+                    "AppSettingsStore",
+                    $"Refusing to overwrite inbound ignored paths after a failed read: {ex.GetType().Name}: {ex.Message}",
+                    AppServices.DataFolder);
+                return false;
+            }
+            var added = false;
+            foreach (var path in paths)
+            {
+                if (string.IsNullOrWhiteSpace(path)) continue;
+                if (existing.Add(NormalizeInboundPath(path)))
+                {
+                    added = true;
+                }
+            }
 
-        if (!added)
-        {
-            return true;
-        }
+            if (!added)
+            {
+                return true;
+            }
 
-        return Write(InboundIgnoredPathsKey, string.Join("\n", existing.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)));
+            return Write(InboundIgnoredPathsKey, string.Join("\n", existing.OrderBy(p => p, StringComparer.OrdinalIgnoreCase)));
+        }
     }
 
     public static bool AddInboundIgnoredPathsIfUnderInbound(IEnumerable<string> paths)
     {
-        var inboundRoot = InboundFolder;
+        // Same fail-closed read as AddInboundIgnoredPaths: the swallowing
+        // InboundFolder read degraded a settings failure to "no inbound
+        // folder" and reported success without ignoring anything, so a
+        // removed file under the inbound folder could be auto-imported
+        // again. A failed read returns false; nothing is written.
+        string? inboundRoot;
+        try
+        {
+            var raw = ReadOrThrow(InboundFolderKey);
+            inboundRoot = string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+        }
+        catch (Exception ex)
+        {
+            SecurityDiagnostics.Record(
+                "AppSettingsStore",
+                $"Refusing inbound ignore write after a failed inbound-folder read: {ex.GetType().Name}: {ex.Message}",
+                AppServices.DataFolder);
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(inboundRoot))
         {
             return true;
@@ -146,8 +206,13 @@ internal static class AppSettingsStore
         return matching.Length == 0 || AddInboundIgnoredPaths(matching);
     }
 
-    public static bool ClearInboundIgnoredPaths() =>
-        Write(InboundIgnoredPathsKey, null);
+    public static bool ClearInboundIgnoredPaths()
+    {
+        lock (InboundIgnoredPathsGate)
+        {
+            return Write(InboundIgnoredPathsKey, null);
+        }
+    }
 
     public static string? GetCloudPosterReference(bool isShow, int tmdbId)
     {
@@ -192,10 +257,26 @@ internal static class AppSettingsStore
                 }
             }
 
-            if (changed)
+            if (changed && !Write(CloudPosterRefsKey, System.Text.Json.JsonSerializer.Serialize(map)))
             {
-                Write(CloudPosterRefsKey, System.Text.Json.JsonSerializer.Serialize(map));
+                // Audit 2026-12-28 M7: a failed persist must not leave memory
+                // and DB diverged for the session; drop the cache so the
+                // next read reloads what is actually stored.
+                _cloudPosterRefs = null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Audit 2026-12-28 M7: called after Clear Library Data / Restore Backup
+    /// so the process-lifetime cache cannot serialize pre-clear/pre-restore
+    /// poster references back into the new database.
+    /// </summary>
+    public static void InvalidateCloudPosterCache()
+    {
+        lock (CloudPosterGate)
+        {
+            _cloudPosterRefs = null;
         }
     }
 
