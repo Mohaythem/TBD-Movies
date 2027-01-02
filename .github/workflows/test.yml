@@ -78,7 +78,7 @@ jobs:
       # instead of the pin. Local runs from TBDMovies_WinUI3 still find the
       # root file by upward search.
       - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 
