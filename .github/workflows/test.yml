@@ -33,7 +33,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Later steps build/test repository code; do not leave the job
           # token in .git/config for that code to read. Nothing here pushes.
